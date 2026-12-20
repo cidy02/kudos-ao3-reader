@@ -840,6 +840,27 @@ class DraftSession(
         disposeIdlePreloadIfNeeded()
     }
 
+    /**
+     * iOS `checkpointForInactiveSave` (the chapter editor's flush as the app leaves the foreground): checkpoints
+     * without committing the composition; in Rich Text the queued snapshot is the body, otherwise the text once any
+     * write in flight has finished.
+     */
+    fun checkpointForInactiveSave(): Deferred<String> {
+        handleSceneInactiveOrBackground()
+        val checkpoint = pendingRecoveryWrite?.second
+        if (state == DraftSessionState.RichOwned && scheduler != null && checkpoint != null) return checkpoint
+        return bodyAfterPendingCheckpoint()
+    }
+
+    /** iOS `bodyAfterPendingCheckpoint`: the text once the checkpoint in flight (if any) has finished. */
+    fun bodyAfterPendingCheckpoint(): Deferred<String> {
+        val checkpoint = pendingRecoveryWrite?.second ?: return CompletableDeferred(text)
+        return scope.async {
+            runCatchingNonCancel { checkpoint.await() }
+            text
+        }
+    }
+
     /** A memory warning (§8.1, W4): checkpoint without committing, start the 60 s preload cooldown, drop the preload. */
     fun handleMemoryWarning() {
         lastMemoryWarningAt = clock()

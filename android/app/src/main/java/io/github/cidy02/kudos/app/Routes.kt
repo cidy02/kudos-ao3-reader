@@ -189,6 +189,16 @@ object Routes {
     const val WritingChapterDraftDemo = "writing-chapter-draft-demo"
     const val WritingEditorDemo = "writing-editor-demo"
     const val WritingEditorFixture = "writing-editor-fixture"
+    /**
+     * The whole-chapter editor for a manuscript on this device (iOS `LocalChapterEditorScreen`). No work id makes a new
+     * manuscript; no chapter id opens the first chapter. The title is the work title shown until the work is read.
+     */
+    const val LocalDocument = "writing-local-document?workId={workId}&chapterId={chapterId}&title={title}"
+    fun localDocument(workId: String? = null, chapterId: String? = null, title: String = ""): String = buildString {
+        append("writing-local-document?workId=").append(encode(workId.orEmpty()))
+        append("&chapterId=").append(encode(chapterId.orEmpty()))
+        append("&title=").append(encode(title))
+    }
     const val Settings = "settings"
     const val Backup = "backup"
     const val QueueStorage = "queue_storage"
@@ -483,6 +493,7 @@ object Routes {
             WritingChapterNewDraftDemo -> "Add chapter"
             WritingChapterDraftDemo -> "Edit chapter"
             WritingEditorDemo, WritingEditorFixture -> "Chapter text"
+            LocalDocument -> "Document"
             AO3CollectionItems -> "Collection items"
             AO3ChallengeSettings -> "Challenge"
             AO3ChallengeAssignments -> "Assignments"
@@ -728,6 +739,7 @@ object Routes {
         return base == ReadingQueues.substringBefore("?").substringBefore("/") ||
             base == Backup || base == AccountShortcuts || base == WritingDrafts || base == WritingWork.substringBefore("?") || base == WritingWorkNewDemo || base == WritingWorkDraftDemo ||
             base == WritingWorkPostedDemo || base == WritingChapterNewDraftDemo || base == WritingChapterDraftDemo || base == WritingEditorDemo || base == WritingEditorFixture ||
+            base == LocalDocument.substringBefore("?") ||
             base == QueueDetail.substringBefore("?").substringBefore("/") ||
             base == Collections.substringBefore("?").substringBefore("/") ||
             base == CollectionDetail.substringBefore("?").substringBefore("/") ||
@@ -759,7 +771,7 @@ object Routes {
     private val tabBarHiddenBases: Set<String> = listOf(
         AccountShortcuts, AO3Collections, WritingDrafts, WritingWork, WritingWorkNewDemo, WritingWorkDraftDemo, WritingWorkPostedDemo,
         WritingChapterNewDraftDemo, WritingChapterDraftDemo,
-        WritingEditorDemo, WritingEditorFixture, SeriesWorks, AuthorProfile, AuthorAbout, AuthorSeries, AuthorWorks, Comments, Reader,
+        WritingEditorDemo, WritingEditorFixture, LocalDocument, SeriesWorks, AuthorProfile, AuthorAbout, AuthorSeries, AuthorWorks, Comments, Reader,
         WorkDetail, // WorkDetailView
         Search, // SearchView explicitly hides its tab bar
         BrowseFandoms, BrowseWorks, TagWorks, // FandomListView, NativeBrowseView
