@@ -4,7 +4,8 @@ import Foundation
 /// normalized absolute `URL`. Consolidates ~10 near-duplicate implementations that
 /// grew independently across `AO3Client.swift`, `AO3Client+Preferences.swift`,
 /// `AO3Client+Authors.swift`, `AO3Client+Inbox.swift`, and `AO3WriteActions.swift`.
-enum AO3URLResolver {
+/// `nonisolated`: a pure function of its input, called from the `AO3Client` actor's parsers.
+nonisolated enum AO3URLResolver {
     /// Resolves a relative or absolute AO3 href/src to a normalized absolute `URL`
     /// against `https://archiveofourown.org`.
     ///

@@ -1614,9 +1614,11 @@ final class ReaderSpeechController {
             object: nil,
             queue: nil
         ) { [weak self] notification in
+            // The UUID, not the non-Sendable notification, goes into the main-actor block.
+            let changedWorkID = notification.object as? UUID
             MainActor.assumeIsolated {
                 guard let self,
-                      let workID = notification.object as? UUID,
+                      let workID = changedWorkID,
                       workID == self.sessionWorkID
                 else { return }
                 self.detachedWritesSuspended = true

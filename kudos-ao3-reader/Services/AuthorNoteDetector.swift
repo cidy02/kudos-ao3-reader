@@ -29,7 +29,7 @@ import Foundation
 /// trusted anywhere.
 nonisolated enum AuthorNoteDetector {
     /// Where in the work a given indicator may be believed.
-    enum Scope {
+    enum Scope: Sendable {
         /// Trusted anywhere — the phrase is never plausible narration.
         case anywhere
         /// Only in the opening blocks, where a pre-chapter note sits.
@@ -40,12 +40,14 @@ nonisolated enum AuthorNoteDetector {
         case edges
     }
 
-    struct Indicator {
+    /// `Sendable` so the shared `indicators` table is safe to read from any thread (T-659):
+    /// every matcher is a pure function of its text.
+    struct Indicator: Sendable {
         let name: String
         let scope: Scope
-        let matches: (String) -> Bool
+        let matches: @Sendable (String) -> Bool
 
-        init(_ name: String, _ scope: Scope, matches: @escaping (String) -> Bool) {
+        init(_ name: String, _ scope: Scope, matches: @escaping @Sendable (String) -> Bool) {
             self.name = name
             self.scope = scope
             self.matches = matches

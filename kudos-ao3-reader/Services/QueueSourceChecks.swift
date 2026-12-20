@@ -180,7 +180,8 @@ enum QueueSourceChecks {
     }
 
     /// Offline and unreachable errors mean the request never got an answer.
-    static func isUnreachable(_ error: Error) -> Bool {
+    /// `nonisolated`: a pure check, also called from nonisolated pass logic (T-659).
+    nonisolated static func isUnreachable(_ error: Error) -> Bool {
         guard let error = error as? URLError else { return false }
         switch error.code {
         case .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost,

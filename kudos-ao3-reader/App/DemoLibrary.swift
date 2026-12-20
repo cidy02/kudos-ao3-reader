@@ -1264,7 +1264,11 @@ struct CommentsDemoView: View {
 /// session — the design-review simulator must never touch the real site, even
 /// when a screen it opens would normally fetch (owner rule: never contact
 /// archiveofourown.org). Off, this is inert.
-final class DemoNetworkBlock: URLProtocol {
+///
+/// `nonisolated` (T-659): URLSession calls a protocol class on its own threads, never the main
+/// actor, so the default main-actor isolation was wrong. It holds no mutable state; it reads
+/// UserDefaults and fixture files, both safe off the main thread.
+nonisolated final class DemoNetworkBlock: URLProtocol {
     static var isActive: Bool { UserDefaults.standard.bool(forKey: "KudosDemoLibrary") }
 
     /// For a session built from its own configuration (the AO3 client, auth).

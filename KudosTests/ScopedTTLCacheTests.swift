@@ -243,4 +243,19 @@ struct ScopedTTLCacheTests {
             ) == nil
         )
     }
+
+    @Test func retainOnlyKeepsExactlyOneScopeAndGeneration() {
+        var cache = ScopedTTLCache<String, String>(ttl: .infinity, staleWindow: .infinity)
+        cache.insert("a1", for: "k", scope: "alice", generation: 1, now: Self.t0)
+        cache.insert("a2", for: "k", scope: "alice", generation: 2, now: Self.t0)
+        cache.insert("b2", for: "k", scope: "bob", generation: 2, now: Self.t0)
+        cache.insert("a2-other", for: "j", scope: "alice", generation: 2, now: Self.t0)
+
+        cache.retainOnly(scope: "alice", generation: 2)
+
+        #expect(cache.fresh("k", scope: "alice", generation: 1, now: Self.t0) == nil)
+        #expect(cache.fresh("k", scope: "bob", generation: 2, now: Self.t0) == nil)
+        #expect(cache.fresh("k", scope: "alice", generation: 2, now: Self.t0) == "a2")
+        #expect(cache.fresh("j", scope: "alice", generation: 2, now: Self.t0) == "a2-other")
+    }
 }

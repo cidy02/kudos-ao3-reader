@@ -144,8 +144,10 @@ enum PersistenceMigrationService {
         // libraries that have anything to hash. It also caps each pass, so a
         // large library needs several launches to finish, which a one-shot
         // migration cannot give it.
+        // Safe: UserDefaults is documented thread-safe; Foundation just does not mark it Sendable.
+        nonisolated(unsafe) let backfillDefaults = defaults
         do {
-            try await ReadingSessionSnapshotBackfill(modelContainer: context.container).run(defaults: defaults)
+            try await ReadingSessionSnapshotBackfill(modelContainer: context.container).run(defaults: backfillDefaults)
         } catch {
             // Retry on the next launch; never mark an incomplete pass done.
         }

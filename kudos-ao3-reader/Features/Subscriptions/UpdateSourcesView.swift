@@ -4,7 +4,10 @@ import SwiftUI
 struct UpdateSourcesView: View {
     var onScanAO3: (() -> Void)?
     var mailConnected = false
-    var onConnectMail: ((String, String) async throws -> Void)?
+    // Isolation spelled out (T-659): with strict checking on in the app only, the app and the
+    // test target inferred different types for this async closure and the memberwise init
+    // failed to link. `nonisolated(nonsending)` is what both inferred before.
+    var onConnectMail: (nonisolated(nonsending) (String, String) async throws -> Void)?
     var onDisconnectMail: (() throws -> Void)?
 
     @State private var showingMailConnection = false
@@ -184,7 +187,8 @@ private struct UpdateSourceCard: View {
 #if os(iOS)
 struct MailConnectionView: View {
     @Environment(\.dismiss) private var dismiss
-    let onConnect: (String, String) async throws -> Void
+    // Isolation spelled out: see `UpdateSourcesView.onConnectMail` (T-659).
+    let onConnect: nonisolated(nonsending) (String, String) async throws -> Void
 
     @State private var address = ""
     @State private var appPassword = ""

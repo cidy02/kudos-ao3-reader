@@ -370,7 +370,7 @@ final class DownloadQueue {
                 currentPrivacyTarget = nil
             }
             do {
-                let temp = try await downloadEPUB(id) { fraction in
+                let temp = try await downloadEPUB(id) { [weak self] fraction in
                     Task { @MainActor [weak self] in self?.setFraction(fraction, for: token) }
                 }
                 guard let current = self.index(of: id),

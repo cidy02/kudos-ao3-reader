@@ -873,7 +873,8 @@ enum TombstoneTrustStore {
             object: iCloudStore,
             queue: .main
         ) { _ in
-            mergeFromiCloud()
+            // `queue: .main` delivers on the main thread, where this store already lives.
+            MainActor.assumeIsolated { mergeFromiCloud() }
         }
     }
 }

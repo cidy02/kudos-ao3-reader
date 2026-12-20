@@ -5,7 +5,7 @@ extension ReadingAnnotationColor {
     /// The swatch drawn over the page and beside a note. Muted on purpose: a
     /// highlight sits *under* body text and has to stay readable in every reader
     /// theme, so these are low-saturation rather than marker-pen bright.
-    var tint: Color {
+    nonisolated var tint: Color {
         switch self {
         case .yellow: Color(red: 0.98, green: 0.85, blue: 0.35)
         case .green: Color(red: 0.55, green: 0.85, blue: 0.55)

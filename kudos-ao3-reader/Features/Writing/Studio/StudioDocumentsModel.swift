@@ -422,9 +422,19 @@ nonisolated enum StudioAO3Freshness {
 
 /// Process cache so leaving Documents (S1 destroys the view) or opening a work
 /// does not hit AO3 again while the last load is still fresh.
+///
+/// No TTL inside the cache: an entry is shown however old and the caller
+/// decides from `loadedAt` (`StudioAO3Freshness`) whether to reload behind it.
+/// Everything is scoped to the username (case-insensitive) and session
+/// generation. Documents hold one session at a time. Chapter indexes keep every
+/// session's, because each Mac window has its own sign-in generation and one
+/// window's load must not evict another's. Sign-out and expiry clear both once no
+/// window is signed in.
 @MainActor
 final class StudioAO3LoadCache {
     static let shared = StudioAO3LoadCache()
+
+    private enum DocumentsSlot: Hashable { case documents }
 
     struct DocumentsEntry {
         var sessionGeneration: Int
@@ -442,15 +452,19 @@ final class StudioAO3LoadCache {
         var error: String?
     }
 
-    private var documentsEntry: DocumentsEntry?
-    private var chapterEntries: [String: ChaptersEntry] = [:]
+    private var documentsEntries = ScopedTTLCache<DocumentsSlot, DocumentsEntry>(
+        ttl: .infinity, staleWindow: .infinity
+    )
+    private var chapterEntries = ScopedTTLCache<Int, ChaptersEntry>(ttl: .infinity, staleWindow: .infinity)
+
+    private static func accountScope(_ username: String) -> String {
+        "signed-in:\(username.lowercased())"
+    }
 
     func documents(session: Int, username: String) -> DocumentsEntry? {
-        guard let documentsEntry,
-              documentsEntry.sessionGeneration == session,
-              documentsEntry.username.localizedCaseInsensitiveCompare(username) == .orderedSame
-        else { return nil }
-        return documentsEntry
+        documentsEntries.fresh(
+            .documents, scope: Self.accountScope(username), generation: session, now: Date()
+        )
     }
 
     /// `posted == nil` keeps the previous successful list. `draftsLoaded == false`
@@ -465,41 +479,80 @@ final class StudioAO3LoadCache {
         loadedAt: Date
     ) {
         let previous = documents(session: session, username: username)
-        documentsEntry = DocumentsEntry(
-            sessionGeneration: session,
-            username: username,
-            posted: posted ?? previous?.posted ?? [],
-            drafts: draftsLoaded ? drafts : previous?.drafts,
-            loadedAt: loadedAt,
-            error: error
+        let scope = Self.accountScope(username)
+        documentsEntries.retainOnly(scope: scope, generation: session)
+        documentsEntries.insert(
+            DocumentsEntry(
+                sessionGeneration: session,
+                username: username,
+                posted: posted ?? previous?.posted ?? [],
+                drafts: draftsLoaded ? drafts : previous?.drafts,
+                loadedAt: loadedAt,
+                error: error
+            ),
+            for: .documents, scope: scope, generation: session, now: loadedAt
         )
     }
 
-    func chapters(workID: Int, session: Int) -> ChaptersEntry? {
-        chapterEntries["\(session)|\(workID)"]
+    /// What Work Files calls: the scope is the signed-in account, taken here so
+    /// the screen has none of its own to get wrong.
+    func chapters(workID: Int, auth: AO3AuthService) -> ChaptersEntry? {
+        chapters(workID: workID, session: auth.sessionGeneration, username: auth.username ?? "")
+    }
+
+    /// The caller has checked that `auth` is still the session that asked.
+    func storeChapters(
+        workID: Int,
+        auth: AO3AuthService,
+        chapters: [AO3ChapterRef]?,
+        error: String?,
+        loadedAt: Date
+    ) {
+        storeChapters(
+            workID: workID, session: auth.sessionGeneration, username: auth.username ?? "",
+            chapters: chapters, error: error, loadedAt: loadedAt
+        )
+    }
+
+    func chapters(workID: Int, session: Int, username: String = "") -> ChaptersEntry? {
+        chapterEntries.fresh(workID, scope: Self.accountScope(username), generation: session, now: Date())
     }
 
     /// `chapters == nil` keeps the previous index.
     func storeChapters(
         workID: Int,
         session: Int,
+        username: String = "",
         chapters: [AO3ChapterRef]?,
         error: String?,
         loadedAt: Date
     ) {
-        let key = "\(session)|\(workID)"
-        let previous = chapterEntries[key]
-        chapterEntries[key] = ChaptersEntry(
-            sessionGeneration: session,
-            chapters: chapters ?? previous?.chapters ?? [],
-            loadedAt: loadedAt,
-            error: error
+        let previous = self.chapters(workID: workID, session: session, username: username)
+        chapterEntries.insert(
+            ChaptersEntry(
+                sessionGeneration: session,
+                chapters: chapters ?? previous?.chapters ?? [],
+                loadedAt: loadedAt,
+                error: error
+            ),
+            for: workID, scope: Self.accountScope(username), generation: session, now: loadedAt
         )
     }
 
     func clear() {
-        documentsEntry = nil
+        documentsEntries.removeAll()
         chapterEntries.removeAll()
+    }
+
+    /// A sign-out while other windows stay signed in: keeps only their sessions'
+    /// documents and chapter indexes; the departing account's go.
+    func retainOnly(sessionsOf live: [AO3AuthService]) {
+        let kept = Set(live.map { "\(Self.accountScope($0.username ?? ""))#\($0.sessionGeneration)" })
+        let keep: (String, Int?) -> Bool = { scope, generation in
+            generation.map { kept.contains("\(scope)#\($0)") } ?? false
+        }
+        documentsEntries.retainOnly(where: keep)
+        chapterEntries.retainOnly(where: keep)
     }
 }
 

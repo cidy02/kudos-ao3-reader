@@ -16,7 +16,8 @@ struct StudioPostNewWorkSheet: View {
     @Binding var notesAfter: String
     @Binding var content: String
     var template: StudioPostWorkTemplate?
-    var onPersistLocalCopy: (() async -> Bool)?
+    // Isolation spelled out: see `UpdateSourcesView.onConnectMail` (T-659).
+    var onPersistLocalCopy: (nonisolated(nonsending) () async -> Bool)?
     var onCompleted: (_ isDraft: Bool) -> Void = { _ in }
 
     @Environment(\.modelContext) private var privacyContext

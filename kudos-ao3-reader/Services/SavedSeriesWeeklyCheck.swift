@@ -11,7 +11,7 @@ enum SavedSeriesWeeklyCheck {
     static let spacing: TimeInterval = 3
     /// Home must stay open this long before the first request, so a launch never fetches.
     static let settleDelay: TimeInterval = 30
-    static let minimumAge: TimeInterval = 6 * 86_400
+    nonisolated static let minimumAge: TimeInterval = 6 * 86_400
 
     static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: enabledKey) as? Bool ?? true
@@ -111,6 +111,13 @@ enum SavedSeriesWeeklyCheck {
         saved.lastViewedAt = now
     }
 
+    /// `run`'s default fetch. A named function rather than a closure literal: under strict
+    /// concurrency a default-argument closure that calls the `AO3Client` actor is inferred as
+    /// actor-isolated, which a main-actor function may not take as a default (T-659).
+    static func liveFetch(_ seriesID: Int) async throws -> String {
+        try await AO3Client.shared.savedSeriesFirstPage(seriesID: seriesID)
+    }
+
     static func run(
         in context: ModelContext,
         mail: () -> (isConnected: Bool, updates: [SubscriptionUpdate]),
@@ -121,7 +128,7 @@ enum SavedSeriesWeeklyCheck {
         isHeld: () async -> Bool = {
             (try? AO3Client.throwIfSavedSeriesHeld()) == nil ? true : await AO3Client.shared.isHeldForMaintenance
         },
-        fetch: (Int) async throws -> String = { try await AO3Client.shared.savedSeriesFirstPage(seriesID: $0) }
+        fetch: (Int) async throws -> String = SavedSeriesWeeklyCheck.liveFetch
     ) async {
         guard !Task.isCancelled, isScreenActive() else { return }
         applyMail(mail().updates, in: context, now: now())

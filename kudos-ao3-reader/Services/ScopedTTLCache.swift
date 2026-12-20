@@ -7,7 +7,7 @@ import Foundation
 /// (`nil` is its own distinct value, never a wildcard), and timestamp it was
 /// stored under. Lookups with any other scope or generation return `nil`.
 nonisolated struct ScopedTTLCache<Key: Hashable, Value> {
-    private struct Entry {
+    fileprivate struct Entry {
         var value: Value
         let scope: String
         let generation: Int?
@@ -116,6 +116,23 @@ nonisolated struct ScopedTTLCache<Key: Hashable, Value> {
         entryCount = 0
     }
 
+    /// Drops every entry not stored under exactly this scope and generation.
+    /// For an owner that only ever serves the current session: a sign-out,
+    /// account switch or generation bump then frees the old session's values
+    /// even when the TTL is infinite and expiry would never purge them.
+    mutating func retainOnly(scope: String, generation: Int? = nil) {
+        removeAllEntries { _, entry in
+            entry.scope != scope || entry.generation != generation
+        }
+    }
+
+    /// Keeps only the entries whose scope and generation `shouldBeKept` accepts.
+    /// For an owner shared by several live sessions (one per Mac window): when
+    /// one ends, the others' entries stay and every other one goes.
+    mutating func retainOnly(where shouldBeKept: (_ scope: String, _ generation: Int?) -> Bool) {
+        removeAllEntries { _, entry in !shouldBeKept(entry.scope, entry.generation) }
+    }
+
     private func value(
         for key: Key,
         scope: String,
@@ -188,3 +205,6 @@ nonisolated struct ScopedTTLCache<Key: Hashable, Value> {
 }
 
 extension ScopedTTLCache: Sendable where Key: Sendable, Value: Sendable {}
+// The stored entries are Sendable exactly when their value is, which the cache's own
+// conditional conformance above relies on (T-659).
+extension ScopedTTLCache.Entry: Sendable where Value: Sendable {}
