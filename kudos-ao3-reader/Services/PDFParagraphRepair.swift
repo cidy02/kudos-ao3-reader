@@ -62,6 +62,33 @@ nonisolated struct PDFStyledBlock: Equatable, Sendable {
         )
     }
 
+    /// Drops the first or last line when it is `candidate`, and the newline that joined it to the paragraph.
+    /// Style ranges move with the characters that stay. Returns nil when nothing of the paragraph remains.
+    /// A block with no newline is returned unchanged: the caller drops that whole block.
+    func removingEdgeLine(_ candidate: String, atTop: Bool) -> PDFStyledBlock? {
+        guard !candidate.isEmpty, let newline = atTop ? text.firstIndex(of: "\n") : text.lastIndex(of: "\n") else {
+            return self
+        }
+        let lineEnd = atTop ? newline : text.endIndex
+        let lineStart = atTop ? text.startIndex : text.index(after: newline)
+        guard text[lineStart..<lineEnd].trimmingCharacters(in: .whitespacesAndNewlines) == candidate else {
+            return self
+        }
+        let keptStart = atTop ? text.index(after: newline) : text.startIndex
+        let keptEnd = atTop ? text.endIndex : newline
+        let kept = String(text[keptStart..<keptEnd])
+        guard !kept.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let delta = atTop ? -text.utf16.distance(from: text.utf16.startIndex, to: keptStart) : 0
+        let keptLength = kept.utf16.count
+        return PDFStyledBlock(
+            text: kept,
+            italicRanges: Self.shiftedAndClamped(italicRanges, by: delta, limit: keptLength),
+            boldRanges: Self.shiftedAndClamped(boldRanges, by: delta, limit: keptLength),
+            isCentered: isCentered,
+            isLargerThanBody: isLargerThanBody
+        )
+    }
+
     /// Joins `self` and `other` with one space, shifting `other`'s ranges past the join
     /// and bridging adjacent runs separated only by that space.
     func joinedWithSpace(to other: PDFStyledBlock) -> PDFStyledBlock {
@@ -186,7 +213,10 @@ nonisolated enum PDFParagraphRepair {
     /// non-empty block of a page, never mid-page, and scene-break separators are
     /// never removed regardless of how often they land on a page edge. A sentence
     /// that repeats there is a refrain, not a footer. The first copy of a repeated
-    /// chapter heading stays; later copies are the running header.
+    /// chapter heading stays; later copies are the running header. When the extractor
+    /// left that header on the first line of the paragraph under it (one block, lines
+    /// joined by newlines), only that line is removed and the paragraph stays. The
+    /// same applies to a footer on the block's last line.
     static func withoutRunningHeadersAndFooters(_ pages: [[String]]) -> [[String]] {
         withoutRunningHeadersAndFooters(pages.map { $0.map { PDFStyledBlock(text: $0) } })
             .map { $0.map(\.text) }
@@ -223,8 +253,8 @@ nonisolated enum PDFParagraphRepair {
             for page in current {
                 guard let edges = edgeIndices(of: page) else { continue }
                 nonEmptyPageCount += 1
-                let firstText = page[edges.first].text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let lastText = page[edges.last].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let firstText = edgeLine(of: page[edges.first], atTop: true)
+                let lastText = edgeLine(of: page[edges.last], atTop: false)
                 var candidates: Set<String> = []
                 if isRepeatedEdgeCandidate(firstText) { candidates.insert(firstText) }
                 if isRepeatedEdgeCandidate(lastText) { candidates.insert(lastText) }
@@ -260,14 +290,30 @@ nonisolated enum PDFParagraphRepair {
             }
             var kept: [PDFStyledBlock] = []
             kept.reserveCapacity(page.count)
-            for (index, block) in page.enumerated() {
-                if index == edges.first || index == edges.last {
-                    let trimmed = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty, !isSeparator(trimmed), repeated.contains(trimmed) {
-                        if isExplicitChapterHeading(trimmed), keptHeading.insert(trimmed).inserted {
-                            kept.append(block)
+            for (index, original) in page.enumerated() {
+                var block = original
+                let atFirst = index == edges.first
+                let atLast = index == edges.last
+                if atFirst || atLast {
+                    if atFirst, block.text.contains("\n"),
+                       dropEdge(edgeLine(of: block, atTop: true), repeated: repeated, keptHeading: &keptHeading) {
+                        guard let stripped = block.removingEdgeLine(edgeLine(of: block, atTop: true), atTop: true) else {
+                            continue
                         }
-                        continue
+                        block = stripped
+                    }
+                    if atLast, block.text.contains("\n"),
+                       dropEdge(edgeLine(of: block, atTop: false), repeated: repeated, keptHeading: &keptHeading) {
+                        guard let stripped = block.removingEdgeLine(edgeLine(of: block, atTop: false), atTop: false) else {
+                            continue
+                        }
+                        block = stripped
+                    }
+                    if !block.text.contains("\n") {
+                        let trimmed = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if dropEdge(trimmed, repeated: repeated, keptHeading: &keptHeading) {
+                            continue
+                        }
                     }
                 }
                 kept.append(block)
@@ -384,6 +430,33 @@ nonisolated enum PDFParagraphRepair {
     }
 
     // MARK: - Helpers
+
+    /// The line a header or footer pass sees. One line is the whole block. A block whose
+    /// lines were joined with newlines contributes its first line at the top of the page
+    /// and its last line at the bottom, so a running head that was not split off the
+    /// paragraph can still be counted and removed on its own.
+    private static func edgeLine(of block: PDFStyledBlock, atTop: Bool) -> String {
+        let text = block.text
+        guard let newline = atTop ? text.firstIndex(of: "\n") : text.lastIndex(of: "\n") else {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let line = atTop ? text[..<newline] : text[text.index(after: newline)...]
+        return line.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Whether `trimmed` is repeated edge chrome that this pass should remove.
+    /// The first copy of a chapter heading stays; a later call returns true for it.
+    private static func dropEdge(
+        _ trimmed: String,
+        repeated: Set<String>,
+        keptHeading: inout Set<String>
+    ) -> Bool {
+        guard !trimmed.isEmpty, !isSeparator(trimmed), repeated.contains(trimmed) else { return false }
+        if isExplicitChapterHeading(trimmed), keptHeading.insert(trimmed).inserted {
+            return false
+        }
+        return true
+    }
 
     private static func edgeIndices(of page: [PDFStyledBlock]) -> (first: Int, last: Int)? {
         let isNonEmpty: (PDFStyledBlock) -> Bool = {

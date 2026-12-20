@@ -521,4 +521,53 @@ struct PDFParagraphRepairTests {
             with: "Salt on the lintel\nsalt on the tongue"
         ))
     }
+
+    /// A running head that the layout left on the first line of the paragraph (one block, lines joined with
+    /// newlines) is still edge chrome. The paragraph under it stays, including its own line break. A refrain
+    /// and a verse whose first line does not repeat stay whole. `PDFWorkConverter.convert` calls this repair.
+    @Test func repeatedHeaderLineJoinedToTheParagraphIsDropped() {
+        let pages = [
+            ["The Night Notebook\nChapter 1: Paper Water\nThe harbor bell struck twice before dawn."],
+            ["The Night Notebook\nShe checked the brass latch again and waited."],
+            ["The Night Notebook\nBy sunrise the iron gate stood unlocked."]
+        ]
+        #expect(PDFParagraphRepair.repair(pages) == [
+            ["Chapter 1: Paper Water\nThe harbor bell struck twice before dawn."],
+            ["She checked the brass latch again and waited."],
+            ["By sunrise the iron gate stood unlocked."]
+        ])
+
+        let refrain = [
+            ["And the light remains.\nThe first stanza went on."],
+            ["And the light remains.\nThe second stanza went on."],
+            ["And the light remains.\nThe third stanza went on."]
+        ]
+        #expect(PDFParagraphRepair.repair(refrain) == refrain)
+
+        let verse = [
+            ["Salt on the lintel\nsalt on the tongue"],
+            ["Rain on the lintel\nrain on the tongue"]
+        ]
+        #expect(PDFParagraphRepair.repair(verse) == verse)
+    }
+
+    @Test func repeatedChapterHeadingLineJoinedToTheParagraphKeepsTheFirstCopy() {
+        #expect(PDFParagraphRepair.repair([
+            ["Chapter 1\nFirst page prose."],
+            ["Chapter 1\nSecond page prose."]
+        ]) == [
+            ["Chapter 1\nFirst page prose."],
+            ["Second page prose."]
+        ])
+    }
+
+    @Test func repeatedFooterLineJoinedToTheParagraphIsDropped() {
+        #expect(PDFParagraphRepair.repair([
+            ["Page one prose ends here.\nJane Author"],
+            ["Page two prose ends here.\nJane Author"]
+        ]) == [
+            ["Page one prose ends here."],
+            ["Page two prose ends here."]
+        ])
+    }
 }

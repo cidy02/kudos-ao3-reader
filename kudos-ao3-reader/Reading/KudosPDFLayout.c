@@ -3263,7 +3263,10 @@ static size_t kpl_collect_pitch_ratios(const KPLPage *page, float *out, size_t c
 
 /// The in-paragraph pitch: the smallest pitch that a good share of line pairs use. Paragraph gaps are larger and
 /// rarer than line gaps, so the lowest well-populated cluster is the line gap. Returns 0 when there are too few
-/// pairs to say.
+/// pairs to say. A short sample (eight pairs or fewer) whose populated cluster is a blank line, about twice single
+/// spacing or more, still keeps a tighter pair when it has one: one wrapped line against two paragraph gaps is the
+/// line pitch, not the gap. A double-spaced book has no tighter pair, and a longer sample is left alone, so one
+/// close heading does not set the pitch of every page.
 static float kpl_cluster_pitch(float *ratios, size_t count) {
     if (count < 3) {
         return 0.0f;
@@ -3274,16 +3277,26 @@ static float kpl_cluster_pitch(float *ratios, size_t count) {
         needed = 2;
     }
     const float window = 0.12f;
+    float populated = ratios[count / 2];
     for (size_t start = 0; start < count; start++) {
         size_t end = start;
         while (end < count && ratios[end] <= ratios[start] + window) {
             end++;
         }
         if (end - start >= needed) {
-            return ratios[start + (end - start) / 2];
+            populated = ratios[start + (end - start) / 2];
+            break;
         }
     }
-    return ratios[count / 2];
+    size_t tightEnd = 0;
+    while (tightEnd < count && ratios[tightEnd] <= ratios[0] + window) {
+        tightEnd++;
+    }
+    float tight = ratios[tightEnd / 2];
+    if (count <= 8 && tightEnd < needed && tight <= 1.6f && populated >= 2.5f && populated >= tight * 1.8f) {
+        return tight;
+    }
+    return populated;
 }
 
 // MARK: - Layout: lines -> blocks

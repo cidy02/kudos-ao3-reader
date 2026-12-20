@@ -20,7 +20,8 @@ own clean-room code, written from `docs/cleanroom/specs/pdf-pdfium-spec.md` with
 - `Reading/KudosPDFParagraphs.c`: lines to paragraph blocks, scene breaks, centred headings, verse and hyphen joins.
 - `Reading/KudosPDFText.m` / `KudosPDFText.h`: the Objective-C bridge the Swift converter calls.
 
-`Services/PDFParagraphRepair.swift` still joins paragraphs split across pages, as before.
+`Services/PDFParagraphRepair.swift` still joins paragraphs split across pages, as before, and drops a repeated
+running header or footer that stayed on the first or last line of that edge block.
 
 ## Scripts, direction and odd glyphs
 
@@ -309,6 +310,13 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   the left only only when the line after the next one does not go on at the margin, as a new paragraph's second line
   would. Set ragged, a quote's lines and the next paragraph's first line can end anywhere, so this is only reliable on
   justified pages (see REVIEW-LATER).
+- **Blank lines and line pitch.** The in-paragraph pitch is the lowest well-populated cluster of baseline steps (a
+  paragraph gap is larger and rarer than a line gap). A sample of eight pairs or fewer whose populated cluster is a
+  blank line (2.5 sizes or more, and at least 1.8 times a tighter pair) keeps that tighter pair as the line pitch:
+  one wrapped line and two paragraph gaps must not be read as double spacing. A double-spaced book has no tighter
+  pair, and a longer sample is left alone, so one close heading does not set the pitch of every page. Where every
+  gap is that blank line, a short running head stays in the paragraph under it; `PDFParagraphRepair` drops it when
+  the same first or last line repeats at the page edge.
 - **Small caps.** A line's leading is compared with its largest character size (`KPLLine.maxSize`), and a type-size
   change needs both the median and the largest sizes to differ, so small caps lines stay one paragraph.
 - **Rotated text.** Each character's direction comes from its text matrix (`FPDFText_GetMatrix`) mapped to the page. A

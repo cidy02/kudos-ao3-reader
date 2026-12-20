@@ -373,6 +373,37 @@ struct PDFStyledTextTests {
         #expect(HTMLWorkSanitizer.inlineXHTML(for: repaired[3][0]) == "<strong>Final</strong> page prose.")
     }
 
+    /// The header shares the paragraph block, so dropping it has to move the ranges that follow it.
+    /// `PDFWorkConverter.convert` reaches this through `PDFParagraphRepair.repair`.
+    @Test func repeatedHeaderLineJoinedToTheParagraphShiftsTheStylesUnderIt() {
+        let header = "The Night Notebook\n"
+        let secretAt = (header + "She kept the ").utf16.count
+        let pages: [[PDFStyledBlock]] = [
+            [
+                PDFStyledBlock(
+                    text: header + "She kept the secret close.",
+                    italicRanges: [NSRange(location: secretAt, length: 6)],
+                    boldRanges: [NSRange(location: 0, length: 3)]
+                )
+            ],
+            [
+                PDFStyledBlock(
+                    text: header + "Dawn found the gate open.",
+                    italicRanges: [NSRange(location: 4, length: 5)]
+                )
+            ]
+        ]
+        let repaired = PDFParagraphRepair.repair(pages)
+        #expect(repaired[0] == [
+            PDFStyledBlock(
+                text: "She kept the secret close.",
+                italicRanges: [NSRange(location: secretAt - header.utf16.count, length: 6)]
+            )
+        ])
+        #expect(repaired[1] == [PDFStyledBlock(text: "Dawn found the gate open.")])
+        #expect(HTMLWorkSanitizer.inlineXHTML(for: repaired[0][0]) == "She kept the <em>secret</em> close.")
+    }
+
     @Test func inlineXHTMLHandlesOverlappingStylesAstralUnicodeAndAuthorNotes() {
         let crossing = PDFStyledBlock(
             text: "aaa bbb ccc",
