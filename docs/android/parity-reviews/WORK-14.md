@@ -96,7 +96,12 @@ the posting line or Stats (they cover routes, parsing, loading and the overview)
 6. **Figures are grouped locally** (`YourWorksFacts.display`), matching iOS's `displayText` ("1,204", "1,200+").
    Android's shared `AO3AccountListCountsCache.Count.displayText` prints no grouping; it is left alone because other
    screens and tests read it.
-7. **The control's look**: iOS's glass track with the selected segment on the card surface, 15 sp titles, 32 dp
+7. **The Stats screen follows iOS `WritingStatsView`, not the Studio Stats section**, so its copy differs from
+   WRITE-7's interim Studio section where the two iOS screens differ: "Word Count" (iOS `WritingStatsTotalsPanel`) where
+   Studio says "Words", and "No stats for this year" where Studio says "AO3 has no posted-work statistics yet." The
+   figures are the same, from the same kept page. To make them read alike, change the labels in
+   `WritingStatsTotals` (and the iOS-side screens would then differ from iOS).
+8. **The control's look**: iOS's glass track with the selected segment on the card surface, 15 sp titles, 32 dp
    minimum height; a column with wrapping titles above font scale 1.3 (`isAccessibilityFontScale`).
 
 ## Possible iOS bugs (not fixed)
@@ -113,6 +118,16 @@ the posting line or Stats (they cover routes, parsing, loading and the overview)
   "Posting as".
 - TalkBack: "Your Works Sections", each segment read with its count and selected state.
 - Drafts from the segment and back; Stats from the menu and back; switching Works / Series with a slow connection.
+
+## What was not verified
+
+- Nothing was run on a device or emulator; only Robolectric and JVM tests in CI.
+- That the overview's Stats item behaves as iOS on a real account (it appears on your own overview, as iOS; see the
+  possible iOS bug above). Checked by reading only: the overview's `tab` defaults to Works on both platforms.
+- "Share Profile" was left as it was, outside this package. Noticed while reading: iOS shows it only on your own Works
+  and Series (`isOwnWorksOrSeries`), before Open on AO3; Android shows it on every profile page, after Open on AO3.
+  A follow-up row could match it.
+- Other tests that open your own Works were not read one by one; the full suite passed in CI (below).
 
 ## Not done
 
