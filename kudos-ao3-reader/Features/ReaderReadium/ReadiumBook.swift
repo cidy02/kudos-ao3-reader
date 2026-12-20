@@ -650,6 +650,14 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         return (chapter: chapterRemaining, work: workRemaining)
     }
 
+    /// Page already on screen for this file. Nil before the first spread, and nil when
+    /// `fileURL` is a different EPUB, so a navigator recreate (card setting, fonts,
+    /// privacy gate) cannot resume another work at this locator.
+    func locatorForSameFileReload(of fileURL: URL) -> Locator? {
+        guard hasPresentedFirstPage, openingFileURL == fileURL else { return nil }
+        return locatorForProgressFlush
+    }
+
     /// Opens the work's EPUB and builds the navigator at `initialLocator` with the
     /// given configuration (preferences + custom-font declarations). The file
     /// already lives in the app sandbox, so (unlike the POC) it's opened in place.
@@ -848,13 +856,19 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         _ positions: [[Locator]],
         current: Locator?,
         visualPage: Int? = nil,
-        visualPageCount: Int? = nil
+        visualPageCount: Int? = nil,
+        presentedFileURL: URL? = nil
     ) {
         positionsByReadingOrder = positions
         currentLocator = current
         self.visualPage = visualPage
         self.visualPageCount = visualPageCount
         pageBarReady = visualPage != nil && visualPageCount != nil
+        if let presentedFileURL {
+            openingFileURL = presentedFileURL
+            hasPresentedFirstPage = true
+            hasPresentedReadablePage = true
+        }
     }
 
     private var pendingDebugGoToEnd = false

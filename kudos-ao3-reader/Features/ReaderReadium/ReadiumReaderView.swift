@@ -2126,7 +2126,7 @@ struct ReadiumReaderView: View {
         let book = book
         let resume = ReadiumReaderPersistence.resumeForBookReload(
             hasPresentedFirstPage: book.hasPresentedFirstPage,
-            liveLocator: book.locatorForProgressFlush,
+            liveLocator: book.locatorForSameFileReload(of: work.fileURL),
             savedLocatorString: work.readiumLocator,
             initialSpineIndex: initialSpineIndex,
             legacySpineIndex: work.lastSpineIndex,

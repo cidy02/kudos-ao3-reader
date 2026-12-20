@@ -111,9 +111,15 @@ struct ReaderChapterEndHTMLTests {
         let hidden = try await ReadiumPublicationLoader.openEPUB(at: file, hideTrailingEndNotes: true)
         let served = try await resourceString(hidden, spineIndex: 1)
         #expect(served.contains(ReaderChapterEndFacts.convertedTrailingEndNoteHideRule))
+        #expect(!served.contains("aside.author-note:last-of-type"))
         #expect(!served.contains("[id^=\"endnotes\"]"))
         #expect(served.contains("Opening note stays visible."))
         #expect(served.contains("Closing note &lt;moves&gt; into card."))
+        let openingNote = try #require(served.range(of: "Opening note stays visible."))
+        let marker = "\(ReaderChapterEndFacts.trailingEndNoteMarker)=\"\""
+        let marked = try #require(served.range(of: marker))
+        #expect(served.components(separatedBy: marker).count == 2)
+        #expect(marked.lowerBound > openingNote.upperBound)
         let note = try #require(await ReadiumPublicationLoader.endNote(in: hidden, spineIndex: 1))
         #expect(note.contains("Closing note <moves> into card."))
 
@@ -333,6 +339,150 @@ struct ReaderChapterEndHTMLTests {
         #expect(legacy.locator == nil)
         #expect(legacy.fallbackSpineIndex == 3)
         #expect(legacy.openingSpineIndex == nil)
+    }
+
+    /// The page inside the debounce window is mid-chapter. Deleting
+    /// `resumeForBookReload`'s flush, or `sessionResume`'s live-locator branch,
+    /// leaves the saved position in place.
+    @Test func reloadKeepsAnUnflushedMidChapterPage() throws {
+        let context = try makeEndCardContext()
+        let work = SavedWork(title: "Mid Chapter", author: "A")
+        work.readiumLocator = try pageString(href: "ch1.xhtml", progression: 0.1, position: 2, total: 0.05)
+        context.insert(work)
+        try context.save()
+        let sections = spineSections()
+        let persistence = ReadiumProgressPersistence()
+        defer { persistence.cancelTrailingWrite() }
+        let gate = ReadiumReaderPersistence.beginSession(
+            for: work,
+            progressPersistence: persistence,
+            initialSpineIndex: nil,
+            sections: { sections },
+            in: context
+        )
+        persistence.markPersisted(locatorString: work.readiumLocator, totalProgression: 0.05, at: Date())
+        let live = try makePage(href: "ch1.xhtml", progression: 0.42, position: 7, total: 0.18)
+        ReadiumReaderPersistence.noteSettledLocator(live, progressPersistence: persistence)
+        #expect(parsed(work.readiumLocator)?.position == 2)
+
+        let (resume, reopened) = reloadLikeOpenBook(
+            hasPresentedFirstPage: true,
+            liveLocator: live,
+            gate: gate,
+            persistence: persistence,
+            work: work,
+            sections: sections,
+            initialSpineIndex: nil,
+            context: context
+        )
+        #expect(resume.flushLivePosition)
+        #expect(resume.openingSpineIndex == nil)
+        #expect(resume.fallbackSpineIndex == nil)
+        #expect(resume.locator?.locations.progression == 0.42)
+        #expect(resume.locator?.locations.position == 7)
+        #expect(resume.locator?.locations.totalProgression == 0.18)
+        #expect(parsed(work.readiumLocator)?.progression == 0.42)
+        #expect(parsed(work.readiumLocator)?.position == 7)
+        #expect(parsed(work.readiumLocator)?.total == 0.18)
+        #expect(parsed(persistence.latestLocatorString ?? "")?.position == 7)
+        #expect(reopened.allowsPersistence)
+        #expect(persistence.locatorForFlush() == nil)
+    }
+
+    /// Another work's open book must not supply the page. Deleting the file check
+    /// in `ReadiumBook.locatorForSameFileReload` makes the other-file case fail.
+    /// `ReadiumReaderView.openBook` passes this locator into `resumeForBookReload`.
+    @Test func reloadLocatorIsTheOpenFileOnly() throws {
+        let book = ReadiumBook()
+        let file = URL(fileURLWithPath: "/tmp/kudos-endcard-same.epub")
+        let other = URL(fileURLWithPath: "/tmp/kudos-endcard-other.epub")
+        let live = try makePage(href: "ch5.xhtml", progression: 0.42, position: 7, total: 0.18)
+        book.seedChaptersForTests([[live]], current: live, presentedFileURL: file)
+        let kept = try #require(book.locatorForSameFileReload(of: file))
+        #expect(kept.locations.progression == 0.42)
+        #expect(kept.locations.position == 7)
+        #expect(kept.locations.totalProgression == 0.18)
+        #expect(book.locatorForSameFileReload(of: other) == nil)
+        let unpresented = ReadiumBook()
+        unpresented.seedChaptersForTests([[live]], current: live)
+        #expect(unpresented.locatorForSameFileReload(of: file) == nil)
+    }
+
+    /// The hide rule stays inside the document. Deleting the case-insensitive
+    /// insertion point in `injectingHideStyle` (or appending the style) makes this fail.
+    @Test func hideStyleStaysInsideTheDocument() throws {
+        let upper = """
+        <html><HEAD><title>T</title></HEAD><BODY>
+        <div id="endnotes"><p>A real closing note.</p></div>
+        </BODY></html>
+        """
+        let served = ReaderChapterEndFacts.servedChapterXHTML(upper, hideTrailingEndNote: true)
+        let head = try #require(served.range(of: "</HEAD>"))
+        let style = try #require(served.range(of: "id=\"kudos-hide-trailing-endnote\""))
+        let htmlClose = try #require(served.range(of: "</html>", options: [.caseInsensitive, .backwards]))
+        #expect(style.upperBound <= head.lowerBound)
+        #expect(style.upperBound <= htmlClose.lowerBound)
+        #expect(served.contains(ReaderChapterEndFacts.ao3EndNoteHideRule))
+
+        let commented = """
+        <html><head><!-- </head> decoy --><title>T</title></head><body>
+        <div id="endnotes"><p>A real closing note.</p></div>
+        </body></html>
+        """
+        let commentedServed = ReaderChapterEndFacts.servedChapterXHTML(commented, hideTrailingEndNote: true)
+        let decoy = try #require(commentedServed.range(of: "<!-- </head> decoy -->"))
+        let realHead = try #require(commentedServed.range(of: "</head>", range: decoy.upperBound..<commentedServed.endIndex))
+        let commentedStyle = try #require(commentedServed.range(of: "id=\"kudos-hide-trailing-endnote\""))
+        #expect(commentedStyle.lowerBound > decoy.upperBound)
+        #expect(commentedStyle.upperBound <= realHead.lowerBound)
+
+        let htmlOnly = "<HTML><div id=\"endnotes\"><p>A real closing note.</p></div></HTML>"
+        let htmlServed = ReaderChapterEndFacts.servedChapterXHTML(htmlOnly, hideTrailingEndNote: true)
+        let htmlEnd = try #require(htmlServed.range(of: "</HTML>"))
+        let htmlStyle = try #require(htmlServed.range(of: "id=\"kudos-hide-trailing-endnote\""))
+        #expect(htmlStyle.upperBound <= htmlEnd.lowerBound)
+
+        let fragment = "<div id=\"endnotes\"><p>A real closing note.</p></div>"
+        #expect(ReaderChapterEndFacts.endNote(fromChapterXHTML: fragment)?.contains("A real closing note.") == true)
+        #expect(ReaderChapterEndFacts.servedChapterXHTML(fragment, hideTrailingEndNote: true) == fragment)
+
+        let twice = ReaderChapterEndFacts.servedChapterXHTML(served, hideTrailingEndNote: true)
+        #expect(twice == served)
+    }
+
+    /// An opening aside in a different parent is not `:last-of-type` of the closing
+    /// note's parent, and must stay visible. Deleting the marker in
+    /// `servedChapterXHTML` (or restoring `aside.author-note:last-of-type`) makes this fail.
+    @Test func openingAsideInAnotherParentStaysOnThePage() async throws {
+        let chapter = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ch 1</title></head><body>
+        <header><aside class="author-note"><p>Opening in header.</p></aside></header>
+        <section><p>Prose.</p><aside class="author-note"><p>Closing in section.</p></aside></section>
+        </body></html>
+        """
+        let following = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ch 2</title></head><body><p>Next.</p></body></html>
+        """
+        let file = try makeTwoChapterFixtureEPUB(ch1XHTML: chapter, ch2XHTML: following)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let hidden = try await ReadiumPublicationLoader.openEPUB(at: file, hideTrailingEndNotes: true)
+        let served = try await resourceString(hidden, spineIndex: 1)
+        let marker = "\(ReaderChapterEndFacts.trailingEndNoteMarker)=\"\""
+        #expect(served.contains(ReaderChapterEndFacts.convertedTrailingEndNoteHideRule))
+        #expect(!served.contains("aside.author-note:last-of-type"))
+        #expect(served.components(separatedBy: marker).count == 2)
+        let opening = try #require(served.range(of: "Opening in header."))
+        let marked = try #require(served.range(of: marker))
+        let closing = try #require(served.range(of: "Closing in section."))
+        #expect(marked.lowerBound > opening.upperBound)
+        #expect(marked.lowerBound < closing.lowerBound)
+        let note = try #require(await ReadiumPublicationLoader.endNote(in: hidden, spineIndex: 1))
+        #expect(note.contains("Closing in section."))
+        #expect(!note.contains("Opening in header."))
+        let shown = try await ReadiumPublicationLoader.openEPUB(at: file)
+        #expect(try await resourceString(shown, spineIndex: 1) == chapter)
     }
 
     /// `openBook`'s recreate order: `resumeForBookReload`, then `beginSession`
