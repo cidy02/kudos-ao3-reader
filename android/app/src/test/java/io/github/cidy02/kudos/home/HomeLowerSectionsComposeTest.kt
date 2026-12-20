@@ -467,7 +467,9 @@ private fun queueWorks() = mapOf(
         lowerHomeChapterWork(2, "A place to return").copy(id = "resume", readiumLocator = """{"locations":{"totalProgression":0.25}}""")
     ),
     "q2" to listOf(lowerHomeChapterWork(3, "Begin at the end").copy(id = "start", hasEpub = false)),
-    "q3" to listOf(lowerHomeChapterWork(4, "Finished volume").copy(isFinished = true))
+    // LIB-5, iOS `ReadingQueueFacts.section`: only a finished *and complete* work leaves In line for
+    // Finished; a finished WIP stays In line and becomes up next, so this one is complete.
+    "q3" to listOf(lowerHomeChapterWork(4, "Finished volume").copy(isFinished = true, isComplete = true, chapters = "12/12"))
 )
 
 internal fun lowerHomeDashboard(works: List<SavedWork>, collections: List<WorkCollection> = emptyList()) = HomeDashboard.buildState(

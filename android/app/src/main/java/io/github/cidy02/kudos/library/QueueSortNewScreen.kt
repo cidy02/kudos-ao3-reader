@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -405,9 +406,12 @@ private fun SwipeHint() {
         style = KudosType.footnote,
         color = LocalKudosTokens.current.secondaryInk,
         textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().clearAndSetSemantics { }
+        // iOS `swipeHint` is `.accessibilityHidden(true)`: TalkBack uses the card's actions instead.
+        modifier = Modifier.fillMaxWidth().clearAndSetSemantics { testTag = QUEUE_SORT_SWIPE_HINT_TAG }
     )
 }
+
+internal const val QUEUE_SORT_SWIPE_HINT_TAG = "QueueSortSwipeHint"
 
 private fun sortIcon(action: QueueSortAction): ImageVector = when (action) {
     QueueSortAction.Keep -> Icons.Filled.Check

@@ -23,6 +23,7 @@ import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -100,9 +101,13 @@ class QueueSectionsScreenTest {
         compose.onNodeWithText("Waiting").assertExists()
         compose.onNodeWithText(ReadingQueueSectionKind.WAITING_CAPTION).assertExists()
         compose.onNodeWithContentDescription("Finished, 1 work").assertExists()
-        compose.onAllNodesWithContentDescription("Done work, Anonymous", substring = true, useUnmergedTree = true)
+        // The page's other works are drawn; Finished stays collapsed until its header is tapped.
+        assertTrue(compose.onAllNodesWithContentDescription("Second lined", substring = true, useUnmergedTree = true)
+            .fetchSemanticsNodes().isNotEmpty())
+        compose.onAllNodesWithContentDescription("Done work", substring = true, useUnmergedTree = true)
             .assertCountEquals(0)
-        compose.onNodeWithContentDescription("Finished, 1 work").performClick()
+        // The header can sit below the fold of the test window: scroll to it before the tap.
+        compose.onNodeWithContentDescription("Finished, 1 work").performScrollTo().performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithContentDescription("Done work", substring = true, useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
@@ -125,7 +130,9 @@ class QueueSectionsScreenTest {
         compose.onNodeWithContentDescription("Sort 1 new work").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Sort New").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("1 of 1 · Summer").assertExists()
-        compose.onNodeWithText("Swipe left to drop, right to keep").assertExists()
+        // iOS `swipeHint` is drawn but hidden from VoiceOver; here it is drawn and hidden from TalkBack.
+        compose.onNodeWithTag(QUEUE_SORT_SWIPE_HINT_TAG, useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithText("Swipe left to drop, right to keep", useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithContentDescription("Keep in queue").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("All sorted").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("1 kept · 0 left for later · 0 dropped").assertExists()
