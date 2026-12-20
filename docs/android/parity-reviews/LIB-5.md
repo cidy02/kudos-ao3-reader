@@ -170,4 +170,16 @@ None confirmed. Two things worth a look:
 
 ## CI
 
-(filled in below after the final run)
+- Run 50585299543 (7740cd32, first builder): three LIB-5 failures, each a test that did not
+  match iOS, not the code: the New banner's title and "Added today" are cleared into one
+  button ("Sort 1 new work", subtitle as its value) as iOS `newSectionHeader` does; Sort New's
+  swipe hint is hidden from TalkBack as iOS's is `.accessibilityHidden(true)`; Home's
+  "All finished" queue held a finished WIP, which iOS keeps In line as up next. Fixed in
+  b6d47c76 and 6bb31a08 (tests only, plus a test tag on the hint).
+- Final run **50612150267** on 6bb31a08: the Kokoro variant job passed (5222 tests). The main
+  "Build and unit tests" job failed on three attempts, each time on one different test from the
+  known-flaky list and nothing else: CoverArtBackupTest (attempt 1), CommentsViewModelDraftTest
+  (attempt 2), ActionParityFormsTest `queuePickerTogglesAllMembersAndCreatesWithoutClosing`
+  (attempt 3; a 15 s wait on the remove-from-all toggle, a path LIB-5 did not change, and it
+  passed in attempts 1 and 2 and in the Kokoro job). Every LIB-5 test passed in every attempt.
+  Rerunning stopped after three flaky-only attempts.
