@@ -235,3 +235,9 @@ Combined run 50619591712 on 7171e085: Kokoro job passed in full; the default job
 `QueueSectionsScreenTest.sortOpensSortNewAndKeepSortsTheWork` (the swipe hint checked a frame too
 early). LIB-5 a5d7d209 makes that test wait for the hint, and is merged here. None of the three
 tests TEST-FLAKES fixed failed.
+
+Run 50622764079 on f65b1a95: LIB-5's `QueueSectionsScreenTest` passed in both jobs. The release
+built and lint found 0 errors. Failures were `CoverArtBackupTest` and `RemoteWorkActionsTest` (known
+flaky) and `NamedSubscriptionsBrowserTest`, a test unchanged since October that passed in the other
+job; no package in this batch touched the subscriptions browser, so it joins the watch list.
+Failed jobs were rerun.
