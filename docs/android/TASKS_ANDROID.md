@@ -1,0 +1,109 @@
+# TASKS_ANDROID.md: Android parity task board
+
+Run the way the iOS orchestrator runs `TASKS.md` (owner's request, 2026-12-20): one row per package,
+one branch per package, a CI gate and an adversarial review before a package joins a wave, and
+follow-up rows for what a review leaves open. Package scopes are in `docs/android/PARITY_AUDIT.md`
+(branch `claude/android-parity-audit`); each package's own note is
+`docs/android/parity-reviews/<ID>.md`. Decisions are in `docs/android-port/DECISIONS.md`.
+
+How a package moves (A-ids are Android rows, so they never collide with iOS `T-NNN`):
+1. **Claim:** the orchestrator writes the row (🔄) and starts one builder lane on
+   `claude/android-parity-<id>`, cut from the current wave branch.
+2. **Gate:** GitHub Actions `Android` workflow (`./gradlew build`: compile, unit tests, lint,
+   release; plus the Kokoro v1.0 job). A gate passes when nothing outside
+   `docs/android/LESSONS.md`'s flaky list fails.
+3. **Review:** a separate agent, not the builder, reviews the branch with
+   `docs/ADVERSARIAL_REVIEW_TEMPLATE.md` and writes LAND, FIX or HOLD with findings at file and
+   line. FIX goes back to a builder; P2s become follow-up rows.
+4. **Wave:** on LAND the orchestrator merges the branch into the wave branch, reruns the gate on the
+   combined tree, and records it in `parity-reviews/WAVE<N>.md`.
+5. **Land:** the owner merges wave branches into `claude/kudos-iphone-redesign-74f213` (rule of
+   2026-12-13; open question to the owner on 2026-12-20 whether the orchestrator should land
+   instead, as on iOS).
+
+Review column: **self** means the builder's own self-review plus the orchestrator's read of the
+note and merge hunks (before 2026-12-20); **adv** means an independent adversarial review.
+
+**Status:** 🔄 in progress · ✋ handoff · ⛔ blocked · ✅ in a wave · ⏳ to do
+
+## In waves
+
+| ID | Package | Branch | Gate | Review | Wave | Status |
+|----|---------|--------|------|--------|------|--------|
+| A-001 | DATA-1 tombstones | `claude/android-parity-data-1` | green | self | 0 | ✅ |
+| A-002 | NET request limits | `claude/android-parity-net` | green | self | 0 | ✅ |
+| A-003 | SHELL-1 tokens | `claude/android-parity-shell-1` | green | self | 0 | ✅ |
+| A-004 | SHELL-5 link router | `claude/android-parity-shell-5` | green | self | 0 | ✅ |
+| A-005 | SHELL-6 privacy | `claude/android-parity-shell-6` | green | self | 0 | ✅ |
+| A-006 | NOTICES | `claude/android-parity-notices` | green | self | 0 | ✅ |
+| A-007 | HAPTICS (+ base lint fixes) | `claude/android-parity-haptics` | green | self | 0 | ✅ |
+| A-008 | READ-1 MuPDF out | `claude/android-parity-read-1` | green | self | 0 | ✅ |
+| A-009 | READ-15 eSpeak check | `claude/android-parity-read-15` | green | self | 0 | ✅ |
+| A-010 | WRITE-2 word counter | `claude/android-parity-write-2` | green | self | 0 | ✅ |
+| A-011 | WRITE-3 editor assets | `claude/android-parity-write-3` | green | self | 0 | ✅ |
+| A-012 | DATA-9 shared fixtures | `claude/android-parity-data-9` | green | self | 0 | ✅ |
+| A-013 | WORK-1 AO3 write hardening | `claude/android-parity-work-1` | green | self | 0 | ✅ |
+| A-014 | READINGLOG-FLAKE | `claude/android-parity-readinglog-flake` | green | self | 1 | ✅ |
+| A-015 | WRITE-1 manuscript store | `claude/android-parity-write-1` | green | self | 1 | ✅ |
+| A-016 | SHELL-2 components | `claude/android-parity-shell-2` | green | self | 1 | ✅ |
+| A-017 | DATA-2 schema 17 | `claude/android-parity-data-2` | green | self + second review (2 fixes) | 1 | ✅ |
+| A-018 | DATA-5 settings sync | `claude/android-parity-data-5` | green | self | 1 | ✅ |
+| A-019 | SHELL-3 toast centre | `claude/android-parity-shell-3` | green | self | 2 | ✅ |
+| A-020 | DATA-8 large backups | `claude/android-parity-data-8` | green | self + second review (2 fixes) | 2 | ✅ |
+| A-021 | DATA-3 tags and insights, schema 18 | `claude/android-parity-data-3` | green | self | 2 | ✅ |
+| A-022 | READ-3 multi-chapter import | `claude/android-parity-read-3` | green | self | 2 | ✅ |
+| A-023 | LIB-1 Home stats line | `claude/android-parity-lib-1` | green | self | 2 | ✅ |
+| A-024 | LIB-2 empty Library | `claude/android-parity-lib-2` | green | self | 2 | ✅ |
+| A-025 | DATA-4 queues and sessions, schema 19 | `claude/android-parity-data-4` | green | self | 2 | ✅ |
+| A-026 | LIB-3 Authors filter | `claude/android-parity-lib-3` | green | self | 2 | ✅ |
+| A-027 | READ-4 Read Aloud follow-along | `claude/android-parity-read-4` | green | self | 2 | ✅ |
+| A-028 | WORK-4 linked chapters | `claude/android-parity-work-4` | green | self | 2 | ✅ |
+| A-029 | LIB-4 select mode, export | `claude/android-parity-lib-4` | green | self | 2 | ✅ |
+| A-030 | FIND-1 ranking maths | `claude/android-parity-find-1` | green | self | 2 | ✅ |
+| A-031 | SHELL-7 onboarding | `claude/android-parity-shell-7` | green | self | 2 | ✅ |
+| A-032 | WRITE-4 DraftSession, Rich Text host | `claude/android-parity-write-4` | green | self | 2 | ✅ |
+| A-033 | READ-9 end cards | `claude/android-parity-read-9` | green | self | 2 | ✅ |
+| A-034 | DATA-11 settings pages | `claude/android-parity-data-11` | green | self | 2 | ✅ |
+| A-035 | DATA-6 writing recovery in backups | `claude/android-parity-data-6` | green | self | 2 | ✅ |
+| A-036 | DATA-7 merge rules | `claude/android-parity-data-7` | green | self | 2 | ✅ |
+| A-037 | WRITE-5 chapter editor (first part) | `claude/android-parity-write-5` | green | self | 2 | ✅ |
+| A-038 | WORK-8 Inbox | `claude/android-parity-work-8` | green | self | 2 | ✅ |
+| A-039 | TEST-FLAKES | `claude/android-parity-test-flakes` | green | self | 2 | ✅ |
+| A-040 | WRITE-7 Writing Studio shell | `claude/android-parity-write-7` | green | self | 2 | ✅ |
+| A-041 | LIB-5 queue membership states | `claude/android-parity-lib-5` | green | self | 2 | ✅ |
+| A-042 | READ-10 page turning | `claude/android-parity-read-10` | green | self | 2 | ✅ |
+
+Kokoro (KOKORO-G2P, KOKORO-ENGINE, KOKORO-JOIN) lives on `claude/android-parity-kokoro`, outside
+the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
+
+## In progress
+
+| ID | Package | Branch | Status | Next step |
+|----|---------|--------|--------|-----------|
+| A-043 | WRITE-8 Documents section | `claude/android-parity-write-8` | ✋ | Builder stopped by a usage limit; resume, gate, review. |
+| A-044 | READ-11 Contents and Find | `claude/android-parity-read-11` | ✋ | Same. |
+| A-045 | WORK-14 own-profile extras | `claude/android-parity-work-14` | ✋ | Same. |
+| A-046 | Adversarial review of wave 2 | — | ⏳ | Every wave 2 row above reviewed "self" gets an independent review before the owner lands wave 2. |
+
+## Follow-ups (from package notes; each needs its own row when started)
+
+| ID | From | What |
+|----|------|------|
+| A-F01 | DATA-8 | EPUBs over a third of the heap restore without their file; manifest parsed whole; no overlap or name-length checks; export not cancellable early. |
+| A-F02 | DATA-2 | A work's stored EPUB digest is not updated when Android writes the file. |
+| A-F03 | DATA-7 | Two `docs/sync-fixtures` expected columns (a2 case 1, b3 present `[]`) are stale; shared docs, owner's call. |
+| A-F04 | WRITE-5 | Rich Text-only chrome (Format panel, keys bar, Find), AO3 chapter entry with the flag on. |
+| A-F05 | WRITE-7 | Studio Comments (WRITE-10) and Stats with history (WRITE-11). |
+| A-F06 | TEST-FLAKES | `CoverArtBackupTest` DataStore timeout: cause not confirmed; a warm-up write before the checked edit is proposed. |
+| A-F07 | SHELL-3 | Move each area's toasts onto the toast centre; REGRESSION_TEST_MATRIX row. |
+| A-F08 | Docs | `docs/KUDOSBACKUP_FORMAT.md` and `docs/SYNC_OPERATION_MATRIX.md` rows 37, 42–46 are out of date (shared docs). |
+
+## Owner questions open
+
+- Land reviewed work on the integration branch myself, as the iOS orchestrator does? (2026-12-20)
+- D-2: tab bar on pushed screens (blocks SHELL-4).
+- Library ••• always-on Reading Queues and Recently Deleted (Android-only, removed to match iOS).
+- READ-9: end-of-chapter card in the bottom chrome where iOS injects it into the page.
+- SHELL-7: keep the "Don't remind me again" checkbox, or iOS's one-tap button.
+- READ-10: volume-key page turns (Android-only).
+- huggingface.co access for the Kokoro neural G2P; Android VIEW intent filter for AO3 links.

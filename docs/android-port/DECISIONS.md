@@ -2,6 +2,14 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-20: the Android work runs like the iOS orchestrator (Claude, at the owner's request)
+
+- **A task board, `docs/android/TASKS_ANDROID.md`**, one row per package (A-NNN, so it never collides with iOS `T-NNN`), with branch, gate, review and wave, and follow-up rows. It lives on the wave branch because the rules forbid pushing to the integration branch, where `TASKS.md` is.
+- **Every package now gets an independent adversarial review** (`docs/ADVERSARIAL_REVIEW_TEMPLATE.md`) by an agent that did not build it, with a LAND, FIX or HOLD verdict, before it joins a wave. Packages already in wave 2 were reviewed only by their builders and me; row A-046 reviews them before the owner lands wave 2.
+- **A lessons playbook, `docs/android/LESSONS.md`**, holds the flaky list and the traps that broke gates more than once.
+- **Not the same as iOS:** reviews are by Claude agents, not Codex, Gemini or Grok, which run only on the owner's Mac; and the owner still lands wave branches. Whether Claude should land reviewed work itself, as the iOS orchestrator does, is asked of the owner.
+- The voice pack release stays held (owner, 2026-12-20: "Not yet").
+
 ## 2026-12-17: Android parity task, wave 2 combined (Claude, under the owner's grant of 2026-12-13)
 
 - **`claude/android-parity-wave2` merges SHELL-3, DATA-8, DATA-3, READ-3, LIB-1 and LIB-2** onto wave1 with no textual conflicts (notes in `docs/android/parity-reviews/WAVE2.md`). Later packages branch from it. Reverse: rebase them onto the integration branch once the waves land.
