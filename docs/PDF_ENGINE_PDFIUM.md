@@ -20,8 +20,9 @@ own clean-room code, written from `docs/cleanroom/specs/pdf-pdfium-spec.md` with
 - `Reading/KudosPDFParagraphs.c`: lines to paragraph blocks, scene breaks, centred headings, verse and hyphen joins.
 - `Reading/KudosPDFText.m` / `KudosPDFText.h`: the Objective-C bridge the Swift converter calls.
 
-`Services/PDFParagraphRepair.swift` still joins paragraphs split across pages, as before, and drops a repeated
-running header or footer that stayed on the first or last line of that edge block.
+`Services/PDFParagraphRepair.swift` still joins paragraphs split across pages, as before. A repeated edge
+block comes off whole, including one of several lines. A repeated line is dropped on its own only when the
+rest of that block does not repeat.
 
 ## Scripts, direction and odd glyphs
 
@@ -315,8 +316,8 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   blank line (2.5 sizes or more, and at least 1.8 times a tighter pair) keeps that tighter pair as the line pitch:
   one wrapped line and two paragraph gaps must not be read as double spacing. A double-spaced book has no tighter
   pair, and a longer sample is left alone, so one close heading does not set the pitch of every page. Where every
-  gap is that blank line, a short running head stays in the paragraph under it; `PDFParagraphRepair` drops it when
-  the same first or last line repeats at the page edge.
+  gap is that blank line, a short running head stays in the paragraph under it; `PDFParagraphRepair` drops that
+  line when it repeats and the rest of the block does not. A block that repeats in full still comes off whole.
 - **Small caps.** A line's leading is compared with its largest character size (`KPLLine.maxSize`), and a type-size
   change needs both the median and the largest sizes to differ, so small caps lines stay one paragraph.
 - **Rotated text.** Each character's direction comes from its text matrix (`FPDFText_GetMatrix`) mapped to the page. A

@@ -213,10 +213,11 @@ nonisolated enum PDFParagraphRepair {
     /// non-empty block of a page, never mid-page, and scene-break separators are
     /// never removed regardless of how often they land on a page edge. A sentence
     /// that repeats there is a refrain, not a footer. The first copy of a repeated
-    /// chapter heading stays; later copies are the running header. When the extractor
-    /// left that header on the first line of the paragraph under it (one block, lines
-    /// joined by newlines), only that line is removed and the paragraph stays. The
-    /// same applies to a footer on the block's last line.
+    /// chapter heading stays; later copies are the running header. A block that repeats
+    /// in full still comes off whole, including a print header of several lines. When
+    /// the extractor left a header on the first line of a paragraph that does not
+    /// itself repeat (one block, lines joined by newlines), only that line is removed
+    /// and the paragraph stays. The same applies to a footer on the block's last line.
     static func withoutRunningHeadersAndFooters(_ pages: [[String]]) -> [[String]] {
         withoutRunningHeadersAndFooters(pages.map { $0.map { PDFStyledBlock(text: $0) } })
             .map { $0.map(\.text) }
@@ -253,11 +254,22 @@ nonisolated enum PDFParagraphRepair {
             for page in current {
                 guard let edges = edgeIndices(of: page) else { continue }
                 nonEmptyPageCount += 1
-                let firstText = edgeLine(of: page[edges.first], atTop: true)
-                let lastText = edgeLine(of: page[edges.last], atTop: false)
+                let firstBlock = page[edges.first]
+                let lastBlock = page[edges.last]
                 var candidates: Set<String> = []
-                if isRepeatedEdgeCandidate(firstText) { candidates.insert(firstText) }
-                if isRepeatedEdgeCandidate(lastText) { candidates.insert(lastText) }
+                func addEdge(_ text: String) {
+                    if isRepeatedEdgeCandidate(text) { candidates.insert(text) }
+                }
+                addEdge(edgeLine(of: firstBlock, atTop: true))
+                addEdge(edgeLine(of: lastBlock, atTop: false))
+                // The whole block, when it repeats, is chrome (a browser print header of
+                // several lines). A paragraph under a running head does not repeat in full.
+                if firstBlock.text.contains("\n") {
+                    addEdge(firstBlock.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                if edges.last != edges.first, lastBlock.text.contains("\n") {
+                    addEdge(lastBlock.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
                 for candidate in candidates {
                     edgeCounts[candidate, default: 0] += 1
                 }
@@ -295,6 +307,12 @@ nonisolated enum PDFParagraphRepair {
                 let atFirst = index == edges.first
                 let atLast = index == edges.last
                 if atFirst || atLast {
+                    let trimmed = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    // The whole block first. A repeated print header of several lines is one
+                    // block; peeling only its last line would leave the line above it.
+                    if dropEdge(trimmed, repeated: repeated, keptHeading: &keptHeading) {
+                        continue
+                    }
                     if atFirst, block.text.contains("\n"),
                        dropEdge(edgeLine(of: block, atTop: true), repeated: repeated, keptHeading: &keptHeading) {
                         guard let stripped = block.removingEdgeLine(edgeLine(of: block, atTop: true), atTop: true) else {
@@ -308,12 +326,6 @@ nonisolated enum PDFParagraphRepair {
                             continue
                         }
                         block = stripped
-                    }
-                    if !block.text.contains("\n") {
-                        let trimmed = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if dropEdge(trimmed, repeated: repeated, keptHeading: &keptHeading) {
-                            continue
-                        }
                     }
                 }
                 kept.append(block)
