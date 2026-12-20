@@ -831,6 +831,8 @@ enum DebugShots {
         ("readerend", DebugShot(route: readRiver, sheets: ["readerend"])),
         ("readercaughtup", DebugShot(route: readRiver, sheets: ["readercaughtup"])),
         ("readerchapterend", DebugShot(route: readRiver, sheets: ["readerchapterend"])),
+        // Chapter 1 of this shot carries an AO3 end note the shared demo EPUB does not.
+        ("readerchapterendnote", DebugShot(route: readRiver, sheets: ["readerchapterendnote"])),
         ("welcome", DebugShot(route: "welcome")),
         ("protectlibrary", DebugShot(route: "protectlibrary")),
         ("recentlydeleted", DebugShot(route: "recentlyDeleted", sheets: ["recentlydeleted"])),
@@ -1156,11 +1158,100 @@ enum DebugLaunchRoute {
         guard let epub = try? Data(contentsOf: source) else { return }
         for work in works {
             let url = work.fileURL
+            let payload = chapterEndNoteEPUB(for: work) ?? epub
             // Demo works only ever hold a placeholder or this book.
             guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  size != epub.count else { continue }
-            try? epub.write(to: url)
+                  size != payload.count else { continue }
+            try? payload.write(to: url)
         }
+    }
+
+    /// `shot:readerchapterendnote` opens River on a chapter whose closing note the card
+    /// repeats. The shared `demo_work.epub` has no end note, so the page-end screenshot
+    /// would have nothing to hide. Other shots keep `demo_work.epub`.
+    private static func chapterEndNoteEPUB(for work: SavedWork) -> Data? {
+        guard shotName == "readerchapterendnote", work.title == "What the River Keeps" else { return nil }
+        return try? chapterEndNoteEPUB()
+    }
+
+    private static func chapterEndNoteEPUB() throws -> Data {
+        let container = """
+        <?xml version="1.0"?>
+        <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+          <rootfiles>
+            <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+          </rootfiles>
+        </container>
+        """
+        let opf = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:identifier id="id">chapter-end-note-shot</dc:identifier>
+            <dc:title>What the River Keeps</dc:title>
+            <dc:language>en</dc:language>
+          </metadata>
+          <manifest>
+            <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+            <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+            <item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+          </manifest>
+          <spine toc="ncx">
+            <itemref idref="c1"/>
+            <itemref idref="c2"/>
+          </spine>
+        </package>
+        """
+        let ncx = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+          <navMap>
+            <navPoint id="n1" playOrder="1">
+              <navLabel><text>Chapter 1: Low Water</text></navLabel>
+              <content src="ch1.xhtml"/>
+            </navPoint>
+            <navPoint id="n2" playOrder="2">
+              <navLabel><text>Chapter 2: The Tide Table</text></navLabel>
+              <content src="ch2.xhtml"/>
+            </navPoint>
+          </navMap>
+        </ncx>
+        """
+        let chapter1 = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+        <head><title>Chapter 1: Low Water</title></head>
+        <body>
+          <div class="meta group">
+            <h2 class="heading">Chapter 1: Low Water</h2>
+            <p>Opening note: the tide times are real.</p>
+          </div>
+          <p>She drew the first line of the flats as a single stroke, left to right, without lifting the pen.</p>
+          <div class="meta" id="endnotes1">
+            <p>Chapter End Notes</p>
+            <blockquote class="userstuff"><p>The lighthouse in chapter two is invented.</p></blockquote>
+          </div>
+        </body>
+        </html>
+        """
+        let chapter2 = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+        <head><title>Chapter 2: The Tide Table</title></head>
+        <body>
+          <h2>Chapter 2: The Tide Table</h2>
+          <p>At dawn the bell buoy was still ringing on the ebb.</p>
+        </body>
+        </html>
+        """
+        return try MiniZip.archiveData([
+            ("mimetype", Data("application/epub+zip".utf8)),
+            ("META-INF/container.xml", Data(container.utf8)),
+            ("OEBPS/content.opf", Data(opf.utf8)),
+            ("OEBPS/toc.ncx", Data(ncx.utf8)),
+            ("OEBPS/ch1.xhtml", Data(chapter1.utf8)),
+            ("OEBPS/ch2.xhtml", Data(chapter2.utf8)),
+        ])
     }
 
     /// `comments:<title>` opens that work's page, then its Comments (fixture-served),

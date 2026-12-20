@@ -690,7 +690,8 @@ struct ReadiumReaderView: View {
             work.isFinished = false
             book.goToPublicationEndForDebug()
         }
-        if DebugLaunchRoute.takeSheet("readerchapterend") {
+        if DebugLaunchRoute.takeSheet("readerchapterend")
+            || DebugLaunchRoute.takeSheet("readerchapterendnote") {
             book.goToFirstChapterEndForDebug()
         }
         if DebugLaunchRoute.takeSheet("readerfind") {
@@ -2107,6 +2108,13 @@ struct ReadiumReaderView: View {
     private func openBook() async {
         // Capture references (not the view struct) so the escaping callback is clean.
         let work = work
+        #if DEBUG
+        // The shared demo EPUB has no author end note. This shot swaps in a
+        // two-chapter book that has one, before the navigator reads the file.
+        if DebugLaunchRoute.shotName == "readerchapterendnote" {
+            DebugLaunchRoute.installFixtureEPUBs(in: [work])
+        }
+        #endif
         let context = modelContext
         let router = router
         let progressPersistence = progressPersistence
@@ -2158,7 +2166,7 @@ struct ReadiumReaderView: View {
             router.openAO3Link(url)
         }
         let initialLocator = initialSpineIndex == nil
-            ? Locator(persistenceString: work.readiumLocator)
+            ? ReadiumReaderPersistence.locatorForRestore(persistenceString: work.readiumLocator)
             : nil
         // No Readium progress yet but a legacy position exists → resume at that chapter.
         let fallbackSpineIndex = initialSpineIndex
@@ -2175,8 +2183,11 @@ struct ReadiumReaderView: View {
         // still nil. That submit is a no-op, and the navigator is then built
         // from the preferences captured above. Re-submit if they moved.
         let tokenAtOpen = preferencesToken
-        await book.open(fileURL: work.fileURL, initialLocator: initialLocator,
-                        fallbackSpineIndex: fallbackSpineIndex, config: config)
+        await book.open(
+            fileURL: work.fileURL, initialLocator: initialLocator,
+            fallbackSpineIndex: fallbackSpineIndex, config: config,
+            hideTrailingEndNotes: chapterCards && allowsEndCard
+        )
         if preferencesToken != tokenAtOpen {
             applyReaderPreferences()
         }
@@ -2291,7 +2302,10 @@ extension ReadiumReaderView {
     /// after an import or deletion so a newly selected font works immediately.
     private var bookLoadToken: String {
         let fontFiles = customFonts.map(\.fileName).joined(separator: "|")
-        return "\(work.id.uuidString)|\(fontFiles)"
+        // Recreate the navigator when the card starts or stops showing, so the page
+        // hides its trailing end note only while the card is on for this work.
+        let hidesTrailingEndNote = chapterCards && allowsEndCard
+        return "\(work.id.uuidString)|\(fontFiles)|\(hidesTrailingEndNote)"
     }
 
     /// Chapters / Display share the app-wide panel slot so only one opens at once.

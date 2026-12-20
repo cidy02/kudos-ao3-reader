@@ -89,16 +89,60 @@ enum ReaderChapterEndFacts {
     /// Largest chapter source the optional note preview will parse.
     nonisolated static let maxNoteSourceBytes = 2_000_000
 
+    /// AO3's trailing end-note block. The card's preview and the page's hide rule both use
+    /// this selector, so they agree on which block it is. Opening notes and summaries do not match.
+    nonisolated static let ao3EndNoteSelector = "[id^=endnotes], div.end.notes, div.endnotes"
+
+    /// Hides the AO3 block above. Quoted the same way the old in-book card did; the selector is
+    /// `ao3EndNoteSelector`.
+    nonisolated static let ao3EndNoteHideRule =
+        "[id^=\"endnotes\"], div.end.notes, div.endnotes { display: none !important; }"
+
+    /// Hides a converted chapter's trailing `<aside class="author-note">` only. A leading
+    /// aside is the opening note and must stay on the page.
+    nonisolated static let convertedTrailingEndNoteHideRule =
+        "aside.author-note:last-of-type { display: none !important; }"
+
     /// The author's end note from one chapter's XHTML, or nil when the chapter has none (the
     /// card then leaves the note out). Same AO3 markers the word counter strips as apparatus.
     nonisolated static func endNote(fromChapterXHTML xhtml: String) -> String? {
+        trailingEndNote(in: xhtml)?.text
+    }
+
+    /// XHTML the navigator serves for one chapter. When `hideTrailingEndNote` is true and this
+    /// chapter has the note the card will show, the trailing block is `display: none` and the
+    /// text stays in the file (search and Read Aloud still see it). Otherwise the bytes are
+    /// unchanged, so a chapter with the card off keeps its note on the page.
+    nonisolated static func servedChapterXHTML(_ xhtml: String, hideTrailingEndNote: Bool) -> String {
+        guard hideTrailingEndNote, let css = trailingEndNote(in: xhtml)?.hideRule else { return xhtml }
+        return injectingHideStyle(css, into: xhtml)
+    }
+
+    private struct TrailingEndNote {
+        enum Kind { case ao3, convertedAside }
+        let kind: Kind
+        let text: String
+
+        var hideRule: String {
+            switch kind {
+            case .ao3: ReaderChapterEndFacts.ao3EndNoteHideRule
+            case .convertedAside: ReaderChapterEndFacts.convertedTrailingEndNoteHideRule
+            }
+        }
+    }
+
+    /// The same block `endNote` returns, plus which hide rule matches it. Nil for an opening
+    /// note, a bare "End Notes:" heading, or a chapter with no end note.
+    private static func trailingEndNote(in xhtml: String) -> TrailingEndNote? {
         guard !xhtml.isEmpty, xhtml.utf8.count <= maxNoteSourceBytes,
               let doc = try? SwiftSoup.parse(xhtml) else { return nil }
-        let selector = "[id^=endnotes], div.end.notes, div.endnotes"
+        let kind: TrailingEndNote.Kind
         let container: Element
-        if let ao3 = try? doc.select(selector).first() {
+        if let ao3 = try? doc.select(ao3EndNoteSelector).first() {
+            kind = .ao3
             container = ao3
         } else if let converted = convertedTrailingNote(in: doc) {
+            kind = .convertedAside
             container = converted
         } else {
             return nil
@@ -112,7 +156,7 @@ enum ReaderChapterEndFacts {
         guard !cleaned.isEmpty, !["notes", "end notes", "endnotes"].contains(heading) else {
             return nil
         }
-        return cleaned
+        return TrailingEndNote(kind: kind, text: cleaned)
     }
 
     /// A converted (imported) work's author note sits in `<aside class="author-note">`. Only one
@@ -122,5 +166,23 @@ enum ReaderChapterEndFacts {
               let parent = last.parent(), parent.children().count > 1 else { return nil }
         let next: Element? = (try? last.nextElementSibling()) ?? nil
         return next == nil ? last : nil
+    }
+
+    /// Inserts the hide rule without rewriting the rest of the chapter, so an opening note's
+    /// markup stays byte-for-byte. The rule has no `<`, `>` or `&`.
+    private static func injectingHideStyle(_ css: String, into xhtml: String) -> String {
+        let style = "<style id=\"kudos-hide-trailing-endnote\">\(css)</style>"
+        if xhtml.contains("id=\"kudos-hide-trailing-endnote\"") { return xhtml }
+        if let range = xhtml.range(of: "</head>") {
+            var copy = xhtml
+            copy.insert(contentsOf: style, at: range.lowerBound)
+            return copy
+        }
+        if let range = xhtml.range(of: "</body>") {
+            var copy = xhtml
+            copy.insert(contentsOf: style, at: range.lowerBound)
+            return copy
+        }
+        return xhtml + style
     }
 }

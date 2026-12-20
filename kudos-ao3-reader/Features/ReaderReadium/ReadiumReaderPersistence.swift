@@ -40,6 +40,13 @@ enum ReadiumReaderPersistence {
         return gate
     }
 
+    /// The locator a saved `readiumLocator` opens at. The string is stored as the
+    /// navigator reported it. This does not divide progression by a content ratio,
+    /// and it does not rewrite a chapter-end progression of `1 - 1e-6`.
+    static func locatorForRestore(persistenceString: String) -> Locator? {
+        Locator(persistenceString: persistenceString)
+    }
+
     @discardableResult
     static func writePosition(
         _ locatorString: String,

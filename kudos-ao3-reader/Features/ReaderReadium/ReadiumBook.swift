@@ -657,7 +657,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// `Locator`, resume at the start of that reading-order item (the work's last
     /// chapter from the old WKWebView reader). Intra-chapter offset isn't recovered.
     func open(fileURL: URL, initialLocator: Locator?, fallbackSpineIndex: Int? = nil,
-              config: EPUBNavigatorViewController.Configuration) async {
+              config: EPUBNavigatorViewController.Configuration,
+              hideTrailingEndNotes: Bool = false) async {
         if openingFileURL != fileURL {
             openingFileURL = fileURL
             hasPresentedReadablePage = false
@@ -686,7 +687,12 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         if let hold = Self.openHoldForTests, await hold(self, fileURL) { return }
         #endif
         do {
-            let publication = try await ReadiumPublicationLoader.openEPUB(at: fileURL)
+            let publication = try await ReadiumPublicationLoader.openEPUB(
+                at: fileURL, hideTrailingEndNotes: hideTrailingEndNotes
+            )
+            // A saved locator is already in this chapter's coordinates. Do not scale it:
+            // the native card is not part of the resource, and positions written while the
+            // old in-book card was showing were normalised before they were stored.
             var initial = initialLocator
             if initial == nil, let index = fallbackSpineIndex,
                publication.readingOrder.indices.contains(index) {
