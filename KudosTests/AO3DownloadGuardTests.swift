@@ -355,6 +355,23 @@ struct AO3DownloadGuardTests {
         expectKept(try assess(body: body), .shape)
     }
 
+    /// `xhtmlStrictDoctype` is the whole declaration from `barebones.html.erb:1`.
+    /// The public identifier alone used to satisfy `starts(with:)`. Deleting the
+    /// system identifier or the closing `>` from that constant accepts one of these.
+    @Test func incompleteXHTMLDeclarationIsRejected() throws {
+        let original = try fixture("ao3_download_one_chapter")
+        let systemAndAngle = " "
+            + "\"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd\">"
+        let systemOnly = " "
+            + "\"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd\""
+        let missingSystem = try replacing(original, systemAndAngle, with: "")
+        let angleWithoutSystem = try replacing(original, systemAndAngle, with: ">")
+        let missingAngle = try replacing(original, systemAndAngle, with: systemOnly)
+        expectKept(try assess(body: missingSystem), .shape)
+        expectKept(try assess(body: angleWithoutSystem), .shape)
+        expectKept(try assess(body: missingAngle), .shape)
+    }
+
     /// The doctype has to be the start of the document. These four bytes keep it
     /// inside the first 512, which a substring search accepts.
     @Test func doctypeMustBeTheStartOfTheDocument() throws {
@@ -415,6 +432,42 @@ struct AO3DownloadGuardTests {
         moved.append(Data("\n\n".utf8))
         moved.append(removed[at.lowerBound...])
         expectKept(try assess(body: moved), .shape)
+    }
+
+    /// `firstOutsideComment` in `htmlDownloadMarkersHold`. The three landmarks
+    /// exist only inside comments. The posted-on link is live, so deleting that
+    /// search accepts the file.
+    @Test func commentedOutLandmarksAreNotTheDownloadShape() throws {
+        var body = try fixture("ao3_download_one_chapter")
+        body = try replacing(
+            body,
+            "<div id=\"preface\">",
+            with: "<!-- <div id=\"preface\"> --><div id=\"intro\">"
+        )
+        body = try replacing(
+            body,
+            "<div id=\"chapters\" class=\"userstuff\">",
+            with: "<!-- id=\"chapters\" --><div id=\"sections\" class=\"userstuff\">"
+        )
+        body = try replacing(
+            body,
+            "<div id=\"afterword\">",
+            with: "<!-- <div id=\"afterword\"> --><div id=\"closing\">"
+        )
+        expectKept(try assess(body: body), .shape)
+    }
+
+    /// The same search. A commented afterword before the real preface is not
+    /// the afterword, so the real one still follows the preface.
+    @Test func commentedLandmarkBeforeThePrefaceStillPasses() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            "<div id=\"preface\">",
+            with: "<!-- <div id=\"afterword\"> --><div id=\"preface\">"
+        )
+        let result = try assess(body: body)
+        #expect(result.accepted)
+        #expect(result.downloadUpdatedAt == Self.updatedAt)
     }
 
     /// `htmlDownloadMarkersHold`'s `id="chapters"` guard. The preface header is
@@ -620,6 +673,35 @@ struct AO3DownloadGuardTests {
         expectKept(try assess(body: body), .prefaceMismatch)
     }
 
+    /// `firstWorkID` ignores an `<a href="` inside a comment. The comment names
+    /// this work and the live link is another work, so a raw search accepts it.
+    @Test func commentedOutWorkLinkDoesNotSupplyThePrefaceID() throws {
+        let anchor = "<a href=\"https://archiveofourown.org/works/900000001\">"
+            + "https://archiveofourown.org/works/900000001</a>"
+        let other = "<a href=\"https://archiveofourown.org/works/900000003\">"
+            + "https://archiveofourown.org/works/900000003</a>"
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            anchor,
+            with: "<!-- \(anchor) --> \(other)"
+        )
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// The same skip. A comment naming another work does not hide the live link.
+    @Test func commentedLinkToAnotherWorkStillPasses() throws {
+        let anchor = "<a href=\"https://archiveofourown.org/works/900000001\">"
+            + "https://archiveofourown.org/works/900000001</a>"
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            anchor,
+            with: "<!-- <a href=\"https://archiveofourown.org/works/900000003\">other</a> --> \(anchor)"
+        )
+        let result = try assess(body: body)
+        #expect(result.accepted)
+        #expect(result.downloadUpdatedAt == Self.updatedAt)
+    }
+
     /// `firstWorkID` reads `<a href="`, not `href="` bytes inside the title.
     @Test func hrefBytesInTheTitleDoNotSupplyTheWorkID() throws {
         let body = try replacing(
@@ -698,16 +780,37 @@ struct AO3DownloadGuardTests {
         expectKept(result, .shape)
     }
 
-    /// `epubFailure`'s `body.starts(with: zipMagic)`. The file on disk is a real EPUB,
-    /// so deleting the magic compare accepts the body.
+    /// `epubFailure`'s `body.starts(with: zipMagic)`. The temp file is this body.
     @Test func zipMagicIsRequiredOnTheBody() throws {
         let epub = HostileZipFixture.build(HostileZipFixture.minimalValidEPUBEntries)
+        var body = epub
+        body[0] = 0
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let temp = root.appendingPathComponent("download.epub")
+        try body.write(to: temp)
+        let result = try assess(
+            body: body,
+            url: Self.epubURL,
+            mime: "application/epub",
+            format: .epub,
+            tempFile: temp
+        )
+        expectKept(result, .notEPUB)
+    }
+
+    /// `tempFileIsTheBody`. The body still starts with ZIP magic. The file
+    /// `inspectPackage` would read is a different valid EPUB, so deleting the
+    /// byte compare accepts this body.
+    @Test func inspectedEPUBMustBeTheResponseBody() throws {
+        let epub = HostileZipFixture.build(HostileZipFixture.minimalValidEPUBEntries)
+        var body = epub
+        let index = body.count / 2
+        body[index] = body[index] ^ 0xFF
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let temp = root.appendingPathComponent("download.epub")
         try epub.write(to: temp)
-        var body = epub
-        body[0] = 0
         let result = try assess(
             body: body,
             url: Self.epubURL,

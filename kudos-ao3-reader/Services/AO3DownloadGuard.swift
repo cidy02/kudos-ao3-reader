@@ -8,17 +8,19 @@ import Foundation
 /// bytes still have to be sanitised. Nothing here logs or stores a title,
 /// author, or fandom.
 ///
-/// HTML shape is the XHTML 1.0 Strict doctype at the start of the document,
-/// `<div id="preface">` before `<div id="afterword">`, `id="chapters"`, and a
-/// final `</html>` (`barebones.html.erb`, download partials). A container that
-/// merely contains those bytes is not a download. `#chapters` alone is not
+/// HTML shape is the full XHTML 1.0 Strict declaration at the start of the
+/// document (`barebones.html.erb:1`), `<div id="preface">` before
+/// `<div id="afterword">`, `id="chapters"`, and a final `</html>`. A copy of
+/// those bytes inside an HTML comment is not the document, and a container
+/// that merely contains them is not a download. `#chapters` alone is not
 /// enough: the work page has it (`works/show.html.erb:44`). The work id is the
-/// work link in the posted-on `p.message` between `<div id="preface">` and the
-/// next `<div class="meta">` (`_download_preface.html.erb:4-9`), not a link in
-/// the title or the summary.
+/// live work link in the posted-on `p.message` between `<div id="preface">`
+/// and the next `<div class="meta">` (`_download_preface.html.erb:4-9`), not a
+/// link in a comment, the title, or the summary.
 /// EPUB is `application/epub` (`mime_types.rb:5-6`), ZIP magic on the body, then
-/// `EPUBDocument.inspectPackage` — the same call `ReadingQueueService.replaceEPUB`
-/// makes. The 64 MiB cap is HTML only.
+/// `EPUBDocument.inspectPackage` on a temp file whose bytes are that body —
+/// the same call `ReadingQueueService.replaceEPUB` makes. The 64 MiB cap is
+/// HTML only.
 nonisolated enum AO3DownloadGuard {
     enum Format: String, Sendable {
         case html
@@ -209,9 +211,14 @@ nonisolated enum AO3DownloadGuard {
         return type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    /// `barebones.html.erb:1` at 212662125. The public identifier alone is not
+    /// this declaration: the system identifier and the closing `>` are part of it.
     private static let xhtmlStrictDoctype = Data(
-        #"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN""#.utf8
+        (#"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "#
+            + #"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">"#).utf8
     )
+    private static let commentOpen = Data("<!--".utf8)
+    private static let commentClose = Data("-->".utf8)
     private static let prefaceMarker = Data(#"<div id="preface">"#.utf8)
     private static let afterwordMarker = Data(#"<div id="afterword">"#.utf8)
     private static let chaptersMarker = Data(#"id="chapters""#.utf8)
@@ -220,15 +227,57 @@ nonisolated enum AO3DownloadGuard {
 
     /// The doctype is the start of the document, not a byte string in the first
     /// 512 bytes. A ZIP local header plus a download, or any other container,
-    /// fails here. Each marker is its own guard: a file missing only one of them
-    /// is not a download. The preface div has to precede the afterword div.
+    /// fails here. Each marker is its own guard, and each has to sit outside an
+    /// HTML comment: a file missing only one of them is not a download. The
+    /// preface div has to precede the afterword div.
     private static func htmlDownloadMarkersHold(_ body: Data) -> Bool {
         guard htmlStartsWithStrictDoctype(body) else { return false }
-        guard let preface = body.range(of: prefaceMarker) else { return false }
-        guard let afterword = body.range(of: afterwordMarker) else { return false }
+        guard let preface = firstOutsideComment(of: prefaceMarker, in: body) else { return false }
+        guard let afterword = firstOutsideComment(of: afterwordMarker, in: body) else { return false }
         guard preface.upperBound < afterword.lowerBound else { return false }
-        guard body.range(of: chaptersMarker) != nil else { return false }
+        guard firstOutsideComment(of: chaptersMarker, in: body) != nil else { return false }
         return true
+    }
+
+    /// The first `needle` that is not inside an HTML comment. A comment runs
+    /// from `<!--` through `-->`. An unclosed one runs to the end, so a landmark
+    /// or a work link that exists only there is not in the document. Comment
+    /// state starts at byte 0: a comment opened before `limit` still hides it.
+    private static func firstOutsideComment(
+        of needle: Data,
+        in body: Data,
+        within limit: Range<Data.Index>? = nil
+    ) -> Range<Data.Index>? {
+        let limit = limit ?? (body.startIndex..<body.endIndex)
+        var cursor = body.startIndex
+        var inComment = false
+        while cursor < limit.upperBound {
+            if inComment {
+                guard let end = body.range(of: commentClose, in: cursor..<body.endIndex) else { return nil }
+                inComment = false
+                cursor = end.upperBound
+                continue
+            }
+            if cursor < limit.lowerBound {
+                let head = cursor..<limit.lowerBound
+                if let open = body.range(of: commentOpen, in: head) {
+                    inComment = true
+                    cursor = open.upperBound
+                    continue
+                }
+                cursor = limit.lowerBound
+                continue
+            }
+            let window = cursor..<limit.upperBound
+            guard let found = body.range(of: needle, in: window) else { return nil }
+            if let open = body.range(of: commentOpen, in: cursor..<found.lowerBound) {
+                inComment = true
+                cursor = open.upperBound
+                continue
+            }
+            return found
+        }
+        return nil
     }
 
     private static func htmlStartsWithStrictDoctype(_ body: Data) -> Bool {
@@ -284,7 +333,8 @@ nonisolated enum AO3DownloadGuard {
         let href = Data("<a href=\"".utf8)
         let quote = Data("\"".utf8)
         var cursor = range.lowerBound
-        while cursor < range.upperBound, let found = body.range(of: href, in: cursor..<range.upperBound) {
+        while cursor < range.upperBound,
+              let found = firstOutsideComment(of: href, in: body, within: cursor..<range.upperBound) {
             let valueStart = found.upperBound
             guard let closing = body.range(of: quote, in: valueStart..<range.upperBound) else { return nil }
             if let id = workID(inHref: body[valueStart..<closing.lowerBound], archiveHost: archiveHost) {
@@ -331,8 +381,16 @@ nonisolated enum AO3DownloadGuard {
     private static func epubFailure(body: Data, response: HTTPURLResponse, tempFile: URL?) -> Failure? {
         guard mediaType(of: response) == "application/epub" else { return .contentType }
         guard body.starts(with: zipMagic) else { return .notEPUB }
-        guard let tempFile, (try? EPUBDocument.inspectPackage(ofEPUBAt: tempFile)) != nil else { return .notEPUB }
+        // `inspectPackage` reads this URL. A different valid EPUB there would
+        // approve a body that is not the file about to be stored.
+        guard let tempFile, tempFileIsTheBody(tempFile, body: body) else { return .notEPUB }
+        guard (try? EPUBDocument.inspectPackage(ofEPUBAt: tempFile)) != nil else { return .notEPUB }
         return nil
+    }
+
+    private static func tempFileIsTheBody(_ url: URL, body: Data) -> Bool {
+        guard let stored = try? Data(contentsOf: url) else { return false }
+        return stored == body
     }
 
     // MARK: - Rejection
