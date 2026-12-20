@@ -1072,18 +1072,22 @@ class SyncRepository(
             file.length()
         }
         val recordsMatch = previousRecordBytes.contentEquals(recordBytes) || order == 0
-        if (recordsMatch && previousSize == sourceSize) return
+        // DATA-7 (X-16), iOS `writeSyncOriginal`: the folder's copy is the same original only when
+        // its bytes are, not its length. A size the provider reports that differs rules a match out;
+        // an equal (or unreported, 0) size is settled by reading both.
+        val sameBytes by lazy {
+            previousName != null && (previousSize == 0L || previousSize == sourceSize) &&
+                withOriginalInput(listing, previousName) { it.hasExactly(source) }
+        }
+        if (recordsMatch && sameBytes) return
 
         fun stillHasExpectedRecord(): Boolean {
             if (previousRecordName == null || previousRecordBytes == null) return true
             return readOriginalDocument(listing, previousRecordName).contentEquals(previousRecordBytes)
         }
-        // A missing or unreadable date cannot order different records. Compare streams
-        // only in that case, when the provider's reported size does not rule out a match.
-        if (order == null && !recordsMatch && previousName != null &&
-            (previousSize == 0L || previousSize == sourceSize) &&
-            withOriginalInput(listing, previousName) { it.hasExactly(source) }
-        ) {
+        // A missing or unreadable date cannot order different records: the same bytes keep the
+        // folder's original and only a missing record is written.
+        if (order == null && !recordsMatch && sameBytes) {
             if (recordBytes != null && previousRecordBytes == null) {
                 val recordWrite = OriginalRecordWrite(recordName, recordBytes, previous = null)
                 writeOriginalPair(directory, listing, record = recordWrite)

@@ -258,8 +258,9 @@ class BackupUserTagMergeTest {
 }
 
 class BackupCollectionMergeTest {
+    /** DATA-7 (X-12): iOS keeps the archive's name (`KudosBackupService.restore`); both collections stay, by id. */
     @Test
-    fun collectionWithNameCollisionKeepsSeparateSuffixedCollection() {
+    fun collectionWithNameCollisionKeepsSeparateCollectionUnderTheArchiveName() {
         val current = WorkCollection(
             id = OTHER_COLLECTION_ID,
             name = "Favorites",
@@ -285,8 +286,8 @@ class BackupCollectionMergeTest {
         )
 
         assertEquals(2, result.snapshot.collections.size)
-        assertTrue(result.snapshot.collections.any { it.name == "Favorites" })
-        assertTrue(result.snapshot.collections.any { it.name == "Favorites (Restored)" })
+        assertEquals(listOf("Favorites", "Favorites"), result.snapshot.collections.map { it.name })
+        assertTrue(result.snapshot.collections.none { it.name.contains("Restored") })
     }
 
     @Test

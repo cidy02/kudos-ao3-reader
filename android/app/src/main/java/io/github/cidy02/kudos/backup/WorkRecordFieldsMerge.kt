@@ -150,7 +150,9 @@ object WorkRecordFieldsMerge {
         newDigest: String,
         archived: BackupWork?
     ): SavedWork {
+        // iOS `replaceEPUB` stamps the digest of the bytes it wrote (DATA-7, X-2f).
         var result = clearCountsIfBytesChanged(work, previousDigest, newDigest)
+            .let { if (newDigest.isEmpty()) it else it.copy(epubDigest = newDigest) }
         if (archived != null) {
             // iOS: "`replaceEPUB` clears derived chapter counts when EPUB bytes change; re-apply
             // any validated D3 fields from the matching incoming record."

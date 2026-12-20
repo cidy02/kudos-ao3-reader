@@ -85,9 +85,9 @@ object BackupMergeService {
         // persisted here — BackupRepository.mergePackage feeds this into
         // SettingsRepository.recordUnknownSignerTombstoneIds after the merge.
         val unknownSignerIds = linkedSetOf<String>()
-        // DATA-1: markers of a kind this build does not apply, held by iOS's key
-        // (`recordTypeRaw|recordID`) so a later deletion of the same record replaces the earlier one.
-        val passThrough = PassThroughTombstones(current.tombstones)
+        // iOS's key (`recordTypeRaw|recordID`) for every adopted marker, so a later deletion of the
+        // same record replaces the earlier one (DATA-1 for pass-through kinds, DATA-7 X-7 for all).
+        val adoption = TombstoneAdoption(current.tombstones)
         // iOS `KudosBackupService.restore`: the shared list, then the insights-event markers
         // from their own key (only those kinds are read from it).
         val archivedTombstones = manifest.tombstones + manifest.insightsEventTombstones.orEmpty()
@@ -98,7 +98,7 @@ object BackupMergeService {
             // one is still kept, so every manifest this device writes carries it on.
             val kind = archived.recordTypeRaw.trim()
             if (SyncTombstoneRecordType.isPassThrough(kind)) {
-                passThrough.adopt(
+                adoption.adoptPassThrough(
                     archived = archived,
                     exportedAt = exportedAt,
                     now = now,
@@ -127,30 +127,12 @@ object BackupMergeService {
                 unknownSignerIds += BackupPaths.normalizeIdForComparison(incoming.id)
                 return@forEach
             }
-            val incomingKey = BackupPaths.normalizeIdForComparison(incoming.id)
-            // `id` is not in the signed payload — a trusted signature must never
-            // overwrite a local tombstone row (spec §2: local deletes still suppress).
-            //
-            // One exception, iOS `NewestTombstoneWinsTests`: the same record, deleted
-            // again later. `lastModifiedAt` is the suppression key, so keeping the
-            // earlier row keeps the narrower window, and a snapshot dated between
-            // the two deletions walks through it and brings the record back. It
-            // only ever widens what the row already suppresses.
-            val held = tombstonesById[incomingKey]
-            if (held != null) {
-                val sameRecordDeletedLater = held.recordTypeRaw == incoming.recordTypeRaw &&
-                    BackupPaths.normalizeIdForComparison(held.recordID) ==
-                    BackupPaths.normalizeIdForComparison(incoming.recordID) &&
-                    // iOS `KudosBackupService.restore` replaces the signed identity too.
-                    // Keep all suppressors here: matching an unsigned row id alone cannot
-                    // justify removing a local deletion's AO3/URL identity (see Brief 5c F6).
-                    held.ao3WorkID == incoming.ao3WorkID &&
-                    held.sourceURL.trim().equals(incoming.sourceURL.trim(), ignoreCase = true) &&
-                    incoming.lastModifiedAt.isAfter(held.lastModifiedAt)
-                if (!sameRecordDeletedLater) return@forEach
-            }
-            tombstonesById[incomingKey] = incoming
-            adoptedIncoming += incoming
+            // DATA-7 (X-7), iOS `NewestTombstoneWinsTests`: held by `recordTypeRaw|recordID`, the
+            // newest deletion wins and a permanent one wins a tie. A later deletion of a record this
+            // device holds a marker for is carried onto that row (signed identity included, as iOS
+            // `theAdoptedRowStillVerifiesAndTakesTheSignedIdentity`); an incoming row id that names
+            // another record's row is still never written over.
+            adoption.place(incoming, tombstonesById, adoptedIncoming)
         }
         // Replace ignores every suppressor (local or adopted) so the snapshot
         // can load. Adopted trusted rows still write back via tombstonesById.
@@ -249,7 +231,9 @@ object BackupMergeService {
                 // iOS `SavedWork.init` names the file `<UUID>.epub` and `apply`
                 // keeps that non-empty local identifier. A custom archived name
                 // does not survive a restore onto an empty library.
-                restored.copy(assetIdentifier = BackupPaths.iosEpubAssetIdentifier(restored.id))
+                // DATA-7 (X-2f): no digest from the archive. iOS never restores `epubDigest`; the
+                // install below stamps the digest of the bytes this device actually writes.
+                restored.copy(assetIdentifier = BackupPaths.iosEpubAssetIdentifier(restored.id), epubDigest = "")
             } else if (mode == BackupImportMode.MERGE && existing.isDeleted && archived.isDeleted != true) {
                 // A live archive copy can undo a Replace that parked this work.
                 // An archived deletion keeps the local recovery window and tombstone intact.
@@ -269,7 +253,9 @@ object BackupMergeService {
                     restored, archived, incomingModifiedAt, exportedAt, now
                 ).copy(isDeleted = false, deletedAt = null, permanentDeletionScheduledAt = null)
             } else if (mode == BackupImportMode.MERGE) {
-                existing.copy(downloadedAt = existing.downloadedAt ?: restored.downloadedAt)
+                // DATA-7 (X-3), iOS Merge overlap: the local row is left entirely as it is
+                // (`continue` before `apply`), `downloadedAt` included. Only a missing file is filled.
+                existing
             } else if (mode == BackupImportMode.REPLACE_LIBRARY) {
                 summary = summary.copy(worksUpdated = summary.worksUpdated + 1)
                 applyReplaceWork(existing, restored, archived, now)
@@ -307,17 +293,15 @@ object BackupMergeService {
                 epubIncomingModifiedAt[targetId] = incomingModifiedAt
             }
 
-            val mergedTags = if (mode == BackupImportMode.REPLACE_LIBRARY) {
-                archived.userTags.normalizedNames()
-            } else if (mode == BackupImportMode.MERGE && existing != null && !existing.isDeleted) {
+            // DATA-7 (X-5b), iOS: user tags are a union in every mode, Replace included. There is
+            // no per-tag deletion record, so absence never removes one ("A2-F1").
+            val mergedTags = if (mode == BackupImportMode.MERGE && existing != null && !existing.isDeleted) {
                 userTagsByWorkId[targetId].orEmpty()
             } else {
                 (userTagsByWorkId[targetId].orEmpty() + archived.userTags).normalizedNames()
             }
             if (mergedTags.isNotEmpty()) {
                 userTagsByWorkId[targetId] = mergedTags
-            } else if (mode == BackupImportMode.REPLACE_LIBRARY) {
-                userTagsByWorkId.remove(targetId)
             }
         }
 
@@ -941,7 +925,7 @@ object BackupMergeService {
         val localModifiedAt = existing.effectiveLastModifiedAt
         val incomingWins = SyncMerge.shouldApplyIncoming(localModifiedAt, incomingModifiedAt)
 
-        val base = if (incomingWins) {
+        val chosen = if (incomingWins) {
             restored.copy(
                 id = existing.id,
                 // Never lose a local EPUB just because the archive lacked one.
@@ -963,18 +947,12 @@ object BackupMergeService {
                 createdAt = minNullableInstant(existing.createdAt, restored.createdAt),
                 lastModifiedAt = maxInstant(existing.lastModifiedAt, incomingModifiedAt)
                     ?: incomingModifiedAt,
-                comments = archived.comments ?: existing.comments,
-                hits = archived.hits ?: existing.hits,
-                knownChapterCount = archived.knownChapterCount ?: existing.knownChapterCount,
                 lastUpdateCheck = restored.lastUpdateCheck ?: existing.lastUpdateCheck,
                 hasGivenKudos = existing.hasGivenKudos || restored.hasGivenKudos,
                 freedAt = existing.freedAt,
                 authorIdentitiesJSON = existing.authorIdentitiesJSON,
                 keepInProgressOverride = archived.keepInProgressOverride ?: existing.keepInProgressOverride,
                 hiddenFromHistoryAt = if (archived.hiddenFromHistoryAt != null) restored.hiddenFromHistoryAt else existing.hiddenFromHistoryAt,
-                datePublished = restored.datePublished.ifBlank { existing.datePublished },
-                dateUpdated = restored.dateUpdated.ifBlank { existing.dateUpdated },
-                epubDigest = restored.epubDigest.ifBlank { existing.epubDigest },
                 assetIdentifier = existing.assetIdentifier.ifEmpty { restored.assetIdentifier },
                 // iOS `apply` merges the seven AO3 tag lists whoever wins: a fandom only this
                 // device had fetched was dropped by a newer archive (audit A23-4).
@@ -984,24 +962,14 @@ object BackupMergeService {
                 workFandoms = mergeStringLists(existing.workFandoms, restored.workFandoms),
                 workCharacters = mergeStringLists(existing.workCharacters, restored.workCharacters),
                 workRelationships = mergeStringLists(existing.workRelationships, restored.workRelationships),
-                workFreeforms = mergeStringLists(existing.workFreeforms, restored.workFreeforms),
-                bookmarks = archived.bookmarks ?: existing.bookmarks,
-                ao3SeriesID = archived.ao3SeriesID ?: existing.ao3SeriesID,
-                ao3WorkID = archived.ao3WorkID ?: existing.ao3WorkID
+                workFreeforms = mergeStringLists(existing.workFreeforms, restored.workFreeforms)
             )
         } else {
             // Keep local flags/metadata; still absorb non-destructive fills.
             existing.copy(
                 hasEpub = existing.hasEpub || restored.hasEpub,
                 isQueuedForLater = existing.isQueuedForLater || restored.isQueuedForLater,
-                title = existing.title.ifBlank { restored.title },
-                author = existing.author.ifBlank { restored.author },
-                summary = existing.summary.ifBlank { restored.summary },
-                sourceUrl = existing.sourceUrl.ifBlank { restored.sourceUrl },
                 createdAt = minNullableInstant(existing.createdAt, restored.createdAt),
-                comments = existing.comments ?: archived.comments,
-                hits = existing.hits ?: archived.hits,
-                knownChapterCount = existing.knownChapterCount ?: archived.knownChapterCount,
                 lastUpdateCheck = existing.lastUpdateCheck ?: restored.lastUpdateCheck,
                 workWarnings = mergeStringLists(existing.workWarnings, restored.workWarnings),
                 workCategories = mergeStringLists(existing.workCategories, restored.workCategories),
@@ -1013,19 +981,13 @@ object BackupMergeService {
                     restored.workRelationships
                 ),
                 workFreeforms = mergeStringLists(existing.workFreeforms, restored.workFreeforms),
-                workTagsFetched = existing.workTagsFetched || restored.workTagsFetched,
                 lastModifiedAt = maxInstant(existing.lastModifiedAt, incomingModifiedAt)
                     ?: existing.effectiveLastModifiedAt,
                 hasGivenKudos = existing.hasGivenKudos || restored.hasGivenKudos,
-                datePublished = existing.datePublished.ifBlank { restored.datePublished },
-                dateUpdated = existing.dateUpdated.ifBlank { restored.dateUpdated },
-                epubDigest = existing.epubDigest.ifBlank { restored.epubDigest },
-                assetIdentifier = existing.assetIdentifier.ifEmpty { restored.assetIdentifier },
-                bookmarks = existing.bookmarks ?: archived.bookmarks,
-                ao3SeriesID = existing.ao3SeriesID ?: archived.ao3SeriesID,
-                ao3WorkID = existing.ao3WorkID ?: archived.ao3WorkID
+                assetIdentifier = existing.assetIdentifier.ifEmpty { restored.assetIdentifier }
             )
         }
+        val base = withIosScalarRules(chosen, existing, restored, archived, incomingWins)
 
         // A-573 / iOS T-573: cover choice merges ONLY on its own clock, never on lastModifiedAt.
         val (mergedCoverPreference, mergedCoverChangedAt) = mergeCoverArtPreference(
@@ -1084,6 +1046,59 @@ object BackupMergeService {
             now = now
         )
     }
+
+    /**
+     * DATA-7: the scalar rules of iOS `KudosBackupService.apply`, for both outcomes of the work
+     * clock and for Replace (`incomingWins` true there, as iOS forces it):
+     * - X-2: text fields follow `mergedText` (blank incoming never overwrites) and counters
+     *   `mergedPositive` (zero or negative incoming never overwrites); `seriesPosition` is a guarded
+     *   max and `knownChapterCount` fills an unknown or zero count;
+     * - X-2b: `workTagsFetched` is ORed whoever wins;
+     * - X-2d: `ao3WorkID` and `ao3SeriesID` are local-first (`work.ao3WorkID ?? archived.ao3WorkID ??
+     *   from the URL`; [restored] carries the archive's value or the one read from its URL);
+     * - X-2f: `epubDigest` is never taken from the archive. It names the bytes on this disk, and
+     *   only an install of the archive's bytes ([WorkRecordFieldsMerge.afterEpubInstall]) stamps it.
+     */
+    private fun withIosScalarRules(
+        merged: SavedWork,
+        existing: SavedWork,
+        restored: SavedWork,
+        archived: BackupWork,
+        incomingWins: Boolean
+    ): SavedWork = merged.copy(
+        title = iosMergedText(existing.title, restored.title, incomingWins),
+        author = iosMergedText(existing.author, restored.author, incomingWins),
+        summary = iosMergedText(existing.summary, restored.summary, incomingWins),
+        sourceUrl = iosMergedText(existing.sourceUrl, restored.sourceUrl, incomingWins),
+        rating = iosMergedText(existing.rating, restored.rating, incomingWins),
+        language = iosMergedText(existing.language, restored.language, incomingWins),
+        datePublished = iosMergedText(existing.datePublished, restored.datePublished, incomingWins),
+        dateUpdated = iosMergedText(existing.dateUpdated, restored.dateUpdated, incomingWins),
+        chapters = iosMergedText(existing.chapters, restored.chapters, incomingWins),
+        seriesTitle = iosMergedText(existing.seriesTitle, restored.seriesTitle, incomingWins),
+        seriesUrl = iosMergedText(existing.seriesUrl, restored.seriesUrl, incomingWins),
+        wordCount = iosMergedPositive(existing.wordCount, restored.wordCount, incomingWins),
+        kudos = iosMergedPositive(existing.kudos, restored.kudos, incomingWins),
+        comments = iosMergedPositive(existing.comments, archived.comments, incomingWins),
+        bookmarks = iosMergedPositive(existing.bookmarks, archived.bookmarks, incomingWins),
+        hits = iosMergedPositive(existing.hits, archived.hits, incomingWins),
+        seriesPosition = if (incomingWins || existing.seriesPosition == 0) {
+            maxOf(existing.seriesPosition, restored.seriesPosition)
+        } else {
+            existing.seriesPosition
+        },
+        knownChapterCount = if (archived.knownChapterCount != null &&
+            (incomingWins || (existing.knownChapterCount ?: 0) == 0)
+        ) {
+            archived.knownChapterCount
+        } else {
+            existing.knownChapterCount
+        },
+        ao3SeriesID = existing.ao3SeriesID ?: archived.ao3SeriesID,
+        ao3WorkID = existing.ao3WorkID ?: restored.ao3WorkID,
+        workTagsFetched = existing.workTagsFetched || restored.workTagsFetched,
+        epubDigest = existing.epubDigest
+    )
 
     /**
      * A-573 / iOS T-573 (`KudosBackup.swift:6341-6354`): the per-work cover choice is its own
@@ -1465,12 +1480,6 @@ object BackupMergeService {
             coverArtPreferenceRaw = coverArtPreferenceRaw,
             coverArtPreferenceChangedAt = coverArtPreferenceChangedAt,
             hiddenFromHistoryAt = if (archived.hiddenFromHistoryAt != null) restored.hiddenFromHistoryAt else existing.hiddenFromHistoryAt,
-            comments = archived.comments ?: existing.comments,
-            hits = archived.hits ?: existing.hits,
-            knownChapterCount = archived.knownChapterCount ?: existing.knownChapterCount,
-            bookmarks = archived.bookmarks ?: existing.bookmarks,
-            ao3SeriesID = archived.ao3SeriesID ?: existing.ao3SeriesID,
-            ao3WorkID = archived.ao3WorkID ?: existing.ao3WorkID,
             workWarnings = mergeStringLists(existing.workWarnings, restored.workWarnings),
             workCategories = mergeStringLists(existing.workCategories, restored.workCategories),
             workTags = mergeStringLists(existing.workTags, restored.workTags),
@@ -1479,6 +1488,10 @@ object BackupMergeService {
             workRelationships = mergeStringLists(existing.workRelationships, restored.workRelationships),
             workFreeforms = mergeStringLists(existing.workFreeforms, restored.workFreeforms)
         ).let { replaced ->
+            // DATA-7 (X-2): iOS `apply` runs with `incomingWins` in Replace, but blank text and
+            // zero counts still never overwrite, and the AO3 ids stay local-first.
+            withIosScalarRules(replaced, existing, restored, archived, incomingWins = true)
+        }.let { replaced ->
             // DATA-2: iOS runs the same `apply` in Replace, with `isNewRecord` and `.replaceLibrary`.
             WorkRecordFieldsMerge.merge(
                 into = replaced, local = existing, archived = archived,
@@ -1537,7 +1550,6 @@ object BackupMergeService {
         val collectionsById = current.associateByTo(linkedMapOf()) {
             BackupPaths.normalizeIdForComparison(it.id)
         }
-        val names = current.filterNot { it.isDeleted }.mapTo(mutableSetOf()) { it.name }
         var created = 0
         var updated = 0
         val affirmedMemberships = mutableMapOf<String, Set<String>>()
@@ -1562,21 +1574,18 @@ object BackupMergeService {
                 .mapTo(mutableSetOf()) { BackupPaths.normalizeIdForComparison(it) }
 
             if (existing == null) {
-                when (tombstoneIndex.collectionResolution(id, incomingModified)) {
+                when (tombstoneIndex.collectionResolution(id, incomingModified, archived)) {
                     TombstoneResolution.SUPPRESS_STALE -> return@forEach
                     TombstoneResolution.REVIVE_NEWER,
                     TombstoneResolution.PRESERVE_AMBIGUOUS,
                     TombstoneResolution.NO_TOMBSTONE -> Unit
                 }
-                val restoredName = if (archived.isDeleted == true) archived.name else archived.name.uniqueName(names)
-                val restored = archived.toWorkCollection(
-                    nameOverride = restoredName,
-                    exportedAt = exportedAt
-                )
+                // DATA-7 (X-12), iOS: a new collection keeps the archive's name, even when a
+                // local collection already uses it (no "(Restored)" suffix).
+                val restored = archived.toWorkCollection(exportedAt = exportedAt)
                 collectionsById[id] = restored.copy(
                     workIds = restored.workIds.map { remapWorkId(it, workIdRemap) }.distinct()
                 )
-                if (!restored.isDeleted) names += restoredName
                 created += 1
             } else if (mode == BackupImportMode.MERGE) {
                 // Add-only: keep the local name/fields. Still attach incoming
@@ -1666,7 +1675,6 @@ object BackupMergeService {
                 collectionsById[id] = fillCollectionFields(
                     base, archived, incomingWins = true, exportedAt = exportedAt
                 )
-                if (!archivedIsDeleted) names += archived.name
                 updated += 1
             }
         }
@@ -1762,7 +1770,6 @@ object BackupMergeService {
         val searchesById = current.associateByTo(linkedMapOf()) {
             BackupPaths.normalizeIdForComparison(it.id)
         }
-        val names = current.mapTo(mutableSetOf()) { it.name }
         var created = 0
         var updated = 0
 
@@ -1782,12 +1789,8 @@ object BackupMergeService {
             }
             val existing = searchesById[id]
             if (existing == null) {
-                val restoredName = archived.name.uniqueName(names)
-                searchesById[id] = archived.toSavedSearch(
-                    nameOverride = restoredName,
-                    exportedAt = exportedAt
-                )
-                names += restoredName
+                // DATA-7 (X-12), iOS: the archive's name, never a "(Restored)" variant.
+                searchesById[id] = archived.toSavedSearch(exportedAt = exportedAt)
                 created += 1
             } else {
                 // DATA-4, iOS: a visit moves forward, or Replace takes the archive's.
@@ -1939,7 +1942,7 @@ object BackupMergeService {
             if (existing == null) {
                 // Same branches as before. The counts are the decision this
                 // restore already made; an existing queue is not re-checked.
-                when (tombstoneIndex.queueResolution(id, incomingModified)) {
+                when (tombstoneIndex.queueResolution(id, incomingModified, archived)) {
                     TombstoneResolution.SUPPRESS_STALE -> {
                         suppressedQueues += 1
                         return@forEach
@@ -2698,16 +2701,6 @@ object BackupMergeService {
         return LazyByteMap(source.keys.associate { key -> BackupPaths.normalizeIdForComparison(key) to { source[key] } })
     }
 
-    private fun String.uniqueName(existingNames: Set<String>): String {
-        if (this !in existingNames) return this
-        var index = 1
-        while (true) {
-            val candidate = "$this (Restored${if (index == 1) "" else " $index"})"
-            if (candidate !in existingNames) return candidate
-            index += 1
-        }
-    }
-
     private fun mergeStringLists(a: List<String>, b: List<String>): List<String> {
         return (a + b).normalizedNames()
     }
@@ -2942,23 +2935,24 @@ enum class TombstoneResolution {
 }
 
 /**
- * DATA-1. Adoption of deletion markers whose kind this build does not apply
- * ([SyncTombstoneRecordType.isPassThrough]), following iOS `KudosBackupService.restore`:
- * signed and from a trusted key or dropped (`TombstoneSigning.shouldAdopt`), `lastModifiedAt`
- * pinned to the signed `createdAt` and clamped to `exportedAt`, one marker per
- * `recordTypeRaw|recordID`, and the newest deletion wins (a tie goes to a permanent reason).
+ * Adoption of signed deletion markers, following iOS `KudosBackupService.restore`: one marker per
+ * `recordTypeRaw|recordID` (both inside the signed payload), and the newest deletion wins, a tie
+ * going to a permanent reason (`SyncTombstones.replaces`). A later deletion is carried onto the row
+ * already on file, with every signed field, so the device keeps one row per record and that row
+ * keeps verifying.
  *
- * An adopted marker is only stored and written back out. [TombstoneIndex] ignores these kinds,
- * so nothing local is suppressed or removed by them.
+ * DATA-1 used this for markers of a kind this build does not apply ([adoptPassThrough]); DATA-7
+ * (X-7) uses the same key for every kind ([place]). Before, a known kind replaced a held row only
+ * when it had the same row id and the same AO3 id and URL, and only when strictly later.
  */
-internal class PassThroughTombstones(local: List<SyncTombstone>) {
+internal class TombstoneAdoption(local: List<SyncTombstone>) {
     /** `recordTypeRaw|recordID` to the normalized row id that holds it. */
     private val heldIdByRecord = linkedMapOf<String, String>()
 
     init {
         // iOS keys the local set the same way and keeps the later of two rows; a tie keeps the first.
         val rows = linkedMapOf<String, SyncTombstone>()
-        local.filter { SyncTombstoneRecordType.isPassThrough(it.recordTypeRaw) }.forEach { row ->
+        local.forEach { row ->
             val key = recordKey(row)
             val prior = rows[key]
             if (prior == null || row.lastModifiedAt.isAfter(prior.lastModifiedAt)) rows[key] = row
@@ -2966,7 +2960,8 @@ internal class PassThroughTombstones(local: List<SyncTombstone>) {
         rows.forEach { (key, row) -> heldIdByRecord[key] = BackupPaths.normalizeIdForComparison(row.id) }
     }
 
-    fun adopt(
+    /** DATA-1: a kind this build does not apply. Signed and trusted, or dropped. */
+    fun adoptPassThrough(
         archived: BackupTombstone,
         exportedAt: Instant?,
         now: Instant,
@@ -2981,6 +2976,15 @@ internal class PassThroughTombstones(local: List<SyncTombstone>) {
             unknownSignerIds += BackupPaths.normalizeIdForComparison(incoming.id)
             return
         }
+        place(incoming, tombstonesById, adopted)
+    }
+
+    /** Puts a verified, trusted marker into [tombstonesById] by its record, as iOS does. */
+    fun place(
+        incoming: SyncTombstone,
+        tombstonesById: MutableMap<String, SyncTombstone>,
+        adopted: MutableList<SyncTombstone>
+    ) {
         val key = recordKey(incoming)
         val heldId = heldIdByRecord[key]
         val held = heldId?.let { tombstonesById[it] }
@@ -3010,7 +3014,7 @@ internal class PassThroughTombstones(local: List<SyncTombstone>) {
         adopted += incoming
     }
 
-    private companion object {
+    companion object {
         /** iOS `SyncTombstones.isPermanent` reasons. */
         val PERMANENT_REASONS = setOf("workPermanentlyDeleted", "collectionPermanentlyDeleted", "queuePermanentlyDeleted")
 
@@ -3056,21 +3060,23 @@ internal class TombstoneIndex(
             val type = tombstone.recordTypeRaw
             val recordId = BackupPaths.normalizeIdForComparison(tombstone.recordID)
             when (type) {
+                // DATA-7 (X-7): iOS indexes works, collections and queues with
+                // `SyncTombstones.replaces`, so on an equal date a permanent delete wins.
                 SyncTombstoneRecordType.SAVED_WORK -> {
-                    indexNewest(workById, recordId, tombstone)
-                    tombstone.ao3WorkID?.let { indexNewest(workByAo3Id, it, tombstone) }
+                    indexNewest(workById, recordId, tombstone, permanentWinsTie = true)
+                    tombstone.ao3WorkID?.let { indexNewest(workByAo3Id, it, tombstone, permanentWinsTie = true) }
                     canonicalSourceUrl(tombstone.sourceURL)?.let { url ->
-                        indexNewest(workBySourceUrl, url, tombstone)
+                        indexNewest(workBySourceUrl, url, tombstone, permanentWinsTie = true)
                     }
                 }
                 SyncTombstoneRecordType.READING_QUEUE ->
-                    indexNewest(queueById, recordId, tombstone)
+                    indexNewest(queueById, recordId, tombstone, permanentWinsTie = true)
                 SyncTombstoneRecordType.READING_QUEUE_MEMBERSHIP ->
                     indexNewest(membershipById, recordId, tombstone)
                 SyncTombstoneRecordType.READING_ANNOTATION ->
                     indexNewest(annotationById, recordId, tombstone)
                 SyncTombstoneRecordType.WORK_COLLECTION ->
-                    indexNewest(collectionById, recordId, tombstone)
+                    indexNewest(collectionById, recordId, tombstone, permanentWinsTie = true)
                 SyncTombstoneRecordType.WORK_COLLECTION_MEMBERSHIP -> {
                     // android-v0.2.1-alpha stored "$collectionId:$workId"; rewrite
                     // to the XOR-UUID key so legacy rows still suppress resurrection.
@@ -3109,7 +3115,8 @@ internal class TombstoneIndex(
     }
 
     fun suppressesWorkResurrection(archived: BackupWork): Boolean {
-        val byAo3 = archived.ao3WorkID?.let { workByAo3Id[it] }
+        // iOS `suppressesResurrection`: the AO3 id the record carries, else the one its URL names.
+        val byAo3 = (archived.ao3WorkID ?: iosAo3WorkIdFromUrl(archived.sourceURL))?.let { workByAo3Id[it] }
         val byUrl = canonicalSourceUrl(archived.sourceURL)?.let { workBySourceUrl[it] }
         val byId = workById[BackupPaths.normalizeIdForComparison(archived.id)]
         val tombstone = byAo3 ?: byUrl ?: byId ?: return false
@@ -3126,13 +3133,57 @@ internal class TombstoneIndex(
                 now
             ) ?: Instant.EPOCH
         }
+        if (isRecentlyDeletedCopy(
+                archived.isDeleted, archived.deletedAt, archived.permanentDeletionScheduledAt,
+                archivedModified, tombstone, WORK_PERMANENTLY_DELETED
+            )
+        ) {
+            return false
+        }
         return !tombstone.lastModifiedAt.isBefore(archivedModified)
     }
 
-    fun queueResolution(id: String, incomingModifiedAt: Instant?): TombstoneResolution {
+    /**
+     * DATA-7 (X-6), iOS T-541 (`suppressesResurrection` and `isRecentlyDeletedCopy`). Moving a
+     * record to Recently Deleted stamps it and records its tombstone in the same moment, so the
+     * archive's own copy of it always looks "older than its deletion". That copy is the deletion,
+     * not something it predates: it is restored into Recently Deleted while its recovery window is
+     * open (the archive's schedule, else `deletedAt` + 90 days, still ahead of [now]) and the
+     * tombstone is no more than 120 seconds after the copy's own clock. Never for a permanent delete,
+     * which a delete right after the move would otherwise look like.
+     */
+    private fun isRecentlyDeletedCopy(
+        isDeleted: Boolean?,
+        deletedAtRaw: String?,
+        scheduledAtRaw: String?,
+        modifiedAt: Instant?,
+        tombstone: SyncTombstone?,
+        permanentReason: String
+    ): Boolean {
+        if (isDeleted != true || tombstone == null || tombstone.deletionReason == permanentReason) return false
+        val deletedAt = BackupValidator.parseClampedOptionalInstant(deletedAtRaw, now) ?: return false
+        val scheduled = BackupValidator.parseClampedOptionalInstant(scheduledAtRaw, now)
+            ?: deletedAt.plus(WorkRepository.RECOVERY_WINDOW)
+        val reference = maxOf(modifiedAt ?: deletedAt, deletedAt)
+        return scheduled.isAfter(now) && !tombstone.lastModifiedAt.isAfter(reference.plus(RECENTLY_DELETED_GRACE))
+    }
+
+    fun queueResolution(
+        id: String,
+        incomingModifiedAt: Instant?,
+        archived: BackupReadingQueue? = null
+    ): TombstoneResolution {
+        val tombstone = queueById[BackupPaths.normalizeIdForComparison(id)]
+        if (archived != null && isRecentlyDeletedCopy(
+                archived.isDeleted, archived.deletedAt, archived.permanentDeletionScheduledAt,
+                incomingModifiedAt, tombstone, QUEUE_PERMANENTLY_DELETED
+            )
+        ) {
+            return TombstoneResolution.NO_TOMBSTONE
+        }
         return SyncMerge.tombstoneResolution(
             incomingModifiedAt = incomingModifiedAt,
-            tombstoneDeletedAt = queueById[BackupPaths.normalizeIdForComparison(id)]?.lastModifiedAt
+            tombstoneDeletedAt = tombstone?.lastModifiedAt
         )
     }
 
@@ -3165,11 +3216,22 @@ internal class TombstoneIndex(
         )
     }
 
-    fun collectionResolution(id: String, incomingModifiedAt: Instant?): TombstoneResolution {
+    fun collectionResolution(
+        id: String,
+        incomingModifiedAt: Instant?,
+        archived: BackupCollection? = null
+    ): TombstoneResolution {
+        val tombstone = collectionById[BackupPaths.normalizeIdForComparison(id)]
+        if (archived != null && isRecentlyDeletedCopy(
+                archived.isDeleted, archived.deletedAt, archived.permanentDeletionScheduledAt,
+                incomingModifiedAt, tombstone, COLLECTION_PERMANENTLY_DELETED
+            )
+        ) {
+            return TombstoneResolution.NO_TOMBSTONE
+        }
         return SyncMerge.tombstoneResolution(
             incomingModifiedAt = incomingModifiedAt,
-            tombstoneDeletedAt = collectionById[BackupPaths.normalizeIdForComparison(id)]
-                ?.lastModifiedAt
+            tombstoneDeletedAt = tombstone?.lastModifiedAt
         )
     }
 
@@ -3244,13 +3306,27 @@ internal class TombstoneIndex(
     private fun <K> indexNewest(
         map: MutableMap<K, SyncTombstone>,
         key: K,
-        tombstone: SyncTombstone
+        tombstone: SyncTombstone,
+        permanentWinsTie: Boolean = false
     ) {
         val existing = map[key]
-        if (existing != null && !existing.lastModifiedAt.isBefore(tombstone.lastModifiedAt)) {
-            return
+        if (existing != null) {
+            val replaces = if (permanentWinsTie) {
+                TombstoneAdoption.replaces(tombstone, existing)
+            } else {
+                tombstone.lastModifiedAt.isAfter(existing.lastModifiedAt)
+            }
+            if (!replaces) return
         }
         map[key] = tombstone
+    }
+
+    private companion object {
+        const val WORK_PERMANENTLY_DELETED = "workPermanentlyDeleted"
+        const val COLLECTION_PERMANENTLY_DELETED = "collectionPermanentlyDeleted"
+        const val QUEUE_PERMANENTLY_DELETED = "queuePermanentlyDeleted"
+        /** iOS: a tombstone up to 120 seconds after the copy's clock is the move to Recently Deleted. */
+        val RECENTLY_DELETED_GRACE: java.time.Duration = java.time.Duration.ofSeconds(120)
     }
 }
 
@@ -3285,4 +3361,34 @@ internal fun mayRestoreEpub(
             local.effectiveLastModifiedAt, incomingModifiedAt
         )
     )
+}
+
+/**
+ * iOS `WorkTags.ao3WorkID(from:)`: the path component after `works`, read as a whole integer.
+ * Stricter than [WorkTags.ao3WorkIdFromUrl] (`/works/12abc` is no id here), as iOS is.
+ */
+internal fun iosAo3WorkIdFromUrl(urlString: String): Int? {
+    val path = runCatching { java.net.URI(urlString.trim()).path }.getOrNull() ?: return null
+    val parts = path.split('/').filter { it.isNotEmpty() }
+    val index = parts.indexOf("works")
+    if (index < 0 || index + 1 >= parts.size) return null
+    return parts[index + 1].toIntOrNull()
+}
+
+/** iOS `KudosBackupService.mergedText`: blank incoming text never overwrites; otherwise a winning record or an empty local value takes it. */
+internal fun iosMergedText(current: String, incoming: String, incomingWins: Boolean): String {
+    if (incoming.isBlank()) return current
+    return if (current.isEmpty() || incomingWins) incoming else current
+}
+
+/** iOS `KudosBackupService.mergedPositive`: a zero or negative incoming count is no value. */
+internal fun iosMergedPositive(current: Int, incoming: Int, incomingWins: Boolean): Int {
+    if (incoming <= 0) return current
+    return if (current == 0 || incomingWins) incoming else current
+}
+
+/** [iosMergedPositive] for Android's optional counters, where `null` is iOS's `0`. */
+internal fun iosMergedPositive(current: Int?, incoming: Int?, incomingWins: Boolean): Int? {
+    if (incoming == null || incoming <= 0) return current
+    return if (current == null || current == 0 || incomingWins) incoming else current
 }

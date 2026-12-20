@@ -537,13 +537,18 @@ class BackupTrustPhase2Test {
         assertEquals(pub, stored.signerPublicKey)
     }
 
+    /**
+     * iOS `NewestTombstoneWinsTests.theAdoptedRowStillVerifiesAndTakesTheSignedIdentity` (DATA-7,
+     * X-7): the AO3 id and URL are inside the signed payload, so a later deletion of the same record
+     * carries them onto the row on file with its signature, and the row still verifies.
+     */
     @Test
-    fun aLaterSameRowCannotChangeTheSignedWorkIdentity() = runTest {
+    fun aLaterDeletionOfTheSameRecordTakesTheSignedIdentityAndStillVerifies() = runTest {
         val (key, pub) = trustedPeer()
         seedOwnWorkTombstone(at = EARLIER)
         val changedIdentity = TombstoneSigning.signWithRawKey(
             SyncTombstone(
-                id = TOMBSTONE_ID,
+                id = PEER_ROW,
                 recordID = WORK_K,
                 recordTypeRaw = SyncTombstoneRecordType.SAVED_WORK,
                 createdAt = Instant.parse(LATER),
@@ -553,10 +558,12 @@ class BackupTrustPhase2Test {
             ), key, pub
         ).toBackupTombstone()
         importTombstone(changedIdentity)
-        val held = database.syncTombstoneDao().getAll().single()
-        assertEquals(4242, held.ao3WorkID)
-        assertEquals("https://archiveofourown.org/works/4242", held.sourceURL)
-        assertEquals(Instant.parse(EARLIER), held.lastModifiedAt)
+        val held = database.syncTombstoneDao().getAll().single().toDomain()
+        assertEquals(TOMBSTONE_ID, held.id)
+        assertEquals(9999, held.ao3WorkID)
+        assertEquals("https://archiveofourown.org/works/9999", held.sourceURL)
+        assertEquals(Instant.parse(LATER), held.lastModifiedAt)
+        assertTrue(TombstoneSigning.verify(held))
     }
 
     @Test

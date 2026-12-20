@@ -393,7 +393,9 @@ fun BackupWork.toSavedWork(
         dateUpdated = dateUpdated.orEmpty(),
         bookmarks = bookmarks,
         ao3SeriesID = ao3SeriesID,
-        ao3WorkID = ao3WorkID,
+        // DATA-7 (X-2d), iOS `apply`: `archived.ao3WorkID ?? WorkTags.ao3WorkID(from: archived.sourceURL)`
+        // for a row this device does not have yet; an existing row keeps its own (local-first).
+        ao3WorkID = ao3WorkID ?: iosAo3WorkIdFromUrl(sourceURL),
         legacyReaderProgress = readerProgress,
         epubDigest = epubDigest.orEmpty(),
         assetIdentifier = assetIdentifier.orEmpty(),
