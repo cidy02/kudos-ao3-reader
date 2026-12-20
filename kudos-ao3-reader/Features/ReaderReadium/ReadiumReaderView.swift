@@ -183,6 +183,11 @@ struct ReadiumReaderView: View {
     /// navigator settles somewhere other than its opening landing.
     @State private var initialPositionPersistence =
         ReadiumInitialPositionPersistenceGate(protectsOpeningPosition: false)
+    /// Resume the previous `openBook` chose, kept across `book.open` clearing
+    /// the presented page. A second card toggle before the new spread paints
+    /// reads it back instead of `initialSpineIndex`.
+    @State private var reloadAnchorFileURL: URL?
+    @State private var reloadAnchorLocator: Locator?
     /// Native comments sheet over the reader (only for AO3-backed works).
     @State private var showingComments = false
     /// The iPhone's top-right fan is open (T-645).
@@ -2124,15 +2129,26 @@ struct ReadiumReaderView: View {
         // A recreate already has a page: flush that locator before beginSession
         // reseeds from disk, and do not reopen a comment deep link.
         let book = book
+        let inFlightLocator = ReadiumReaderPersistence.inFlightResumeLocator(
+            hasPresentedFirstPage: book.hasPresentedFirstPage,
+            reloadFileURL: reloadAnchorFileURL,
+            workFileURL: work.fileURL,
+            reloadLocator: reloadAnchorLocator
+        )
         let resume = ReadiumReaderPersistence.resumeForBookReload(
             hasPresentedFirstPage: book.hasPresentedFirstPage,
             liveLocator: book.locatorForSameFileReload(of: work.fileURL),
+            inFlightLocator: inFlightLocator,
             savedLocatorString: work.readiumLocator,
             initialSpineIndex: initialSpineIndex,
             legacySpineIndex: work.lastSpineIndex,
             allowsPersistence: initialPositionPersistence.allowsPersistence,
             flushLivePosition: { flushProgress(shelfStamp: false) }
         )
+        // Store before `await book.open`, which clears the presented page on
+        // its first synchronous lines. The next toggle in that window reads this.
+        reloadAnchorFileURL = work.fileURL
+        reloadAnchorLocator = resume.locator
         initialPositionPersistence = ReadiumReaderPersistence.beginSession(
             for: work,
             progressPersistence: progressPersistence,

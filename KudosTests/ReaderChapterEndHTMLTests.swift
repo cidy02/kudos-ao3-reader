@@ -341,6 +341,198 @@ struct ReaderChapterEndHTMLTests {
         #expect(legacy.openingSpineIndex == nil)
     }
 
+    /// A second card toggle before the reloaded spread paints. `book.open` has
+    /// already cleared the presented page, so the resume stored before that
+    /// clear is the page. A left deep link stays open; an unmoved one reopens
+    /// on its landing and does not overwrite the saved resume. Deleting the
+    /// `inFlightLocator` branch in `sessionResume` makes the left case fall
+    /// through to `initialSpineIndex` and skip the flush.
+    /// `ReadiumReaderView.openBook` passes `inFlightResumeLocator` into
+    /// `resumeForBookReload`, then `beginSession(initialSpineIndex:)`.
+    @Test func secondReloadBeforePaintKeepsThePageAndTheGate() throws {
+        let context = try makeEndCardContext()
+        let work = SavedWork(title: "Tide Table", author: "M. Hale")
+        let saved = try pageString(href: "ch1.xhtml", progression: 0.2, position: 3, total: 0.1)
+        work.readiumLocator = saved
+        work.lastSpineIndex = 2
+        context.insert(work)
+        try context.save()
+        let sections = spineSections()
+        let persistence = ReadiumProgressPersistence()
+        defer { persistence.cancelTrailingWrite() }
+        _ = ReadiumReaderPersistence.beginSession(
+            for: work,
+            progressPersistence: persistence,
+            initialSpineIndex: nil,
+            sections: { sections },
+            in: context
+        )
+
+        let leftPage = try makePage(href: "ch5.xhtml", progression: 0.55, position: 12, total: 0.4)
+        var leftFlushed = false
+        let left = ReadiumReaderPersistence.resumeForBookReload(
+            hasPresentedFirstPage: false,
+            liveLocator: nil,
+            inFlightLocator: leftPage,
+            savedLocatorString: work.readiumLocator,
+            initialSpineIndex: 4,
+            legacySpineIndex: work.lastSpineIndex,
+            allowsPersistence: true,
+            flushLivePosition: {
+                leftFlushed = true
+                ReadiumReaderPersistence.flushProgress(
+                    liveLocator: leftPage,
+                    work: work,
+                    sections: sections,
+                    progressPersistence: persistence,
+                    allowsPersistence: true,
+                    exitCommitted: false,
+                    shelfStamp: false,
+                    in: context
+                )
+            }
+        )
+        #expect(leftFlushed)
+        #expect(left.flushLivePosition)
+        #expect(left.openingSpineIndex == nil)
+        #expect(left.fallbackSpineIndex == nil)
+        #expect(left.locator?.locations.progression == 0.55)
+        #expect(left.locator?.locations.position == 12)
+        #expect(left.locator?.locations.totalProgression == 0.4)
+        let reopened = ReadiumReaderPersistence.beginSession(
+            for: work,
+            progressPersistence: persistence,
+            initialSpineIndex: left.openingSpineIndex,
+            sections: { sections },
+            in: context
+        )
+        #expect(reopened.allowsPersistence)
+        let storedLeft = try #require(parsed(work.readiumLocator))
+        let persistedLeft = try #require(leftPage.persistenceString)
+        let roundTrip = try #require(parsed(persistedLeft))
+        #expect(storedLeft.position == 12)
+        #expect(storedLeft.progression == roundTrip.progression)
+        #expect(storedLeft.total == roundTrip.total)
+
+        work.readiumLocator = saved
+        work.lastSpineIndex = 2
+        try context.save()
+        let landing = try makePage(href: "ch5.xhtml", progression: 0.05, position: 20, total: 0.8)
+        var landingFlushed = false
+        let unmoved = ReadiumReaderPersistence.resumeForBookReload(
+            hasPresentedFirstPage: false,
+            liveLocator: nil,
+            inFlightLocator: landing,
+            savedLocatorString: work.readiumLocator,
+            initialSpineIndex: 4,
+            legacySpineIndex: work.lastSpineIndex,
+            allowsPersistence: false,
+            flushLivePosition: {
+                landingFlushed = true
+                ReadiumReaderPersistence.flushProgress(
+                    liveLocator: landing,
+                    work: work,
+                    sections: sections,
+                    progressPersistence: persistence,
+                    allowsPersistence: false,
+                    exitCommitted: false,
+                    shelfStamp: false,
+                    in: context
+                )
+            }
+        )
+        #expect(!landingFlushed)
+        #expect(!unmoved.flushLivePosition)
+        #expect(unmoved.openingSpineIndex == 4)
+        #expect(unmoved.fallbackSpineIndex == nil)
+        #expect(unmoved.locator?.locations.progression == 0.05)
+        #expect(unmoved.locator?.locations.position == 20)
+        #expect(unmoved.locator?.locations.totalProgression == 0.8)
+        let stillArmed = ReadiumReaderPersistence.beginSession(
+            for: work,
+            progressPersistence: persistence,
+            initialSpineIndex: unmoved.openingSpineIndex,
+            sections: { sections },
+            in: context
+        )
+        #expect(!stillArmed.allowsPersistence)
+        #expect(parsed(work.readiumLocator)?.position == 3)
+        #expect(parsed(work.readiumLocator)?.progression == 0.2)
+        #expect(work.lastSpineIndex == 2)
+
+        let stale = try makePage(href: "ch1.xhtml", progression: 0.1, position: 2, total: 0.05)
+        var staleFlushed = false
+        let presented = ReadiumReaderPersistence.resumeForBookReload(
+            hasPresentedFirstPage: true,
+            liveLocator: leftPage,
+            inFlightLocator: stale,
+            savedLocatorString: saved,
+            initialSpineIndex: 4,
+            legacySpineIndex: 2,
+            allowsPersistence: true,
+            flushLivePosition: { staleFlushed = true }
+        )
+        #expect(staleFlushed)
+        #expect(presented.locator?.locations.position == 12)
+        #expect(presented.locator?.locations.progression == 0.55)
+        #expect(presented.openingSpineIndex == nil)
+        #expect(presented.fallbackSpineIndex == nil)
+
+        var firstOpenFlushed = false
+        let firstOpen = ReadiumReaderPersistence.resumeForBookReload(
+            hasPresentedFirstPage: false,
+            liveLocator: leftPage,
+            inFlightLocator: nil,
+            savedLocatorString: saved,
+            initialSpineIndex: 4,
+            legacySpineIndex: 2,
+            allowsPersistence: true,
+            flushLivePosition: { firstOpenFlushed = true }
+        )
+        #expect(!firstOpenFlushed)
+        #expect(firstOpen.locator == nil)
+        #expect(firstOpen.fallbackSpineIndex == 4)
+        #expect(firstOpen.openingSpineIndex == 4)
+    }
+
+    /// The stored resume is only for this file, and only while the new spread
+    /// has not painted. Deleting the file or presented-page check in
+    /// `inFlightResumeLocator` makes the other-file or on-screen case return
+    /// the stored page. `openBook` calls this and passes the result as
+    /// `inFlightLocator`.
+    @Test func inFlightResumeLocatorIsTheSameFileBeforePaint() throws {
+        let file = URL(fileURLWithPath: "/tmp/kudos-endcard-same.epub")
+        let other = URL(fileURLWithPath: "/tmp/kudos-endcard-other.epub")
+        let page = try makePage(href: "ch5.xhtml", progression: 0.55, position: 12, total: 0.4)
+        let kept = try #require(ReadiumReaderPersistence.inFlightResumeLocator(
+            hasPresentedFirstPage: false,
+            reloadFileURL: file,
+            workFileURL: file,
+            reloadLocator: page
+        ))
+        #expect(kept.locations.progression == 0.55)
+        #expect(kept.locations.position == 12)
+        #expect(kept.locations.totalProgression == 0.4)
+        #expect(ReadiumReaderPersistence.inFlightResumeLocator(
+            hasPresentedFirstPage: false,
+            reloadFileURL: file,
+            workFileURL: other,
+            reloadLocator: page
+        ) == nil)
+        #expect(ReadiumReaderPersistence.inFlightResumeLocator(
+            hasPresentedFirstPage: true,
+            reloadFileURL: file,
+            workFileURL: file,
+            reloadLocator: page
+        ) == nil)
+        #expect(ReadiumReaderPersistence.inFlightResumeLocator(
+            hasPresentedFirstPage: false,
+            reloadFileURL: nil,
+            workFileURL: file,
+            reloadLocator: page
+        ) == nil)
+    }
+
     /// The page inside the debounce window is mid-chapter. Deleting
     /// `resumeForBookReload`'s flush, or `sessionResume`'s live-locator branch,
     /// leaves the saved position in place.

@@ -54,6 +54,10 @@ enum ReadiumReaderPersistence {
     /// which would otherwise snap back to `initialSpineIndex`. The live page is
     /// flushed first when this session is allowed to persist, so a debounced
     /// settle is not discarded when `beginSession` reseeds from disk.
+    ///
+    /// `book.open` clears that presented page before its first await. A second
+    /// recreate in that window has no live locator; `inFlightLocator` is the
+    /// resume the previous open already chose for this file.
     struct SessionResume: Equatable {
         var locator: Locator?
         var fallbackSpineIndex: Int?
@@ -63,16 +67,28 @@ enum ReadiumReaderPersistence {
         var flushLivePosition: Bool
     }
 
+    /// The locator the previous `openBook` stored for `workFileURL`, before
+    /// `book.open` cleared the presented page. Nil once a spread is on screen
+    /// (the live locator wins) and nil for a different EPUB.
+    static func inFlightResumeLocator(
+        hasPresentedFirstPage: Bool,
+        reloadFileURL: URL?,
+        workFileURL: URL,
+        reloadLocator: Locator?
+    ) -> Locator? {
+        guard !hasPresentedFirstPage, reloadFileURL == workFileURL else { return nil }
+        return reloadLocator
+    }
+
     static func sessionResume(
         hasPresentedFirstPage: Bool,
         liveLocator: Locator?,
+        inFlightLocator: Locator? = nil,
         savedLocatorString: String,
         initialSpineIndex: Int?,
         legacySpineIndex: Int,
         allowsPersistence: Bool
     ) -> SessionResume {
-        // Before the first spread, `currentLocator` is empty or a seed. A reload
-        // then is still the first open (deep link, saved locator, or legacy chapter).
         if hasPresentedFirstPage, let liveLocator {
             return SessionResume(
                 locator: liveLocator,
@@ -81,6 +97,21 @@ enum ReadiumReaderPersistence {
                 flushLivePosition: allowsPersistence
             )
         }
+        // Second recreate before the new spread paints: the presented page is
+        // already cleared, so reuse the resume chosen just before that clear.
+        // `allowsPersistence` is the gate the previous `beginSession` left, so a
+        // deep link the reader has left stays open and an unmoved one stays armed.
+        if let inFlightLocator {
+            return SessionResume(
+                locator: inFlightLocator,
+                fallbackSpineIndex: nil,
+                openingSpineIndex: allowsPersistence ? nil : initialSpineIndex,
+                flushLivePosition: allowsPersistence
+            )
+        }
+        // No page yet, and no resume stored for this open: still the first open
+        // (deep link, saved locator, or legacy chapter). A live locator passed
+        // in here is a seed and is ignored.
         if let initialSpineIndex {
             return SessionResume(
                 locator: nil,
@@ -102,6 +133,7 @@ enum ReadiumReaderPersistence {
     static func resumeForBookReload(
         hasPresentedFirstPage: Bool,
         liveLocator: Locator?,
+        inFlightLocator: Locator? = nil,
         savedLocatorString: String,
         initialSpineIndex: Int?,
         legacySpineIndex: Int,
@@ -111,6 +143,7 @@ enum ReadiumReaderPersistence {
         let resume = sessionResume(
             hasPresentedFirstPage: hasPresentedFirstPage,
             liveLocator: liveLocator,
+            inFlightLocator: inFlightLocator,
             savedLocatorString: savedLocatorString,
             initialSpineIndex: initialSpineIndex,
             legacySpineIndex: legacySpineIndex,
