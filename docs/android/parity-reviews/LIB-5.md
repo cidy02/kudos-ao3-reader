@@ -106,6 +106,11 @@ iOS files followed: `Models/Models.swift` (`ReadingQueueMembership`, `ReadingQue
 - `library/QueueSectionsScreenTest.kt` (Robolectric Compose): the four sections with the Waiting
   caption and collapsed Finished; "Sort into line" under the banner; Sort opens Sort New, Keep, All
   sorted, Undo.
+- Two older tests changed with the iOS rules (not the code): `HomeLowerSectionsComposeTest`'s
+  "All finished" queue now holds a finished *and complete* work, because iOS
+  `ReadingQueueFacts.section` keeps a finished WIP In line and `partition` makes it up next; the
+  Sort New screen test checks the swipe hint by test tag and checks that TalkBack can't read it,
+  because iOS's `swipeHint` is `.accessibilityHidden(true)`.
 - Backup round-trip of state and origin was DATA-4's (`QueueAndSessionBackupTest`); sorting now
   writes `stateWasRecorded`, which that test already proves travels.
 - Matrix rows: "Queues", "Backup round-trip".
@@ -139,11 +144,21 @@ iOS files followed: `Models/Models.swift` (`ReadingQueueMembership`, `ReadingQue
    the tombstone identity checks. Reverse/extend: add a witness counter to the merge.
 10. **Undo toast restores from snapshots taken by the repository**, not by the page, so a removal
     from the selection bar and from a row menu share one path. Reverse: inline `removeWork`.
+11. **Sort New's swipe hint carries a test tag** inside its cleared semantics (as
+    `SettingsAccountRestoringTag` does), so tests can find it while TalkBack still skips it.
+    Reverse: drop `testTag` from `SwipeHint` and the tag assertion in `QueueSectionsScreenTest`.
 
 ## Possible iOS bugs (not fixed)
 
-None confirmed. One thing worth a look: `AddToQueueView(works:)` enters even a one-work selection
-as New (the bulk initializer), while the same work from its own menu enters In line. Ported as is.
+None confirmed. Two things worth a look:
+
+- `ReadingQueueFacts.section` sends a work to Finished only when it is finished *and* complete,
+  and `isCaughtUpOnWIP` needs it unfinished, so a WIP the reader marked finished stays In line
+  for good. `partition` then falls back to the first In line work when none is unfinished, so
+  Home's queue row and the queue page show that finished WIP as up next (Start/Resume) instead
+  of "All finished". Ported as is.
+- `AddToQueueView(works:)` enters even a one-work selection as New (the bulk initializer),
+  while the same work from its own menu enters In line. Ported as is.
 
 ## Not checked here (device-only)
 

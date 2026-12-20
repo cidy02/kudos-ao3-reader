@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.room.Room
@@ -94,9 +95,13 @@ class QueueSectionsScreenTest {
     // iOS ReadingQueueBrowser: New banner, Up next, In line, Waiting with its caption, Finished collapsed.
     @Test fun thePageDrawsTheFourSections() {
         showPage()
-        compose.waitUntil(15_000) { compose.onAllNodesWithText("New, not sorted yet").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Added today").assertExists()
-        compose.onNodeWithContentDescription("Sort 1 new work").assertExists()
+        // iOS `newSectionHeader`: the banner is one button, "Sort 1 new work", valued by its subtitle;
+        // its drawn title and subtitle are not separate TalkBack elements.
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Sort 1 new work").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(
+            hasContentDescription("Sort 1 new work") and
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Added today")
+        ).assertExists()
         compose.onNodeWithText("In line").assertExists()
         compose.onNodeWithText("Waiting").assertExists()
         compose.onNodeWithText(ReadingQueueSectionKind.WAITING_CAPTION).assertExists()
@@ -120,7 +125,7 @@ class QueueSectionsScreenTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Sort all into line").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Sort all into line").performClick()
         compose.waitUntil(5_000) { stateOf("Fresh work") == ReadingQueueMembershipStates.IN_LINE }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("New, not sorted yet").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Sort 1 new work").fetchSemanticsNodes().isEmpty() }
     }
 
     // iOS QueueSortNewView: Sort opens one card at a time; Keep, then All sorted.
