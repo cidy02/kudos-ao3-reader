@@ -1,0 +1,137 @@
+package io.github.cidy02.kudos.library
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import io.github.cidy02.kudos.app.LocalPushedShellChrome
+import io.github.cidy02.kudos.app.PushedShellChrome
+import io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates
+import io.github.cidy02.kudos.core.model.SavedWork
+import io.github.cidy02.kudos.data.local.KudosDatabase
+import io.github.cidy02.kudos.files.WorkFileStore
+import io.github.cidy02.kudos.ui.theme.KudosTheme
+import io.github.cidy02.kudos.ui.theme.KudosThemeMode
+import io.github.cidy02.kudos.works.WorkRepository
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** LIB-5: the queue page's four sections, the New banner's two actions and Sort New. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "w411dp-h2400dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class QueueSectionsScreenTest {
+    @get:Rule val compose = createComposeRule()
+    private lateinit var database: KudosDatabase
+    private lateinit var works: WorkRepository
+    private lateinit var queues: ReadingQueueRepository
+    private val directory = Files.createTempDirectory("kudos-queue-sections")
+    private var queueId = ""
+
+    private fun work(n: Int, title: String) = SavedWork(
+        id = "${n}f000000-0000-4000-8000-00000000000$n", title = title, author = "Anonymous",
+        sourceUrl = "https://archiveofourown.org/works/${700 + n}", isSaved = true, chapters = "1/1", isComplete = true
+    )
+
+    @Before fun setUp(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).allowMainThreadQueries().build()
+        works = WorkRepository(database, WorkFileStore(directory))
+        queues = ReadingQueueRepository(database)
+        val lined = work(1, "Lined work")
+        val second = work(2, "Second lined")
+        val fresh = work(3, "Fresh work")
+        val waiting = work(4, "Waiting work").copy(
+            chapters = "3/?", isComplete = false, knownChapterCount = 3, lastSpineIndex = 2, lastScrollFraction = 1.0
+        )
+        val done = work(5, "Done work").copy(isFinished = true)
+        listOf(lined, second, fresh, waiting, done).forEach { works.upsert(it) }
+        val queue = queues.createQueue("Summer", keepsWorksOffline = false)
+        queueId = queue.id
+        queues.addWork(queue.id, lined.id, enqueueMissingEpub = false)
+        queues.addWork(queue.id, second.id, enqueueMissingEpub = false)
+        queues.addWork(queue.id, fresh.id, enqueueMissingEpub = false, state = ReadingQueueMembershipStates.NEW,
+            origin = QueueMembershipOrigin.manual)
+        queues.addWork(queue.id, waiting.id, enqueueMissingEpub = false)
+        queues.addWork(queue.id, done.id, enqueueMissingEpub = false)
+    }
+
+    @After fun tearDown() { database.close(); directory.toFile().deleteRecursively() }
+
+    private fun show(content: @Composable () -> Unit) {
+        val chrome = PushedShellChrome()
+        compose.setContent { KudosTheme(themeMode = KudosThemeMode.Light) {
+            CompositionLocalProvider(LocalPushedShellChrome provides chrome) {
+                Column { Row { chrome.trailingContent?.invoke(this) }; content() }
+            }
+        } }
+    }
+
+    private fun showPage() = show {
+        QueuePageScreen(queues, queueId, { 0L }, workRepository = works, onOpenWork = {}, onOpenReader = {}, onManageQueue = {})
+    }
+
+    private fun stateOf(title: String): String = runBlocking {
+        queues.listWorks(queueId).first { it.work?.title == title }.membership.stateRaw
+    }
+
+    // iOS ReadingQueueBrowser: New banner, Up next, In line, Waiting with its caption, Finished collapsed.
+    @Test fun thePageDrawsTheFourSections() {
+        showPage()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("New, not sorted yet").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Added today").assertExists()
+        compose.onNodeWithContentDescription("Sort 1 new work").assertExists()
+        compose.onNodeWithText("In line").assertExists()
+        compose.onNodeWithText("Waiting").assertExists()
+        compose.onNodeWithText(ReadingQueueSectionKind.WAITING_CAPTION).assertExists()
+        compose.onNodeWithContentDescription("Finished, 1 work").assertExists()
+        compose.onAllNodesWithContentDescription("Done work, Anonymous", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+        compose.onNodeWithContentDescription("Finished, 1 work").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Done work", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    // iOS `sortAllIntoLine`: one tap under the banner sorts every New work into line.
+    @Test fun sortIntoLineUnderTheBannerSortsTheNewWorks() {
+        showPage()
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Sort all into line").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Sort all into line").performClick()
+        compose.waitUntil(5_000) { stateOf("Fresh work") == ReadingQueueMembershipStates.IN_LINE }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("New, not sorted yet").fetchSemanticsNodes().isEmpty() }
+    }
+
+    // iOS QueueSortNewView: Sort opens one card at a time; Keep, then All sorted.
+    @Test fun sortOpensSortNewAndKeepSortsTheWork() {
+        showPage()
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Sort 1 new work").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Sort 1 new work").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Sort New").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("1 of 1 · Summer").assertExists()
+        compose.onNodeWithText("Swipe left to drop, right to keep").assertExists()
+        compose.onNodeWithContentDescription("Keep in queue").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("All sorted").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("1 kept · 0 left for later · 0 dropped").assertExists()
+        assertEquals(ReadingQueueMembershipStates.IN_LINE, stateOf("Fresh work"))
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitUntil(5_000) { stateOf("Fresh work") == ReadingQueueMembershipStates.NEW }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("1 of 1 · Summer").fetchSemanticsNodes().isNotEmpty() }
+    }
+}
