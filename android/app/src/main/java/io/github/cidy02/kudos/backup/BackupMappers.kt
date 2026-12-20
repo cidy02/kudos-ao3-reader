@@ -563,6 +563,7 @@ fun CoreBackupSettings.toBackupSettingsPayload(): BackupSettingsPayload {
         autoPreserveSeriesWorkThreshold = autoPreserveSeriesWorkThreshold,
         libraryPageArrangement = libraryPageArrangement?.toJson(),
         useEmbeddedCoverArt = useEmbeddedCoverArt,
+        readerPageTurn = readerPageTurn?.let(::JsonPrimitive),
         // iOS `capture`: nil when empty, so a device with no edits writes neither key.
         modifiedAt = modifiedAt.takeIf { it.isNotEmpty() }?.let { stamps ->
             JsonObject(stamps.mapValues { JsonPrimitive(BackupValidator.formatInstant(it.value)) })
@@ -597,9 +598,17 @@ fun BackupSettingsPayload.toCoreBackupSettings(): CoreBackupSettings {
         autoPreserveSeriesWorkThreshold = autoPreserveSeriesWorkThreshold,
         libraryPageArrangement = io.github.cidy02.kudos.core.model.LibraryPageArrangement
             .fromJson(libraryPageArrangement),
-        useEmbeddedCoverArt = useEmbeddedCoverArt
+        useEmbeddedCoverArt = useEmbeddedCoverArt,
+        readerPageTurn = pageTurnText(readerPageTurn)
     )
 }
+
+/**
+ * READ-10: iOS decodes `readerPageTurn` as `String?` with `try?`, so a JSON string is the stored
+ * value and anything else (null, a number, an object) reads as no value.
+ */
+internal fun pageTurnText(element: JsonElement?): String? =
+    (element as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 fun ReadingQueue.toBackupReadingQueue(tagNames: List<String> = emptyList()): BackupReadingQueue {
     return BackupReadingQueue(

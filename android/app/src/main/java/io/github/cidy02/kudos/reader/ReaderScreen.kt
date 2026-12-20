@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.ViewColumn
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.input.pointer.pointerInput
@@ -38,8 +39,8 @@ import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -502,6 +503,14 @@ private fun ReaderReading(
                 viewModel.addBookmarkAtProgress(progress, progress.locatorJson.orEmpty(), entry.title, editNote)
             }
             var scrubOriginLocator by remember(publication) { mutableStateOf<Locator?>(null) }
+            // READ-10 (iOS `ReadiumBook` turn attribution): an edge tap or key Readium accepts is
+            // the reader's own turn; the slider, the close drag and every programmatic move are not.
+            val turnAutoHide = remember(publication, navigatorController) {
+                ReaderTurnAutoHide(
+                    ingestionBlocked = { dismissOffsetY > 0f },
+                    scrubbing = { scrubOriginLocator != null }
+                ).also { navigatorController.turnAutoHide = it }
+            }
             var scrubViewport by remember(publication) { mutableStateOf<ReaderViewport?>(null) }
             var scrubValue by remember(publication) { mutableStateOf<Float?>(null) }
             var lastScrubPage by remember(publication) { mutableStateOf<Int?>(null) }
@@ -644,6 +653,34 @@ private fun ReaderReading(
                 }
             }
 
+            // READ-10 (iOS `hideControlsAfterTurn`): a committed turn hides the controls, never
+            // while something is open over the page or TalkBack runs, rechecked on the next frame.
+            val chromeOverlayOpen = fanMenuOpen || showTocSheet || settingsSheet != null || showSearchSheet ||
+                state.editingAnnotationId != null || confirmVoicePack || pronunciationTarget != null ||
+                rebuildingOriginal || endCard.bookmarkComposer != null
+            val currentChromeOverlayOpen by androidx.compose.runtime.rememberUpdatedState(chromeOverlayOpen)
+            val accessibilityManager = remember(context) {
+                context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+            }
+            fun turnHidesControls() = ReaderChromeAutoHide.hidesControls(
+                controlsShowing = chromeVisible,
+                overlayOpen = currentChromeOverlayOpen,
+                screenReaderRunning = accessibilityManager
+                    ?.let { it.isEnabled && it.isTouchExplorationEnabled } == true
+            )
+            androidx.compose.runtime.SideEffect {
+                turnAutoHide.onUserPageTurn = {
+                    if (turnHidesControls()) {
+                        scope.launch {
+                            androidx.compose.runtime.withFrameNanos { }
+                            if (turnHidesControls()) chromeVisible = false
+                        }
+                    }
+                }
+            }
+            val currentViewport by androidx.compose.runtime.rememberUpdatedState(state.viewport)
+            val spineCount = publication.readingOrder.size
+
             CompositionLocalProvider(LocalKudosTokens provides tokens) {
                 Box(
                     modifier = Modifier
@@ -698,6 +735,11 @@ private fun ReaderReading(
                         // launches the phone's browser, which would reach AO3.
                         onExternalLink = { url -> onOpenLink(url) },
                         fontDeclarations = state.preferences.fontDeclarations,
+                        pageTurnStyle = state.preferences.pageTurn,
+                        turnAutoHide = turnAutoHide,
+                        canTurn = { forward ->
+                            io.github.cidy02.kudos.reader.readium.readerCanTurn(currentViewport, spineCount, forward)
+                        },
                         onNavigatorReady = {
                             scope.launch {
                                 navigatorController.applyHighlightDecorations(state.highlights)
@@ -740,8 +782,8 @@ private fun ReaderReading(
                     // Floating Top Bar
                     AnimatedVisibility(
                         visible = chromeVisible,
-                        enter = fadeIn() + slideInVertically { -it },
-                        exit = fadeOut() + slideOutVertically { -it },
+                        enter = chromeFadeIn,
+                        exit = chromeFadeOut,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
@@ -758,8 +800,8 @@ private fun ReaderReading(
                     // Floating Fan Menu (More button -> pills & round actions)
                     AnimatedVisibility(
                         visible = chromeVisible,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
+                        enter = chromeFadeIn,
+                        exit = chromeFadeOut,
                         modifier = Modifier.align(Alignment.TopEnd)
                     ) {
                         val ao3Id = state.endOfWork.workId
@@ -895,8 +937,8 @@ private fun ReaderReading(
                         val commentsTarget = sections.commentsChapter(state.liveProgress?.spineIndex)
                         AnimatedVisibility(
                             visible = showsEndCard,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
+                            enter = chromeFadeIn,
+                            exit = chromeFadeOut,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             when (val end = endChrome) {
@@ -1009,8 +1051,8 @@ private fun ReaderReading(
                         // Read Aloud's bar under the end card's stack).
                         AnimatedVisibility(
                             visible = (chromeVisible && !showsEndCard) || showsMiniPlayer,
-                            enter = fadeIn() + slideInVertically { it },
-                            exit = fadeOut() + slideOutVertically { it },
+                            enter = chromeFadeIn,
+                            exit = chromeFadeOut,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             ReaderPositionCard(
@@ -1279,7 +1321,8 @@ private fun ReaderReading(
                             onScrollModeChange = viewModel::setScrollMode,
                             onTwoPageChange = viewModel::setTwoPage,
                             onKeepScreenAwakeChange = viewModel::setKeepScreenAwake,
-                            onFontFamilyChange = viewModel::setFontFamily
+                            onFontFamilyChange = viewModel::setFontFamily,
+                            onPageTurnChange = viewModel::setPageTurn
                         )
                     }
                 }
@@ -1306,6 +1349,7 @@ internal fun ReaderDisplaySheet(
     onTwoPageChange: (Boolean) -> Unit = {},
     onKeepScreenAwakeChange: (Boolean) -> Unit = {},
     onFontFamilyChange: (String?) -> Unit = {},
+    onPageTurnChange: (io.github.cidy02.kudos.core.model.ReaderPageTurnStyle) -> Unit = {},
     listeningContent: @Composable (@Composable (@Composable () -> Unit) -> Unit) -> Unit = { frame ->
         io.github.cidy02.kudos.settings.SettingsListeningContent(settingsRepository, frame)
     }
@@ -1385,11 +1429,12 @@ internal fun ReaderDisplaySheet(
 
             SettingsSection(
                 label = "Reading",
-                footnote = if (wide) {
+                // iOS `readingSectionFooter`: the spread line, then "Page Turn applies in Paged mode."
+                footnote = (if (wide) {
                     "On a wide screen, Paged mode can show two pages side by side."
                 } else {
                     "Choose whether you turn pages or scroll while reading."
-                }
+                }) + " " + io.github.cidy02.kudos.settings.PAGE_TURN_FOOTNOTE
             ) {
                 SubjectFormRow(
                     "Layout",
@@ -1406,6 +1451,14 @@ internal fun ReaderDisplaySheet(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                     )
                 }
+                // READ-10: iOS `ReaderLayoutSection`'s Page Turn, under Layout.
+                SubjectRowSeparator()
+                io.github.cidy02.kudos.settings.ReaderPageTurnRow(
+                    selected = preferences.pageTurn,
+                    paged = !preferences.scroll,
+                    onSelect = onPageTurnChange,
+                    leadingIcon = Icons.Outlined.SwapHoriz
+                )
                 if (wide || twoPage) {
                     SubjectRowSeparator()
                     SubjectFormRow(
@@ -1455,6 +1508,11 @@ internal fun ReaderDisplaySheet(
     }
     }
 }
+
+/** iOS `ReaderChromeAutoHide.fade`: every show and hide of the controls, `easeInOut` over 0.25 s. */
+private val chromeFadeEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+private val chromeFadeIn = fadeIn(tween(ReaderChromeAutoHide.FADE_MILLIS, easing = chromeFadeEasing))
+private val chromeFadeOut = fadeOut(tween(ReaderChromeAutoHide.FADE_MILLIS, easing = chromeFadeEasing))
 
 @Composable
 private fun ReaderErrorView(

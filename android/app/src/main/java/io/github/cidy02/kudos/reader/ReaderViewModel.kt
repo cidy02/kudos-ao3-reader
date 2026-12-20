@@ -797,6 +797,12 @@ class ReaderViewModel(
         }
     }
 
+    /** READ-10: Themes & Settings' Page Turn (iOS `@AppStorage(ReaderPageTurnStyle.storageKey)`). */
+    fun setPageTurn(style: io.github.cidy02.kudos.core.model.ReaderPageTurnStyle) {
+        updatePreferences { it.copy(pageTurn = style) }
+        viewModelScope.launch { settingsRepository.updateReaderPageTurn(style) }
+    }
+
     fun setBold(bold: Boolean) {
         updatePreferences { it.copy(bold = bold, publisherStyles = false) }
         viewModelScope.launch {

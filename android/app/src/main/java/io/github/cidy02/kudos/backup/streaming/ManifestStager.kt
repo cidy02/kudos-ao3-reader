@@ -216,8 +216,8 @@ object ManifestStager {
     }
 }
 
-/** Mirrors BackupSettingsPayload's typed fields. Its JsonElement field accepts any valid JSON, already
- * checked by ManifestTokenizer, so it is deliberately omitted to avoid building a large DOM. */
+/** Mirrors BackupSettingsPayload's typed fields. Its JsonElement fields accept any valid JSON, already
+ * checked by ManifestTokenizer, so they are deliberately omitted to avoid building a large DOM. */
 @Serializable
 internal data class RootSettingsShape(
     val readerFontID: String = "system",

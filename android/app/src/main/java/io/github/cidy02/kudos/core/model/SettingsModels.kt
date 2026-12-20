@@ -82,8 +82,49 @@ data class ReaderSettings(
     /** Exact reader paper colour from the custom well; device-local like iOS. */
     val readerCustomPaperHex: String? = null,
     /** iOS "keepScreenAwake" (KeepScreenAwake.swift): device-local, not in backups. */
-    val keepScreenAwake: Boolean = false
-)
+    val keepScreenAwake: Boolean = false,
+    /**
+     * iOS `readerPageTurn` (`ReaderPageTurnStyle.storageKey`), the raw stored string: null when
+     * never chosen, so a backup omits it, and an unknown string is kept for the round trip.
+     * Read the style through [pageTurnStyle].
+     */
+    val readerPageTurn: String? = null
+) {
+    /** The style the reader acts on: an absent or unknown string is Slide (iOS `stored(in:)`). */
+    val pageTurnStyle: ReaderPageTurnStyle
+        get() = ReaderPageTurnStyle.fromStorage(readerPageTurn)
+}
+
+/**
+ * iOS `ReaderPageTurnStyle` (Features/Reader/ReaderStyle.swift): how a paged turn moves. Raw values
+ * match iOS's, Curl included, so a choice made on iOS survives a sync and a backup here.
+ */
+enum class ReaderPageTurnStyle(val storageValue: String, val title: String) {
+    None("none", "None"),
+    Slide("slide", "Slide"),
+    Fade("fade", "Fast Fade"),
+    Curl("curl", "Curl");
+
+    companion object {
+        /** iOS `storageKey`. */
+        const val STORAGE_KEY = "readerPageTurn"
+
+        /** iOS `defaultStyle`: used when the key is absent or the stored string is not a case. */
+        val Default: ReaderPageTurnStyle = Slide
+
+        /**
+         * iOS offers None, Slide, Fast Fade and Curl. Readium Kotlin has no curl renderer and this
+         * build draws none, so Android's picker leaves Curl out (READ-10); a Curl chosen on iOS is
+         * kept and shown, and reads as Slide here ([io.github.cidy02.kudos.reader.settings.ReaderPageTurnPolicy]).
+         */
+        val pickerCases: List<ReaderPageTurnStyle> = listOf(None, Slide, Fade)
+
+        fun fromStorage(value: String?): ReaderPageTurnStyle = knownStyle(value) ?: Default
+
+        /** The case [value] names, or null for an absent, empty or unknown string. */
+        fun knownStyle(value: String?): ReaderPageTurnStyle? = entries.firstOrNull { it.storageValue == value }
+    }
+}
 
 const val DefaultAccentColorHex = "#821019"
 const val LegacyUnchosenAccentColorHex = "#990000"

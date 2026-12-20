@@ -2,6 +2,7 @@ package io.github.cidy02.kudos.reader.readium
 
 import android.graphics.Color
 import io.github.cidy02.kudos.core.model.ReadingAnnotation
+import io.github.cidy02.kudos.reader.ReaderTurnAutoHide
 import io.github.cidy02.kudos.reader.ReadingAnnotationColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,6 +26,12 @@ class ReadiumNavigatorController {
 
     val currentLocator: Locator? get() = navigator?.currentLocator?.value
 
+    /**
+     * READ-10 (iOS `ReadiumBook.jump`): every programmatic move below runs as a jump, so nothing it
+     * causes is taken for the reader's own page turn and hides the chrome.
+     */
+    var turnAutoHide: ReaderTurnAutoHide = ReaderTurnAutoHide()
+
     internal fun attach(fragment: EpubNavigatorFragment?) {
         navigator = fragment
         pendingScrub = null
@@ -42,7 +49,7 @@ class ReadiumNavigatorController {
                 val nav = navigator ?: break
                 if (!nav.currentLocator.value.href.isEquivalent(next.href)) continue
                 val progression = next.locations.progression ?: continue
-                nav.evaluateJavascript("readium.scrollToPosition($progression);")
+                turnAutoHide.jumpSuspending { nav.evaluateJavascript("readium.scrollToPosition($progression);") }
             }
         } finally {
             scrubInFlight = false
@@ -50,16 +57,18 @@ class ReadiumNavigatorController {
     }
 
     fun go(locator: Locator, animated: Boolean = true): Boolean =
-        navigator?.go(locator, animated) == true
+        turnAutoHide.jump { navigator?.go(locator, animated) == true }
 
     fun go(link: Link, animated: Boolean = true): Boolean =
-        navigator?.go(link, animated) == true
+        turnAutoHide.jump { navigator?.go(link, animated) == true }
 
+    /** iOS `ReadiumBook.goForward`: an explicit turn of the reader's, reported once if Readium moves. */
     fun goForward(animated: Boolean = true): Boolean =
-        navigator?.goForward(animated) == true
+        turnAutoHide.userTurn { navigator?.goForward(animated) == true }
 
+    /** iOS `ReadiumBook.goBackward`. */
     fun goBackward(animated: Boolean = true): Boolean =
-        navigator?.goBackward(animated) == true
+        turnAutoHide.userTurn { navigator?.goBackward(animated) == true }
 
     suspend fun currentSelection(): Selection? {
         val nav = navigator ?: return null
