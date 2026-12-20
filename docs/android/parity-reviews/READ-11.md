@@ -141,4 +141,14 @@ follow), READ-9 (end cards), READ-10 (page turning; Contents navigation still go
 
 ## CI
 
-Pending: filled in at the end of the package.
+GitHub Actions "Android" run 50641484589 on fe1e54c2 (the last commit touching `android/`; the
+later commits change only this note, which the Android workflow does not build).
+
+- Attempt 1: Kokoro v1.0 variant passed; Build and unit tests failed with 5286 tests, 1 failed,
+  10 skipped. The one failure was `RemoteWorkActionsTest.remoteQueueMenuSurvivesCreatingTheLocalRecordAndUsesTheSharedPicker`
+  ("Cannot perform this operation because the connection pool has been closed", from
+  `WorkRepository.decorate`), which is on the LESSONS.md flaky list and outside the reader. Every
+  READ-11 test and every reader test passed. Lint: 0 errors.
+- Attempt 2 (failed job rerun): Build and unit tests passed (BUILD SUCCESSFUL).
+
+Result: pass.
