@@ -59,9 +59,15 @@ class BackupMergeParityTest {
         }
     }
 
+    /**
+     * The tombstone is a permanent delete: DATA-7 (X-6, iOS `isRecentlyDeletedCopy`) restores a
+     * Recently Deleted copy whose move-to-Recently-Deleted tombstone is within 120 s of it, which the
+     * at(100) copy would otherwise be (`MergeRulesAlignmentTest` covers that).
+     */
     @Test
     fun absentSoftDeletedCollectionStillRespectsTombstonesExceptInReplace() {
-        val local = BackupLibrarySnapshot(tombstones = listOf(tombstone(COLLECTION, SyncTombstoneRecordType.WORK_COLLECTION)))
+        val local = BackupLibrarySnapshot(tombstones = listOf(tombstone(COLLECTION, SyncTombstoneRecordType.WORK_COLLECTION)
+            .copy(deletionReason = "collectionPermanentlyDeleted")))
         for (mode in BackupImportMode.entries) {
             for (clock in listOf(at(100), at(200), at(300))) {
                 val remote = collection().copy(isDeleted = true, deletedAt = at(50), lastModifiedAt = clock)

@@ -52,7 +52,7 @@ class MergeRulesAlignmentTest {
         val archived = work().copy(
             title = "Newer title", author = "  ", summary = "", rating = "", language = "\n", chapters = "",
             seriesTitle = "", seriesUrl = "", datePublished = "", wordCount = 0, kudos = 0,
-            comments = 0, bookmarks = 0, hits = -1, lastModifiedAt = T1
+            comments = 0, bookmarks = 0, hits = 0, lastModifiedAt = T1
         ).toBackupWork()
         for (mode in listOf(BackupImportMode.RECONCILE, BackupImportMode.REPLACE_LIBRARY)) {
             val merged = mergedWork(local, archived, mode)
