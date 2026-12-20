@@ -214,8 +214,8 @@ nonisolated enum AO3DownloadGuard {
     /// `barebones.html.erb:1` at 212662125. The public identifier alone is not
     /// this declaration: the system identifier and the closing `>` are part of it.
     private static let xhtmlStrictDoctype = Data(
-        (#"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "#
-            + #"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">"#).utf8
+        #"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">"#
+            .utf8
     )
     private static let commentOpen = Data("<!--".utf8)
     private static let commentClose = Data("-->".utf8)
