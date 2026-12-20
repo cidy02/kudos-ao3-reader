@@ -155,3 +155,36 @@ write, so an archive cannot write outside the recovery folder; apply never remov
 iOS), which means a clear on one device comes back from another, reported as a possible iOS-side
 design issue. Two Android choices differ from iOS: `mail/updates.json` keeps the newer file instead
 of merging choices (Android does not read it), and Replace still drops the old overlay's data files.
+
+The wave 2 run on ae5a679b (50536671978) failed only on flaky tests across its two attempts:
+`CoverArtBackupTest`, `CommentsViewModelDraftTest`, `RemoteWorkActionsTest`, and
+`ReaderFanMenuUiTest` (an uncaught exception left by an earlier test in the same JVM; added to the
+watch list).
+
+## Fifth batch: DATA-7, WRITE-5, WORK-8
+
+Cut from ae5a679b. The first builders were stopped by a usage limit early on; WORK-8's left
+uncommitted work, which its second builder reviewed and finished. Only `AppNavHost.kt` is shared
+(WRITE-5's new local-document route, WORK-8's Inbox wiring), in separate hunks.
+
+- DATA-7 (0f2c4bc7): the remaining merge rules (X-2, X-2b, X-2d, X-2f, X-3, X-5b, X-6, X-7, X-12,
+  X-16) and the X-5 present-empty fixture. Own run 50572953277 passed first time. Two
+  `docs/sync-fixtures` expected columns (a2 case 1, b3 present `[]`) are now stale; that folder is
+  shared, so they are left for the owner.
+- WRITE-5 (9036029b): first part of the whole-chapter editor (chrome, controller, notes sheet, local
+  document route). Own run 50573046341 passed on attempt 3. Nothing navigates to the new route yet
+  (WRITE-7/8); AO3 chapters still open the older field editor.
+- WORK-8 (a02ab394): Inbox swipes, screen-reader actions, "…" menu with Inbox Settings on AO3,
+  author lookups limited to one signed-in read at a time, capped at 128 works per account and
+  session. Own run 50570803601 passed on attempt 2.
+
+Self-review notes: DATA-7 reverses one earlier Android rule (adopted tombstones now take the signed
+AO3 id and URL, as iOS) and X-16 reads the folder's original byte for byte on each sync-up, which on
+a cloud folder can mean downloading a large original each run. WORK-8's lookups make no request for
+a cached page shown because AO3 could not be reached; iOS still tries one.
+
+Possible iOS bugs reported: DATA-7 (`knownChapterCount` accepts a present 0; `seriesPosition` can
+never go down; `ao3SeriesID` stays local-first even in Replace), WRITE-5 (with the beta flag off, a
+local manuscript still offers a working Rich Text button; save failures show a generic message),
+WORK-8 (`AccountInboxSeeAllRow` can never appear; a cached Inbox page shown offline still starts a
+read; an empty cached page doesn't say it's cached).
