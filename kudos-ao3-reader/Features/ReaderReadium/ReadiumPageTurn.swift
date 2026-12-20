@@ -38,7 +38,8 @@ final class ReadiumPageTurnController {
         to navigator: any VisualNavigator,
         toggleChrome: @escaping @MainActor () -> Void,
         onBeginUserTurn: @escaping @MainActor () -> UInt64 = { 0 },
-        onEndUserTurn: @escaping @MainActor (UInt64, Bool) -> Void = { _, _ in }
+        onEndUserTurn: @escaping @MainActor (UInt64, Bool) -> Void = { _, _ in },
+        consumeForward: @escaping @MainActor () -> Bool = { false }
     ) {
         adapter?.unbind()
         adapter = nil
@@ -55,7 +56,8 @@ final class ReadiumPageTurnController {
         let proxy = DirectionalTurnTrackingNavigator(
             base: navigator,
             onBeginTurn: onBeginUserTurn,
-            onEndTurn: onEndUserTurn
+            onEndTurn: onEndUserTurn,
+            consumeForward: consumeForward
         )
         let adapter = DirectionalNavigationAdapter(animatedTransition: false)
         adapter.bind(to: proxy)
@@ -140,6 +142,9 @@ final class DirectionalTurnTrackingNavigator: VisualNavigator {
     private weak var base: (any VisualNavigator)?
     private let onBeginTurn: @MainActor () -> UInt64
     private let onEndTurn: @MainActor (UInt64, Bool) -> Void
+    /// When this returns true, a forward edge tap or key opens the end card
+    /// instead of moving the navigator. Read at the turn, not at bind.
+    private let consumeForward: @MainActor () -> Bool
     private(set) var installedObservers: [(token: InputObservableToken, observer: any InputObserving)] = []
     /// Directional moves begun so far; lets an observer wrapper see whether one call
     /// matched an edge zone, whether or not Readium then accepted the move.
@@ -148,11 +153,13 @@ final class DirectionalTurnTrackingNavigator: VisualNavigator {
     init(
         base: any VisualNavigator,
         onBeginTurn: @escaping @MainActor () -> UInt64,
-        onEndTurn: @escaping @MainActor (UInt64, Bool) -> Void
+        onEndTurn: @escaping @MainActor (UInt64, Bool) -> Void,
+        consumeForward: @escaping @MainActor () -> Bool = { false }
     ) {
         self.base = base
         self.onBeginTurn = onBeginTurn
         self.onEndTurn = onEndTurn
+        self.consumeForward = consumeForward
     }
 
     var publication: Publication {
@@ -198,6 +205,7 @@ final class DirectionalTurnTrackingNavigator: VisualNavigator {
 
     @discardableResult
     func goForward(options: NavigatorGoOptions) async -> Bool {
+        if consumeForward() { return true }
         guard let base else { return false }
         return await track { await base.goForward(options: options) }
     }
@@ -210,12 +218,14 @@ final class DirectionalTurnTrackingNavigator: VisualNavigator {
 
     @discardableResult
     func goLeft(options: NavigatorGoOptions) async -> Bool {
+        if presentation.readingProgression == .rtl, consumeForward() { return true }
         guard let base else { return false }
         return await track { await base.goLeft(options: options) }
     }
 
     @discardableResult
     func goRight(options: NavigatorGoOptions) async -> Bool {
+        if presentation.readingProgression != .rtl, consumeForward() { return true }
         guard let base else { return false }
         return await track { await base.goRight(options: options) }
     }

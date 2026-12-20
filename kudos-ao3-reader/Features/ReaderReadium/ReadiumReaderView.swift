@@ -127,6 +127,10 @@ struct ReadiumReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AppStorage(ReaderEndState.preferenceKey) private var chapterCards = ReaderEndState.defaultEnabled
+    @ScaledMetric(relativeTo: .footnote) private var tabLineHeight: CGFloat = 18
+    @State private var chapterNote: (spine: Int, text: String)?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -179,6 +183,11 @@ struct ReadiumReaderView: View {
     /// navigator settles somewhere other than its opening landing.
     @State private var initialPositionPersistence =
         ReadiumInitialPositionPersistenceGate(protectsOpeningPosition: false)
+    /// Resume the previous `openBook` chose, kept across `book.open` clearing
+    /// the presented page. A second card toggle before the new spread paints
+    /// reads it back instead of `initialSpineIndex`.
+    @State private var reloadAnchorFileURL: URL?
+    @State private var reloadAnchorLocator: Locator?
     /// Native comments sheet over the reader (only for AO3-backed works).
     @State private var showingComments = false
     /// The iPhone's top-right fan is open (T-645).
@@ -247,7 +256,7 @@ struct ReadiumReaderView: View {
     /// Logged reading time and reading days for the end card, read once on arrival at the end
     /// (never fetched while the card renders).
     @State private var endCardLog = ReaderEndOfWorkFacts.ReadingLog()
-    /// Chapter whose number the Comments sheet should open on (the in-chapter end card's link),
+    /// Chapter whose number the Comments sheet should open on (the chapter card's Comment button),
     /// instead of the leading resource's chapter.
     @State private var commentsChapterOverride: Int?
     /// Drives the caught-up card's Subscribe (the same handler Work Detail's menu uses).
@@ -520,7 +529,9 @@ struct ReadiumReaderView: View {
                 book.setShowsSpeechBar(active) { speech.resumeLocator }
             }
             // Readium's WebView swallows the system edge-swipe; add our own.
-            .edgeSwipeToGoBack { dismissReader() }
+            .edgeSwipeToGoBack {
+                if book.endCard.presented != nil { book.endCard.dismiss() } else { dismissReader() }
+            }
             .task(id: bookLoadToken) {
                 // Typography is ready before the navigator's first inset query;
                 // geometry comes from the attached peel host's actual bounds.
@@ -684,7 +695,8 @@ struct ReadiumReaderView: View {
             work.isFinished = false
             book.goToPublicationEndForDebug()
         }
-        if DebugLaunchRoute.takeSheet("readerchapterend") {
+        if DebugLaunchRoute.takeSheet("readerchapterend")
+            || DebugLaunchRoute.takeSheet("readerchapterendnote") {
             book.goToFirstChapterEndForDebug()
         }
         if DebugLaunchRoute.takeSheet("readerfind") {
@@ -770,17 +782,18 @@ struct ReadiumReaderView: View {
                         onDismissDragEnded: handleDismissDragEnded,
                         onHighlight: { createAnnotationFromSelection(withNote: false) },
                         onAddNote: { createAnnotationFromSelection(withNote: true) },
-                        onFixPronunciation: { beginPronunciationCorrection() }
+                        onFixPronunciation: { beginPronunciationCorrection() },
+                        onEndSwipe: endSwipe
                     )
                     .ignoresSafeArea()
                     // Keep the cutout outside the navigator's visible viewport, including
                     // while a scrolling spread moves past its own content inset.
                     .padding(.top, book.pageBoxCutoutTop)
-                    // Scroll ends above Read Aloud's bar by being shorter: what Readium calls
-                    // the end of the work is then on screen, not behind the bar.
-                    .padding(.bottom, readingMode == .scroll ? book.speechBarHeight : 0)
+                    // Scrolling content can move past its inset. Keep the tab and player
+                    // outside the viewport so its trailing edge is always readable.
+                    .padding(.bottom, readingMode == .scroll ? book.pageFooterHeight : 0)
                     // The open fan is modal (T-647). On the container: nothing inside is hidden to undo.
-                    .accessibilityHidden(fanMenuOpen)
+                    .accessibilityHidden(fanMenuOpen || book.endCard.presented != nil)
                     if !book.hasPresentedFirstPage {
                         ReaderPageSkeletonFill(background: readerPageColors.background)
                             .transition(.opacity)
@@ -1298,7 +1311,6 @@ struct ReadiumReaderView: View {
         book.renderedLineHeightPoints = textStyle.fontSizePt * textStyle.lineHeight
         book.renderedPageMarginPoints = max(0, textStyle.margin)
         let changed = book.submit(preferences)
-        book.updateChapterEndAccent(chapterEndStyle)
         // Page turn is an EPUB preference (`pageTransition`) and also the
         // adapter's animated flag. Submit carries the style. Refresh keeps
         // edge taps in step when only the flag changes (Reduce Motion, or
@@ -1388,9 +1400,21 @@ struct ReadiumReaderView: View {
             surface: dismissSurface, reduceMotion: reduceMotion,
             onGeometryChange: { book.updatePageBoxGeometry(size: $0, safeInsets: $1, regions: $2) }
         ) {
+            let endCardOnScreen = book.endCard.presented != nil && allowsEndCard
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .blur(radius: endCardOnScreen && !reduceTransparency ? 3 : 0)
+                .opacity(endCardOnScreen && !reduceTransparency ? 0.78 : 1)
+                .allowsHitTesting(!endCardOnScreen)
                 .overlay(alignment: .top) { cutoutTapStrip }
+                .overlay { endCardBackdrop }
+                .onChange(of: allowsEndCard) { _, allowed in
+                    book.endCard.applyAllowsCard(allowed)
+                }
+                .animation(unlessReduced: .easeOut(duration: 0.2), value: book.endCard.presented)
+                .onChange(of: tabLineHeight, initial: true) { _, height in
+                    book.setEndTabHeight(dynamicTypeSize.isAccessibilitySize ? max(44, ceil(height * 3)) : 44)
+                }
                 // Each chrome layer sizes to its own content (no infinite-frame
                 // hit-test area), so taps between controls still reach the page.
                 // Sorted first so VoiceOver reads Close, then the fan's More, then the bottom bar.
@@ -1402,7 +1426,7 @@ struct ReadiumReaderView: View {
                 // Bottom stack: colour bar + position card / decoupled mini player.
                 .overlay(alignment: .bottom) {
                     if chromeLayout == .standard {
-                        bottomChromeLayer(left: Self.chromeInset, right: Self.chromeInset)
+                        bottomChromeLayer(left: 16, right: 16)
                     }
                 }
                 // Under the open fan, over the rest of the chrome: a tap outside the fan closes it.
@@ -1499,7 +1523,7 @@ struct ReadiumReaderView: View {
                     menu: phoneChrome.more(
                         pills: fanPills, shareURL: shareURL, roundActions: fanRoundActions,
                         accentColor: themeManager.effectiveTint,
-                        // The end card's Bookmark toggles the page bookmark when there is no AO3 page (`endOfWorkCard`).
+                        // The end card's Bookmark toggles the page bookmark when there is no AO3 page (`endCard(for:)`).
                         endCardBookmarksPage: ao3WorkID == nil, workDetail: $showingWorkDetail,
                         accessibilityHidden: !chromeVisible
                     ),
@@ -1557,62 +1581,141 @@ struct ReadiumReaderView: View {
         }
     }
 
-    /// Bottom chrome stack:
-    /// - **Chrome up, at the end of the work:** the end card, in place of the position card
-    /// - **Chrome up:** colour bar (optional) + position card
-    /// - **Chrome down:** empty (the end card hides with the chrome, so a tap on the text
-    ///   never leaves it covering the closing lines)
-    ///
-    /// Read Aloud's bar is not part of it (`speechBarLayer`): the stack stands above the bar.
-    ///
-    /// Colour bar lives in this VStack (not a magic `+ 88` offset) so it always
-    /// clears the card cleanly.
-    /// `left` / `right` are physical insets from the host's edges.
+    private var rightToLeftBook: Bool { book.navigator?.presentation.readingProgression == .rtl }
+
+    private var allowsEndCard: Bool {
+        ReaderEndState.allowsCard(work: work, remote: remote, gate: privacyGate, hideMature: hideMature)
+    }
+
+    private func allowsQueuedWork(_ next: SavedWork) -> Bool {
+        ReaderEndState.allowsQueuedWork(next, gate: privacyGate, hideMature: hideMature)
+    }
+
+    private var endSwipe: (() -> Void)? {
+        guard ReaderEndState.consumesForwardTurn(
+            boundary: book.endCard.boundary,
+            presented: book.endCard.presented,
+            chapterCards: chapterCards,
+            allowsCard: allowsEndCard,
+            hasPresentedFirstPage: book.hasPresentedFirstPage,
+            chromeBlocks: hasChromeBlockingOverlay,
+            editingSlider: isEditingSlider,
+            requireUnpresented: true
+        ) else { return nil }
+        return { handleEndInput(.forward) }
+    }
+
+    private func handleEndInput(_ input: ReaderEndState.Input) {
+        guard allowsEndCard, !book.isLocatorIngestionBlocked,
+              !isEditingSlider, book.endCard.boundary != nil else { return }
+        if let index = book.endCard.handle(input, chapterCards: chapterCards) {
+            book.go(toSpineIndex: index)
+            hideControlsAfterTurn()
+        }
+    }
+
+    @ViewBuilder
+    private var endCardBackdrop: some View {
+        if book.endCard.presented != nil, allowsEndCard {
+            SwiftUI.Color.black.opacity(reduceTransparency ? 0.35 : 0.001)
+                .contentShape(Rectangle())
+                .onTapGesture { book.toggleChrome() }
+                .gesture(DragGesture().onEnded { drag in
+                    let offset = drag.translation
+                    if offset.height > max(40, abs(offset.width)) {
+                        book.endCard.dismiss()
+                    } else if ReaderEndState.isForward(
+                        offset, rightToLeft: rightToLeftBook, scrolling: readingMode == .scroll
+                    ) {
+                        handleEndInput(.forward)
+                    }
+                })
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func endKind(_ end: ReaderEndState.Boundary) -> ReaderEndState.Kind {
+        end.kind(isComplete: work.isComplete, copyBehind: end == .publication && !work.isComplete && copyBehindAO3)
+    }
+
+    /// Only one slider is visible. The transport row stays in place under any of the three bars.
+    private var transportHeight: CGFloat {
+        book.showsSpeechBar ? book.speechBarHeight - book.speechSeekHeight : 0
+    }
+
     @ViewBuilder
     private func bottomChromeLayer(left: CGFloat, right: CGFloat) -> some View {
-        let atEnd = chromeLayout == .standard ? phoneChrome == .end : book.isAtPublicationEnd
-        VStack(spacing: 10) {
-            highlightColorBar
-            // Every glass/material chrome surface stays mounted across its opacity
-            // fade (T-562b) and unmounts once opacity reaches 0 so hidden controls
-            // leave the system accessibility tree (T-640).
-            ZStack(alignment: .bottom) {
-                if atEnd {
-                    ReaderChromeFadePresence(isVisible: chromeVisible) {
-                        endOfWorkCard
-                            .allowsHitTesting(chromeVisible)
-                            // The open fan and Duo settings panel are modal: folded into the card's own
-                            // condition, since an outer `.accessibilityHidden(false)` undoes inner hides.
-                            .accessibilityHidden(!chromeVisible || fanMenuOpen || showsDuoSettingsPanel)
+        if privacy.allows(privacyTarget) {
+            let bottom = max(book.pageBoxChromeSafeBottom, transportHeight)
+            Group {
+                if let end = book.endCard.presented, allowsEndCard {
+                    let top = book.pageBoxChromeSafeTop + (chromeVisible ? 52 : 0)
+                    let gap: CGFloat = dynamicTypeSize.isAccessibilitySize ? 0 : 28
+                    ReaderEndPanel(
+                        card: endCard(for: end), showsControls: chromeVisible,
+                        maxHeight: max(44, book.pageBoxGeometry.size.height - top - bottom - gap),
+                        rightToLeft: rightToLeftBook, scrolling: readingMode == .scroll,
+                        close: { book.endCard.dismiss() }, toggleControls: book.toggleChrome,
+                        forward: { handleEndInput(.forward) }
+                    ) {
+                        if let summary = positionSummary {
+                            positionCardContent(summary: summary, display: .merged(endKind(end)))
+                        }
                     }
+                    .task(id: end) { await loadChapterNote(for: end) }
+                    .padding(.bottom, bottom + gap)
+                    .accessibilityHidden(fanMenuOpen || showsDuoSettingsPanel)
                 } else {
-                    ReaderChromeFadePresence(isVisible: showsCloseChrome) {
-                        positionCard
-                            .readerPaperInk(readerPageColors)
-                            .allowsHitTesting(chromeVisible)
-                            .accessibilityHidden(!showsCloseChrome || fanMenuOpen || showsDuoSettingsPanel)
+                    VStack(spacing: 0) {
+                        highlightColorBar
+                        ReaderChromeFadePresence(isVisible: showsCloseChrome) {
+                            positionCard
+                                .allowsHitTesting(chromeVisible)
+                                .accessibilityHidden(!showsCloseChrome || fanMenuOpen || showsDuoSettingsPanel)
+                        }
+                        if let boundary = book.endCard.boundary, book.hasPresentedFirstPage, allowsEndCard {
+                            ReaderEndTab(heading: endKind(boundary).heading) { handleEndInput(.tab) }
+                                .accessibilityHidden(fanMenuOpen || showsDuoSettingsPanel)
+                        }
                     }
+                    .padding(.bottom, book.endCard.boundary == nil ? bottom + Self.chromeInset
+                             : max(bottom, chromeVisible ? 0 : book.speechBarHeight))
                 }
             }
+            .readerPaperInk(readerPageColors)
+            .accentTint(themeManager.effectiveTint, on: themeManager.readerChromeTheme)
+            .padding(.leading, layoutDirection == .leftToRight ? left : right)
+            .padding(.trailing, layoutDirection == .leftToRight ? right : left)
+            .animation(unlessReduced: .easeOut(duration: 0.2), value: book.endCard.presented)
         }
-        .padding(.top, atEnd ? 18 : 0)
-        .padding(.leading, layoutDirection == .leftToRight ? left : right)
-        .padding(.trailing, layoutDirection == .leftToRight ? right : left)
-        .padding(.bottom, max(book.pageBoxChromeSafeBottom, book.speechBarHeight) + Self.chromeInset)
-        .background {
-            if atEnd {
-                readerPageColors.background
-                    .opacity(chromeVisible ? 1 : 0)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-            }
-        }
-        // Inside the peel host's own hosting controller: the body's animation does
-        // not reach in here, which is why the bars used to snap (T-562b). Keep
-        // below `.background` so the end-of-work backdrop fades with the card.
-        .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
-        .animation(ReaderChromeAutoHide.fade, value: showsCloseChrome)
-        .allowsHitTesting(chromeVisible || colorBarAnnotationID != nil)
+    }
+
+    private func loadChapterNote(for end: ReaderEndState.Boundary) async {
+        chapterNote = nil
+        guard case let .chapter(chapter) = end, let publication = book.publication else { return }
+        let note = await ReadiumPublicationLoader.endNote(in: publication, spineIndex: chapter.spineIndex)
+        guard !Task.isCancelled, book.endCard.presented == end, allowsEndCard else { return }
+        chapterNote = note.map { (chapter.spineIndex, $0) }
+    }
+
+    private func chapterContent(_ boundary: ReaderEndState.Boundary) -> ReaderEndCard.Chapter? {
+        guard case let .chapter(end) = boundary, book.sections.indices.contains(end.nextSpineIndex) else { return nil }
+        let count = book.sections.storyChapterCount
+        let total = SavedWork.totalChapterCount(from: work.chapters) ?? (work.isComplete ? count : nil)
+        return ReaderEndCard.Chapter(
+            end: end,
+            facts: ReaderChapterEndFacts.footer(
+                chapter: end.storyChapter, totalChapters: total, postedChapters: work.postedChapterCount
+            ),
+            nextTitle: ReaderChapterEndFacts.nextChapterTitle(
+                number: end.nextStoryChapter, sectionTitle: book.sections[end.nextSpineIndex].title
+            ),
+            nextTime: ReaderChapterEndFacts.nextChapterTime(
+                chapterWordCounts: work.chapterWordCounts, storyChapterTotal: count,
+                nextStoryChapter: end.nextStoryChapter
+            ),
+            note: chapterNote?.spine == end.spineIndex ? chapterNote?.text : nil
+        )
     }
 
     /// Subscribed state for this work under the current sign-in, or nil when not known.
@@ -1642,7 +1745,8 @@ struct ReadiumReaderView: View {
         )
     }
 
-    private var endOfWorkCard: some View {
+    private func endCard(for end: ReaderEndState.Boundary) -> ReaderEndCard {
+        let chapter = chapterContent(end)
         let isBookmarked: Bool = if let ao3WorkID {
             ao3Actions.isBookmarked(workID: ao3WorkID, auth: auth)
         } else {
@@ -1659,38 +1763,46 @@ struct ReadiumReaderView: View {
             kudosEnabled: !kudosWorking && !work.hasGivenKudos,
             isBookmarked: isBookmarked,
             bookmarkEnabled: bookmarkEnabled,
-            upNext: ReaderEndOfWorkFacts.findUpNext(
-                for: work,
-                isEligible: { !privacyGate.isConcealed($0, enabled: hideMature) }
-            ),
-            latestChapterLine: work.isComplete ? nil : ReaderChapterEndFacts.latestChapterLine(
+            upNext: chapter != nil ? nil : ReaderEndOfWorkFacts.findUpNext(for: work, isEligible: allowsQueuedWork),
+            latestChapterLine: work.isComplete || chapter != nil ? nil : ReaderChapterEndFacts.latestChapterLine(
                 postedChapters: work.postedChapterCount,
                 totalChapters: SavedWork.totalChapterCount(from: work.chapters),
                 updated: work.dateUpdated,
                 copyBehind: copyBehindAO3
             ),
-            copyBehind: !work.isComplete && copyBehindAO3,
-            maxHeight: verticalSizeClass == .compact ? 260 : 520,
+            copyBehind: chapter == nil && !work.isComplete && copyBehindAO3,
             offersSubscribe: !work.isComplete,
             isSubscribed: knownSubscribedState == true,
             subscribeEnabled: !ao3Actions.isWorking,
             onSubscribe: {
-                guard privacy.allows(privacyTarget), let ao3WorkID else { return }
+                guard allowsEndCard, let ao3WorkID, knownSubscribedState != true else { return }
                 // Unknown state (a fresh reader, another account) subscribes: AO3 treats that as
                 // idempotent, and the answer then becomes known. No fetch happens on appearance.
-                ao3Actions.subscribe(workID: ao3WorkID, to: knownSubscribedState != true, auth: auth)
+                ao3Actions.subscribe(workID: ao3WorkID, to: true, auth: auth)
             },
-            onKudos: { if let ao3WorkID { giveKudos(workID: ao3WorkID) } },
-            onComment: { if privacy.allows(privacyTarget) { showingComments = true } },
+            onKudos: { if allowsEndCard, let ao3WorkID { giveKudos(workID: ao3WorkID) } },
+            onComment: {
+                guard allowsEndCard, ao3WorkID != nil else { return }
+                commentsChapterOverride = chapter?.end.storyChapter
+                showingComments = true
+            },
             onBookmark: {
-                guard privacy.allows(privacyTarget) else { return }
+                guard allowsEndCard else { return }
                 if let ao3WorkID {
                     ao3Actions.startBookmark(workID: ao3WorkID, auth: auth)
                 } else {
                     toggleBookmarkAtCurrentPosition()
                 }
             },
-            onStartNextWork: { nextWorkDestination = .reader($0) }
+            onStartNextWork: { next in
+                guard allowsEndCard, allowsQueuedWork(next), !next.isPendingDeletion else { return }
+                nextWorkDestination = .reader(next)
+            },
+            chapter: chapter,
+            onNextChapter: { index in
+                guard chapter?.end.nextSpineIndex == index, end == book.endCard.presented else { return }
+                handleEndInput(.forward)
+            }
         )
     }
 
@@ -1718,13 +1830,21 @@ struct ReadiumReaderView: View {
     /// Read Aloud's bar, for as long as a session runs: controls shown or hidden, it stays
     /// where it is, on the page's own colour, and the page ends above it.
     private func speechBar(left: CGFloat, right: CGFloat) -> some View {
-        speechMiniPlayer(tint: themeManager.effectiveTint)
+        VStack(spacing: 0) {
+            if !chromeVisible, book.endCard.presented == nil, let summary = positionSummary,
+               privacy.allows(privacyTarget) {
+                positionCardContent(summary: summary, display: .speech)
+                    .readerPaperInk(readerPageColors)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { book.setSpeechSeekHeight($0) }
+            }
+            speechMiniPlayer(tint: themeManager.effectiveTint)
+                .frame(height: ReadiumBook.speechBarRowHeight)
+        }
             .frame(maxWidth: Self.speechBarMaxWidth)
             .frame(maxWidth: .infinity)
-            .frame(height: ReadiumBook.speechBarRowHeight)
             .padding(.leading, layoutDirection == .leftToRight ? left : right)
             .padding(.trailing, layoutDirection == .leftToRight ? right : left)
-            .padding(.bottom, max(0, book.speechBarHeight - ReadiumBook.speechBarRowHeight))
+            .padding(.bottom, max(0, transportHeight - ReadiumBook.speechBarRowHeight))
             .background(readerPageColors.background)
             .overlay(alignment: .top) {
                 Rectangle()
@@ -1786,7 +1906,20 @@ struct ReadiumReaderView: View {
     private var positionCard: some View {
         Group {
             if let summary = positionSummary, book.hasPresentedFirstPage {
-                positionCardContent(summary: summary)
+                if dynamicTypeSize.isAccessibilitySize || verticalSizeClass == .compact {
+                    // Long work titles can push the last row under the home indicator.
+                    let available = book.pageBoxGeometry.size.height - book.pageBoxChromeSafeTop
+                        - book.pageFooterHeight - 60
+                    ViewThatFits(in: .vertical) {
+                        positionCardContent(summary: summary).fixedSize(horizontal: false, vertical: true)
+                        ReaderContentCappedScroll(maxHeight: max(44, available)) {
+                            positionCardContent(summary: summary)
+                        }
+                    }
+                    .frame(maxHeight: max(44, available), alignment: .bottom)
+                } else {
+                    positionCardContent(summary: summary)
+                }
             } else if chromeLayout == .standard {
                 ReaderPositionCardOpening(title: work.title)
             } else {
@@ -1796,7 +1929,9 @@ struct ReadiumReaderView: View {
     }
 
     @ViewBuilder
-    private func positionCardContent(summary: ReaderPositionSummary) -> some View {
+    private func positionCardContent(
+        summary: ReaderPositionSummary, display: ReaderPositionCard.Display = .bar
+    ) -> some View {
         let tint = themeManager.effectiveTint
         // Always use readingPosition for both page and pageCount so we never mix
         // visual swipe pages (e.g. 95) with Readium ~1 KB chapter positions (e.g. 10).
@@ -1855,6 +1990,7 @@ struct ReadiumReaderView: View {
             scrubValuesEmphasized: scrubValuesEmphasized,
             compact: compactPositionBar(summary),
             actions: phoneChrome.cardActions(layout: chromeLayout, items: duoGroupItems),
+            display: display,
             animatesNumericChanges: !suppressCardNumericAnimation,
             onEditingChanged: handleSliderEditingChanged
         )
@@ -1986,21 +2122,69 @@ struct ReadiumReaderView: View {
     private func openBook() async {
         // Capture references (not the view struct) so the escaping callback is clean.
         let work = work
+        #if DEBUG
+        // The shared demo EPUB has no author end note. This shot swaps in a
+        // two-chapter book that has one, before the navigator reads the file.
+        if DebugLaunchRoute.shotName == "readerchapterendnote" {
+            DebugLaunchRoute.installFixtureEPUBs(in: [work])
+        }
+        #endif
         let context = modelContext
         let router = router
         let progressPersistence = progressPersistence
 
         // Baseline + one session-open shelf stamp (Continue Reading). Mid-session
         // settles use the debounced path and do not rewrite lastReadDate.
+        // A recreate already has a page: flush that locator before beginSession
+        // reseeds from disk, and do not reopen a comment deep link.
         let book = book
+        let liveLocator = book.locatorForSameFileReload(of: work.fileURL)
+        let inFlightLocator = ReadiumReaderPersistence.inFlightResumeLocator(
+            hasPresentedFirstPage: book.hasPresentedFirstPage,
+            liveLocator: liveLocator,
+            reloadFileURL: reloadAnchorFileURL,
+            workFileURL: work.fileURL,
+            reloadLocator: reloadAnchorLocator
+        )
+        let resume = ReadiumReaderPersistence.resumeForBookReload(
+            hasPresentedFirstPage: book.hasPresentedFirstPage,
+            liveLocator: liveLocator,
+            inFlightLocator: inFlightLocator,
+            savedLocatorString: work.readiumLocator,
+            initialSpineIndex: initialSpineIndex,
+            legacySpineIndex: work.lastSpineIndex,
+            allowsPersistence: initialPositionPersistence.allowsPersistence,
+            flushLivePosition: { flushProgress(shelfStamp: false) }
+        )
+        // Store before `await book.open`, which clears the presented page on
+        // its first synchronous lines. The next toggle in that window reads this.
+        reloadAnchorFileURL = work.fileURL
+        reloadAnchorLocator = resume.locator
         initialPositionPersistence = ReadiumReaderPersistence.beginSession(
             for: work,
             progressPersistence: progressPersistence,
-            initialSpineIndex: initialSpineIndex,
+            initialSpineIndex: resume.openingSpineIndex,
             sections: { book.sections },
             in: context
         )
         book.onUserPageTurn = { hideControlsAfterTurn() }
+        // Edge taps and keys use the same card decision as the swipe. The closure
+        // is read at the turn, so a setting or privacy change applies before the
+        // reload that hides or shows the note finishes.
+        book.consumeForwardPageTurn = {
+            guard ReaderEndState.consumesForwardTurn(
+                boundary: book.endCard.boundary,
+                presented: book.endCard.presented,
+                chapterCards: chapterCards,
+                allowsCard: allowsEndCard,
+                hasPresentedFirstPage: book.hasPresentedFirstPage,
+                chromeBlocks: hasChromeBlockingOverlay,
+                editingSlider: isEditingSlider,
+                requireUnpresented: false
+            ) else { return false }
+            handleEndInput(.forward)
+            return true
+        }
         book.onLocatorSettled = { locator in
             guard let string = locator.persistenceString else { return }
             initialPositionPersistence.observeSettledLocator(string)
@@ -2036,23 +2220,8 @@ struct ReadiumReaderView: View {
             // native screen where one exists; everything else opens the in-app web view.
             router.openAO3Link(url)
         }
-        book.onChapterEndAction = { action in
-            switch action {
-            case let .comment(chapter):
-                commentsChapterOverride = chapter
-                showingComments = true
-            case .kudos:
-                if let ao3WorkID {
-                    giveKudos(workID: ao3WorkID)
-                }
-            }
-        }
-        let initialLocator = initialSpineIndex == nil
-            ? Locator(persistenceString: work.readiumLocator)
-            : nil
-        // No Readium progress yet but a legacy position exists → resume at that chapter.
-        let fallbackSpineIndex = initialSpineIndex
-            ?? (initialLocator == nil && work.lastSpineIndex > 0 ? work.lastSpineIndex : nil)
+        let initialLocator = resume.locator
+        let fallbackSpineIndex = resume.fallbackSpineIndex
         let config = EPUBNavigatorViewController.Configuration(
             preferences: preferences,
             // Adds Highlight / Add Note to the system selection menu next to
@@ -2061,22 +2230,15 @@ struct ReadiumReaderView: View {
             fontFamilyDeclarations: fontFamilyDeclarations,
             readiumCSSRSProperties: ReadiumReaderStyleMapper.readingSystemProperties
         )
-        let chapterEndContext = ReaderChapterEndWorkContext(
-            chapterWordCounts: work.chapterWordCounts,
-            totalChapters: SavedWork.totalChapterCount(from: work.chapters),
-            postedChapters: work.postedChapterCount,
-            isComplete: work.isComplete,
-            showsAO3Actions: ao3WorkID != nil,
-            kudosState: ReaderChapterEndKudosState(isGiven: work.hasGivenKudos),
-            style: chapterEndStyle
-        )
         // Pose can publish while `open` is suspended and `book.navigator` is
         // still nil. That submit is a no-op, and the navigator is then built
         // from the preferences captured above. Re-submit if they moved.
         let tokenAtOpen = preferencesToken
-        await book.open(fileURL: work.fileURL, initialLocator: initialLocator,
-                        fallbackSpineIndex: fallbackSpineIndex, config: config,
-                        chapterEnd: chapterEndContext)
+        await book.open(
+            fileURL: work.fileURL, initialLocator: initialLocator,
+            fallbackSpineIndex: fallbackSpineIndex, config: config,
+            hideTrailingEndNotes: chapterCards && allowsEndCard
+        )
         if preferencesToken != tokenAtOpen {
             applyReaderPreferences()
         }
@@ -2176,18 +2338,6 @@ extension ReadiumReaderView {
         )
     }
 
-    /// Accent fill + per-theme ink tokens for the in-chapter end-of-chapter card.
-    private var chapterEndStyle: ReaderChapterEndStyle {
-        let fill = themeManager.effectiveTint
-        return ReaderChapterEndStyle(
-            accentHex: fill.hexString,
-            accentLabelHex: ThemeManager.label(on: fill).hexString,
-            lightAccentInkHex: ReaderTheme.light.accentInk(for: fill).hexString,
-            sepiaAccentInkHex: ReaderTheme.sepia.accentInk(for: fill).hexString,
-            darkAccentInkHex: ReaderTheme.dark.accentInk(for: fill).hexString
-        )
-    }
-
     /// Re-submit preferences whenever any mapped setting changes (instant updates).
     private var preferencesToken: String {
         let effectiveTwoPage = chromeLayout.effectiveTwoPageSpread(
@@ -2203,7 +2353,10 @@ extension ReadiumReaderView {
     /// after an import or deletion so a newly selected font works immediately.
     private var bookLoadToken: String {
         let fontFiles = customFonts.map(\.fileName).joined(separator: "|")
-        return "\(work.id.uuidString)|\(fontFiles)"
+        // Recreate the navigator when the card starts or stops showing, so the page
+        // hides its trailing end note only while the card is on for this work.
+        let hidesTrailingEndNote = chapterCards && allowsEndCard
+        return "\(work.id.uuidString)|\(fontFiles)|\(hidesTrailingEndNote)"
     }
 
     /// Chapters / Display share the app-wide panel slot so only one opens at once.
@@ -2572,6 +2725,7 @@ extension ReadiumReaderView {
         }
         isEditingSlider = false
         book.isScrubbing = false
+        book.endCard.settle()
         sliderScrubOrigin = nil
         lastScrubSeekPage = nil
         // Ignore scrub commit while dismiss freeze / exit latch is up — a release
@@ -2606,7 +2760,6 @@ extension ReadiumReaderView {
                 // Reached on both "Kudos left." and the benign "already left kudos
                 // here" outcome — either way it's confirmed given, so persist it.
                 work.hasGivenKudos = true
-                book.markChapterEndKudosGiven()
                 try? modelContext.save()
                 kudosSuccesses += 1
                 AccessibilityNotification.Announcement(message).post()
@@ -2803,7 +2956,7 @@ extension ReadiumReaderView {
 
     /// The iPhone chrome's state: opening pill, position bar or end card, and what the menu holds.
     private var phoneChrome: ReaderPhoneChrome {
-        .resolve(hasPresentedFirstPage: book.hasPresentedFirstPage, isAtPublicationEnd: book.isAtPublicationEnd)
+        .resolve(hasPresentedFirstPage: book.hasPresentedFirstPage, endCardPresented: book.endCard.presented != nil)
     }
 
     /// Close and the bottom pill, which on the iPhone also stay up while the book opens.

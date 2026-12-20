@@ -368,6 +368,7 @@ struct ReaderLayoutSection: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage(ReaderPageTurnStyle.storageKey) private var pageTurn: ReaderPageTurnStyle = .slide
+    @AppStorage(ReaderEndState.preferenceKey) private var chapterCards = ReaderEndState.defaultEnabled
     @AppStorage("readerCustomize") private var customizeTheme = false
     @AppStorage("readerLineHeight") private var lineHeight: Double = ReaderTextStyle.defaultLineHeight
     @AppStorage("readerMargin") private var pageMargin: Double = ReaderTextStyle.defaultMargin
@@ -455,6 +456,12 @@ struct ReaderLayoutSection: View {
             .disabled(readingMode != .paged)
             .accentFill()
             .accessibilityHint("Applies in Paged layout")
+
+            Toggle(isOn: $chapterCards) {
+                ReaderSettingLabel(title: "Card at chapter ends", systemImage: "rectangle.bottomthird.inset.filled")
+            }
+            .accentFill()
+            .accessibilityHint("When off, swipe straight to the next chapter. The end tab still opens the card.")
             #endif
 
             if twoPageSpreadAvailable {

@@ -38,6 +38,7 @@ struct ReadiumNavigatorContainer: UIViewControllerRepresentable {
     var onHighlight: () -> Void = {}
     var onAddNote: () -> Void = {}
     var onFixPronunciation: () -> Void = {}
+    var onEndSwipe: (() -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -55,7 +56,7 @@ struct ReadiumNavigatorContainer: UIViewControllerRepresentable {
             onDismissInteractionActiveChange: onDismissInteractionActiveChange,
             onDismissDragEnded: onDismissDragEnded
         )
-        context.coordinator.install(on: controller)
+        context.coordinator.install(on: controller, onEndSwipe: onEndSwipe)
         return host
     }
 
@@ -74,7 +75,7 @@ struct ReadiumNavigatorContainer: UIViewControllerRepresentable {
             onDismissInteractionActiveChange: onDismissInteractionActiveChange,
             onDismissDragEnded: onDismissDragEnded
         )
-        context.coordinator.install(on: controller)
+        context.coordinator.install(on: controller, onEndSwipe: onEndSwipe)
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
@@ -85,6 +86,9 @@ struct ReadiumNavigatorContainer: UIViewControllerRepresentable {
         private var onDismissDragEnded: (Bool, @escaping () -> Void) -> Void = { _, unfreeze in unfreeze() }
         private weak var installedView: UIView?
         private var dismissPan: UIPanGestureRecognizer?
+        private var endPan: UIPanGestureRecognizer?
+        private var onEndSwipe: (() -> Void)?
+        private weak var navigator: EPUBNavigatorViewController?
         /// Latched once a drag is recognized as a downward dismiss, so minor sideways
         /// wobble mid-drag doesn't snap the sheet back to rest (the old jank source).
         private var dismissLatched = false
@@ -129,7 +133,9 @@ struct ReadiumNavigatorContainer: UIViewControllerRepresentable {
             self.onDismissDragEnded = onDismissDragEnded
         }
 
-        func install(on controller: EPUBNavigatorViewController) {
+        func install(on controller: EPUBNavigatorViewController, onEndSwipe: (() -> Void)? = nil) {
+            self.onEndSwipe = onEndSwipe
+            navigator = controller
             guard let view = controller.view else { return }
             // Readium's own EPUBSpreadView.setupWebView() unconditionally sets
             // showsVerticalScrollIndicator = false on every spread's WKWebView, with
@@ -148,7 +154,19 @@ struct ReadiumNavigatorContainer: UIViewControllerRepresentable {
                 origin: .readiumScheme,
                 onOpenExternalURL: ReaderWebIsolation.onReadiumOpenExternalURL
             )
+            endPan?.isEnabled = onEndSwipe != nil
             guard installedView !== view else { return }
+
+            // Intercept before Readium starts a curl, slide or spread change. Enabling
+            // this only at the boundary leaves the swipe *onto* that page alone.
+            if let endPan { endPan.view?.removeGestureRecognizer(endPan) }
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handleEndPan(_:)))
+            pan.delegate = self
+            pan.maximumNumberOfTouches = 1
+            pan.allowedScrollTypesMask = .all
+            pan.isEnabled = onEndSwipe != nil
+            view.addGestureRecognizer(pan)
+            endPan = pan
 
             if let dismissPan {
                 dismissPan.view?.removeGestureRecognizer(dismissPan)
@@ -170,6 +188,21 @@ struct ReadiumNavigatorContainer: UIViewControllerRepresentable {
             // depend on the reader being full-bleed.
 
             installedView = view
+        }
+
+        @objc private func handleEndPan(_ pan: UIPanGestureRecognizer) {
+            guard pan.state == .ended, let view = pan.view else { return }
+            let translation = pan.translation(in: view)
+            let velocity = pan.velocity(in: view)
+            let projected = CGSize(
+                width: translation.x + velocity.x * 0.08, height: translation.y + velocity.y * 0.08
+            )
+            if ReaderEndState.isForward(
+                projected, rightToLeft: navigator?.presentation.readingProgression == .rtl,
+                scrolling: readingMode == .scroll
+            ) {
+                onEndSwipe?()
+            }
         }
 
         // MARK: Swipe-down dismiss
@@ -255,6 +288,14 @@ struct ReadiumNavigatorContainer: UIViewControllerRepresentable {
             let velocity = pan.velocity(in: view)
             let translation = pan.translation(in: view)
 
+            if pan === endPan {
+                return onEndSwipe != nil && navigator?.currentSelection == nil && ReaderEndState.isForward(
+                    CGSize(width: translation.x, height: translation.y),
+                    rightToLeft: navigator?.presentation.readingProgression == .rtl,
+                    scrolling: readingMode == .scroll, threshold: 0
+                )
+            }
+
             // Dismiss pan: downward, vertical-dominant, top-of-page in scroll mode.
             let downwardIntent = velocity.y > 0 || translation.y > 0
             let verticalVelocity = abs(velocity.y) > abs(velocity.x) * 1.25
@@ -280,6 +321,10 @@ struct ReadiumNavigatorContainer: UIViewControllerRepresentable {
             // Competing pans (UIScrollView / page-turn) wait for our dismiss pan
             // to fail. At top+downward we begin and they never start. Otherwise
             // shouldBegin is false, we fail, and they proceed as normal.
+            if gestureRecognizer === endPan {
+                guard let root = installedView, let other = otherGestureRecognizer.view else { return false }
+                return otherGestureRecognizer is UIPanGestureRecognizer && other.isDescendant(of: root)
+            }
             guard gestureRecognizer === dismissPan else { return false }
             return otherGestureRecognizer is UIPanGestureRecognizer
         }

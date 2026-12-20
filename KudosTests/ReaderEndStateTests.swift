@@ -1,0 +1,213 @@
+import Foundation
+import Testing
+@testable import Kudos
+
+@MainActor
+struct ReaderEndStateTests {
+    private var sections: [ReaderSection] {
+        [
+            ReaderSection(href: "intro.xhtml", title: "Preface", kind: .preface, spineIndex: 0, storyChapterIndex: nil),
+            ReaderSection(href: "one.xhtml", title: "Dawn", kind: .chapter, spineIndex: 1, storyChapterIndex: 1),
+            ReaderSection(href: "map.xhtml", title: "Map", kind: .other, spineIndex: 2, storyChapterIndex: nil),
+            ReaderSection(href: "two.xhtml", title: "Dusk", kind: .chapter, spineIndex: 3, storyChapterIndex: 2)
+        ]
+    }
+
+    private func firstChapter() throws -> ReaderEndState.Boundary {
+        try #require(ReaderEndState.Boundary.resolve(
+            atPublicationEnd: false, endingSpineIndex: 1, sections: sections
+        ))
+    }
+
+    @Test func onlyAnExtraForwardSwipeOpensTheChapterThenAnotherContinues() throws {
+        var state = ReaderEndState()
+        let arrived = try firstChapter()
+        #expect(ReaderEndState.defaultEnabled)
+        #expect(ReaderEndState.Boundary.resolve(
+            atPublicationEnd: false, endingSpineIndex: 0, sections: sections
+        ) == nil)
+        let ordinary = state.handle(.forward, chapterCards: true)
+        #expect(ordinary == nil && state.presented == nil)
+        state.arrive(at: arrived)
+        #expect(state.boundary == arrived && state.presented == nil)
+        let first = state.handle(.forward, chapterCards: ReaderEndState.defaultEnabled)
+        #expect(first == nil && state.presented == arrived)
+        let kind = arrived.kind(isComplete: true, copyBehind: false)
+        #expect(kind.heading == "End of Chapter 1")
+        #expect(kind.target(hasQueue: true, canSubscribe: true, subscribed: false) == .nextChapter(3))
+        let second = state.handle(.forward, chapterCards: true)
+        #expect(second == 3 && state.presented == nil)
+    }
+
+    @Test func settingOffSkipsTheChapterCardButItsTabStillWorks() throws {
+        var state = ReaderEndState()
+        let chapter = try firstChapter()
+        state.arrive(at: chapter)
+        let index = state.handle(.forward, chapterCards: false)
+        #expect(index == 3 && state.presented == nil)
+        let tapped = state.handle(.tab, chapterCards: false)
+        #expect(tapped == nil && state.presented == chapter)
+        state.dismiss()
+        #expect(state.presented == nil && state.boundary == chapter)
+    }
+
+    @Test(arguments: [true, false])
+    func publicationEndAlwaysOpensAndNeverAdvancesOnASwipe(isComplete: Bool) throws {
+        var state = ReaderEndState()
+        let last = try #require(ReaderEndState.Boundary.resolve(
+            atPublicationEnd: true, endingSpineIndex: 3, sections: sections
+        ))
+        state.arrive(at: last)
+        #expect(state.presented == nil)
+        let first = state.handle(.forward, chapterCards: false)
+        let second = state.handle(.forward, chapterCards: false)
+        #expect(first == nil && second == nil && state.presented == .publication)
+        let kind = last.kind(isComplete: isComplete, copyBehind: false)
+        #expect(kind.heading == (isComplete ? "The End" : "You're caught up"))
+        let target: ReaderEndState.Kind.Target = isComplete ? .queue : .subscribe
+        #expect(kind.target(hasQueue: true, canSubscribe: true, subscribed: false) == target)
+        #expect(kind.target(hasQueue: true, canSubscribe: true, subscribed: true) == .queue)
+        #expect(kind.target(hasQueue: false, canSubscribe: true, subscribed: true) == nil)
+        #expect(kind.target(hasQueue: false, canSubscribe: false, subscribed: false) == nil)
+        state.arrive(at: nil)
+        #expect(state.presented == nil && state.boundary == nil)
+    }
+
+    @Test func scrubKeepsThePanelAliveUntilRelease() throws {
+        var state = ReaderEndState()
+        let chapter = try firstChapter()
+        state.arrive(at: chapter)
+        _ = state.handle(.tab, chapterCards: true)
+        state.arrive(at: nil, scrubbing: true)
+        #expect(state.presented == chapter)
+        state.settle()
+        #expect(state.presented == nil)
+    }
+
+    /// The swipe must not claim a chapter end while the card setting is off, and
+    /// must still claim The End. Deleting the `chapterCards` / `.publication`
+    /// check in `consumesForwardTurn` makes one of these fail. `endSwipe` calls
+    /// this with `requireUnpresented: true`; the edge-tap path calls it with false.
+    @Test func settingOffLeavesTheChapterTurnAndTheEndStillTakesIt() throws {
+        let chapter = try firstChapter()
+        let off = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: nil, chapterCards: false, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: true
+        )
+        let on = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: nil, chapterCards: true, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: true
+        )
+        let end = ReaderEndState.consumesForwardTurn(
+            boundary: .publication, presented: nil, chapterCards: false, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: true
+        )
+        let swipeWhileUp = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: chapter, chapterCards: true, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: true
+        )
+        let keyWhileUp = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: chapter, chapterCards: true, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: false
+        )
+        let locked = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: nil, chapterCards: true, allowsCard: false,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: false
+        )
+        #expect(!off && on && end && !swipeWhileUp && keyWhileUp && !locked)
+        #expect(!ReaderEndState.consumesForwardTurn(
+            boundary: nil, presented: nil, chapterCards: true, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: true
+        ))
+    }
+
+    /// Relock drops a presented card. Deleting `applyAllowsCard`'s dismiss leaves
+    /// it up. The reader's `onChange(of: allowsEndCard)` calls this.
+    @Test func relockDismissesAPresentedCard() throws {
+        var state = ReaderEndState()
+        let chapter = try firstChapter()
+        state.arrive(at: chapter)
+        _ = state.handle(.tab, chapterCards: true)
+        #expect(state.presented == chapter)
+        state.applyAllowsCard(true)
+        #expect(state.presented == chapter)
+        state.applyAllowsCard(false)
+        #expect(state.presented == nil)
+        #expect(state.boundary == chapter)
+    }
+
+    @Test func forwardFollowsBookDirectionAndUpOnlyCountsInScrollMode() {
+        let left = CGSize(width: -100, height: 5)
+        let up = CGSize(width: 5, height: -100)
+        #expect(ReaderEndState.isForward(left, rightToLeft: false, scrolling: false))
+        #expect(!ReaderEndState.isForward(left, rightToLeft: true, scrolling: false))
+        #expect(!ReaderEndState.isForward(up, rightToLeft: false, scrolling: false))
+        #expect(ReaderEndState.isForward(up, rightToLeft: false, scrolling: true))
+        #expect(!ReaderEndState.isForward(.zero, rightToLeft: true, scrolling: true))
+    }
+
+    /// A local file with no AO3 id and a blank rating is not concealed. An AO3-backed
+    /// blank rating, Not Rated, and an unrevealed adult rating stay covered, including Up next.
+    @Test func anUnratedLocalImportKeepsTheEndCardAndUpNext() {
+        let key = "requireBiometricToReveal"
+        let previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(false, forKey: key)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        let gate = PrivacyGate()
+
+        let local = SavedWork(title: "Notebook", author: "Reader")
+        local.rating = " \n\t "
+        local.sourceURL = "file:///tmp/notebook.epub"
+        #expect(local.ao3WorkID == nil)
+        #expect(ReaderEndState.allowsCard(work: local, remote: nil, gate: gate, hideMature: true))
+        #expect(ReaderEndState.allowsQueuedWork(local, gate: gate, hideMature: true))
+
+        let fromURL = SavedWork(
+            title: "Linked", author: "Writer", sourceURL: "https://archiveofourown.org/works/441"
+        )
+        fromURL.rating = "  "
+        #expect(fromURL.ao3WorkID == nil)
+        #expect(!ReaderEndState.allowsCard(work: fromURL, remote: nil, gate: gate, hideMature: true))
+        #expect(!ReaderEndState.allowsQueuedWork(fromURL, gate: gate, hideMature: true))
+
+        let ao3 = SavedWork(
+            title: "Serial", author: "Writer", sourceURL: "https://archiveofourown.org/works/440"
+        )
+        ao3.ao3WorkID = 440
+        ao3.rating = ""
+        #expect(!ReaderEndState.allowsCard(work: ao3, remote: nil, gate: gate, hideMature: true))
+        ao3.rating = "Not Rated"
+        #expect(!ReaderEndState.allowsQueuedWork(ao3, gate: gate, hideMature: true))
+        #expect(ReaderEndState.allowsCard(work: ao3, remote: nil, gate: gate, hideMature: false))
+
+        var safeRemote = AO3WorkSummary.subscription(id: 440, title: "Serial", authors: ["Writer"])
+        safeRemote.rating = "General Audiences"
+        ao3.rating = ""
+        #expect(ReaderEndState.allowsCard(work: ao3, remote: safeRemote, gate: gate, hideMature: true))
+
+        var adultRemote = AO3WorkSummary.subscription(id: 442, title: "Other", authors: ["Writer"])
+        adultRemote.rating = "Explicit"
+        #expect(!ReaderEndState.allowsCard(work: local, remote: adultRemote, gate: gate, hideMature: true))
+
+        local.rating = "Explicit"
+        #expect(!ReaderEndState.allowsCard(work: local, remote: nil, gate: gate, hideMature: true))
+        #expect(!ReaderEndState.allowsQueuedWork(local, gate: gate, hideMature: true))
+        gate.reveal(local)
+        #expect(ReaderEndState.allowsCard(work: local, remote: nil, gate: gate, hideMature: true))
+        #expect(ReaderEndState.allowsQueuedWork(local, gate: gate, hideMature: true))
+        #expect(ReaderEndState.allowsQueuedWork(local, gate: gate, hideMature: false))
+    }
+}
