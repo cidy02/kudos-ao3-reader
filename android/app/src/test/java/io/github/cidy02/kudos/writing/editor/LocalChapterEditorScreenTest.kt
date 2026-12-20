@@ -87,6 +87,16 @@ class LocalChapterEditorScreenTest {
         compose.waitForIdle()
     }
 
+    /** The save resumes on the main looper, which only idling runs, so idle between looks. */
+    private fun awaitCondition(condition: () -> Boolean) {
+        repeat(150) {
+            compose.waitForIdle()
+            if (condition()) return
+            Thread.sleep(100)
+        }
+        assertTrue("condition not met", condition())
+    }
+
     @Test fun theEditorShowsTheWorkChapterNotesAndStatusLine() {
         show()
         awaitText("CHAPTER 1")
@@ -137,6 +147,8 @@ class LocalChapterEditorScreenTest {
         awaitText("New Story Note")
         compose.onNodeWithText("Category").assertExists()
         compose.onNodeWithText("Pinned").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        awaitText("No Story Notes")
     }
 
     @Test fun aNewChapterOpensAfterSavingAndDeleteNeedsASecondChapter() {
@@ -164,7 +176,7 @@ class LocalChapterEditorScreenTest {
         compose.onNode(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription,
             listOf("Chapter title"))).assertExists()
         compose.onNodeWithContentDescription("Done").performClick()
-        compose.waitUntil(15_000) { closes == 1 }
+        awaitCondition { closes == 1 }
         val stored = runBlocking { store.loadChapter(workID, chapterID) }
         assertEquals("<p>The tide had turned.</p>", stored.bodyHTML)
         assertTrue(chrome.hideTabBar)

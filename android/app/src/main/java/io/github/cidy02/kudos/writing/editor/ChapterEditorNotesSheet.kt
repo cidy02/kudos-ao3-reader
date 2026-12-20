@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -349,6 +348,13 @@ private fun StoryNotesContent(controller: ChapterEditorController) {
     val groups = orderedStoryNoteKinds.mapNotNull { kind ->
         controller.bridge.storyNotes.filter { it.kind == kind }.takeIf { it.isNotEmpty() }?.let { kind to it }
     }
+    if (showingNewNote) {
+        NewStoryNoteForm(onCancel = { showingNewNote = false }, onAdd = { kind, name, detail, pinned ->
+            showingNewNote = false
+            scope.launch { controller.bridge.addStoryNote(kind, name, detail, pinned) }
+        })
+        return
+    }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (groups.isEmpty()) {
@@ -385,10 +391,6 @@ private fun StoryNotesContent(controller: ChapterEditorController) {
             }
         }
     }
-    if (showingNewNote) NewStoryNoteDialog(onDismiss = { showingNewNote = false }, onAdd = { kind, name, detail, pinned ->
-        showingNewNote = false
-        scope.launch { controller.bridge.addStoryNote(kind, name, detail, pinned) }
-    })
 }
 
 /** A story note; iOS's trailing swipe to delete is a long press menu and a TalkBack action here. */
@@ -421,9 +423,12 @@ private fun StoryNoteRow(note: WritingStoryNote, onTogglePin: () -> Unit, onDele
     }
 }
 
-/** iOS `newStoryNoteSheet`: Category, Name, Details, Pinned; Add needs a name. */
+/**
+ * iOS `newStoryNoteSheet` (Category, Name, Details, Pinned; Add needs a name), drawn in the Notes sheet's place
+ * rather than as a sheet over the sheet.
+ */
 @Composable
-private fun NewStoryNoteDialog(onDismiss: () -> Unit, onAdd: (WritingStoryNoteKind, String, String, Boolean) -> Unit) {
+private fun NewStoryNoteForm(onCancel: () -> Unit, onAdd: (WritingStoryNoteKind, String, String, Boolean) -> Unit) {
     val tokens = LocalKudosTokens.current
     val palette = tokens.scopePalette
     var kind by remember { mutableStateOf(WritingStoryNoteKind.CHARACTER) }
@@ -432,39 +437,45 @@ private fun NewStoryNoteDialog(onDismiss: () -> Unit, onAdd: (WritingStoryNoteKi
     var pinned by remember { mutableStateOf(false) }
     var kindMenu by remember { mutableStateOf(false) }
     val canAdd = io.github.cidy02.kudos.writing.store.WritingText.trimWhitespaceAndNewlines(name).isNotEmpty()
-    AlertDialog(onDismissRequest = onDismiss, containerColor = tokens.cardFill,
-        titleContentColor = tokens.primaryInk, textContentColor = tokens.primaryInk,
-        title = { Text("New Story Note", lineHeight = 28.sp) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { kindMenu = true }
-                        .semantics(mergeDescendants = true) { contentDescription = "Category, ${storyNoteSectionTitle(kind)}" },
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("Category", color = tokens.primaryInk, lineHeight = 22.sp, modifier = Modifier.weight(1f))
-                        Text(storyNoteSectionTitle(kind), color = tokens.secondaryInk, lineHeight = 22.sp)
-                    }
-                    DropdownMenu(expanded = kindMenu, onDismissRequest = { kindMenu = false }, containerColor = tokens.cardFill) {
-                        orderedStoryNoteKinds.forEach { option ->
-                            DropdownMenuItem(text = { Text(storyNoteSectionTitle(option), color = tokens.primaryInk, lineHeight = 22.sp) },
-                                onClick = { kind = option; kindMenu = false })
-                        }
-                    }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onCancel) { Text("Cancel", color = palette.controlInk, lineHeight = 20.sp) }
+            Text("New Story Note", color = tokens.primaryInk, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.weight(1f).semantics { heading() })
+            TextButton(onClick = { onAdd(kind, name, detail, pinned) }, enabled = canAdd,
+                modifier = Modifier.semantics { contentDescription = "Add story note" }) {
+                Text("Add", color = if (canAdd) palette.controlInk else tokens.tertiaryInk, lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Text("DETAILS", color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 16.dp))
+        Column(Modifier.fillMaxWidth().background(tokens.cardFill, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box {
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { kindMenu = true }
+                    .semantics(mergeDescendants = true) { contentDescription = "Category, ${storyNoteSectionTitle(kind)}" },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Category", color = tokens.primaryInk, lineHeight = 22.sp, modifier = Modifier.weight(1f))
+                    Text(storyNoteSectionTitle(kind), color = tokens.secondaryInk, lineHeight = 22.sp)
                 }
-                NoteField(name, { name = it }, "Name", "Note name", singleLine = true)
-                NoteField(detail, { detail = it }, "Details", "Note details", singleLine = false)
-                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Pinned", color = tokens.primaryInk, lineHeight = 22.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = pinned, onCheckedChange = { pinned = it },
-                        colors = SwitchDefaults.colors(checkedTrackColor = palette.solidButtonFill))
+                DropdownMenu(expanded = kindMenu, onDismissRequest = { kindMenu = false }, containerColor = tokens.cardFill) {
+                    orderedStoryNoteKinds.forEach { option ->
+                        DropdownMenuItem(text = { Text(storyNoteSectionTitle(option), color = tokens.primaryInk, lineHeight = 22.sp) },
+                            onClick = { kind = option; kindMenu = false })
+                    }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { onAdd(kind, name, detail, pinned) }, enabled = canAdd,
-            modifier = Modifier.semantics { contentDescription = "Add story note" }) {
-            Text("Add", color = if (canAdd) palette.controlInk else tokens.tertiaryInk, lineHeight = 20.sp)
-        } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = palette.controlInk, lineHeight = 20.sp) } })
+            NoteField(name, { name = it }, "Name", "Note name", singleLine = true)
+            NoteField(detail, { detail = it }, "Details", "Note details", singleLine = false)
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Pinned", color = tokens.primaryInk, lineHeight = 22.sp, modifier = Modifier.weight(1f))
+                Switch(checked = pinned, onCheckedChange = { pinned = it },
+                    colors = SwitchDefaults.colors(checkedTrackColor = palette.solidButtonFill))
+            }
+        }
+    }
 }
 
 @Composable
