@@ -378,6 +378,8 @@ fun SwipeActionRow(
     leading: List<SwipeAction>,
     trailing: List<SwipeAction>,
     modifier: Modifier = Modifier,
+    /** The row's own outline, so a row of a joined panel keeps its square corners. */
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(14.dp),
     content: @Composable () -> Unit
 ) {
     val actionWidth = 78.dp
@@ -394,7 +396,7 @@ fun SwipeActionRow(
     Box(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(shape)
     ) {
         // Only the side being revealed is drawn: a glass card is translucent, so
         // actions drawn at rest would show through it.

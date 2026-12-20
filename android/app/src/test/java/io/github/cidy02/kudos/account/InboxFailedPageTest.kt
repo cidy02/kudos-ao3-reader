@@ -5,7 +5,6 @@ import io.github.cidy02.kudos.network.ao3.AO3Error
 import io.github.cidy02.kudos.network.ao3.AO3HttpResponse
 import io.github.cidy02.kudos.network.ao3.AO3PageCache
 import io.github.cidy02.kudos.network.ao3.AO3Result
-import io.github.cidy02.kudos.network.ao3.comments.AO3CommentRepository
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxRepository
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxBulkAction
 import io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient
@@ -74,8 +73,8 @@ class InboxFailedPageTest {
 
     @Test fun aFailedPageTurnKeepsThePageAndSaysWhichPageFailedAndASessionThatEndedKeepsNothing() = runTest {
         val client = Client()
-        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()),
-            AO3CommentRepository(client, client)).also { this@InboxFailedPageTest.model = it }
+        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()))
+            .also { this@InboxFailedPageTest.model = it }
         model.load(1)!!.join()
         val first = model.uiState.value
         assertTrue(first.items.isNotEmpty())
@@ -109,8 +108,8 @@ class InboxFailedPageTest {
             val client = Client().also { it.empty = empty }
             // No stale fallback: exercise a real failure while a page is on screen.
             val cache = AO3PageCache(ttlMillis = 0, staleMillis = 0)
-            val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = cache),
-                AO3CommentRepository(client, client)).also { this@InboxFailedPageTest.model = it }
+            val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = cache))
+                .also { this@InboxFailedPageTest.model = it }
             model.load(1)!!.join()
             val shown = model.uiState.value
             assertEquals(AccountInboxUiState.Phase.Loaded, shown.phase)
@@ -134,8 +133,8 @@ class InboxFailedPageTest {
 
     @Test fun aFailedFirstPullWithAStaleFallbackAlsoReportsRefreshFailure() = runTest {
         val client = Client()
-        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()),
-            AO3CommentRepository(client, client)).also { this@InboxFailedPageTest.model = it }
+        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()))
+            .also { this@InboxFailedPageTest.model = it }
         model.load(1)!!.join()
         val shown = model.uiState.value
         client.failing = AO3Error.Network("offline", offline = true)
@@ -150,8 +149,8 @@ class InboxFailedPageTest {
     /** Codex's A59 review: a Delete confirmed after the session changed sends nothing. */
     @Test fun aConfirmationFromAnEndedSessionSendsNothing() = runTest {
         val client = Client()
-        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()),
-            AO3CommentRepository(client, client)).also { this@InboxFailedPageTest.model = it }
+        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()))
+            .also { this@InboxFailedPageTest.model = it }
         model.load(1)!!.join()
         val item = model.uiState.value.items.first { it.bulkSelectionField != null }
         val openedIn = model.viewerScope()
@@ -164,8 +163,8 @@ class InboxFailedPageTest {
     /** A reload that clears the selection must not change which items a confirmed delete sends. */
     @Test fun aConfirmedMultiDeleteSendsTheItemsTheDialogCaptured() = runTest {
         val client = Client()
-        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()),
-            AO3CommentRepository(client, client)).also { this@InboxFailedPageTest.model = it }
+        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()))
+            .also { this@InboxFailedPageTest.model = it }
         model.load(1)!!.join()
         model.beginSelection()
         val captured = model.uiState.value.items.filter { it.bulkSelectionField?.value in setOf("501", "502") }
@@ -188,8 +187,8 @@ class InboxFailedPageTest {
     /** iOS `aFailedPillRequestKeepsThePillOfTheRowsShown`: the lit pill is the page on screen. */
     @Test fun aFailedPillRequestKeepsThePillOfTheRowsShown() = runTest {
         val client = Client()
-        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()),
-            AO3CommentRepository(client, client)).also { this@InboxFailedPageTest.model = it }
+        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()))
+            .also { this@InboxFailedPageTest.model = it }
         model.load(1)!!.join()
         val shown = model.uiState.value.currentFilterValues
         assertEquals("all", shown["filters[replied_to]"])
@@ -204,8 +203,8 @@ class InboxFailedPageTest {
 
     @Test fun aFilterDraftFromThePreviousSessionSendsNoRequest() = runTest {
         val client = Client()
-        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()),
-            AO3CommentRepository(client, client)).also { this@InboxFailedPageTest.model = it }
+        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()))
+            .also { this@InboxFailedPageTest.model = it }
         model.load(1)!!.join()
         val openedIn = model.viewerScope()
         val requests = client.inboxReads
