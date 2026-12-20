@@ -105,6 +105,7 @@ import io.github.cidy02.kudos.writing.studio.WritingStudioModel
 import io.github.cidy02.kudos.writing.store.WritingDocumentStore
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 internal fun writingDraftTitle(draft: AO3WorkSummary, hideMature: Boolean): String = when {
@@ -351,7 +352,8 @@ fun WritingScreen(
     LaunchedEffect(section, model.localReload, studioAuth) { model.reloadLocalState() }
     LaunchedEffect(studioAuth, model.draftsReload) { model.activateAO3State() }
     LaunchedEffect(studioAuth, model.statsReload) { model.loadStats() }
-    LaunchedEffect(dayLog) { dayLog.revision.collect { model.noteLocalChange() } }
+    // iOS `didChangeNotification`: a recorded change re-reads Today (the first value is the one already read).
+    LaunchedEffect(dayLog) { dayLog.revision.drop(1).collect { model.noteLocalChange() } }
     StudioForegroundEffect(model)
 
     Column(Modifier.fillMaxSize()) {
