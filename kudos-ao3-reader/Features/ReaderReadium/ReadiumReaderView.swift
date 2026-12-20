@@ -1574,13 +1574,11 @@ struct ReadiumReaderView: View {
     private var rightToLeftBook: Bool { book.navigator?.presentation.readingProgression == .rtl }
 
     private var allowsEndCard: Bool {
-        privacy.allows(privacyTarget) && (!hideMature || !PrivacyGate.isBlankRating(work.rating)
-            || !PrivacyGate.isBlankRating(remote?.rating ?? "") || privacyGate.isRevealed(work))
+        ReaderEndState.allowsCard(work: work, remote: remote, gate: privacyGate, hideMature: hideMature)
     }
 
     private func allowsQueuedWork(_ next: SavedWork) -> Bool {
-        !privacyGate.isConcealed(next, enabled: hideMature)
-            && (!hideMature || !PrivacyGate.isBlankRating(next.rating) || privacyGate.isRevealed(next))
+        ReaderEndState.allowsQueuedWork(next, gate: privacyGate, hideMature: hideMature)
     }
 
     private var endSwipe: (() -> Void)? {

@@ -93,4 +93,62 @@ struct ReaderEndStateTests {
         #expect(ReaderEndState.isForward(up, rightToLeft: false, scrolling: true))
         #expect(!ReaderEndState.isForward(.zero, rightToLeft: true, scrolling: true))
     }
+
+    /// A local file with no AO3 id and a blank rating is not concealed. An AO3-backed
+    /// blank rating, Not Rated, and an unrevealed adult rating stay covered, including Up next.
+    @Test func anUnratedLocalImportKeepsTheEndCardAndUpNext() {
+        let key = "requireBiometricToReveal"
+        let previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(false, forKey: key)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        let gate = PrivacyGate()
+
+        let local = SavedWork(title: "Notebook", author: "Reader")
+        local.rating = " \n\t "
+        local.sourceURL = "file:///tmp/notebook.epub"
+        #expect(local.ao3WorkID == nil)
+        #expect(ReaderEndState.allowsCard(work: local, remote: nil, gate: gate, hideMature: true))
+        #expect(ReaderEndState.allowsQueuedWork(local, gate: gate, hideMature: true))
+
+        let fromURL = SavedWork(
+            title: "Linked", author: "Writer", sourceURL: "https://archiveofourown.org/works/441"
+        )
+        fromURL.rating = "  "
+        #expect(fromURL.ao3WorkID == nil)
+        #expect(!ReaderEndState.allowsCard(work: fromURL, remote: nil, gate: gate, hideMature: true))
+        #expect(!ReaderEndState.allowsQueuedWork(fromURL, gate: gate, hideMature: true))
+
+        let ao3 = SavedWork(
+            title: "Serial", author: "Writer", sourceURL: "https://archiveofourown.org/works/440"
+        )
+        ao3.ao3WorkID = 440
+        ao3.rating = ""
+        #expect(!ReaderEndState.allowsCard(work: ao3, remote: nil, gate: gate, hideMature: true))
+        ao3.rating = "Not Rated"
+        #expect(!ReaderEndState.allowsQueuedWork(ao3, gate: gate, hideMature: true))
+        #expect(ReaderEndState.allowsCard(work: ao3, remote: nil, gate: gate, hideMature: false))
+
+        var safeRemote = AO3WorkSummary.subscription(id: 440, title: "Serial", authors: ["Writer"])
+        safeRemote.rating = "General Audiences"
+        ao3.rating = ""
+        #expect(ReaderEndState.allowsCard(work: ao3, remote: safeRemote, gate: gate, hideMature: true))
+
+        var adultRemote = AO3WorkSummary.subscription(id: 442, title: "Other", authors: ["Writer"])
+        adultRemote.rating = "Explicit"
+        #expect(!ReaderEndState.allowsCard(work: local, remote: adultRemote, gate: gate, hideMature: true))
+
+        local.rating = "Explicit"
+        #expect(!ReaderEndState.allowsCard(work: local, remote: nil, gate: gate, hideMature: true))
+        #expect(!ReaderEndState.allowsQueuedWork(local, gate: gate, hideMature: true))
+        gate.reveal(local)
+        #expect(ReaderEndState.allowsCard(work: local, remote: nil, gate: gate, hideMature: true))
+        #expect(ReaderEndState.allowsQueuedWork(local, gate: gate, hideMature: true))
+        #expect(ReaderEndState.allowsQueuedWork(local, gate: gate, hideMature: false))
+    }
 }

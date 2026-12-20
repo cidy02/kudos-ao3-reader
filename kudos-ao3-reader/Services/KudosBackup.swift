@@ -2458,6 +2458,7 @@ nonisolated struct KudosBackupSettings: Codable, Equatable {
 
     static let extraKeys: [String: KudosBackupSettingValue.Kind] = [
         "keepScreenAwake": .bool,
+        ReaderEndState.preferenceKey: .bool,
         "workExportIncludesCover": .bool,
         "showsZeroStats": .bool,
         "downloadOnSubscribe": .bool,

@@ -2,7 +2,9 @@ import Foundation
 
 /// The navigator owns where the page ends. Only an explicit action opens a card there.
 struct ReaderEndState: Equatable {
-    static let preferenceKey = "readerCardAtChapterEnds"
+    /// Nonisolated so backup's allowlist can name this key. `KudosBackupSettings` is
+    /// nonisolated and cannot read a MainActor static.
+    nonisolated static let preferenceKey = "readerCardAtChapterEnds"
     static let defaultEnabled = true
 
     enum Boundary: Equatable {
@@ -92,5 +94,22 @@ struct ReaderEndState: Equatable {
         }
         presented = boundary
         return nil
+    }
+
+    /// The end tab, the card and its actions. Same gate as the rest of the reader:
+    /// a blank rating conceals an AO3 work and leaves a local file with no AO3 id uncovered.
+    static func allowsCard(
+        work: SavedWork, remote: AO3WorkSummary?, gate: PrivacyGate, hideMature: Bool
+    ) -> Bool {
+        WorkPresentationPrivacy.allows(
+            .work(CanonicalWork(local: work, remote: remote)),
+            gate: gate,
+            enabled: hideMature
+        )
+    }
+
+    /// Up next may name a queued work only when that same gate would.
+    static func allowsQueuedWork(_ next: SavedWork, gate: PrivacyGate, hideMature: Bool) -> Bool {
+        !gate.isConcealed(next, enabled: hideMature)
     }
 }

@@ -317,6 +317,23 @@ struct SyncedSettingsTests {
             #expect(KudosBackupSettings.extraKeys[key] == nil, "\(key) must not travel twice")
         }
         #expect(KudosBackupSettings.extraKeys["workExportIncludesCover"] == .bool)
+        #expect(KudosBackupSettings.extraKeys[ReaderEndState.preferenceKey] == .bool)
+        #expect(!KudosBackupSettings.recencyKeys.contains(ReaderEndState.preferenceKey))
+    }
+
+    @Test func theChapterEndCardChoiceTravelsAndAnUntouchedDeviceExportsNothing() throws {
+        let key = ReaderEndState.preferenceKey
+        let source = freshDefaults()
+        #expect(KudosBackupSettings.observedKeys(in: source).keys.contains(key))
+        #expect(KudosBackupSettings.capture(defaults: source).extras?[key] == nil)
+
+        source.set(false, forKey: key)
+        let captured = try throughJSON(KudosBackupSettings.capture(defaults: source))
+        #expect(captured.extras?[key] == .bool(false))
+
+        let target = freshDefaults()
+        captured.apply(to: target, fromSync: true, archiveDate: Date())
+        #expect(target.object(forKey: key) as? Bool == false)
     }
 
     @Test func aRemovedPatternedLayoutKeyStillGetsItsRemovalStamped() {
