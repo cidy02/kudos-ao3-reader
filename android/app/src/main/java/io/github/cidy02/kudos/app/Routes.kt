@@ -180,6 +180,8 @@ object Routes {
     const val AO3Collections = "ao3-collections"
     const val AccountShortcuts = "account-shortcuts"
     const val WritingDrafts = "writing-drafts"
+    /** iOS `WritingStatsView`: AO3's stats page for the signed-in account (WORK-14: your own Works' Stats). */
+    const val WritingStats = "writing-stats"
     const val WritingWork = "writing-work?workId={workId}"
     fun writingWork(workId: Long? = null): String = workId?.let { "writing-work?workId=$it" } ?: "writing-work"
     const val WritingWorkNewDemo = "writing-work-new-demo"
@@ -486,6 +488,7 @@ object Routes {
             AO3Collections -> "My Collections"
             AccountShortcuts -> "Shortcuts"
             WritingDrafts -> "Drafts"
+            WritingStats -> "Stats"
             WritingWork -> "Edit work"
             WritingWorkNewDemo -> "New work"
             WritingWorkDraftDemo -> "Draft"
@@ -769,7 +772,7 @@ object Routes {
      * collection, Home and Library section lists), so those keep it.
      */
     private val tabBarHiddenBases: Set<String> = listOf(
-        AccountShortcuts, AO3Collections, WritingDrafts, WritingWork, WritingWorkNewDemo, WritingWorkDraftDemo, WritingWorkPostedDemo,
+        AccountShortcuts, AO3Collections, WritingDrafts, WritingStats, WritingWork, WritingWorkNewDemo, WritingWorkDraftDemo, WritingWorkPostedDemo,
         WritingChapterNewDraftDemo, WritingChapterDraftDemo,
         WritingEditorDemo, WritingEditorFixture, LocalDocument, SeriesWorks, AuthorProfile, AuthorAbout, AuthorSeries, AuthorWorks, Comments, Reader,
         WorkDetail, // WorkDetailView

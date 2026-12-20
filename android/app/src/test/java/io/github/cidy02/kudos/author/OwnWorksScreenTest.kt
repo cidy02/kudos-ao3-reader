@@ -266,7 +266,10 @@ class OwnWorksScreenTest {
     @Test fun ownSeriesShowsItsTotalsExactlyOnceAlongsideTheAccountAndSectionHeading() {
         show(initialTab = AuthorTab.Series)
         compose.onAllNodesWithText("5 works, 54,679 words in the 2 loaded series").assertCountEquals(1)
-        compose.onNodeWithText("AO3_Reader").assertExists()
+        // iOS `accountHeader` (WORK-14): "Posting as" names the account, and the bare name under it is
+        // not printed a second time.
+        compose.onNodeWithText("Posting as AO3_Reader").assertExists()
+        compose.onAllNodesWithText("AO3_Reader").assertCountEquals(0)
         // The section header, and The Hidden Cycle's own kicker (a series with no fandom).
         compose.onAllNodesWithText("SERIES").assertCountEquals(2)
         compose.onNodeWithText("2").assertExists()

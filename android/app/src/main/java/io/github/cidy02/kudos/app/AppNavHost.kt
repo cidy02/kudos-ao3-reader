@@ -923,6 +923,20 @@ fun AppNavHost(
                 onOpenWork = { navController.navigate(it) }, savedRevision = savedRevision
             )
         }
+        sharedComposable(Routes.WritingStats) {
+            val account by container.authRepository.state.collectAsState()
+            val signedIn = (account as? io.github.cidy02.kudos.auth.AO3AuthState.SignedIn)?.username
+            val generation by container.authRepository.generation.collectAsState()
+            io.github.cidy02.kudos.writing.WritingStatsScreen(
+                sessionKey = signedIn to generation,
+                load = { bypassCache ->
+                    signedIn?.let {
+                        container.authorRepository.loadOwnStats(
+                            io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute(it), bypassCache)
+                    }
+                }
+            )
+        }
         sharedComposable(Routes.AO3Collections) { entry ->
             val collectionsChanged by entry.savedStateHandle.getStateFlow(COLLECTIONS_CHANGED, 0).collectAsState()
             AO3CollectionsScreen(
@@ -1239,7 +1253,10 @@ fun AppNavHost(
                         onOpenSeries = { navController.navigate(Routes.seriesWorks(it)) },
                         onOpenSeriesSummary = { navController.navigate(Routes.seriesWorks(it)) },
                         onOpenWeb = { linkOpener.open(it) },
-                        countsCache = container.accountListCountsCache
+                        countsCache = container.accountListCountsCache,
+                        onOpenDrafts = { navController.navigate(Routes.WritingDrafts) },
+                        onOpenStats = { navController.navigate(Routes.WritingStats) },
+                        postingPseudNames = container.postingPseudStore.mapFlow
                     )
                 } else AccountWorksListScreen(
                     type = type,
@@ -1576,7 +1593,10 @@ fun AppNavHost(
                     onOpenWeb = { url ->
                         linkOpener.open(url)
                     },
-                    countsCache = container.accountListCountsCache
+                    countsCache = container.accountListCountsCache,
+                    onOpenDrafts = { navController.navigate(Routes.WritingDrafts) },
+                    onOpenStats = { navController.navigate(Routes.WritingStats) },
+                    postingPseudNames = container.postingPseudStore.mapFlow
                 )
             }
         }
