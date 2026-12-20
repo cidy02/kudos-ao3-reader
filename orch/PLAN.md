@@ -1,0 +1,22 @@
+# Kudos loop plan for the Mac session (from the Duet orchestrator, 2026-12-20)
+Owner (Yan), 2026-12-20: "set it up" (run the loop the way Claude A did) and "full steam ahead", with the other AIs working or reviewing as needed.
+Messages from Duet to you need the owner's tap each time and you can't message Duet back, so YOU run the loop on this Mac. Duet reads your transcript every hour, reports to the owner, and brings back class C answers.
+
+## How to run
+- Follow ~/Kudos_App/work/CLAUDE.md, OVERNIGHT.md (the tick, routing, review protocol, stop rules, budgets) and LESSONS.md "Orchestrator only". You hold the orch.sh lock as acctA. You never write app code.
+- Tick every 25 to 30 min: keep yourself awake with /loop or a scheduled wake (whichever you have). Each tick: STATE.md, ./workers.sh, pmset -g batt (battery: no local LLM; <=30% start nothing; <20% stop and report), check each relay's last STATUS line, take the next step, update STATE.md Now.
+- Budgets: max 4 writers, 3 reviewers, 4 gate slots, 3 fix rounds. Spread Gemini over agy1 and agy2 (switch on quota). Grok writes via grok-write.sh and can review. Claude worker is claudeB (acctA holds the lock). Reviewer family is never the writer's family; Duet/Claude code never reviewed by Claude.
+- End every tick's turn with a short report: what started, what finished (STATUS lines, verdicts, SHAs), quota hits, what's next. Also append it to out/rc-report-<date>.md.
+- Class C (OVERNIGHT owner-only list, incl. risk-check BLOCK, deps/project changes, new AO3 writes, migrations, signing/money, gate changes): write it to DECISIONS-NEEDED.md, put it in your tick report, park that lane and keep the others going.
+- Landing: only with land.sh, only what is GATE PASS full, seen on the simulator (screenshots in out/), READY from two-family review for high risk. Each landing: TASKS row, next-install.sh (Kudos Next) in background, STATE, LESSONS. Retro (retro.sh + one process change with an Expect: line, committed in work's git) every 5 landings or daily.
+
+## Lanes, in this order (run in parallel within budgets)
+1. License r22 (high). Lane ~/Kudos_App/lanes/ios/rd-license-build (detached 709c95542): `git switch -c lic-r22`; brief orch/briefs/lic-r22-speed.md -> work/briefs/; writer claudeB (run-worker.sh write). Then build-check, rgate.sh to out/gate-lic-r22. When BUILD OK and gate green: push lic-r22 as a FAST-FORWARD of origin claude/rd-license-cleanroom (`git push origin lic-r22:claude/rd-license-cleanroom`, never force; stop if it isn't a fast-forward). Then make two detached worktrees at the new head, lanes/review-licence-astra-r2 and lanes/review-licence-carbon-r2, copy orch/reviews/*.md to work/briefs/ with HEADSHA replaced by the short head sha, and run the reviews read-only: Astra = codex review, Carbon = agy1 or agy2 review. Report both verdicts. Fix rounds on HOLD: findings checked against code, then a worker brief (claudeB writes, same clean-room "Never" list), up to 3 rounds. Never land it: the license swap changes dependencies and the project file, so landing is class C (owner RISK_OK).
+   Also check: build-check copies the integrate lane's Vendor/, which holds an AGPL MuPDF.xcframework. Confirm the built .app for this lane contains no MuPDF (e.g. find the build products for mupdf/MuPDF, nm the binary for fz_ symbols) and report.
+2. T-END1 end cards (high). Brief orch/briefs/t-end1-endcards.md -> work/briefs/t-end1.md. New lane ~/Kudos_App/lanes/ios/rd-endcards from the integration tip. relay.sh codex <lane> t-end1 briefs/t-end1.md with RELAY_REVIEWERS="agy2 claudeB" (or agy1 if agy2 is out). On READY: simulator screenshots for the brief's check list, then land.sh.
+3. Held lanes from the Dec 12 handoff: t676b (agy2 HOLD, 2 P1) and t673e (agy2 HOLD, 6 P1). Check each finding against the code, then fix rounds via relay.sh (RELAY_SKIP_WRITE=1, RELAY_SEED=<checked findings>) with a writer of the original writer's family and cross-family reviewers. t684 had LAND (P1=0) from agy2: re-check it is still green on the current tip and needs only one more family if it is high risk, then land.
+4. t686 (Duet's T-686): ROUND LIMIT, HOLD from codex and grok (P0=4). Parked: owner decision. Don't touch.
+5. Then the next items from TASKS.md / the queues prompt by OVERNIGHT routing.
+
+## Never
+Commit to main, force-push, push anything but the integration branch (land.sh) and the lic-r22 fast-forward above. Read or print llm/keys/keys.env. Open archiveofourown.org. Phone installs other than Kudos Next. TTS tests unmuted or with real works.
