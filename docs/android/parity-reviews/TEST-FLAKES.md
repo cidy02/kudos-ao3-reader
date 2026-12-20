@@ -94,4 +94,14 @@ for a decision. Raising the 5 s timeout alone would not be a fix and was not don
 
 ## CI evidence
 
-CI_EVIDENCE_PLACEHOLDER
+Run 50583162111 on 0c55a762, two full attempts (four jobs):
+- Attempt 1: both jobs passed.
+- Attempt 2: "Build and unit tests" passed; the Kokoro job failed only on `CoverArtBackupTest`
+  (test 3, not changed) and `OwnWorksScreenTest` (on the known flaky list).
+
+`ActionParityFormsTest` and both `CommentsViewModelDraftTest` tests passed in all four jobs. For
+comparison, branches cut from 78e647b8 without this fix failed `ActionParityFormsTest` in about
+half of their runs that day (for example 50585062875 and 50612150267 attempt 3).
+
+The first builder was stopped by a usage limit before recording this; the session that started it
+filled in this section from the run's job results.
