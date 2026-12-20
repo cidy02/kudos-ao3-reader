@@ -159,4 +159,10 @@ and were not changed.
 
 ## CI
 
-Final run: _to be filled_.
+Final Android run: **50570803601** on `34908be3` (the last commit touching `android/`): **success**
+on attempt 2. Attempt 1: the Kokoro v1.0 job passed every test (including all WORK-8 tests);
+"Build and unit tests" failed only on `SettingsA66ParityTest.downloadsUsesThePrivacyTotalIncludingCacheAndExcludingOtherFiles`,
+a known flaky test not touched here (5127 tests, 1 failed, 10 skipped; lint 0 errors). The
+failed job was rerun once and passed (`BUILD SUCCESSFUL`, lint 0 errors). The earlier run on
+`26a37fde` (50569027891) was cancelled by the next push; its Kokoro job had failed only on the
+known flaky `CoverArtBackupTest` and `ActionParityFormsTest`.
