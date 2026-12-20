@@ -242,11 +242,23 @@ class SyncFixtureHarnessTest {
             result.epubFilesToWriteByWorkId.mapKeys { BackupPaths.normalizeIdForComparison(it.key) }
         val namedAnnotationIds = (case.local.fixtureList("annotations") + case.incoming.fixtureList("annotations"))
             .map { builder.id(it.fixtureText("id")!!) }.toSet()
+        // DATA-7 (X-5): what Replace's apply step does with annotations the snapshot omits
+        // (`BackupRepository.removeRecordsAbsentFromReplaceSnapshot`): the row stays, marked pending
+        // deletion, with no tombstone. That is iOS's "hidden"; the merge alone only lists them.
+        val snapshot = if (case.route == "replace") {
+            result.snapshot.copy(
+                annotations = result.snapshot.annotations + result.removedAnnotations.map {
+                    if (it.isPendingDeletion) it else it.copy(isPendingDeletion = true, deletedAt = opClock)
+                }
+            )
+        } else {
+            result.snapshot
+        }
         return Outcome(
             builder = builder,
             opClock = opClock,
             wallClock = wallBefore..wallAfter,
-            snapshot = result.snapshot,
+            snapshot = snapshot,
             installedDigests = installed.mapValues { SyncFixtureBuilder.sha256Hex(it.value) },
             mintedTombstones = result.snapshot.tombstones
                 .count { BackupPaths.normalizeIdForComparison(it.id) !in knownTombstoneIds },
@@ -477,8 +489,12 @@ class SyncFixtureHarnessTest {
                             val gone = row == null
                             if (gone != primitive.booleanOrNull) problems += "$where.$field $gone, expected $primitive"
                         }
-                        // iOS's Replace hides an annotation the snapshot omits; Android has no hidden state.
-                        "hidden" -> if (primitive.booleanOrNull != false) problems += "$where.hidden false (no hidden state on Android), expected $primitive"
+                        // iOS's Replace hides an annotation the snapshot omits by marking it pending
+                        // deletion; Android's apply step does the same (see runCase).
+                        "hidden" -> {
+                            val hidden = row != null && row.isPendingDeletion
+                            if (hidden != primitive.booleanOrNull) problems += "$where.hidden $hidden, expected $primitive"
+                        }
                         "tombstone" -> {
                             val reason = annotationTombstone(id)?.deletionReason
                             val wanted = if (primitive.isString) primitive.content else null
@@ -521,10 +537,6 @@ class SyncFixtureHarnessTest {
          * test fails until the entry is removed, which is the point.
          */
         val KNOWN_GAPS = mapOf(
-            "a2/trusted non-permanent tombstone within the window" to Gap(
-                "DATA-7 (X-6; not yet in DATA-7's scope list)",
-                "X-6: iOS restores the Recently Deleted copy while its window is open; Android lets the tombstone suppress it"
-            ),
             "b3/empty-string locator" to Gap(
                 "iOS (X-10, DEC-21: blank anchors never dedupe; Android is the decided behaviour)",
                 "X-10: iOS dedupes two bookmarks with an empty locator"
@@ -532,15 +544,6 @@ class SyncFixtureHarnessTest {
             "b3/whitespace-only locator" to Gap(
                 "iOS (X-10, DEC-21: blank anchors never dedupe; Android is the decided behaviour)",
                 "X-10: iOS dedupes two bookmarks with a whitespace-only locator"
-            ),
-            "c1/same, receiver's copy is preserved" to Gap(
-                "DATA-7 (X-2f)",
-                "X-2f: the preserved d2 bytes stay, but Android copies the archive's epubDigest (d1) onto the record",
-                currentAndroid = """{"works":[{"key":"W-A","epub":"d2","installedDigest":"d2","recordDigest":"d1"}]}"""
-            ),
-            "b3/Replace, annotations key present and []" to Gap(
-                "DATA-7 (X-5 present-empty Replace; not yet in DATA-7's scope list)",
-                "X-5: iOS hides an annotation an empty Replace list omits; Android removes it"
             )
         )
 
@@ -552,7 +555,11 @@ class SyncFixtureHarnessTest {
             "b3/Replace, annotations key absent" to "A-563: an absent key keeps rows",
             "e1/key omitted" to "A-563: an absent key keeps rows and mints no tombstones",
             "b1" to "DATA-4 (X-4): memberships match by (queue, work) and keep the local id",
-            "b1r" to "DATA-4 (X-4): memberships match by (queue, work) and keep the local id"
+            "b1r" to "DATA-4 (X-4): memberships match by (queue, work) and keep the local id",
+            "a2/trusted non-permanent tombstone within the window" to
+                "DATA-7 (X-6): the archive's Recently Deleted copy is restored while its window is open",
+            "b3/Replace, annotations key present and []" to
+                "DATA-7 (X-5): Replace hides the omitted annotation (pending deletion, no tombstone), as iOS"
         )
 
         /** v9 op-log fixtures: no shipped build has a v9 reducer, so neither platform runs them. */

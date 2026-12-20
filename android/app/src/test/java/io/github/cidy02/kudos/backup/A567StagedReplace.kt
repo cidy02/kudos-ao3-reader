@@ -216,7 +216,9 @@ class A567StagedReplace(private val rig: A567Rig, private val staging: A567Stagi
                     counts.epubsInstalled++
                 }
                 val saved = archived.toSavedWork(hasEpub = readable != null, exportedAt = exportedAt).copy(
-                    remoteEpubPending = readable == null && archived.hasEPUB
+                    remoteEpubPending = readable == null && archived.hasEPUB,
+                    // As today's Replace (DATA-7, X-2f): the digest of the bytes installed, never the archive's.
+                    epubDigest = readable?.let { BackupPaths.sha256(it) }.orEmpty()
                 ).let { it.copy(assetIdentifier = BackupPaths.iosEpubAssetIdentifier(it.id)) }
                 rig.database.workDao().upsert(saved.toEntity())
                 archived.userTags.normalizedNames().forEach { name ->

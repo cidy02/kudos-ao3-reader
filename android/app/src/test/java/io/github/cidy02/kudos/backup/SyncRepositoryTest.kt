@@ -2151,8 +2151,13 @@ class SyncRepositoryTest {
         assertTrue(originalWrites.isEmpty())
     }
 
+    /**
+     * DATA-7 (X-16): sync-down still never opens an unchanged original, but sync-up compares the
+     * folder's copy by its bytes, as iOS `writeSyncOriginal` does (it reads the folder's data every
+     * time), so it is opened once per run to read it.
+     */
     @Test
-    fun anUnchangedSyncNeverOpensTheLargeOriginalInEitherDirection() = runTest {
+    fun anUnchangedSyncOpensTheLargeOriginalOnlyToCompareItsBytesOnSyncUp() = runTest {
         val original = ORIGINAL_PDF.copyOf(32 * 1024 * 1024)
         seedLocalWork(WORK_REMOTE, "Imported from a PDF", REMOTE_EPUB)
         workFileStore.writeOriginal(WORK_REMOTE, "pdf", original)
@@ -2166,14 +2171,36 @@ class SyncRepositoryTest {
         }
 
         assertNull((syncRepository.runSync() as SyncResult.Success).warning)
-        assertEquals("Original input opens across sync-down and sync-up", 0, inputOpens)
+        assertEquals("Original input opens across sync-down and sync-up", 1, inputOpens)
 
-        // A different JSON encoding of the same conversion also needs no source reads.
+        // A different JSON encoding of the same conversion: the same one comparison, no write.
         val folder = requireKudosLibrary().findFile(BackupPaths.ORIGINALS_DIRECTORY)!!
         val recordName = BackupPaths.iosConversionRecordFileName(WORK_REMOTE)
         writeChild(folder, recordName, "application/json", CONVERSION_RECORD + '\n'.code.toByte())
         assertNull((syncRepository.runSync() as SyncResult.Success).warning)
-        assertEquals("Original input opens with equal conversion dates", 0, inputOpens)
+        assertEquals("Original input opens with equal conversion dates", 2, inputOpens)
+    }
+
+    /**
+     * DATA-7 (X-16), iOS `writeSyncOriginal`: an equal length is not the same original. With the
+     * same conversion date neither copy can be ordered, so the folder's is left as it is and the work
+     * is reported as not included, where a size check used to skip it silently.
+     */
+    @Test
+    fun syncUpComparesAnEqualLengthOriginalByItsBytes() = runTest {
+        val folderCopy = "first".encodeToByteArray()
+        val localCopy = "fixed".encodeToByteArray()
+        seedFolderOriginal(WORK_REMOTE, "pdf", folderCopy, CONVERSION_RECORD)
+        seedOlderLocalWork(WORK_REMOTE, REMOTE_EPUB)
+        workFileStore.writeOriginal(WORK_REMOTE, "pdf", localCopy)
+        workFileStore.writeConversionRecord(WORK_REMOTE, CONVERSION_RECORD)
+
+        val result = syncRepository.runSync() as SyncResult.Success
+
+        assertTrue(result.warning.orEmpty().contains("original file couldn't be included"))
+        val folder = requireKudosLibrary().findFile(BackupPaths.ORIGINALS_DIRECTORY)!!
+        assertArrayEquals(folderCopy, readDocument(folder.findFile(BackupPaths.iosOriginalFileName(WORK_REMOTE, "pdf"))!!))
+        assertArrayEquals(localCopy, workFileStore.readOriginal(WORK_REMOTE)?.second)
     }
 
     @Test

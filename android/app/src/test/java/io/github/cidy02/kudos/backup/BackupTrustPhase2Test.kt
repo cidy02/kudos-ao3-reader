@@ -537,13 +537,18 @@ class BackupTrustPhase2Test {
         assertEquals(pub, stored.signerPublicKey)
     }
 
+    /**
+     * iOS `NewestTombstoneWinsTests.theAdoptedRowStillVerifiesAndTakesTheSignedIdentity` (DATA-7,
+     * X-7): the AO3 id and URL are inside the signed payload, so a later deletion of the same record
+     * carries them onto the row on file with its signature, and the row still verifies.
+     */
     @Test
-    fun aLaterSameRowCannotChangeTheSignedWorkIdentity() = runTest {
+    fun aLaterDeletionOfTheSameRecordTakesTheSignedIdentityAndStillVerifies() = runTest {
         val (key, pub) = trustedPeer()
         seedOwnWorkTombstone(at = EARLIER)
         val changedIdentity = TombstoneSigning.signWithRawKey(
             SyncTombstone(
-                id = TOMBSTONE_ID,
+                id = PEER_ROW,
                 recordID = WORK_K,
                 recordTypeRaw = SyncTombstoneRecordType.SAVED_WORK,
                 createdAt = Instant.parse(LATER),
@@ -553,10 +558,12 @@ class BackupTrustPhase2Test {
             ), key, pub
         ).toBackupTombstone()
         importTombstone(changedIdentity)
-        val held = database.syncTombstoneDao().getAll().single()
-        assertEquals(4242, held.ao3WorkID)
-        assertEquals("https://archiveofourown.org/works/4242", held.sourceURL)
-        assertEquals(Instant.parse(EARLIER), held.lastModifiedAt)
+        val held = database.syncTombstoneDao().getAll().single().toDomain()
+        assertEquals(TOMBSTONE_ID, held.id)
+        assertEquals(9999, held.ao3WorkID)
+        assertEquals("https://archiveofourown.org/works/9999", held.sourceURL)
+        assertEquals(Instant.parse(LATER), held.lastModifiedAt)
+        assertTrue(TombstoneSigning.verify(held))
     }
 
     @Test
@@ -1110,7 +1117,9 @@ class BackupTrustPhase2Test {
         database.savedSearchDao().upsert(search.toEntity())
         val peer = Ed25519Sign.KeyPair.newKeyPair()
         val pub = peer.publicKey.toLowerHex()
-        val incoming = signedTypedTombstone(search.id, SyncTombstoneRecordType.SAVED_SEARCH,
+        // DATA-7 (X-7): markers are held one per record, as on iOS, so the archived deletion names
+        // another search; an archived marker for this one at the same date would add no row.
+        val incoming = signedTypedTombstone(ARCHIVED_SEARCH, SyncTombstoneRecordType.SAVED_SEARCH,
             peer.privateKey, pub, tombstoneId = PEER_ROW)
         val local = SyncTombstone(id = TOMBSTONE_ID, recordID = search.id,
             recordTypeRaw = SyncTombstoneRecordType.SAVED_SEARCH,
@@ -1588,6 +1597,7 @@ class BackupTrustPhase2Test {
         private val CLOCK: Instant = Instant.parse("2026-06-26T12:00:00Z")
         private const val WORK_K = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
         private const val SWEPT_SEARCH = "66666666-6666-4666-8666-666666666666"
+        private const val ARCHIVED_SEARCH = "77777777-7777-4777-8777-777777777777"
         private const val PEER_ROW = "44444444-4444-4444-8444-444444444444"
         private const val EARLIER = "2026-01-01T00:00:00Z"
         private const val BETWEEN = "2026-02-01T00:00:00Z"
