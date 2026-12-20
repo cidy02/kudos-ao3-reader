@@ -530,7 +530,8 @@ fun QueuePageScreen(
                                         onStep = { delta ->
                                             moveInLine(work, inLineIds.indexOf(work.id) + delta)
                                         },
-                                        leading = leadingSwipes(entry),
+                                        // iOS: Up next swipes only to Remove.
+                                        leading = if (entry.id == upNextEntry?.id) emptyList() else leadingSwipes(entry),
                                         position = if (entry.section == ReadingQueueSectionKind.InLine && !obscured(work)) positions[work.id] else null,
                                         onSortIntoLine = if (entry.section == ReadingQueueSectionKind.New && !selecting && !reordering && !obscured(work)) {
                                             { sortAllIntoLine(listOf(entry)) }
