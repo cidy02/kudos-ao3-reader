@@ -702,6 +702,67 @@ struct AO3DownloadGuardTests {
         #expect(result.downloadUpdatedAt == Self.updatedAt)
     }
 
+    /// `prefaceWorkID`'s preface bound is `firstOutsideComment`. The file is work
+    /// 900000003. A commented `<div id="preface">` plus a live message for
+    /// 900000001 sits in front of the real preface, so a raw search accepts it.
+    @Test func commentedPrefaceDoesNotWidenOntoAnotherWorksLink() throws {
+        let decoy = "<!-- <div id=\"preface\"> -->"
+            + "<p class=\"message\"><a href=\"https://archiveofourown.org/works/900000001\">x</a></p>\n"
+            + "<div id=\"preface\">"
+        let body = try replacing(fixture("ao3_download_inline_image"), "<div id=\"preface\">", with: decoy)
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// The message bound. The same file. The live decoy sits between a commented
+    /// `<p class="message">` and a commented `</p>`, before the real paragraph.
+    /// A raw search of the open tag accepts it.
+    @Test func commentedMessageTagsDoNotFrameAnotherWorksLink() throws {
+        let framed = "<!-- <p class=\"message\"> -->"
+            + "<a href=\"https://archiveofourown.org/works/900000001\">x</a>"
+            + "<!-- </p> -->\n<p class=\"message\">"
+        let body = try replacingFirst(fixture("ao3_download_inline_image"), "<p class=\"message\">", with: framed)
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// The meta bound. A commented `<div class="meta">` before the posted-on
+    /// paragraph is not the header's end. A raw search rejects this download.
+    @Test func commentedMetaBeforeThePostedOnParagraphStillPasses() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            "<div id=\"preface\">",
+            with: "<div id=\"preface\">\n<!-- <div class=\"meta\"> -->"
+        )
+        let result = try assess(body: body)
+        #expect(result.accepted)
+        #expect(result.downloadUpdatedAt == Self.updatedAt)
+    }
+
+    /// The same message bound, on a download whose live paragraph is this work.
+    /// A commented paragraph in front of it is not the posted-on message.
+    @Test func commentedMessageBeforeThePostedOnParagraphStillPasses() throws {
+        let body = try replacingFirst(
+            fixture("ao3_download_one_chapter"),
+            "<p class=\"message\">",
+            with: "<!-- <p class=\"message\">old</p> -->\n<p class=\"message\">"
+        )
+        let result = try assess(body: body)
+        #expect(result.accepted)
+        #expect(result.downloadUpdatedAt == Self.updatedAt)
+    }
+
+    /// The `</p>` bound. A commented close before the work link does not end the
+    /// posted-on paragraph. A raw search rejects this download.
+    @Test func commentedCloseBeforeTheWorkLinkStillPasses() throws {
+        let body = try replacingFirst(
+            fixture("ao3_download_one_chapter"),
+            "<p class=\"message\">",
+            with: "<p class=\"message\"><!-- </p> -->"
+        )
+        let result = try assess(body: body)
+        #expect(result.accepted)
+        #expect(result.downloadUpdatedAt == Self.updatedAt)
+    }
+
     /// `firstWorkID` reads `<a href="`, not `href="` bytes inside the title.
     @Test func hrefBytesInTheTitleDoNotSupplyTheWorkID() throws {
         let body = try replacing(

@@ -14,9 +14,10 @@ import Foundation
 /// those bytes inside an HTML comment is not the document, and a container
 /// that merely contains them is not a download. `#chapters` alone is not
 /// enough: the work page has it (`works/show.html.erb:44`). The work id is the
-/// live work link in the posted-on `p.message` between `<div id="preface">`
-/// and the next `<div class="meta">` (`_download_preface.html.erb:4-9`), not a
-/// link in a comment, the title, or the summary.
+/// live work link in the posted-on `p.message` between the live
+/// `<div id="preface">` and the next live `<div class="meta">`
+/// (`_download_preface.html.erb:4-9`). A comment is not that bound or that
+/// link, and the title and the summary are not either.
 /// EPUB is `application/epub` (`mime_types.rb:5-6`), ZIP magic on the body, then
 /// `EPUBDocument.inspectPackage` on a temp file whose bytes are that body —
 /// the same call `ReadingQueueService.replaceEPUB` makes. The 64 MiB cap is
@@ -305,23 +306,28 @@ nonisolated enum AO3DownloadGuard {
         byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
     }
 
-    /// The work id in the preface header, the bytes between `<div id="preface">`
-    /// and the first `<div class="meta">` after it (`_download_preface.html.erb:4-9`).
-    /// Both `<p class="message">` and its `</p>` have to sit in that span. The
-    /// summary is inside `.meta` and may link to some other work. `href="` bytes
-    /// in the title are not an anchor. The afterword's comment link is another
-    /// `p.message`.
+    /// The work id in the preface header, the bytes between the live
+    /// `<div id="preface">` and the next live `<div class="meta">`
+    /// (`_download_preface.html.erb:4-9`). The posted-on `<p class="message">`
+    /// and its `</p>` have to sit in that span, and each of those four tags is
+    /// ignored inside a comment: a commented preface widens the header onto a
+    /// link that is not this download, and a commented meta, message, or close
+    /// drops the real paragraph. The summary is inside `.meta` and may link to
+    /// some other work. `href="` bytes in the title are not an anchor. The
+    /// afterword's comment link is another `p.message`.
     private static func prefaceWorkID(in body: Data, archiveHost: String) -> Int? {
-        guard let preface = body.range(of: prefaceMarker),
-              let meta = body.range(of: metaMarker, in: preface.upperBound..<body.endIndex)
+        guard let preface = firstOutsideComment(of: prefaceMarker, in: body),
+              let meta = firstOutsideComment(
+                of: metaMarker, in: body, within: preface.upperBound..<body.endIndex
+              )
         else { return nil }
         let header = preface.upperBound..<meta.lowerBound
         let message = Data(#"<p class="message">"#.utf8)
-        guard let open = body.range(of: message, in: header) else { return nil }
+        guard let open = firstOutsideComment(of: message, in: body, within: header) else { return nil }
         let paragraphClose = Data("</p>".utf8)
-        guard let close = body.range(of: paragraphClose, in: open.upperBound..<header.upperBound) else {
-            return nil
-        }
+        guard let close = firstOutsideComment(
+            of: paragraphClose, in: body, within: open.upperBound..<header.upperBound
+        ) else { return nil }
         return firstWorkID(in: body, range: open.upperBound..<close.lowerBound, archiveHost: archiveHost)
     }
 
