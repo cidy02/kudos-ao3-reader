@@ -311,6 +311,33 @@ class SettingsRepository(
         edit { it[Keys.ExperimentalRichTextEditorEnabled] = enabled }
     }
 
+    /**
+     * iOS `StudioWritingGoal` (`writingStudioDailyWordGoal`): the stored daily word goal, 1,000 when nothing is stored
+     * and 0 when off. Device-local, outside [KudosSettings], backups and sync, as iOS keeps it in `UserDefaults`.
+     */
+    val writingStudioDailyWordGoal: Flow<Int> = dataStore.data.map {
+        io.github.cidy02.kudos.writing.studio.StudioWritingGoal.storedValue(it[Keys.WritingStudioDailyWordGoal])
+    }
+
+    /** iOS `StudioWritingGoal.setGoal`: a positive goal, or null (or 0) for off. */
+    suspend fun setWritingStudioDailyWordGoal(words: Int?) {
+        edit {
+            it[Keys.WritingStudioDailyWordGoal] =
+                io.github.cidy02.kudos.writing.studio.StudioWritingGoal.valueToStore(words)
+        }
+    }
+
+    /** iOS `StudioSectionStore` (`writingStudioSelectedSection`): device-local, outside backups and sync. */
+    val writingStudioSelectedSection: Flow<io.github.cidy02.kudos.writing.studio.StudioSection> = dataStore.data.map {
+        io.github.cidy02.kudos.writing.studio.StudioSectionStore.load(it[Keys.WritingStudioSelectedSection])
+    }
+
+    suspend fun setWritingStudioSelectedSection(section: io.github.cidy02.kudos.writing.studio.StudioSection) {
+        edit {
+            it[Keys.WritingStudioSelectedSection] = io.github.cidy02.kudos.writing.studio.StudioSectionStore.save(section)
+        }
+    }
+
     suspend fun snapshot(): KudosSettings {
         return settings.first()
     }
@@ -908,6 +935,9 @@ class SettingsRepository(
         val LastSeenChangelogVersion = stringPreferencesKey("lastSeenChangelogVersion")
         /** Device-local Rich Text beta flag (iOS `RichEditorFeatureFlag.storageKey`); not in backup or sync. */
         val ExperimentalRichTextEditorEnabled = booleanPreferencesKey("experimentalRichTextEditorEnabled")
+        /** Device-local Writing Studio goal and section (iOS `UserDefaults.standard`); not in backup or sync. */
+        val WritingStudioDailyWordGoal = intPreferencesKey("writingStudioDailyWordGoal")
+        val WritingStudioSelectedSection = stringPreferencesKey("writingStudioSelectedSection")
         val HasCompletedOnboarding = booleanPreferencesKey("hasCompletedOnboarding")
         val HasConfiguredSyncFolder = booleanPreferencesKey("hasConfiguredSyncFolder")
         val HasPermanentlyDismissedSyncFolderOnboarding = booleanPreferencesKey("hasPermanentlyDismissedSyncFolderOnboarding")

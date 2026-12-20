@@ -239,7 +239,17 @@ class KudosAppContainer(
                 authorRepository.cachedDashboard(
                     io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute(username)
                 )
-            }
+            },
+            localDocumentsRoot = io.github.cidy02.kudos.writing.store.WritingDocumentStore.defaultRoot(
+                appContext.filesDir.toPath()
+            )
+        )
+    }
+
+    /** Words written per day in the editor (WRITE-7, iOS `StudioWritingDayLog`): `filesDir/Writing/day-log.json`. */
+    val writingDayLog: io.github.cidy02.kudos.writing.studio.StudioWritingDayLog by lazy {
+        io.github.cidy02.kudos.writing.studio.StudioWritingDayLog(
+            io.github.cidy02.kudos.writing.studio.StudioWritingDayLog.defaultPath(appContext.filesDir.toPath())
         )
     }
 

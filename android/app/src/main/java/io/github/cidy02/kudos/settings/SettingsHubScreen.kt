@@ -65,6 +65,8 @@ import io.github.cidy02.kudos.ui.subject.SubjectToggle
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.outlined.TrackChanges
 
 private enum class SettingsHubEntry(
     val route: String,
@@ -109,6 +111,8 @@ fun SettingsHubScreen(
     /** iOS hub's Writing section toggle; null leaves the section out. */
     richTextEditorEnabled: Boolean = false,
     onRichTextEditorChange: ((Boolean) -> Unit)? = null,
+    /** iOS hub's Start Writing and Daily Writing Goal rows (WRITE-7); null leaves them out. */
+    writing: SettingsHubWriting? = null,
     onOpenBackup: () -> Unit
 ) {
     val authState by (authRepository?.state ?: flowOf(AO3AuthState.SignedOut))
@@ -193,11 +197,18 @@ fun SettingsHubScreen(
                 }
             }
         }
-        val showsWriting = onRichTextEditorChange != null &&
+        val showsWriting = (onRichTextEditorChange != null || writing != null) &&
             (query.isEmpty() || settingsHubWritingSearchTerms.any { it.contains(query, ignoreCase = true) })
-        if (showsWriting && onRichTextEditorChange != null) item(key = "Writing") {
-            SettingsSection(label = "Writing", footnote = null) {
-                SubjectFormRow(
+        if (showsWriting) item(key = "Writing") {
+            SettingsSection(
+                label = "Writing",
+                footnote = if (writing != null) io.github.cidy02.kudos.writing.studio.StudioStartWritingCopy.settingsFooter else null
+            ) {
+                if (writing != null) {
+                    SettingsWritingRows(writing)
+                    if (onRichTextEditorChange != null) SubjectRowSeparator(inset = 54.dp)
+                }
+                if (onRichTextEditorChange != null) SubjectFormRow(
                     "Rich Text editor (beta)",
                     leadingIcon = Icons.Outlined.Edit,
                     labelSpokenByControl = true,
@@ -215,10 +226,68 @@ fun SettingsHubScreen(
     }
 }
 
-/**
- * iOS `SettingsHubView.showsWritingSection`'s search terms. Only the Rich Text row of iOS's Writing section is here;
- * Start Writing and the daily goal rows belong to the Writing packages.
- */
+/** What the hub's Writing section needs for Start Writing and the daily goal (iOS `SettingsHubView`). */
+class SettingsHubWriting(
+    val storedDailyGoal: Int,
+    val onSaveDailyGoal: (Int) -> Unit,
+    /** Makes a manuscript and opens it; returns the alert's message when the store refuses. Null hides the row. */
+    val onStartWriting: (suspend () -> String?)?,
+)
+
+/** iOS Settings › Writing: Start Writing (with "Starting…"), then Daily Writing Goal and its sheet. */
+@Composable
+private fun SettingsWritingRows(writing: SettingsHubWriting) {
+    val tokens = LocalKudosTokens.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var isStarting by androidx.compose.runtime.remember { mutableStateOf(false) }
+    var error by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
+    var showingGoalSheet by androidx.compose.runtime.remember { mutableStateOf(false) }
+    val start = writing.onStartWriting
+    if (start != null) {
+        SettingsValueRow(
+            label = if (isStarting) "Starting…" else "Start Writing",
+            icon = Icons.Outlined.Edit,
+            tile = tokens.accent,
+            showsDisclosure = !isStarting,
+            onClick = {
+                if (!isStarting) {
+                    isStarting = true
+                    scope.launch {
+                        try { error = start() } finally { isStarting = false }
+                    }
+                }
+            }
+        )
+        SubjectRowSeparator(inset = 54.dp)
+    }
+    val goalValue = io.github.cidy02.kudos.writing.studio.StudioWritingGoal.summaryText(
+        io.github.cidy02.kudos.writing.studio.StudioWritingGoal.resolvedGoal(writing.storedDailyGoal)
+    )
+    SettingsValueRow(
+        label = "Daily Writing Goal",
+        value = goalValue,
+        icon = Icons.Outlined.TrackChanges,
+        tile = tokens.accent,
+        onClick = { showingGoalSheet = true }
+    )
+    if (showingGoalSheet) {
+        io.github.cidy02.kudos.writing.studio.StudioWritingGoalSheet(
+            storedGoal = writing.storedDailyGoal,
+            onSave = writing.onSaveDailyGoal,
+            onDismiss = { showingGoalSheet = false }
+        )
+    }
+    error?.let { message ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { error = null },
+            title = { Text(io.github.cidy02.kudos.writing.studio.StudioStartWritingCopy.ERROR_TITLE) },
+            text = { Text(message) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { error = null }) { Text("OK") } }
+        )
+    }
+}
+
+/** iOS `SettingsHubView.showsWritingSection`'s search terms. */
 internal val settingsHubWritingSearchTerms = listOf(
     "Writing", "Start Writing", "Daily Writing Goal", "goal", "daily", "words", "draft", "document",
     "Rich Text editor (beta)", "rich text", "editor", "beta", "experimental",

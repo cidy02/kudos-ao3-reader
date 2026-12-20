@@ -386,7 +386,7 @@ fun MainScaffold(
                 onHome -> 108.dp
                 onLibrary && librarySelecting -> 160.dp
                 onLibrary -> 160.dp
-                onWriting -> 64.dp
+                onWriting -> 108.dp
                 else -> 0.dp
             }
             AnimatedVisibility(
