@@ -2121,11 +2121,22 @@ struct ReadiumReaderView: View {
 
         // Baseline + one session-open shelf stamp (Continue Reading). Mid-session
         // settles use the debounced path and do not rewrite lastReadDate.
+        // A recreate already has a page: flush that locator before beginSession
+        // reseeds from disk, and do not reopen a comment deep link.
         let book = book
+        let resume = ReadiumReaderPersistence.resumeForBookReload(
+            hasPresentedFirstPage: book.hasPresentedFirstPage,
+            liveLocator: book.locatorForProgressFlush,
+            savedLocatorString: work.readiumLocator,
+            initialSpineIndex: initialSpineIndex,
+            legacySpineIndex: work.lastSpineIndex,
+            allowsPersistence: initialPositionPersistence.allowsPersistence,
+            flushLivePosition: { flushProgress(shelfStamp: false) }
+        )
         initialPositionPersistence = ReadiumReaderPersistence.beginSession(
             for: work,
             progressPersistence: progressPersistence,
-            initialSpineIndex: initialSpineIndex,
+            initialSpineIndex: resume.openingSpineIndex,
             sections: { book.sections },
             in: context
         )
@@ -2165,12 +2176,8 @@ struct ReadiumReaderView: View {
             // native screen where one exists; everything else opens the in-app web view.
             router.openAO3Link(url)
         }
-        let initialLocator = initialSpineIndex == nil
-            ? ReadiumReaderPersistence.locatorForRestore(persistenceString: work.readiumLocator)
-            : nil
-        // No Readium progress yet but a legacy position exists → resume at that chapter.
-        let fallbackSpineIndex = initialSpineIndex
-            ?? (initialLocator == nil && work.lastSpineIndex > 0 ? work.lastSpineIndex : nil)
+        let initialLocator = resume.locator
+        let fallbackSpineIndex = resume.fallbackSpineIndex
         let config = EPUBNavigatorViewController.Configuration(
             preferences: preferences,
             // Adds Highlight / Add Note to the system selection menu next to

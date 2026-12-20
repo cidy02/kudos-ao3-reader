@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 #if os(iOS)
 import ReadiumNavigator
@@ -137,8 +138,8 @@ struct ReaderChapterEndHTMLTests {
 
     /// A position saved mid-chapter, and one saved at a chapter end (`1 - 1e-6`, the
     /// old card's stored end), keep progression, position and totalProgression.
-    /// Deleting `ReadiumReaderPersistence.locatorForRestore` (the call in
-    /// `ReadiumReaderView.openBook`) makes this fail.
+    /// Deleting `ReadiumReaderPersistence.locatorForRestore` makes this fail.
+    /// `sessionResume` calls it when no page has been presented yet.
     @Test func savedReadingPositionRestoresWithoutScaling() throws {
         let mid = """
         {"href":"OEBPS/ch1.xhtml","type":"application/xhtml+xml","locations":{"progression":0.42,"position":7,"totalProgression":0.18}}
@@ -159,6 +160,264 @@ struct ReaderChapterEndHTMLTests {
         #expect(restoredEnd.locations.totalProgression == 0.5)
         #expect((restoredEnd.locations.progression ?? 0) < 1)
         #expect((restoredEnd.locations.progression ?? 0) > 0.999998)
+    }
+
+    /// A card-setting (or font, or privacy) reload flushes the debounced page and
+    /// reopens there. A comment deep link that the reader has already left is not
+    /// armed again. Deleting `resumeForBookReload`'s `flushLivePosition()` call,
+    /// or the `hasPresentedFirstPage` branch in `sessionResume`, makes this fail.
+    /// `ReadiumReaderView.openBook` calls `resumeForBookReload` and then
+    /// `beginSession(initialSpineIndex: resume.openingSpineIndex)`.
+    @Test func reloadKeepsTheUnflushedPageAndDoesNotReopenALeftDeepLink() throws {
+        let context = try makeEndCardContext()
+        let work = SavedWork(title: "Tide Table", author: "M. Hale")
+        work.readiumLocator = try pageString(href: "ch1.xhtml", progression: 0.2, position: 3, total: 0.1)
+        work.lastSpineIndex = 4
+        context.insert(work)
+        try context.save()
+
+        let sections = spineSections()
+        let persistence = ReadiumProgressPersistence()
+        defer { persistence.cancelTrailingWrite() }
+        var gate = ReadiumReaderPersistence.beginSession(
+            for: work,
+            progressPersistence: persistence,
+            initialSpineIndex: 4,
+            sections: { sections },
+            in: context
+        )
+        let landing = try pageString(href: "ch5.xhtml", progression: 0, position: 40, total: 0.8)
+        gate.observeSettledLocator(landing)
+        #expect(!gate.allowsPersistence)
+        let settled = try makePage(href: "ch1.xhtml", progression: 0.42, position: 7, total: 0.18)
+        gate.observeSettledLocator(try #require(settled.persistenceString))
+        #expect(gate.allowsPersistence)
+        ReadiumReaderPersistence.noteSettledLocator(settled, progressPersistence: persistence)
+        #expect(parsed(work.readiumLocator)?.position == 7)
+
+        let endProgression = 1 - 1e-6
+        let live = try makePage(href: "ch2.xhtml", progression: endProgression, position: 18, total: 0.44)
+        ReadiumReaderPersistence.noteSettledLocator(live, progressPersistence: persistence)
+        #expect(parsed(work.readiumLocator)?.position == 7)
+        #expect(persistence.locatorForFlush() != nil)
+
+        let (resume, reopened) = reloadLikeOpenBook(
+            hasPresentedFirstPage: true,
+            liveLocator: live,
+            gate: gate,
+            persistence: persistence,
+            work: work,
+            sections: sections,
+            initialSpineIndex: 4,
+            context: context
+        )
+        #expect(resume.flushLivePosition)
+        #expect(resume.openingSpineIndex == nil)
+        #expect(resume.fallbackSpineIndex == nil)
+        #expect(resume.locator?.locations.position == 18)
+        #expect(resume.locator?.locations.progression == live.locations.progression)
+        #expect(resume.locator?.locations.totalProgression == 0.44)
+        #expect((resume.locator?.locations.progression ?? 0) > 0.999998)
+        #expect((resume.locator?.locations.progression ?? 0) < 1)
+        let stored = try #require(parsed(work.readiumLocator))
+        #expect(stored.position == 18)
+        #expect(stored.progression == Locator(persistenceString: try #require(live.persistenceString))?.locations.progression)
+        #expect(stored.total == 0.44)
+        #expect(work.lastSpineIndex == 1)
+        let seeded = try #require(parsed(persistence.latestLocatorString ?? ""))
+        #expect(seeded.position == 18)
+        #expect(reopened.allowsPersistence)
+        #expect(persistence.locatorForFlush() == nil)
+    }
+
+    /// Still on the comment's landing page: do not write that landing over the
+    /// saved resume, and keep the gate armed. Deleting the `allowsPersistence`
+    /// check on `flushLivePosition` / `openingSpineIndex` in `sessionResume` makes
+    /// this fail.
+    @Test func reloadOnAnUnleftDeepLinkKeepsTheSavedResume() throws {
+        let context = try makeEndCardContext()
+        let work = SavedWork(title: "Tide Table", author: "M. Hale")
+        let saved = try pageString(href: "ch1.xhtml", progression: 0.2, position: 3, total: 0.1)
+        work.readiumLocator = saved
+        work.lastSpineIndex = 2
+        context.insert(work)
+        try context.save()
+
+        let sections = spineSections()
+        let persistence = ReadiumProgressPersistence()
+        defer { persistence.cancelTrailingWrite() }
+        var gate = ReadiumReaderPersistence.beginSession(
+            for: work,
+            progressPersistence: persistence,
+            initialSpineIndex: 4,
+            sections: { sections },
+            in: context
+        )
+        let landing = try makePage(href: "ch5.xhtml", progression: 0.05, position: 20, total: 0.8)
+        gate.observeSettledLocator(try #require(landing.persistenceString))
+        #expect(!gate.allowsPersistence)
+
+        let (resume, reopened) = reloadLikeOpenBook(
+            hasPresentedFirstPage: true,
+            liveLocator: landing,
+            gate: gate,
+            persistence: persistence,
+            work: work,
+            sections: sections,
+            initialSpineIndex: 4,
+            context: context
+        )
+        #expect(!resume.flushLivePosition)
+        #expect(resume.openingSpineIndex == 4)
+        #expect(resume.fallbackSpineIndex == nil)
+        #expect(resume.locator?.locations.position == 20)
+        #expect(resume.locator?.locations.progression == 0.05)
+        #expect(parsed(work.readiumLocator)?.position == 3)
+        #expect(parsed(work.readiumLocator)?.progression == 0.2)
+        #expect(work.lastSpineIndex == 2)
+        #expect(!reopened.allowsPersistence)
+    }
+
+    /// No presented page yet: a comment deep link still wins, and a normal open
+    /// still restores the saved locator without scaling. A live locator passed in
+    /// is ignored. Deleting the `hasPresentedFirstPage` guard in `sessionResume`
+    /// makes the deep-link case flush and reopen on that locator.
+    @Test func firstOpenStillUsesTheDeepLinkOrTheSavedLocator() throws {
+        let endProgression = 1 - 1e-6
+        let saved = try pageString(href: "ch1.xhtml", progression: endProgression, position: 10, total: 0.5)
+        let stale = try makePage(href: "ch2.xhtml", progression: 0.42, position: 7, total: 0.18)
+        var flushed = false
+        let deepLink = ReadiumReaderPersistence.resumeForBookReload(
+            hasPresentedFirstPage: false,
+            liveLocator: stale,
+            savedLocatorString: saved,
+            initialSpineIndex: 4,
+            legacySpineIndex: 3,
+            allowsPersistence: true,
+            flushLivePosition: { flushed = true }
+        )
+        #expect(!flushed)
+        #expect(!deepLink.flushLivePosition)
+        #expect(deepLink.locator == nil)
+        #expect(deepLink.fallbackSpineIndex == 4)
+        #expect(deepLink.openingSpineIndex == 4)
+
+        let restored = ReadiumReaderPersistence.resumeForBookReload(
+            hasPresentedFirstPage: false,
+            liveLocator: stale,
+            savedLocatorString: saved,
+            initialSpineIndex: nil,
+            legacySpineIndex: 3,
+            allowsPersistence: true,
+            flushLivePosition: { flushed = true }
+        )
+        #expect(!flushed)
+        #expect(restored.locator?.locations.position == 10)
+        #expect(restored.locator?.locations.totalProgression == 0.5)
+        #expect(restored.locator?.locations.progression == Locator(persistenceString: saved)?.locations.progression)
+        #expect((restored.locator?.locations.progression ?? 0) > 0.999998)
+        #expect((restored.locator?.locations.progression ?? 0) < 1)
+        #expect(restored.fallbackSpineIndex == nil)
+        #expect(restored.openingSpineIndex == nil)
+
+        let legacy = ReadiumReaderPersistence.resumeForBookReload(
+            hasPresentedFirstPage: false,
+            liveLocator: nil,
+            savedLocatorString: "",
+            initialSpineIndex: nil,
+            legacySpineIndex: 3,
+            allowsPersistence: true,
+            flushLivePosition: { flushed = true }
+        )
+        #expect(!flushed)
+        #expect(legacy.locator == nil)
+        #expect(legacy.fallbackSpineIndex == 3)
+        #expect(legacy.openingSpineIndex == nil)
+    }
+
+    /// `openBook`'s recreate order: `resumeForBookReload`, then `beginSession`
+    /// with `openingSpineIndex`. The flush closure is `flushProgress(shelfStamp: false)`.
+    private func reloadLikeOpenBook(
+        hasPresentedFirstPage: Bool,
+        liveLocator: Locator,
+        gate: ReadiumInitialPositionPersistenceGate,
+        persistence: ReadiumProgressPersistence,
+        work: SavedWork,
+        sections: [ReaderSection],
+        initialSpineIndex: Int?,
+        context: ModelContext
+    ) -> (ReadiumReaderPersistence.SessionResume, ReadiumInitialPositionPersistenceGate) {
+        let resume = ReadiumReaderPersistence.resumeForBookReload(
+            hasPresentedFirstPage: hasPresentedFirstPage,
+            liveLocator: liveLocator,
+            savedLocatorString: work.readiumLocator,
+            initialSpineIndex: initialSpineIndex,
+            legacySpineIndex: work.lastSpineIndex,
+            allowsPersistence: gate.allowsPersistence,
+            flushLivePosition: {
+                guard persistence.epubWriteGuard != nil else {
+                    persistence.cancelTrailingWrite()
+                    return
+                }
+                ReadiumReaderPersistence.flushProgress(
+                    liveLocator: liveLocator,
+                    work: work,
+                    sections: sections,
+                    progressPersistence: persistence,
+                    allowsPersistence: gate.allowsPersistence,
+                    exitCommitted: false,
+                    shelfStamp: false,
+                    in: context
+                )
+            }
+        )
+        let reopened = ReadiumReaderPersistence.beginSession(
+            for: work,
+            progressPersistence: persistence,
+            initialSpineIndex: resume.openingSpineIndex,
+            sections: { sections },
+            in: context
+        )
+        return (resume, reopened)
+    }
+
+    private func makeEndCardContext() throws -> ModelContext {
+        let schema = Schema([
+            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+            WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
+            SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self,
+            ReadingAnnotation.self, ReadingSession.self, ReadingFavorite.self,
+            FandomReadWatermark.self, TagAlias.self
+        ])
+        let container = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        )
+        return ModelContext(container)
+    }
+
+    private func spineSections() -> [ReaderSection] {
+        ReaderSectionBuilder.build(
+            tocEntries: (0..<5).map { ReaderSectionBuilder.RawTOCEntry(title: "Chapter \($0 + 1)", spineIndex: $0) },
+            spineHrefs: (1...5).map { "ch\($0).xhtml" }
+        )
+    }
+
+    private func makePage(href: String, progression: Double, position: Int, total: Double) throws -> Locator {
+        Locator(
+            href: try #require(AnyURL(string: href)),
+            mediaType: .xhtml,
+            locations: .init(progression: progression, totalProgression: total, position: position)
+        )
+    }
+
+    private func pageString(href: String, progression: Double, position: Int, total: Double) throws -> String {
+        try #require(makePage(href: href, progression: progression, position: position, total: total).persistenceString)
+    }
+
+    private func parsed(_ locatorString: String) -> (progression: Double?, position: Int?, total: Double?)? {
+        guard let locator = Locator(persistenceString: locatorString) else { return nil }
+        return (locator.locations.progression, locator.locations.position, locator.locations.totalProgression)
     }
 
     private func resourceString(_ publication: Publication, spineIndex: Int) async throws -> String {
