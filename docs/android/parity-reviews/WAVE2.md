@@ -188,3 +188,9 @@ never go down; `ao3SeriesID` stays local-first even in Replace), WRITE-5 (with t
 local manuscript still offers a working Rich Text button; save failures show a generic message),
 WORK-8 (`AccountInboxSeeAllRow` can never appear; a cached Inbox page shown offline still starts a
 read; an empty cached page doesn't say it's cached).
+
+Combined run 50579918602 on 9e843a54: compile, lint (0 errors) and release packaging passed; 5,187
+tests ran in each job. Failures were only `ActionParityFormsTest` (a 15 s wait timing out, in both
+jobs) and `CoverArtBackupTest`, both on the known flaky list. `ActionParityFormsTest` now fails in
+most combined runs; it needs a timing fix of its own (it is not part of any parity package). Failed
+jobs were rerun.
