@@ -828,6 +828,18 @@ fun AppNavHost(
                     onClose = { navController.popBackStack() })
             }
         }
+        sharedComposable(Routes.LocalDocument, arguments = listOf(
+            navArgument("workId") { type = NavType.StringType; defaultValue = "" },
+            navArgument("chapterId") { type = NavType.StringType; defaultValue = "" },
+            navArgument("title") { type = NavType.StringType; defaultValue = "" }
+        )) { entry ->
+            fun uuid(name: String) = entry.arguments?.getString(name)?.takeIf { it.isNotEmpty() }
+                ?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
+            io.github.cidy02.kudos.writing.editor.LocalChapterEditorScreen(
+                workID = uuid("workId"), chapterID = uuid("chapterId"),
+                initialWorkTitle = entry.arguments?.getString("title").orEmpty(),
+                store = container.writingDocumentStore, onClose = { navController.popBackStack() })
+        }
         sharedComposable(Routes.WritingWork, arguments = listOf(
             navArgument("workId") { type = NavType.LongType; defaultValue = -1L }
         )) { entry ->

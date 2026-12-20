@@ -279,29 +279,7 @@ internal fun WritingTextEditorContent(
             fontSize = 11.5.sp, lineHeight = 17.sp,
             modifier = Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 4.dp))
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(tokens.glassStroke(0.12)))
-        Column(Modifier.fillMaxWidth().background(tokens.glassFill(0.09)).padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                WritingMarkup.tags.forEach { tag ->
-                    val shape = RoundedCornerShape(9.dp)
-                    Column(Modifier.heightIn(min = 48.dp).background(tokens.glassFill(0.09), shape).border(0.5.dp, tokens.glassStroke(0.13), shape)
-                        .clickable(enabled = !session.isPreviewing && !isHandingOff) {
-                            when {
-                                tag.element == "a" -> showLink = true
-                                isRichMode -> WritingMarkup.richCommand(tag.element)?.let(draft::applyRichCommand)
-                                else -> session.editor.insert(tag.element)
-                            }
-                        }.semantics { contentDescription = tag.name }
-                        .padding(horizontal = 11.dp, vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("<${tag.tagLabel}>", fontSize = 13.sp, lineHeight = 18.sp, fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold, color = tokens.primaryInk)
-                        Text(tag.name.lowercase(), fontSize = 8.5.sp, lineHeight = 12.sp, color = tokens.secondaryInk)
-                    }
-                }
-            }
-            Text("AO3 supports only certain formatting. The toolbar adds formatting that AO3 can keep when you post.",
-                fontSize = 10.5.sp, lineHeight = 15.sp, color = tokens.secondaryInk)
-        }
+        WritingMarkupTagBar(session, enabled = !session.isPreviewing && !isHandingOff, onLink = { showLink = true })
     }
 
     if (showDeleteChapter && chapterActions?.deleteName != null) AlertDialog(
@@ -322,27 +300,7 @@ internal fun WritingTextEditorContent(
                 Text("OK", color = palette.controlInk, lineHeight = 20.sp)
             } })
     }
-    if (showLink) AlertDialog(onDismissRequest = { showLink = false }, containerColor = tokens.cardFill,
-        titleContentColor = tokens.primaryInk,
-        title = { Text("Insert link", lineHeight = 28.sp) },
-        text = {
-            BasicTextField(link, onValueChange = { link = it }, singleLine = true,
-                cursorBrush = SolidColor(tokens.primaryInk),
-                textStyle = TextStyle(color = tokens.primaryInk, fontSize = 16.sp, lineHeight = 22.sp),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Link URL" },
-                decorationBox = { input ->
-                    Box { if (link.isEmpty()) Text("https://example.com", color = tokens.secondaryInk, lineHeight = 22.sp); input() }
-                })
-        },
-        confirmButton = { TextButton(onClick = {
-            showLink = false
-            when {
-                !WritingMarkup.safeLink(link) -> session.error = "Enter an HTTP, HTTPS, or mailto link."
-                isRichMode -> draft.applyRichCommand(WritingMarkup.linkCommand(link))
-                else -> session.editor.insert("a", link)
-            }
-        }) { Text("Insert", color = palette.controlInk, lineHeight = 20.sp) } },
-        dismissButton = { TextButton(onClick = { showLink = false }) { Text("Cancel", color = palette.controlInk, lineHeight = 20.sp) } })
+    if (showLink) WritingInsertLinkDialog(session, link, onLinkChange = { link = it }, onDismiss = { showLink = false })
 
     RichTextAlerts(draft, showWhatChanged, onDismissWhatChanged = { showWhatChanged = false })
 
@@ -377,7 +335,7 @@ internal fun claimRichEditorHost(context: android.content.Context, backgroundCol
 
 /** iOS `richEditorTheme`: the app's page colours, the serif stack and the editor's 15.5 size at the font scale. */
 @Composable
-private fun richEditorTheme(fontScale: Float): RichEditorTheme {
+internal fun richEditorTheme(fontScale: Float): RichEditorTheme {
     val tokens = LocalKudosTokens.current
     return RichEditorTheme(
         background = cssHex(tokens.background), text = cssHex(tokens.primaryInk), accent = cssHex(tokens.accentInk),
@@ -388,7 +346,7 @@ private fun richEditorTheme(fontScale: Float): RichEditorTheme {
 
 /** N5 / N13: the platform's text size, dark theme and bold text, for the page's `setAppearance`. */
 @Composable
-private fun richEditorAppearance(fontScale: Float): RichEditorAppearance {
+internal fun richEditorAppearance(fontScale: Float): RichEditorAppearance {
     val tokens = LocalKudosTokens.current
     val configuration = LocalConfiguration.current
     val boldText = if (Build.VERSION.SDK_INT >= 31) {
@@ -440,7 +398,7 @@ private fun RichTextModeSwitch(draft: DraftSession, onSwitch: (DraftEditorMode) 
  * loaded as the warm preload (W5) and is never recreated on recomposition (§10.2).
  */
 @Composable
-private fun RichEditorLayer(host: RichEditorHost, visible: Boolean) {
+internal fun RichEditorLayer(host: RichEditorHost, visible: Boolean) {
     key(host) {
         AndroidView(
             factory = {
@@ -459,7 +417,7 @@ private fun RichEditorLayer(host: RichEditorHost, visible: Boolean) {
 
 /** iOS `richEditorAlerts` and the "What Changed" alert. */
 @Composable
-private fun RichTextAlerts(draft: DraftSession, showWhatChanged: Boolean, onDismissWhatChanged: () -> Unit) {
+internal fun RichTextAlerts(draft: DraftSession, showWhatChanged: Boolean, onDismissWhatChanged: () -> Unit) {
     val tokens = LocalKudosTokens.current
     val palette = tokens.scopePalette
     val scope = rememberCoroutineScope()
@@ -568,7 +526,7 @@ internal fun WritingRecoverySheet(
 }
 
 @Composable
-private fun EditorToolbarButton(name: String, icon: ImageVector, enabled: Boolean = true, action: () -> Unit) {
+internal fun EditorToolbarButton(name: String, icon: ImageVector, enabled: Boolean = true, action: () -> Unit) {
     ToolbarCircleButton(onClick = { if (enabled) action() }, accessibilityName = name,
         modifier = Modifier.alpha(if (enabled) 1f else 0.4f).semantics { if (!enabled) disabled() },
         palette = LocalKudosTokens.current.scopePalette) { Icon(icon, contentDescription = null) }
@@ -652,3 +610,66 @@ internal fun copyRecoveryText(
 
 /** Characters the clipboard takes safely (UTF-16, well under the ~1 MB transaction limit). */
 internal const val RECOVERY_CLIPBOARD_LIMIT = 200_000
+
+/**
+ * The AO3 tag bar under the HTML field (and, until the keys bar lands, under Rich Text, where it sends page commands:
+ * WRITE-4 decision 1). Shared by the field editor and the whole-chapter editor.
+ */
+@Composable
+internal fun WritingMarkupTagBar(session: WritingEditorSession, enabled: Boolean, onLink: () -> Unit) {
+    val tokens = LocalKudosTokens.current
+    val draft = session.draft
+    val isRichMode = draft.owner == DraftEditorMode.Rich
+    Column(Modifier.fillMaxWidth().background(tokens.glassFill(0.09)).padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            WritingMarkup.tags.forEach { tag ->
+                val shape = RoundedCornerShape(9.dp)
+                Column(Modifier.heightIn(min = 48.dp).background(tokens.glassFill(0.09), shape).border(0.5.dp, tokens.glassStroke(0.13), shape)
+                    .clickable(enabled = enabled) {
+                        when {
+                            tag.element == "a" -> onLink()
+                            isRichMode -> WritingMarkup.richCommand(tag.element)?.let(draft::applyRichCommand)
+                            else -> session.editor.insert(tag.element)
+                        }
+                    }.semantics { contentDescription = tag.name }
+                    .padding(horizontal = 11.dp, vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("<${tag.tagLabel}>", fontSize = 13.sp, lineHeight = 18.sp, fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold, color = tokens.primaryInk)
+                    Text(tag.name.lowercase(), fontSize = 8.5.sp, lineHeight = 12.sp, color = tokens.secondaryInk)
+                }
+            }
+        }
+        Text("AO3 supports only certain formatting. The toolbar adds formatting that AO3 can keep when you post.",
+            fontSize = 10.5.sp, lineHeight = 15.sp, color = tokens.secondaryInk)
+    }
+}
+
+/** The tag bar's "Insert link" alert (iOS `.alert("Insert link")`). */
+@Composable
+internal fun WritingInsertLinkDialog(session: WritingEditorSession, link: String, onLinkChange: (String) -> Unit, onDismiss: () -> Unit) {
+    val tokens = LocalKudosTokens.current
+    val palette = tokens.scopePalette
+    val draft = session.draft
+    AlertDialog(onDismissRequest = onDismiss, containerColor = tokens.cardFill,
+        titleContentColor = tokens.primaryInk,
+        title = { Text("Insert link", lineHeight = 28.sp) },
+        text = {
+            BasicTextField(link, onValueChange = onLinkChange, singleLine = true,
+                cursorBrush = SolidColor(tokens.primaryInk),
+                textStyle = TextStyle(color = tokens.primaryInk, fontSize = 16.sp, lineHeight = 22.sp),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Link URL" },
+                decorationBox = { input ->
+                    Box { if (link.isEmpty()) Text("https://example.com", color = tokens.secondaryInk, lineHeight = 22.sp); input() }
+                })
+        },
+        confirmButton = { TextButton(onClick = {
+            onDismiss()
+            when {
+                !WritingMarkup.safeLink(link) -> session.error = "Enter an HTTP, HTTPS, or mailto link."
+                draft.owner == DraftEditorMode.Rich -> draft.applyRichCommand(WritingMarkup.linkCommand(link))
+                else -> session.editor.insert("a", link)
+            }
+        }) { Text("Insert", color = palette.controlInk, lineHeight = 20.sp) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = palette.controlInk, lineHeight = 20.sp) } })
+}
