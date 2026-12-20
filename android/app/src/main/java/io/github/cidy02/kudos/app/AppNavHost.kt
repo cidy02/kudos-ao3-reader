@@ -720,9 +720,23 @@ fun AppNavHost(
         }
         sharedComposable(Routes.AccountInbox) {
             val authState by container.authRepository.state.collectAsState()
+            val inboxWorkAuthors = remember(container) {
+                io.github.cidy02.kudos.account.AO3InboxWorkAuthors(
+                    metadata = container.metadataRepository,
+                    session = container.authenticatedClient,
+                    localWorks = { container.workRepository.listWorksForIdentity() },
+                    profileWorks = {
+                        container.authenticatedClient.username()?.takeIf { it.isNotBlank() }?.let { username ->
+                            container.authorRepository.cachedDashboard(
+                                io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute(username)
+                            )?.recentWorks
+                        }.orEmpty()
+                    }
+                )
+            }
             io.github.cidy02.kudos.account.AccountInboxPane(
                 inboxRepository = container.inboxRepository,
-                commentRepository = container.commentRepository,
+                workAuthors = inboxWorkAuthors,
                 currentUsername = (authState as? AO3AuthState.SignedIn)?.username,
                 onOpenWorkComments = { workId, focusedId ->
                     leaveAccount(Routes.Home, Routes.comments(workId, focusedId,
@@ -737,6 +751,7 @@ fun AppNavHost(
                         composes = true, session = container.authRepository.generation.value))
                 },
                 onOpenWeb = { url -> openExternalWeb(url) },
+                onOpenInboxSettings = { navController.navigate(Routes.AO3Preferences) },
                 settingsRepository = container.accountListRepository.settingsRepository
             )
         }

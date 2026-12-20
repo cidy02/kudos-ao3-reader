@@ -27,6 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MarkEmailRead
@@ -55,8 +58,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -75,7 +81,6 @@ import io.github.cidy02.kudos.core.model.KudosSettings
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.network.ao3.AO3PageCache
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentParticipantRole
-import io.github.cidy02.kudos.network.ao3.comments.AO3CommentRepository
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentWorkAuthor
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxBulkAction
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxFilterField
@@ -98,6 +103,8 @@ import io.github.cidy02.kudos.ui.subject.SubjectMetrics
 import io.github.cidy02.kudos.ui.subject.SubjectPalette
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
 import io.github.cidy02.kudos.ui.subject.SubjectSegmentedControl
+import io.github.cidy02.kudos.ui.subject.SwipeAction
+import io.github.cidy02.kudos.ui.subject.SwipeActionRow
 import io.github.cidy02.kudos.ui.subject.ToolbarCircleButton
 import io.github.cidy02.kudos.ui.subject.WorkSelectionBubble
 import io.github.cidy02.kudos.ui.subject.subjectPanel
@@ -114,7 +121,8 @@ import java.util.Locale
 @Composable
 fun AccountInboxPane(
     inboxRepository: AO3InboxRepository,
-    commentRepository: AO3CommentRepository,
+    /** Who wrote each work on the page, for the Author badge: local first, then the work's page. */
+    workAuthors: InboxWorkAuthorsSource,
     currentUsername: String?,
     onOpenWorkComments: (workId: Long, focusedId: Long?) -> Unit,
     /** iOS's "Chapter Comments": the comments of the chapter an inbox comment was left on. */
@@ -123,11 +131,18 @@ fun AccountInboxPane(
     onReply: (workId: Long, commentId: Long) -> Unit = { _, _ -> },
     /** A comment whose work the Inbox did not name has no thread here: its page on AO3. */
     onOpenWeb: (String) -> Unit = {},
+    /** iOS "…" › "Inbox Settings on AO3": the account's AO3 preferences, where the Inbox's own are. */
+    onOpenInboxSettings: () -> Unit = {},
+    /**
+     * iOS `AccountInboxRows.onSeeAll`: a trailing "See All Comments" row. Null in the full feed,
+     * as on iOS, where only a capped preview would pass it.
+     */
+    onSeeAll: (() -> Unit)? = null,
     settingsRepository: SettingsRepository? = null,
     modifier: Modifier = Modifier,
     viewModel: AccountInboxViewModel = viewModel(
         key = "account-inbox",
-        factory = AccountInboxViewModel.factory(inboxRepository, commentRepository)
+        factory = AccountInboxViewModel.factory(inboxRepository, workAuthors)
     )
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -230,7 +245,8 @@ fun AccountInboxPane(
                     onBeginSelection = viewModel::beginSelection,
                     onToggleSelectAll = viewModel::toggleSelectAllCurrentPage,
                     onShowFilters = { filtersOpenedIn = viewerScope },
-                    onApplyQuickFilter = viewModel::applyFilters
+                    onApplyQuickFilter = viewModel::applyFilters,
+                    onOpenInboxSettings = onOpenInboxSettings
                 )
             }
 
@@ -323,6 +339,31 @@ fun AccountInboxPane(
                     }
                     itemsIndexed(state.items, key = { _, item -> item.id }) { index, item ->
                         val authors = state.workAuthorsById[item.workId].orEmpty()
+                        val isFirst = index == 0 && !state.isShowingStaleCache
+                        val isLast = index == state.items.lastIndex
+                        val readAction = if (item.isUnread) AO3InboxBulkAction.MarkRead else AO3InboxBulkAction.MarkUnread
+                        val swipes = inboxSwipeActions(
+                            item = item,
+                            isSelecting = state.isSelecting,
+                            isPerformingAction = state.isPerformingBulkAction,
+                            canToggleReadState = state.canPerformItemAction(readAction, item),
+                            canDelete = state.canPerformItemAction(AO3InboxBulkAction.Delete, item)
+                        )
+                        val accent = LocalSubjectPalette.current.accent
+                        val destructive = LocalKudosTokens.current.destructive
+                        val reply = {
+                            item.workId?.let { onReply(it, item.id) } ?: onOpenWeb(commentThreadUrl(item.id))
+                        }
+                        val toggleRead = { viewModel.startItemAction(readAction, item) }
+                        val askDelete = {
+                            pendingDelete = PendingInboxDelete(listOf(item), viewModel.viewerScope())
+                        }
+                        SwipeActionRow(
+                            leading = swipes.leading.map { it.toSwipeAction(accent, destructive, reply, toggleRead, askDelete) },
+                            trailing = swipes.trailing.map { it.toSwipeAction(accent, destructive, reply, toggleRead, askDelete) },
+                            modifier = Modifier.testTag("Inbox row ${item.id}"),
+                            shape = inboxSegmentShape(isFirst, isLast)
+                        ) {
                         InboxItemCard(
                             item = item,
                             workAuthors = authors,
@@ -330,8 +371,8 @@ fun AccountInboxPane(
                             isSelecting = state.isSelecting,
                             isSelected = item.id in state.selectedItemIds,
                             isSelectable = item.id in state.selectableItemIds,
-                            isFirst = index == 0 && !state.isShowingStaleCache,
-                            isLast = index == state.items.lastIndex,
+                            isFirst = isFirst,
+                            isLast = isLast,
                             isPerformingAction = state.isPerformingBulkAction,
                             canMarkRead = state.canPerformItemAction(
                                 AO3InboxBulkAction.MarkRead,
@@ -349,9 +390,7 @@ fun AccountInboxPane(
                                 item.workId?.let { onOpenWorkComments(it, item.id) }
                                     ?: onOpenWeb(commentThreadUrl(item.id))
                             },
-                            onReply = {
-                                item.workId?.let { onReply(it, item.id) } ?: onOpenWeb(commentThreadUrl(item.id))
-                            },
+                            onReply = reply,
                             onOpenChapter = item.workId?.let { workId ->
                                 item.chapterPosition?.let { position -> { onOpenChapterComments(workId, item.id, position) } }
                             },
@@ -362,10 +401,12 @@ fun AccountInboxPane(
                             onMarkUnread = {
                                 viewModel.startItemAction(AO3InboxBulkAction.MarkUnread, item)
                             },
-                            onDelete = {
-                                pendingDelete = PendingInboxDelete(listOf(item), viewModel.viewerScope())
-                            }
+                            onDelete = askDelete
                         )
+                        }
+                    }
+                    if (onSeeAll != null) item {
+                        AccountInboxSeeAllRow(unreadCount = state.unreadCount, onClick = onSeeAll)
                     }
                     item { Spacer(Modifier.height(12.dp)) }
 
@@ -414,6 +455,93 @@ fun AccountInboxPane(
             )
         }
     }
+    }
+}
+
+/** One swipe button of an Inbox row (iOS `AccountInboxCommentListRow.swipeActions`). */
+internal enum class InboxSwipeKind { Reply, Read, Unread, Delete }
+
+internal data class InboxSwipes(val leading: List<InboxSwipeKind>, val trailing: List<InboxSwipeKind>)
+
+/**
+ * iOS `AccountInboxCommentListRow`: leading Reply; trailing Read or Unread beside the row, and
+ * Delete at the outer edge. Neither side runs on a full swipe, and Delete still asks first. None
+ * while selecting, and Read/Unread and Delete not while a write is running or when the page's
+ * AO3 form cannot send them for this row.
+ */
+internal fun inboxSwipeActions(
+    item: AO3InboxItem,
+    isSelecting: Boolean,
+    isPerformingAction: Boolean,
+    canToggleReadState: Boolean,
+    canDelete: Boolean
+): InboxSwipes {
+    if (isSelecting) return InboxSwipes(emptyList(), emptyList())
+    val leading = if (item.canReply && !item.isUnavailable) listOf(InboxSwipeKind.Reply) else emptyList()
+    val trailing = buildList {
+        if (canToggleReadState && !isPerformingAction) {
+            add(if (item.isUnread) InboxSwipeKind.Read else InboxSwipeKind.Unread)
+        }
+        if (canDelete && !isPerformingAction) add(InboxSwipeKind.Delete)
+    }
+    return InboxSwipes(leading, trailing)
+}
+
+/** iOS `readSwipeTitle(isUnread:)`: the short labels of the narrow swipe buttons. */
+internal val InboxSwipeKind.title: String
+    get() = when (this) {
+        InboxSwipeKind.Reply -> "Reply"
+        InboxSwipeKind.Read -> "Read"
+        InboxSwipeKind.Unread -> "Unread"
+        InboxSwipeKind.Delete -> "Delete"
+    }
+
+private fun InboxSwipeKind.toSwipeAction(
+    tint: androidx.compose.ui.graphics.Color,
+    destructive: androidx.compose.ui.graphics.Color,
+    onReply: () -> Unit,
+    onToggleRead: () -> Unit,
+    onDelete: () -> Unit
+): SwipeAction = when (this) {
+    InboxSwipeKind.Reply -> SwipeAction(title, Icons.AutoMirrored.Filled.Reply, tint, onReply)
+    InboxSwipeKind.Read -> SwipeAction(title, Icons.Outlined.MarkEmailRead, tint, onToggleRead)
+    InboxSwipeKind.Unread -> SwipeAction(title, Icons.Outlined.MarkEmailUnread, tint, onToggleRead)
+    InboxSwipeKind.Delete -> SwipeAction(title, Icons.Outlined.Delete, destructive, onDelete)
+}
+
+/** The comments are one panel: only its first row has top corners and only its last, bottom ones. */
+private fun inboxSegmentShape(isFirst: Boolean, isLast: Boolean) = RoundedCornerShape(
+    topStart = if (isFirst) SubjectMetrics.panelRadius else 0.dp,
+    topEnd = if (isFirst) SubjectMetrics.panelRadius else 0.dp,
+    bottomEnd = if (isLast) SubjectMetrics.panelRadius else 0.dp,
+    bottomStart = if (isLast) SubjectMetrics.panelRadius else 0.dp
+)
+
+/** iOS `AccountInboxSeeAllRow`: "See All Comments", then "N unread" when there are any. */
+@Composable
+internal fun AccountInboxSeeAllRow(unreadCount: Int?, onClick: () -> Unit) {
+    val tokens = LocalKudosTokens.current
+    Row(
+        modifier = Modifier
+            .padding(top = 12.dp)
+            .fillMaxWidth()
+            .subjectPanel()
+            .combinedClickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("See All Comments", color = tokens.primaryInk, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        if (unreadCount != null && unreadCount > 0) {
+            Text(
+                "${NumberFormat.getIntegerInstance().format(unreadCount)} unread",
+                color = tokens.secondaryInk,
+                fontSize = 14.sp
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = tokens.tertiaryInk,
+            modifier = Modifier.size(16.dp))
     }
 }
 
@@ -469,7 +597,8 @@ internal fun InboxToolbar(
     onBeginSelection: () -> Unit,
     onToggleSelectAll: () -> Unit,
     onShowFilters: () -> Unit,
-    onApplyQuickFilter: (Map<String, String>) -> Unit
+    onApplyQuickFilter: (Map<String, String>) -> Unit,
+    onOpenInboxSettings: () -> Unit = {}
 ) {
     Row(
         modifier = Modifier
@@ -498,39 +627,53 @@ internal fun InboxToolbar(
             if (state.canFilter) {
                 InboxFilterMenu(state, onShowFilters, onApplyQuickFilter)
             }
-            if (state.canSelectItems) {
-                Spacer(Modifier.width(4.dp))
-                InboxMoreMenu(
-                    enabled = !state.isPerformingBulkAction,
-                    palette = palette,
-                    onBeginSelection = onBeginSelection
-                )
-            }
+            // Board 40: the "…" is always there. Select is in it when the page can be selected;
+            // "Inbox Settings on AO3" always is (iOS `AccountInboxScreen.toolbarContent`).
+            Spacer(Modifier.width(4.dp))
+            InboxMoreMenu(
+                canSelect = state.canSelectItems,
+                selectEnabled = !state.isPerformingBulkAction,
+                palette = palette,
+                onBeginSelection = onBeginSelection,
+                onOpenInboxSettings = onOpenInboxSettings
+            )
         }
     }
 }
 
 @Composable
 private fun InboxMoreMenu(
-    enabled: Boolean,
+    canSelect: Boolean,
+    selectEnabled: Boolean,
     palette: SubjectPalette,
-    onBeginSelection: () -> Unit
+    onBeginSelection: () -> Unit,
+    onOpenInboxSettings: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         ToolbarCircleButton(
-            onClick = { if (enabled) expanded = true },
-            accessibilityName = "Select Inbox Items",
+            onClick = { expanded = true },
+            accessibilityName = "More",
             palette = palette
         ) {
             Icon(Icons.Outlined.MoreVert, contentDescription = null)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
+            if (canSelect) DropdownMenuItem(
                 text = { Text("Select") },
+                leadingIcon = { Icon(Icons.Outlined.Checklist, contentDescription = null) },
+                enabled = selectEnabled,
                 onClick = {
                     expanded = false
                     onBeginSelection()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Inbox Settings on AO3") },
+                leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                onClick = {
+                    expanded = false
+                    onOpenInboxSettings()
                 }
             )
         }
@@ -818,13 +961,9 @@ internal fun InboxItemCard(
         workAuthorUsernames = workAuthors.mapNotNull { it.username },
         currentUsername = currentUsername
     )
-    val shape = RoundedCornerShape(
-        topStart = if (isFirst) SubjectMetrics.panelRadius else 0.dp,
-        topEnd = if (isFirst) SubjectMetrics.panelRadius else 0.dp,
-        bottomEnd = if (isLast) SubjectMetrics.panelRadius else 0.dp,
-        bottomStart = if (isLast) SubjectMetrics.panelRadius else 0.dp
-    )
+    val shape = inboxSegmentShape(isFirst, isLast)
     var menuOpen by remember(item.id) { mutableStateOf(false) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val clickModifier = when {
         // Selected or not is said, not only drawn.
         isSelecting -> Modifier.selectable(
@@ -838,7 +977,22 @@ internal fun InboxItemCard(
             onClick = onOpen,
             onLongClickLabel = "Show comment actions",
             onLongClick = { if (!isPerformingAction) menuOpen = true }
-        )
+        ).semantics {
+            // iOS `accessibilityActions`: what the swipes and the long-press menu hold, named for
+            // a screen reader, so neither gesture is needed.
+            customActions = buildList {
+                if (onOpenChapter != null) add(CustomAccessibilityAction("Open Chapter Comments") { onOpenChapter(); true })
+                if (item.canReply) add(CustomAccessibilityAction("Reply") { onReply(); true })
+                add(CustomAccessibilityAction("Copy Link") {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(commentThreadUrl(item.id))); true
+                })
+                if (!isPerformingAction) {
+                    if (item.isUnread && canMarkRead) add(CustomAccessibilityAction("Mark Read") { onMarkRead(); true })
+                    if (!item.isUnread && canMarkUnread) add(CustomAccessibilityAction("Mark Unread") { onMarkUnread(); true })
+                    if (canDelete) add(CustomAccessibilityAction("Delete From Inbox") { onDelete(); true })
+                }
+            }
+        }
         else -> Modifier
     }
 
@@ -1138,17 +1292,53 @@ private fun InboxPaginationControls(
 
 private fun inboxTally(state: AccountInboxUiState): String? {
     val total = state.totalComments ?: return null
-    val formatter = NumberFormat.getIntegerInstance()
-    var line = if (total == 1) "1 comment" else "${formatter.format(total)} comments"
-    state.unreadCount?.takeIf { it > 0 }?.let {
-        line += " · ${formatter.format(it)} unread"
+    return InboxTally.headerLine(
+        total = total,
+        unread = state.unreadCount,
+        awaitingOnPage = InboxTally.awaitingReplyCount(state.items),
+        totalPages = state.totalPages
+    )
+}
+
+/** iOS `AO3InboxTally` (Models/AO3InboxModels.swift): the Inbox's "N comments · N unread" line. */
+internal object InboxTally {
+    /** A comment AO3 offers a Reply for and has not marked replied. Unread does not matter. */
+    fun awaitingReplyCount(items: List<AO3InboxItem>): Int = items.count { it.canReply && !it.isReplied }
+
+    /**
+     * "1,204 comments · 12 unread · 3 awaiting your reply". The first two are AO3's whole-inbox
+     * heading totals; awaiting reply counts the loaded page, and a paged Inbox says so.
+     */
+    fun headerLine(
+        total: Int,
+        unread: Int?,
+        awaitingOnPage: Int,
+        totalPages: Int,
+        locale: Locale = Locale.getDefault()
+    ): String {
+        val formatter = NumberFormat.getIntegerInstance(locale)
+        var line = if (total == 1) "1 comment" else "${formatter.format(total)} comments"
+        if (unread != null && unread > 0) line += " · ${formatter.format(unread)} unread"
+        if (awaitingOnPage > 0) {
+            line += " · ${formatter.format(awaitingOnPage)} awaiting your reply"
+            if (totalPages > 1) line += " on this page"
+        }
+        return line
     }
-    val awaiting = state.items.count { it.canReply && !it.isReplied }
-    if (awaiting > 0) {
-        line += " · ${formatter.format(awaiting)} awaiting your reply"
-        if (state.totalPages > 1) line += " on this page"
+
+    /** Board 40's summary: the header line and which filter is showing; All adds nothing. */
+    fun summaryLine(
+        total: Int,
+        unread: Int?,
+        awaitingOnPage: Int,
+        totalPages: Int,
+        showingTitle: String?,
+        locale: Locale = Locale.getDefault()
+    ): String {
+        var line = headerLine(total, unread, awaitingOnPage, totalPages, locale)
+        if (showingTitle != null && showingTitle != "All") line += " · showing $showingTitle"
+        return line
     }
-    return line
 }
 
 @Composable

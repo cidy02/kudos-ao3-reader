@@ -378,6 +378,8 @@ fun SwipeActionRow(
     leading: List<SwipeAction>,
     trailing: List<SwipeAction>,
     modifier: Modifier = Modifier,
+    /** The row's own outline, so a row of a joined panel keeps its square corners. */
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(14.dp),
     content: @Composable () -> Unit
 ) {
     val actionWidth = 78.dp
@@ -391,10 +393,16 @@ fun SwipeActionRow(
             offset.snapTo((offset.value + delta).coerceIn(-trailingPx, leadingPx))
         }
     }
+    // A side whose actions went away (selection began, a write started) closes instead of
+    // showing an empty gap beside the row.
+    androidx.compose.runtime.LaunchedEffect(leadingPx, trailingPx) {
+        val bounded = offset.value.coerceIn(-trailingPx, leadingPx)
+        if (bounded != offset.value) offset.animateTo(bounded, tween(160))
+    }
     Box(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(shape)
     ) {
         // Only the side being revealed is drawn: a glass card is translucent, so
         // actions drawn at rest would show through it.

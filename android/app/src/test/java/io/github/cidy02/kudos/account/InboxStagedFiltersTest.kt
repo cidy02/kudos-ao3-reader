@@ -16,7 +16,6 @@ import io.github.cidy02.kudos.network.ao3.AO3Error
 import io.github.cidy02.kudos.network.ao3.AO3HttpResponse
 import io.github.cidy02.kudos.network.ao3.AO3PageCache
 import io.github.cidy02.kudos.network.ao3.AO3Result
-import io.github.cidy02.kudos.network.ao3.comments.AO3CommentRepository
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxRepository
 import io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient
 import io.github.cidy02.kudos.ui.theme.KudosTheme
@@ -42,10 +41,9 @@ class InboxStagedFiltersTest {
         val fixture = Jsoup.parse(raw).apply { select("img").remove() }.outerHtml()
         val client = InboxFilterFixtureClient(fixture)
         val inbox = AO3InboxRepository(client, pageCache = AO3PageCache())
-        val comments = AO3CommentRepository(client, client)
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
-                AccountInboxPane(inbox, comments, "tester", onOpenWorkComments = { _, _ -> })
+                AccountInboxPane(inbox, InboxWorkAuthorsSource.None, "tester", onOpenWorkComments = { _, _ -> })
             }
         }
         val filter = compose.onNodeWithContentDescription("Filter, on: Unread")

@@ -5,10 +5,7 @@ import io.github.cidy02.kudos.network.ao3.AO3PageCache
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import io.github.cidy02.kudos.network.ao3.AO3Error
-import io.github.cidy02.kudos.network.ao3.AO3RequestCoordinator
 import io.github.cidy02.kudos.network.ao3.AO3Result
-import io.github.cidy02.kudos.network.ao3.comments.AO3CommentRepository
-import io.github.cidy02.kudos.network.ao3.comments.AO3CommentTarget
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentWorkAuthor
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxBulkAction
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxBulkForm
@@ -48,7 +45,10 @@ data class AccountInboxUiState(
     val isPerformingBulkAction: Boolean = false,
     val actionError: String? = null,
     val actionNotice: String? = null,
-    /** Work id → authors from progressive enrichment (unbounded per VM instance). */
+    /**
+     * Work id → authors, from the library, the account's profile and then the work's page: at most
+     * [InboxWorkAuthorsCache.CAPACITY], and only this account's and this session's.
+     */
     val workAuthorsById: Map<Long, List<AO3CommentWorkAuthor>> = emptyMap(),
     val pageUrl: String? = null,
     val isShowingStaleCache: Boolean = false,
@@ -94,8 +94,7 @@ data class AccountInboxUiState(
 
 class AccountInboxViewModel(
     private val repository: AO3InboxRepository,
-    private val commentRepository: AO3CommentRepository,
-    private val coordinator: AO3RequestCoordinator = AO3RequestCoordinator()
+    private val workAuthors: InboxWorkAuthorsSource = InboxWorkAuthorsSource.None
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(AccountInboxUiState())
     val uiState: StateFlow<AccountInboxUiState> = mutableState.asStateFlow()
@@ -103,7 +102,14 @@ class AccountInboxViewModel(
     private var loadJob: Job? = null
     private var enrichmentJob: Job? = null
     private var bulkJob: Job? = null
-    private val attemptedWorkIds = mutableSetOf<Long>()
+    private val workAuthorsCache = InboxWorkAuthorsCache()
+    /**
+     * iOS `metadataRevision`: changes on every page that loads, so a pull to refresh or a page turn
+     * may ask again for a work whose read failed, while one page asks for each work once.
+     */
+    private var metadataRevision = 0
+    /** iOS `stoppedMetadataRevision`: a systemic failure stops this page's reads until the next page. */
+    private var stoppedMetadataRevision: Int? = null
 
     init {
         load(page = 1, bypassCache = true)
@@ -113,7 +119,7 @@ class AccountInboxViewModel(
                 if (first) { first = false; return@collect }
                 loadJob?.cancel(); enrichmentJob?.cancel(); bulkJob?.cancel()
                 mutableState.value = AccountInboxUiState()
-                attemptedWorkIds.clear()
+                resetWorkAuthors()
                 load(page = 1, bypassCache = true)
             }
         }
@@ -173,10 +179,10 @@ class AccountInboxViewModel(
                             actionError = null
                         )
                     }
-                    if (!result.isStale) {
-                        if (bypassCache) attemptedWorkIds.clear()
-                        startWorkContextEnrichment(pageData.items)
-                    }
+                    metadataRevision += 1
+                    // A kept copy means AO3 could not be reached: what this device knows is still
+                    // shown, but no work reads go out to fail one by one.
+                    startWorkContextEnrichment(pageData.items, readsWorks = !result.isStale)
                 }
                 is AO3Result.Failure -> {
                     mutableState.update {
@@ -411,7 +417,8 @@ class AccountInboxViewModel(
                         isShowingStaleCache = result.isStale
                     )
                 }
-                startWorkContextEnrichment(pageData.items)
+                metadataRevision += 1
+                startWorkContextEnrichment(pageData.items, readsWorks = !result.isStale)
             }
             is AO3Result.Failure -> {
                 mutableState.update {
@@ -423,54 +430,82 @@ class AccountInboxViewModel(
         }
     }
 
-    /**
-     * Progressive Author-role enrichment. Uses [AO3CommentRepository.loadThread]
-     * for workAuthors (AO3WorkMetadata has no authors field). Sequential + paced
-     * via [AO3RequestCoordinator]; failures on one work do not block the rest.
-     * Cache is unbounded for this ViewModel instance (AO3 page size bounds growth).
-     */
-    private fun startWorkContextEnrichment(items: List<AO3InboxItem>) {
+    private fun resetWorkAuthors() {
         enrichmentJob?.cancel()
-        val workIds = items.mapNotNull { it.workId }.distinct()
+        workAuthorsCache.clear()
+        metadataRevision = 0
+        stoppedMetadataRevision = null
+    }
+
+    /**
+     * iOS `AO3InboxModel.enrichVisibleWorkContexts`: the distinct works of the page on screen,
+     * what this device knows first (library, then the account's cached profile), then the rest
+     * one after another. Each read takes one slot of the shared client's coordinator, which
+     * paces it; it is not wrapped in a second one. One missing work does not stop the rest; any
+     * other failure stops the page, and a session change makes every answer inert.
+     */
+    private fun startWorkContextEnrichment(items: List<AO3InboxItem>, readsWorks: Boolean = true) {
+        enrichmentJob?.cancel()
+        val workIds = uniqueWorkIds(items.mapNotNull { it.workId })
         if (workIds.isEmpty()) return
+        val expected = repository.viewerScope()
+        if (expected.viewer.isNullOrBlank()) return
+        workAuthorsCache.use(expected)
+        val revision = metadataRevision
         enrichmentJob = viewModelScope.launch {
+            val known = try {
+                workAuthors.known(workIds)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                emptyMap()
+            }
+            if (repository.viewerScope() != expected) return@launch
+            known.forEach { (workId, authors) ->
+                if (workId in workIds && authors.isNotEmpty()) workAuthorsCache.seed(workId, authors)
+            }
+            publishWorkAuthors()
+            if (!readsWorks || stoppedMetadataRevision == revision) return@launch
+
             for (workId in workIds) {
-                if (mutableState.value.workAuthorsById.containsKey(workId) || workId in attemptedWorkIds) continue
-                // Remember the attempt before the read, including a failed or cancelled one.
-                attemptedWorkIds.add(workId)
-                try {
-                    val canContinue = coordinator.coordinate {
-                        when (
-                            val result = commentRepository.loadThread(
-                                AO3CommentTarget.Work(workId), useCache = false
-                            )
-                        ) {
-                            is AO3Result.Success -> {
-                                val authors = result.value.workAuthors
-                                mutableState.update { state ->
-                                    state.copy(
-                                        workAuthorsById = state.workAuthorsById +
-                                            (workId to authors)
-                                    )
-                                }
-                                true
-                            }
-                            is AO3Result.Failure -> {
-                                // One unavailable work does not block the rest; a systemic
-                                // failure stops the batch rather than spending more reads.
-                                result.error == AO3Error.NotFound || result.error == AO3Error.Forbidden
-                            }
+                if (repository.viewerScope() != expected) return@launch
+                if (workAuthorsCache[workId]?.isNotEmpty() == true) continue
+                // Remember the attempt before the read; a cancelled one is forgotten again.
+                if (!workAuthorsCache.markAttempted(workId, revision)) continue
+                val result = try {
+                    workAuthors.load(workId)
+                } catch (error: CancellationException) {
+                    if (repository.viewerScope() == expected) workAuthorsCache.forgetAttempt(workId, revision)
+                    throw error
+                } catch (_: Exception) {
+                    if (repository.viewerScope() == expected) stoppedMetadataRevision = revision
+                    return@launch
+                }
+                if (repository.viewerScope() != expected) return@launch
+                when (result) {
+                    is AO3Result.Success -> {
+                        workAuthorsCache.store(workId, result.value)
+                        publishWorkAuthors()
+                    }
+                    is AO3Result.Failure -> when (result.error) {
+                        // A deleted or hidden work must not keep the later ones from their badge.
+                        AO3Error.NotFound -> continue
+                        // The session ended: its change resets the Inbox and this cache.
+                        AO3Error.AuthenticationRequired -> return@launch
+                        // Offline, rate limits, the CDN and parser drift hit the whole page.
+                        else -> {
+                            stoppedMetadataRevision = revision
+                            return@launch
                         }
                     }
-                    if (!canContinue) return@launch
-                } catch (_: CancellationException) {
-                    return@launch
-                } catch (_: Exception) {
-                    // A systemic failure stops the batch.
-                    return@launch
                 }
             }
         }
+    }
+
+    private fun publishWorkAuthors() {
+        val snapshot = workAuthorsCache.snapshot()
+        mutableState.update { it.copy(workAuthorsById = snapshot) }
     }
 
     fun workAuthorsFor(item: AO3InboxItem): List<AO3CommentWorkAuthor> {
@@ -479,16 +514,19 @@ class AccountInboxViewModel(
     }
 
     companion object {
+        /** iOS `AO3InboxModel.uniqueWorkIDs`: each work once, in the order the page shows them. */
+        internal fun uniqueWorkIds(workIds: List<Long>): List<Long> = workIds.distinct()
+
         fun factory(
             repository: AO3InboxRepository,
-            commentRepository: AO3CommentRepository
+            workAuthors: InboxWorkAuthorsSource
         ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     return AccountInboxViewModel(
                         repository = repository,
-                        commentRepository = commentRepository
+                        workAuthors = workAuthors
                     ) as T
                 }
             }

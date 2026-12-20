@@ -20,7 +20,6 @@ import io.github.cidy02.kudos.data.local.KudosDatabase
 import io.github.cidy02.kudos.files.WorkFileStore
 import io.github.cidy02.kudos.network.ao3.*
 import io.github.cidy02.kudos.network.ao3.author.*
-import io.github.cidy02.kudos.network.ao3.comments.AO3CommentRepository
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxRepository
 import io.github.cidy02.kudos.network.ao3.series.AO3SeriesRepository
 import io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient
@@ -96,7 +95,6 @@ class CachedAO3PagesScreenTest {
     private val authors = AO3AuthorRepository(client, client, parseDispatcher = Dispatchers.Unconfined, pageCache = cache)
     private val inbox = AO3InboxRepository(client, pageCache = cache)
     private val series = AO3SeriesRepository(client, authenticatedClient = client, pageCache = cache)
-    private val comments = AO3CommentRepository(client, client)
 
     @After fun stopModels() { compose.runOnIdle { models.clear() } }
     // Do not close the database/client after a screen test: off-main reads can still be finishing.
@@ -136,9 +134,9 @@ class CachedAO3PagesScreenTest {
                             when (screen) {
                                 Screen.Inbox -> {
                                     val vm = remember {
-                                        AccountInboxViewModel(inbox, comments).also { models.put("inbox-$visit", it) }
+                                        AccountInboxViewModel(inbox).also { models.put("inbox-$visit", it) }
                                     }
-                                    AccountInboxPane(inbox, comments, "tester", onOpenWorkComments = { _, _ -> }, viewModel = vm)
+                                    AccountInboxPane(inbox, InboxWorkAuthorsSource.None, "tester", onOpenWorkComments = { _, _ -> }, viewModel = vm)
                                 }
                                 Screen.Hub -> {
                                     val vm = remember { AccountViewModel(auth, authors).also { models.put("hub-$visit", it) } }
