@@ -11,6 +11,8 @@ import io.github.cidy02.kudos.app.LocalPushedShellChrome
 import io.github.cidy02.kudos.app.PushedShellChrome
 import io.github.cidy02.kudos.network.ao3.*
 import io.github.cidy02.kudos.network.ao3.author.AO3AuthorRepository
+import io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient
+import androidx.compose.ui.semantics.getOrNull
 import io.github.cidy02.kudos.network.ao3.writing.workFixture
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
