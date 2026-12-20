@@ -194,3 +194,38 @@ tests ran in each job. Failures were only `ActionParityFormsTest` (a 15 s wait t
 jobs) and `CoverArtBackupTest`, both on the known flaky list. `ActionParityFormsTest` now fails in
 most combined runs; it needs a timing fix of its own (it is not part of any parity package). Failed
 jobs were rerun.
+
+The rerun of 50579918602 failed again only on flaky tests (fixed below for two of them).
+
+## Sixth batch: TEST-FLAKES, WRITE-7, LIB-5, READ-10
+
+Cut from 78e647b8. All four first builders were stopped by a usage limit; WRITE-7 and LIB-5 were
+finished by second builders, and I committed READ-10's and TEST-FLAKES' notes from their worktrees
+and runs. Only `SettingsRepository.kt` is shared (WRITE-7's goal and section keys, READ-10's page
+turn key), in separate hunks.
+
+- TEST-FLAKES (00c372f7): test-only fixes for `ActionParityFormsTest` (taps landed while the picker
+  was still busy reloading) and two `CommentsViewModelDraftTest` tests (a real-thread parse racing
+  the test scheduler). `CoverArtBackupTest` left as is, with candidate causes recorded. Run
+  50583162111: the fixed tests passed in all four jobs of two full attempts.
+- WRITE-7 (f732b277): Writing Studio shell, Overview, day log and daily goal, Start Writing, and the
+  iOS tab rule; Start Writing opens WRITE-5's editor. Run 50610389841 attempt 3: only flaky tests.
+  Attempts 1 and 2 each had one failure outside the list (`WorkDetailSaveForLaterTest`, connection
+  pool closed; `PrivacyDataScreenTest`, LayoutNode not attached), neither in writing code; both are
+  added to the watch list.
+- LIB-5 (c5aaf8a0): queue membership states (New, In line, Waiting, Finished), Sort into line, the
+  Sort New screen and Home queue row states, on DATA-4's columns with no schema change. The first
+  run's three failures were tests that did not match iOS; the code was right. Run 50612150267:
+  Kokoro job passed; the main job failed one flaky test per attempt.
+- READ-10 (c63d02a9): edge taps, keys, Page Turn setting (None, Slide, Fast Fade) and chrome
+  auto-hide. Run 50584117105: only flaky tests.
+
+Self-review notes: LIB-5 sets `stateWasRecorded` on every state write the way iOS does (checked by
+its second builder and in its note). READ-10 offers no Curl (Readium Kotlin has none); a Curl chosen
+on iOS is kept and synced unchanged and turns as Slide. READ-10 leaves keys alone in scroll mode,
+because Readium Kotlin's `goForward` there jumps a whole chapter.
+
+Possible iOS bugs reported: WRITE-7 (local data size leaves out `Writing/day-log.json`; a clock set
+back makes old Studio data look fresh), LIB-5 (a work in progress marked finished never leaves In
+line; the bulk add enters even one work as New), READ-10 (the Page Turn hint and footer word the
+same rule two ways).
