@@ -136,6 +136,10 @@ class QueueSectionsScreenTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Sort New").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("1 of 1 · Summer").assertExists()
         // iOS `swipeHint` is drawn but hidden from VoiceOver; here it is drawn and hidden from TalkBack.
+        // The hint is drawn with the first card, which can land a frame after the subtitle under load.
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag(QUEUE_SORT_SWIPE_HINT_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithTag(QUEUE_SORT_SWIPE_HINT_TAG, useUnmergedTree = true).assertExists()
         compose.onAllNodesWithText("Swipe left to drop, right to keep", useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithContentDescription("Keep in queue").performClick()

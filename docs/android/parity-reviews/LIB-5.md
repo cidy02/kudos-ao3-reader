@@ -183,3 +183,9 @@ None confirmed. Two things worth a look:
   (attempt 3; a 15 s wait on the remove-from-all toggle, a path LIB-5 did not change, and it
   passed in attempts 1 and 2 and in the Kokoro job). Every LIB-5 test passed in every attempt.
   Rerunning stopped after three flaky-only attempts.
+
+## After the combine
+
+The combined wave 2 run 50619591712 failed `QueueSectionsScreenTest.sortOpensSortNewAndKeepSortsTheWork`
+once: the swipe hint's tag was not found straight after the subtitle appeared. The test now waits
+up to 5 s for the hint before checking it; what it checks is unchanged.
