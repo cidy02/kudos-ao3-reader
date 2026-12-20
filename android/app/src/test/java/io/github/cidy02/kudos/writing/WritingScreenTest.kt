@@ -1,52 +1,33 @@
 package io.github.cidy02.kudos.writing
 
-import io.github.cidy02.kudos.account.WritingDraftsRepository
 import io.github.cidy02.kudos.library.LibraryPrivacy
-import io.github.cidy02.kudos.network.ao3.search.AO3SearchPage
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
-import io.github.cidy02.kudos.network.ao3.writing.AO3DraftsPage
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WritingScreenTest {
+    /** WRITE-7: the More menu in iOS's order, signed in and out; items with no Android screen are left out. */
     @Test
-    fun signedOutStateDoesNotExposeCreatorData() {
-        val state = writingRootState(isSignedIn = false, drafts = drafts(draft()))
-
-        assertFalse(state.isSignedIn)
-        assertNull(state.latestDraft)
-    }
-
-    @Test
-    fun loadedEmptyDraftsStateIsDistinctFromNotLoaded() {
-        val empty = writingRootState(isSignedIn = true, drafts = drafts())
-        val notLoaded = writingRootState(isSignedIn = true, drafts = null)
-
-        assertTrue(empty.draftsLoaded)
-        assertNull(empty.latestDraft)
-        assertFalse(notLoaded.draftsLoaded)
-    }
-
-    @Test
-    fun latestLoadedDraftIsTheContinueTarget() {
-        val latest = draft(id = 42, title = "Last edited")
-        val state = writingRootState(isSignedIn = true, drafts = drafts(latest, draft()))
-
-        assertEquals(42L, state.latestDraft?.id)
-        assertEquals("Last edited", state.latestDraft?.title)
-    }
-
-    @Test
-    fun cachedDraftsStayWithTheAccountThatLoadedThem() {
-        val cached = WritingDraftsRepository.CachedPage("Writer", 2, drafts(draft(title = "Secret")))
-
-        assertNull(cachedWritingDrafts(cached, "Writer", 3))
-        assertNull(cachedWritingDrafts(cached, "Other", 2))
-        assertNull(cachedWritingDrafts(cached, null, 2))
-        assertEquals("Secret", cachedWritingDrafts(cached, "writer", 2)?.page?.works?.first()?.title)
+    fun moreMenuFollowsIOSOrder() {
+        val actions = WritingShellActions()
+        fun titles(signedIn: Boolean, a: WritingShellActions = actions) = writingMenuEntries(signedIn, a).map {
+            when (it) {
+                WritingMenuEntry.Divider -> "—"
+                is WritingMenuEntry.Item -> it.title
+            }
+        }
+        assertEquals(listOf("Writing Goal…", "Sign In to AO3", "—", "Settings"), titles(false))
+        assertEquals(
+            listOf("Writing Goal…", "New Work on AO3", "—", "Your Works", "AO3 Drafts", "Series",
+                "Collections & Challenges", "AO3 Inbox", "—", "Settings"),
+            titles(true)
+        )
+        val full = WritingShellActions(onImportFromURL = {}, onRequests = {}, onGifts = {}, onStatsByWork = {})
+        assertEquals(
+            listOf("Writing Goal…", "New Work on AO3", "Import from a URL", "—", "Requests", "Your Works", "AO3 Drafts",
+                "Series", "Collections & Challenges", "Gifts", "Stats by Work", "AO3 Inbox", "—", "Settings"),
+            titles(true, full)
+        )
     }
 
     @Test
@@ -60,11 +41,6 @@ class WritingScreenTest {
         assertEquals(LibraryPrivacy.HIDDEN_WORK_TITLE, writingDraftTitle(draft(title = "Pending", rating = ""), hideMature = true))
         assertEquals("Pending", writingDraftTitle(draft(title = "Pending", rating = ""), hideMature = false))
     }
-
-    private fun drafts(vararg works: AO3WorkSummary) = AO3DraftsPage(
-        page = AO3SearchPage(works.toList(), currentPage = 1, totalPages = 1),
-        deletionDates = emptyMap()
-    )
 
     private fun draft(
         id: Long = 1,

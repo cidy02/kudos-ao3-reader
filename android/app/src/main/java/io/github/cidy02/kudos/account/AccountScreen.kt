@@ -141,6 +141,13 @@ internal const val AccountInboxPreviewLimit = 2
 fun showsStartWritingRow(isSignedIn: Boolean = true, showsWritingTab: Boolean): Boolean =
     isSignedIn && !showsWritingTab
 
+/**
+ * iOS `standardListBody`: the "Write without an account" card (and its footnote) shows while signed out and the Writing
+ * tab is hidden. Not while the session is still being restored, which would flash it for a signed-in writer.
+ */
+fun showsSignedOutStartWriting(isSignedIn: Boolean, isRestoring: Boolean, showsWritingTab: Boolean): Boolean =
+    !isSignedIn && !isRestoring && !showsWritingTab
+
 fun startWritingDestination(isSignedIn: Boolean = true, showsWritingTab: Boolean): String? =
     if (showsStartWritingRow(isSignedIn = isSignedIn, showsWritingTab = showsWritingTab)) {
         WritingWorkDestination.route()
@@ -183,6 +190,11 @@ fun AccountScreen(
     privacyRevealState: PrivacyRevealState = PrivacyRevealState(),
     showsWritingTab: Boolean = false,
     onStartWriting: () -> Unit = {},
+    /**
+     * iOS `startWritingLocally` (`Studio-Start-Writing`, WRITE-7): makes the first manuscript and opens it. Returns the
+     * error's text when the store refuses, else null. Null leaves the signed-out card out.
+     */
+    onStartWritingLocally: (suspend () -> String?)? = null,
     modifier: Modifier = Modifier,
     viewModel: AccountViewModel = viewModel(
         factory = AccountViewModel.factory(
@@ -223,6 +235,13 @@ fun AccountScreen(
     }
 
     var confirmingLogout by remember { mutableStateOf(false) }
+    var isStartingWriting by remember { mutableStateOf(false) }
+    var startWritingError by remember { mutableStateOf<String?>(null) }
+    val showsSignedOutStartWriting = showsSignedOutStartWriting(
+        isSignedIn = signedIn,
+        isRestoring = state.authState is AO3AuthState.Restoring,
+        showsWritingTab = showsWritingTab
+    ) && onStartWritingLocally != null
 
     CompositionLocalProvider(LocalSubjectPalette provides accountPalette) {
         KudosRefreshBox(onRefresh = { viewModel.refreshProfile() }) {
@@ -260,6 +279,33 @@ fun AccountScreen(
                                 onLogin = onLogin,
                                 onOpenWeb = onOpenWeb
                             )
+                        }
+                    }
+                }
+
+                if (showsSignedOutStartWriting && onStartWritingLocally != null) {
+                    item(key = "account-start-writing") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            io.github.cidy02.kudos.writing.studio.StudioSignedOutStartWritingCard(
+                                isCreating = isStartingWriting,
+                                onStartWriting = {
+                                    if (!isStartingWriting) {
+                                        isStartingWriting = true
+                                        startWritingError = null
+                                        profileScope.launch {
+                                            try {
+                                                startWritingError = onStartWritingLocally()
+                                            } finally {
+                                                isStartingWriting = false
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                            startWritingError?.let {
+                                Text(it, color = tokens.semantic.error, fontSize = 13.sp, lineHeight = 18.sp,
+                                    modifier = Modifier.padding(horizontal = 4.dp))
+                            }
                         }
                     }
                 }
@@ -325,6 +371,16 @@ fun AccountScreen(
                         onOpenBackup = onOpenBackup,
                         onOpenAbout = onOpenAbout
                     )
+                }
+
+                if (showsSignedOutStartWriting) {
+                    item(key = "account-start-writing-footnote") {
+                        Text(
+                            io.github.cidy02.kudos.writing.studio.StudioStartWritingCopy.ACCOUNT_FOOTNOTE,
+                            color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
                 }
 
                 if (signedIn) {

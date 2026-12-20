@@ -97,12 +97,35 @@ fun AppNavHost(
     }
 
     fun leaveAccount(rootRoute: String, destinationRoute: String? = null) {
-        val effectiveRoot = if (rootRoute == Routes.Writing && !showsWritingTab) Routes.Home else rootRoute
+        // The live answer too: Start Writing reveals the tab before this composition sees it.
+        val writingShown = showsWritingTab || container.writingTabController.showsWritingTab
+        val effectiveRoot = if (rootRoute == Routes.Writing && !writingShown) Routes.Home else rootRoute
         if (accountRoutesOnly) {
             onLeaveAccount(effectiveRoot, destinationRoute)
         } else {
             navController.navigateShellRoot(effectiveRoot)
             destinationRoute?.let(navController::navigate)
+        }
+    }
+
+    /**
+     * iOS `StudioStartWritingAction.createFirstDocument` from Account or Settings: makes the first manuscript, shows the
+     * Writing tab, then opens the editor (on the Writing tab when leaving the Account sheet). Returns the alert's message
+     * when the store refuses, else null.
+     */
+    val startWritingLocally: suspend () -> String? = {
+        try {
+            val store = container.writingDocumentStore
+            val target = io.github.cidy02.kudos.writing.studio.StudioStartWritingAction.createFirstDocument(store) {
+                container.writingTabController.noteLocalDocumentCreated()
+                WritingTabEvents.notifyLocalDocumentsChanged(store.root)
+            }
+            if (accountRoutesOnly) leaveAccount(Routes.Writing, target.route()) else navController.navigate(target.route())
+            null
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            io.github.cidy02.kudos.writing.studio.StudioStartWritingAction.errorMessage(error)
         }
     }
 
@@ -403,7 +426,10 @@ fun AppNavHost(
                 countsCache = container.accountListCountsCache,
                 postingPseudStore = container.postingPseudStore,
                 settingsRepository = container.settingsRepository,
+                documentStore = container.writingDocumentStore,
+                dayLog = container.writingDayLog,
                 shellChrome = writingChrome,
+                tabController = container.writingTabController,
                 onNewWork = {
                     navController.navigate(io.github.cidy02.kudos.account.WritingWorkDestination.route())
                 },
@@ -425,7 +451,10 @@ fun AppNavHost(
                 },
                 onOpenCollections = { navController.navigate(Routes.AO3Collections) },
                 onOpenInbox = { navController.navigate(Routes.AccountInbox) },
-                onLogin = { navController.navigate(Routes.AccountLogin) }
+                onLogin = { navController.navigate(Routes.AccountLogin) },
+                onOpenSettings = { navController.navigate(Routes.Settings) { launchSingleTop = true } },
+                onOpenLocalDocument = { target -> navController.navigate(target.route()) },
+                onOpenAO3Work = { work -> navigateToWorkDetail(WorkDetailSource.RemoteSummary(work)) }
             )
         }
         sharedComposable(Routes.Browse) {
@@ -715,7 +744,8 @@ fun AppNavHost(
                 showsWritingTab = showsWritingTab,
                 onStartWriting = {
                     leaveAccount(Routes.Home, io.github.cidy02.kudos.account.WritingWorkDestination.route())
-                }
+                },
+                onStartWritingLocally = startWritingLocally
             )
         }
         sharedComposable(Routes.AccountInbox) {
@@ -850,10 +880,15 @@ fun AppNavHost(
         )) { entry ->
             fun uuid(name: String) = entry.arguments?.getString(name)?.takeIf { it.isNotEmpty() }
                 ?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
+            val storedGoal by container.settingsRepository.writingStudioDailyWordGoal.collectAsState(
+                initial = io.github.cidy02.kudos.writing.studio.StudioWritingGoal.DEFAULT_GOAL
+            )
             io.github.cidy02.kudos.writing.editor.LocalChapterEditorScreen(
                 workID = uuid("workId"), chapterID = uuid("chapterId"),
                 initialWorkTitle = entry.arguments?.getString("title").orEmpty(),
-                store = container.writingDocumentStore, onClose = { navController.popBackStack() })
+                store = container.writingDocumentStore, onClose = { navController.popBackStack() },
+                dayLog = container.writingDayLog,
+                dailyGoal = io.github.cidy02.kudos.writing.studio.StudioWritingGoal.resolvedGoal(storedGoal))
         }
         sharedComposable(Routes.WritingWork, arguments = listOf(
             navArgument("workId") { type = NavType.LongType; defaultValue = -1L }
@@ -1450,7 +1485,8 @@ fun AppNavHost(
                 fandomCatalogCache = container.fandomCatalogCache,
                 workRepository = container.workRepository,
                 footprintScanner = container.localDataFootprintScanner,
-                onOpenAvailabilitySweep = { navController.navigate(Routes.AvailabilitySweep) }
+                onOpenAvailabilitySweep = { navController.navigate(Routes.AvailabilitySweep) },
+                onStartWritingLocally = startWritingLocally
             )
         }
         sharedComposable(Routes.AvailabilitySweep) {
@@ -1657,3 +1693,13 @@ internal val RemoteSummaryCacheSaver = androidx.compose.runtime.saveable.Saver<M
             .getOrDefault(emptyList()).associateByTo(mutableMapOf()) { it.id }
     }
 )
+
+private fun java.util.UUID.uuidStringForRoute(): String = toString().uppercase(java.util.Locale.ROOT)
+
+/** The whole-chapter editor's route for a Studio target. */
+internal fun io.github.cidy02.kudos.writing.studio.StudioLocalDocumentTarget.route(): String =
+    Routes.localDocument(
+        workId = workID.uuidStringForRoute(),
+        chapterId = chapterID.uuidStringForRoute(),
+        title = title
+    )

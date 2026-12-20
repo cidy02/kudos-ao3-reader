@@ -9,6 +9,10 @@ import io.github.cidy02.kudos.author.AuthorSeeAll
 import io.github.cidy02.kudos.network.ao3.author.AO3AuthorHeader
 import io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute
 import io.github.cidy02.kudos.network.ao3.writing.recovery.WritingTextRecovery
+import io.github.cidy02.kudos.writing.store.WritingDocumentPaths
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,14 +25,14 @@ internal fun normalizeWritingTabAccount(username: String?): String? {
 }
 
 /**
- * Pure rule for whether the Writing tab appears in the navigation bar (A-513 / iOS T-513).
+ * Pure rule for whether the Writing tab appears in the navigation bar (iOS `WritingTabRule`, T-513, T-574).
  *
- * The Writing tab is shown only when a signed-in AO3 account has at least one work,
- * series, or draft, or Kudos holds a local draft scoped to this account. Partial counts
- * or weak lower bounds are unknown, never zero. Offline or before the account answers,
- * the stored last-known answer is used (never guessing `true` for an unseen account).
- * Once shown during an app run, the tab is never removed while the app remains open;
- * signing out removes it, and switching accounts re-decides without an intermediate sign-out.
+ * The Writing tab is shown whenever Kudos holds a live manuscript on this device (even signed out), or when a
+ * signed-in AO3 account has at least one work, series or draft, or a recovery copy scoped to this account. Partial
+ * counts or weak lower bounds are unknown, never zero. Offline or before the account answers, the stored last-known
+ * answer is used (never guessing `true` for an unseen account). Once shown during an app run, the tab stays while
+ * signed in; signing out removes it unless a manuscript exists on this device, and switching accounts re-decides
+ * without an intermediate sign-out.
  */
 data class WritingTabRule(
     val isSignedIn: Boolean,
@@ -41,9 +45,9 @@ data class WritingTabRule(
 ) {
     val showsWritingTab: Boolean
         get() {
+            if (hasLocalDrafts) return true
             if (!isSignedIn) return false
             if (alreadyShownThisRun) return true
-            if (hasLocalDrafts) return true
             if ((workCount ?: 0) > 0 || (seriesCount ?: 0) > 0 || (draftCount ?: 0) > 0) return true
             if (workCount == 0 && seriesCount == 0 && draftCount == 0) return false
             return lastKnownWrites
@@ -115,6 +119,9 @@ object WritingTabEvents {
             val username: String?,
             val generation: Int? = null
         ) : Payload
+
+        /** A manuscript was made, deleted or restored under [root] (iOS `localDocumentsChanged`). */
+        data class LocalDocumentsChanged(val root: Path) : Payload
     }
 
     private val listeners = CopyOnWriteArrayList<(Payload) -> Unit>()
@@ -149,6 +156,10 @@ object WritingTabEvents {
         dispatch(Payload.DraftSaved(username, generation))
     }
 
+    fun notifyLocalDocumentsChanged(root: Path) {
+        dispatch(Payload.LocalDocumentsChanged(root))
+    }
+
     private fun dispatch(payload: Payload) {
         for (listener in listeners) {
             listener(payload)
@@ -165,7 +176,9 @@ class WritingTabController(
     private val recoveryStore: WritingTextRecovery? = null,
     private val countsCache: AO3AccountListCountsCache? = null,
     private val cachedHeaderForUser: (String) -> AO3AuthorHeader? = { null },
-    subscribeEvents: Boolean = true
+    subscribeEvents: Boolean = true,
+    /** The manuscript store's folder (`filesDir/Writing`); null in tests that have no manuscripts. */
+    private val localDocumentsRoot: Path? = null
 ) {
     private data class EvaluationTarget(
         val epoch: Long,
@@ -203,6 +216,10 @@ class WritingTabController(
     private var restoredWritingSelection = false
     private var sessionRevealed = false
     private var lastObservedAuth: Pair<AO3AuthState, Int>? = null
+    private var hasLocalDraftsValue = false
+
+    /** iOS `AppRouter.hasLocalDrafts`: the last evaluation's local signal. */
+    val hasLocalDrafts: Boolean get() = synchronized(lock) { hasLocalDraftsValue }
     private var unregisterEvents: (() -> Unit)? = null
     private var unregisterCacheListener: (() -> Unit)? = null
 
@@ -325,11 +342,9 @@ class WritingTabController(
         val (effectiveUsername, capturedEpoch) = synchronized(lock) {
             (username ?: activeUsername) to authEpoch
         }
-        val resolvedHasLocalDrafts = if (isSignedIn) {
-            hasLocalDrafts ?: (recoveryStore?.hasLocalDrafts(effectiveUsername) == true)
-        } else {
-            false
-        }
+        val resolvedHasLocalDrafts = hasLocalDrafts
+            ?: (hasLiveLocalDocuments() ||
+                (isSignedIn && recoveryStore?.hasLocalDrafts(effectiveUsername) == true))
         synchronized(lock) {
             if (hasLocalDrafts == null && isSignedIn && authEpoch != capturedEpoch) {
                 return showsWritingTab
@@ -395,6 +410,26 @@ class WritingTabController(
     }
 
     /**
+     * iOS `noteLocalDocumentCreated` (`Studio-Start-Writing`): a manuscript now exists on this device, so the Writing
+     * tab shows at once, signed in or not.
+     */
+    fun noteLocalDocumentCreated() {
+        synchronized(lock) {
+            evaluateWritingTabLocked(
+                isSignedIn = activeUsername != null,
+                username = activeUsername,
+                workCount = null,
+                seriesCount = null,
+                draftCount = null,
+                hasLocalDrafts = true
+            )
+        }
+    }
+
+    /** iOS `hasLiveLocalDocuments(in:)`: a manuscript folder with `work.json` and no deletion marker. */
+    fun hasLiveLocalDocuments(): Boolean = localDocumentsRoot?.let(::hasLiveLocalDocuments) == true
+
+    /**
      * Shows the Writing tab for the current session without writing to persistent
      * account preferences (used by DEBUG screenshot/navigation routes).
      */
@@ -423,7 +458,7 @@ class WritingTabController(
                 workCount = null,
                 seriesCount = null,
                 draftCount = null,
-                hasLocalDrafts = false
+                hasLocalDrafts = hasLiveLocalDocuments()
             )
             return null
         }
@@ -461,7 +496,7 @@ class WritingTabController(
         val workCount = cachedWorkCount ?: headerCounts?.workCount
         val seriesCount = cachedSeriesCount ?: headerCounts?.seriesCount
         val draftCount = cachedDraftCount ?: headerCounts?.draftCount
-        val hasLocalDrafts = recoveryStore?.hasLocalDrafts(username) == true
+        val hasLocalDrafts = hasLiveLocalDocuments() || recoveryStore?.hasLocalDrafts(username) == true
         synchronized(lock) {
             if (!isCurrentLocked(target)) return
             evaluateWritingTabLocked(
@@ -528,6 +563,7 @@ class WritingTabController(
     }
 
     private fun applyWritingTabRuleLocked(rule: WritingTabRule): Boolean {
+        hasLocalDraftsValue = rule.hasLocalDrafts
         val next = rule.showsWritingTab || sessionRevealed
         if (next) {
             mutableShowsWritingTab.value = true
@@ -584,7 +620,7 @@ class WritingTabController(
                 val workCount = countsCache?.get(AccountListType.MyWorks, scope)?.knownCount
                 val seriesCount = countsCache?.get(AO3AccountListCountsCache.SERIES, scope)?.knownCount
                 val draftCount = countsCache?.get(AO3AccountListCountsCache.DRAFTS, scope)?.knownCount
-                val hasLocalDrafts = recoveryStore?.hasLocalDrafts(target.username) == true
+                val hasLocalDrafts = hasLiveLocalDocuments() || recoveryStore?.hasLocalDrafts(target.username) == true
                 synchronized(lock) {
                     if (!isCurrentLocked(target)) return
                     evaluateWritingTabLocked(
@@ -615,7 +651,7 @@ class WritingTabController(
                     )
                 }
                 val counts = headerWritingCounts(payload.header, payload.route)
-                val hasLocalDrafts = recoveryStore?.hasLocalDrafts(target.username) == true
+                val hasLocalDrafts = hasLiveLocalDocuments() || recoveryStore?.hasLocalDrafts(target.username) == true
                 synchronized(lock) {
                     if (!isCurrentLocked(target)) return
                     evaluateWritingTabLocked(
@@ -631,6 +667,41 @@ class WritingTabController(
             is WritingTabEvents.Payload.DraftSaved -> {
                 noteDraftSaved(payload.username, payload.generation)
             }
+            is WritingTabEvents.Payload.LocalDocumentsChanged -> {
+                val root = localDocumentsRoot ?: return
+                if (payload.root.toAbsolutePath().normalize() != root.toAbsolutePath().normalize()) return
+                val (epoch, username) = synchronized(lock) { authEpoch to activeUsername }
+                val hasLocal = hasLiveLocalDocuments() ||
+                    (username != null && recoveryStore?.hasLocalDrafts(username) == true)
+                synchronized(lock) {
+                    if (authEpoch != epoch) return
+                    evaluateWritingTabLocked(
+                        isSignedIn = activeUsername != null,
+                        username = activeUsername,
+                        workCount = null,
+                        seriesCount = null,
+                        draftCount = null,
+                        hasLocalDrafts = hasLocal
+                    )
+                }
+            }
         }
     }
+}
+
+/** iOS `AppRouter.hasLiveLocalDocuments(in:)`: synchronous, so the tab can decide before any store call. */
+internal fun hasLiveLocalDocuments(root: Path): Boolean {
+    val entries = runCatching { Files.newDirectoryStream(root).use { stream -> stream.toList() } }.getOrNull()
+        ?: return false
+    for (directory in entries) {
+        val name = directory.fileName?.toString() ?: continue
+        if (name.startsWith(".")) continue
+        if (WritingDocumentPaths.parseUUID(name) == null) continue
+        if (Files.exists(WritingDocumentPaths.workFile(directory), LinkOption.NOFOLLOW_LINKS) &&
+            !Files.exists(WritingDocumentPaths.deletionMarker(directory), LinkOption.NOFOLLOW_LINKS)
+        ) {
+            return true
+        }
+    }
+    return false
 }

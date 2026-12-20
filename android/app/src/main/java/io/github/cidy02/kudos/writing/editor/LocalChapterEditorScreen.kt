@@ -59,6 +59,10 @@ fun LocalChapterEditorScreen(
     store: WritingDocumentStore,
     onClose: () -> Unit,
     recoveryStore: WritingTextRecovery? = null,
+    /** Studio's day log (WRITE-7): positive word changes are added to today, and the status line reads today's total. */
+    dayLog: io.github.cidy02.kudos.writing.studio.StudioWritingDayLog? = null,
+    /** Studio's daily goal; null when off. */
+    dailyGoal: Int? = EditorWritingGoal.DEFAULT_GOAL,
 ) {
     val tokens = LocalKudosTokens.current
     val context = LocalContext.current
@@ -70,6 +74,16 @@ fun LocalChapterEditorScreen(
     var workTitle by remember { mutableStateOf(initialWorkTitle) }
     var loaded by remember { mutableStateOf<WritingChapterDocument?>(null) }
     var chapterNumber by remember { mutableIntStateOf(1) }
+    var loggedWordsToday by remember { mutableStateOf<Int?>(null) }
+    // A recorded change finishes even after the screen goes, as iOS's detached `Task` does.
+    val dayLogScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+
+    // iOS reads the day log on open and on every `didChangeNotification`.
+    if (dayLog != null) {
+        LaunchedEffect(dayLog) {
+            dayLog.revision.collect { loggedWordsToday = runCatching { dayLog.words() }.getOrNull() }
+        }
+    }
 
     fun show(document: WritingChapterDocument) {
         loaded = document
@@ -108,7 +122,19 @@ fun LocalChapterEditorScreen(
                     isActive = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) },
                     copyToClipboard = { html -> copyAO3HTML(context, html) },
                     dismiss = { close() },
+                    dailyGoal = dailyGoal,
+                    onDayLogDelta = { delta ->
+                        if (dayLog != null) dayLogScope.launch { runCatching { dayLog.record(delta) } }
+                    },
                 )
+            }
+            androidx.compose.runtime.SideEffect {
+                controller.dailyGoal = dailyGoal
+                controller.loggedWordsToday = loggedWordsToday
+            }
+            LaunchedEffect(controller) {
+                androidx.compose.runtime.snapshotFlow { controller.currentWordCount to (controller.initialWordCount != null) }
+                    .collect { controller.reportWordsForDayLog() }
             }
             ChapterEditorScreen(controller, recoveryStore)
         }

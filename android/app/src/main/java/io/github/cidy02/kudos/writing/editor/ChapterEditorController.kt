@@ -45,8 +45,10 @@ class ChapterEditorController(
     private val onSwitchLocalChapter: ((UUID) -> Unit)? = null,
     private val onNewLocalChapter: (() -> Unit)? = null,
     private val onDeleteLocalChapter: (() -> Unit)? = null,
-    /** The daily goal (Studio's setting, WRITE-7); iOS's default when nothing is stored. */
-    private val dailyGoal: Int? = EditorWritingGoal.DEFAULT_GOAL,
+    /** The daily goal (Studio's setting, WRITE-7); iOS's default when nothing is stored. The host keeps it current. */
+    dailyGoal: Int? = EditorWritingGoal.DEFAULT_GOAL,
+    /** iOS `writingDayLogHost`: a positive word change to add to today's day log. */
+    private val onDayLogDelta: (Int) -> Unit = {},
     /** iOS `scenePhase == .active`: no debounced save starts while the app is in the background. */
     private val isActive: () -> Boolean = { true },
     private val copyToClipboard: (String) -> Unit = {},
@@ -84,11 +86,16 @@ class ChapterEditorController(
         private set
     /** Set when the save before leaving failed: what "Leave Anyway" does. */
     var leaveAfterFailedSave: (() -> Unit)? by mutableStateOf(null)
+    /** iOS `storedDailyGoal`: the Studio goal, null when off. */
+    var dailyGoal: Int? by mutableStateOf(dailyGoal)
+    /** iOS `loggedWordsToday`: today's total in the Studio day log, null until read. */
+    var loggedWordsToday: Int? by mutableStateOf(null)
     /** The visible paste card (Rich Text only). */
     var pasteReport: PasteLossReport? by mutableStateOf(null)
         private set
 
     private val pasteTracker = ChapterEditorPasteTracker()
+    private val dayLogTracker = io.github.cidy02.kudos.writing.studio.StudioWritingDayLogTracker()
     /** The debounced local save; null once it starts saving, so a live one is still waiting (iOS `metadataSaveTask`). */
     private var metadataSaveTask: Job? = null
     private var statusClearTask: Job? = null
@@ -108,6 +115,15 @@ class ChapterEditorController(
         if (count == null) return
         if (initialWordCount == null) initialWordCount = count
         fallbackWordCount = count
+    }
+
+    /**
+     * iOS `StudioWritingDayLogHost.handleUpdate`: the host calls this whenever the word count or readiness changes.
+     * Opening a chapter seeds the baseline, so its existing words are never credited to today.
+     */
+    fun reportWordsForDayLog() {
+        val delta = dayLogTracker.receive(currentWordCount, isReady = initialWordCount != null, sessionKey = recoveryTarget)
+        if (delta > 0) onDayLogDelta(delta)
     }
 
     /** iOS `onSessionReady`. */
@@ -209,9 +225,8 @@ class ChapterEditorController(
     val statusSummary: EditorStatusSummary get() {
         val baseline = initialWordCount ?: currentWordCount
         val sessionDelta = maxOf(0, currentWordCount - baseline)
-        // iOS takes the larger of this and the day log's words; the day log is Studio's (WRITE-7).
         return EditorStatusSummary(
-            wordsToday = sessionDelta,
+            wordsToday = maxOf(loggedWordsToday ?: 0, sessionDelta),
             dailyGoal = dailyGoal,
             noteCount = bridge.annotationCount,
             tkCount = bridge.tkCount,

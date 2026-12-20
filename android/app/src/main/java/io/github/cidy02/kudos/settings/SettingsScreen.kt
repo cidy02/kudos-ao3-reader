@@ -38,7 +38,9 @@ fun SettingsScreen(
     fandomCatalogCache: FandomCatalogCache? = null,
     workRepository: WorkRepository? = null,
     onOpenAvailabilitySweep: () -> Unit = {},
-    footprintScanner: LocalDataFootprintScanner? = null
+    footprintScanner: LocalDataFootprintScanner? = null,
+    /** iOS Settings › Writing › Start Writing (WRITE-7): makes a manuscript and opens it; the error's text, or null. */
+    onStartWritingLocally: (suspend () -> String?)? = null
 ) {
     val navController = rememberNavController()
     DebugShotEffect("settings") { name ->
@@ -70,6 +72,9 @@ fun SettingsScreen(
                 .collectAsState(initial = emptyList())
             val speech by repository.speechPreferences.collectAsState(initial = ReaderSpeechPreferences())
             val richTextEditorEnabled by repository.experimentalRichTextEditorEnabled.collectAsState(initial = false)
+            val storedDailyGoal by repository.writingStudioDailyWordGoal.collectAsState(
+                initial = io.github.cidy02.kudos.writing.studio.StudioWritingGoal.DEFAULT_GOAL
+            )
             val richEditorScope = rememberCoroutineScope()
             SettingsHubScreen(
                 navController, settings, authRepository,
@@ -80,6 +85,11 @@ fun SettingsScreen(
                 onRichTextEditorChange = { enabled ->
                     richEditorScope.launch { repository.setExperimentalRichTextEditorEnabled(enabled) }
                 },
+                writing = SettingsHubWriting(
+                    storedDailyGoal = storedDailyGoal,
+                    onSaveDailyGoal = { value -> richEditorScope.launch { repository.setWritingStudioDailyWordGoal(value) } },
+                    onStartWriting = onStartWritingLocally,
+                ),
                 onOpenBackup = onOpenBackup
             )
         }

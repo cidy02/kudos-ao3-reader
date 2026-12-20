@@ -185,17 +185,124 @@ class WritingTabVisibilityTest {
     // --- Rule 1: readers and signed-out users see Home, Library, Browse, Search; writers see Writing ---
 
     @Test
-    fun writingTabRuleSignedOutNeverShows() {
+    fun writingTabRuleSignedOutShowsOnlyForALocalManuscript() {
+        // iOS `WritingTabRule` (T-574): signed out, AO3 counts, a last-known answer or a reveal earlier in the run
+        // never show the tab.
         val rule = WritingTabRule(
             isSignedIn = false,
             workCount = 4,
             seriesCount = 2,
             draftCount = 1,
-            hasLocalDrafts = true,
+            hasLocalDrafts = false,
             lastKnownWrites = true,
-            alreadyShownThisRun = false
+            alreadyShownThisRun = true
         )
         assertFalse(rule.showsWritingTab)
+        // A live manuscript on this device shows it, signed in or not (WRITE-7).
+        assertTrue(rule.copy(hasLocalDrafts = true).showsWritingTab)
+        assertTrue(WritingTabRule(isSignedIn = false, hasLocalDrafts = true).showsWritingTab)
+    }
+
+    /**
+     * Port of iOS `StudioShellTests.startWritingCreatesFirstDocumentAndFlipsHasLocalDraftsAtOnce`: signed out with no
+     * manuscript the tab is hidden; Start Writing shows it at once; a later signed-out launch finds the manuscript and
+     * keeps it; deleting the last manuscript hides it again.
+     */
+    @Test
+    fun startWritingSignedOutShowsTheTabAndALaterLaunchKeepsIt() = kotlinx.coroutines.runBlocking {
+        val root = temporary.newFolder("writing-root").toPath().resolve("Writing")
+        val store = io.github.cidy02.kudos.writing.store.WritingDocumentStore(root, deviceID = "test")
+        val stateStore = MemoryWritingTabStateStore()
+        fun launch() = WritingTabController(writingStateStore = stateStore, localDocumentsRoot = root,
+            subscribeEvents = false).also { createdControllers += it }
+
+        val router = launch()
+        router.onAuthStateChanged(AO3AuthState.SignedOut, generation = 1)
+        assertFalse(router.showsWritingTab)
+        assertFalse(router.hasLocalDrafts)
+        assertEquals(listOf(Routes.Home, Routes.Library, Routes.Browse), router.topLevelDestinations().map { it.route })
+
+        val target = io.github.cidy02.kudos.writing.studio.StudioStartWritingAction.createFirstDocument(store) {
+            router.noteLocalDocumentCreated()
+        }
+        assertTrue(router.hasLocalDrafts)
+        assertTrue(router.showsWritingTab)
+        assertEquals(listOf(Routes.Home, Routes.Library, Routes.Writing, Routes.Browse),
+            router.topLevelDestinations().map { it.route })
+        assertEquals(listOf(target.workID), store.listWorks().map { it.id })
+        // Signed out, a manuscript never becomes the account's "writes" answer.
+        assertFalse(stateStore.lastKnownWrites(null))
+
+        val relaunched = launch()
+        relaunched.onAuthStateChanged(AO3AuthState.SignedOut, generation = 1)
+        assertTrue(relaunched.showsWritingTab)
+        assertTrue(relaunched.hasLocalDrafts)
+
+        store.deleteWork(target.workID)
+        val afterDelete = launch()
+        afterDelete.onAuthStateChanged(AO3AuthState.SignedOut, generation = 1)
+        assertFalse(afterDelete.showsWritingTab)
+        assertFalse(afterDelete.hasLocalDrafts)
+    }
+
+    /**
+     * iOS `hasLiveLocalDocuments(in:)`: a UUID-named folder with `work.json` and no deletion marker. Recovery copies of
+     * the editor no longer count signed out (the audit's "drop recovery copies as the signal"); signed in they still
+     * count for that account, as iOS's router does.
+     */
+    @Test
+    fun onlyALiveManuscriptCountsSignedOutAndSigningOutKeepsTheTabForOne() {
+        val root = temporary.newFolder("live-docs").toPath()
+        val ignoredFolder = root.resolve("not-a-uuid")
+        java.nio.file.Files.createDirectories(ignoredFolder)
+        java.nio.file.Files.write(ignoredFolder.resolve("work.json"), "{}".toByteArray())
+        val deleted = root.resolve("11111111-2222-3333-4444-555555555555")
+        java.nio.file.Files.createDirectories(deleted)
+        java.nio.file.Files.write(deleted.resolve("work.json"), "{}".toByteArray())
+        java.nio.file.Files.write(deleted.resolve("deletion.json"), "{}".toByteArray())
+        assertFalse(hasLiveLocalDocuments(root))
+        assertFalse(hasLiveLocalDocuments(root.resolve("missing")))
+
+        val recoveryDir = temporary.newFolder("recovery-live-docs").toPath()
+        val recovery = WritingTextRecovery(recoveryDir)
+        recovery.save("<p>Recovery copy</p>", "", recovery.fileURL("alice", "work:7", "content"))
+        val router = WritingTabController(recoveryStore = recovery, localDocumentsRoot = root, subscribeEvents = false)
+            .also { createdControllers += it }
+        router.onAuthStateChanged(AO3AuthState.SignedIn("alice"), generation = 1)
+        assertTrue("a recovery copy still counts for its signed-in account", router.showsWritingTab)
+        router.onAuthStateChanged(AO3AuthState.SignedOut, generation = 2)
+        assertFalse("signed out, a recovery copy is not a manuscript", router.showsWritingTab)
+
+        val live = root.resolve("AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")
+        java.nio.file.Files.createDirectories(live)
+        java.nio.file.Files.write(live.resolve("work.json"), "{}".toByteArray())
+        assertTrue(hasLiveLocalDocuments(root))
+        router.onAuthStateChanged(AO3AuthState.SignedIn("bob_reader"), generation = 3)
+        router.evaluateWritingTab(isSignedIn = true, username = "bob_reader", workCount = 0, seriesCount = 0, draftCount = 0)
+        assertTrue("a manuscript shows the tab even for a reader account", router.showsWritingTab)
+        router.onAuthStateChanged(AO3AuthState.SignedOut, generation = 4)
+        assertTrue("signing out keeps the tab while a manuscript exists", router.showsWritingTab)
+    }
+
+    /** iOS `WritingTabEvents.localDocumentsChanged`: a manuscript change under the store's folder re-decides the tab. */
+    @Test
+    fun aLocalDocumentsChangedEventReDecidesTheTab() {
+        val root = temporary.newFolder("event-docs").toPath()
+        val router = WritingTabController(localDocumentsRoot = root).also { createdControllers += it }
+        router.onAuthStateChanged(AO3AuthState.SignedOut, generation = 1)
+        assertFalse(router.showsWritingTab)
+
+        val live = root.resolve("AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")
+        java.nio.file.Files.createDirectories(live)
+        java.nio.file.Files.write(live.resolve("work.json"), "{}".toByteArray())
+        WritingTabEvents.notifyLocalDocumentsChanged(temporary.root.toPath().resolve("elsewhere"))
+        assertFalse("another folder's change is not this store's", router.showsWritingTab)
+        WritingTabEvents.notifyLocalDocumentsChanged(root)
+        assertTrue(router.showsWritingTab)
+
+        java.nio.file.Files.write(live.resolve("deletion.json"), "{}".toByteArray())
+        WritingTabEvents.notifyLocalDocumentsChanged(root)
+        assertFalse(router.showsWritingTab)
     }
 
     @Test
@@ -1224,6 +1331,11 @@ class WritingTabVisibilityTest {
         assertEquals(WritingWorkDestination.route(), startWritingDestination(isSignedIn = true, showsWritingTab = false))
         assertFalse(showsStartWritingRow(isSignedIn = true, showsWritingTab = true))
         assertNull(startWritingDestination(isSignedIn = true, showsWritingTab = true))
+        // WRITE-7, iOS `standardListBody`: the signed-out "Write without an account" card, only while the tab is hidden.
+        assertTrue(io.github.cidy02.kudos.account.showsSignedOutStartWriting(false, isRestoring = false, showsWritingTab = false))
+        assertFalse(io.github.cidy02.kudos.account.showsSignedOutStartWriting(false, isRestoring = false, showsWritingTab = true))
+        assertFalse(io.github.cidy02.kudos.account.showsSignedOutStartWriting(false, isRestoring = true, showsWritingTab = false))
+        assertFalse(io.github.cidy02.kudos.account.showsSignedOutStartWriting(true, isRestoring = false, showsWritingTab = false))
     }
 
     @Test

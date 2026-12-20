@@ -34,6 +34,7 @@ class ChapterEditorControllerTests {
         val switched = mutableListOf<UUID>()
         var added = 0
         var deleted = 0
+        val dayLogDeltas = mutableListOf<Int>()
 
         suspend fun open(title: String = "One", body: String = "<p>First.</p>", chapters: Int = 1): ChapterEditorController {
             bridge = ChapterEditorDocumentBridge(store, scope)
@@ -60,6 +61,7 @@ class ChapterEditorControllerTests {
                 isActive = { active },
                 copyToClipboard = { clipboard += it },
                 dismiss = { dismissed++ },
+                onDayLogDelta = { dayLogDeltas += it },
             )
         }
 
@@ -291,5 +293,32 @@ class ChapterEditorControllerTests {
         assertEquals(ChapterEditorNotesTab.StoryNotes, controller.notesSheetTab)
         assertEquals("local:${harness.workID.toString().uppercase()}:chapter:${harness.chapterID.toString().uppercase()}",
             controller.recoveryTarget)
+    }
+
+    /**
+     * WRITE-7: iOS `writingDayLogHost` and `statusSummary`. Opening seeds the baseline (the chapter's words are not
+     * today's), each later increase goes to the day log, a deletion adds nothing, and the status line shows the larger of
+     * the day log's total and the words since opening, against the Studio goal.
+     */
+    @Test fun theDayLogGetsOnlyNewWordsAndTheStatusLineReadsItsTotal() = withHarness { harness ->
+        val controller = harness.open(title = "Slack Water", body = "<p>one two three</p>")
+        controller.openDocument()
+        controller.reportWordsForDayLog()
+        assertEquals(emptyList<Int>(), harness.dayLogDeltas)
+        controller.noteWordCount(10)
+        controller.reportWordsForDayLog()
+        controller.noteWordCount(8)
+        controller.reportWordsForDayLog()
+        controller.noteWordCount(12)
+        controller.reportWordsForDayLog()
+        assertEquals(listOf(7, 4), harness.dayLogDeltas)
+
+        assertEquals(9, controller.statusSummary.wordsToday)
+        controller.loggedWordsToday = 640
+        assertEquals(640, controller.statusSummary.wordsToday)
+        controller.dailyGoal = 500
+        assertEquals("640 today · Goal reached", controller.statusSummary.goalLineText)
+        controller.dailyGoal = null
+        assertEquals(null, controller.statusSummary.dailyGoal)
     }
 }
