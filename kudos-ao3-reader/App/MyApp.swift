@@ -15,7 +15,18 @@ import SwiftUI
     /// attaches, not from inside `body`. A store this build cannot read stays
     /// closed: the window shows `LibraryNewerVersionScreen` and nothing registers
     /// a task that would write the library.
-    static let libraryLaunch = LibraryStoreOpener.open()
+    ///
+    /// `libraryLaunch` is `openLaunchStore()` on the default file. Tests call
+    /// `openLaunchStore` with a temporary URL, so putting `fatalError` back
+    /// in that function traps them.
+    static func openLaunchStore(
+        storeURL: URL? = nil,
+        inMemory: Bool = false
+    ) -> LibraryStoreOpenOutcome {
+        LibraryStoreOpener.open(storeURL: storeURL, inMemory: inMemory)
+    }
+
+    static let libraryLaunch = openLaunchStore()
 
     static var sharedModelContainer: ModelContainer {
         if case .opened(let container) = libraryLaunch {

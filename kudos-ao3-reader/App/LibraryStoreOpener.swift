@@ -1,6 +1,7 @@
 import CoreData
 import Foundation
 import OSLog
+import SQLite3
 import SwiftData
 import SwiftUI
 #if os(macOS)
@@ -8,9 +9,9 @@ import AppKit
 #endif
 
 /// What `MyApp` does with the on-disk library. `.newerVersion` is a store this
-/// build will not open: a downgrade onto a library a newer Kudos wrote, or any
-/// other store that cannot be read. Neither path traps, and neither one is
-/// handed to SwiftData's migrator.
+/// build will not open: one a newer Kudos wrote, or a file that cannot be
+/// read. An older store opens, and SwiftData may lightweight-migrate it.
+/// A newer store is not opened, so its bytes stay as they are.
 enum LibraryStoreOpenOutcome {
     case opened(ModelContainer)
     case newerVersion
@@ -31,9 +32,9 @@ enum LibraryStoreOpener {
     static let schema = Schema(modelTypes)
 
     /// `storeURL == nil` is the app's default library file. `inMemory` is the
-    /// preview and any caller that must not touch a file. An existing store this
-    /// schema cannot read returns `.newerVersion` before `ModelContainer` runs,
-    /// so the migrator never rewrites it.
+    /// preview and any caller that must not touch a file. A newer or unreadable
+    /// store returns `.newerVersion` before `ModelContainer` opens that file.
+    /// An older store is opened, which lightweight-migrates it.
     static func open(storeURL: URL? = nil, inMemory: Bool = false) -> LibraryStoreOpenOutcome {
         let configuration = configuration(storeURL: storeURL, inMemory: inMemory)
         if refusesExistingStore(configuration) {
@@ -82,7 +83,8 @@ enum LibraryStoreOpener {
     }
 
     /// True when a file is already at the store URL and this schema must not
-    /// open it. A missing file is a first launch, not a refusal.
+    /// open it. A missing file is a first launch, not a refusal. An older
+    /// store is not a refusal: SwiftData lightweight-migrates it.
     private static func refusesExistingStore(_ configuration: ModelConfiguration) -> Bool {
         guard !configuration.isStoredInMemoryOnly else { return false }
         let url = configuration.url
@@ -95,17 +97,145 @@ enum LibraryStoreOpener {
         guard let model = NSManagedObjectModel.makeManagedObjectModel(for: schema) else {
             return true
         }
+        let metadata: [String: Any]
         do {
-            let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
                 ofType: NSSQLiteStoreType, at: url
             )
-            // False when the store is newer than `model` (lightweight migration
-            // cannot open it). True for this schema and for an older one.
-            return !model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata)
         } catch {
             // Unreadable metadata. Do not hand the file to the migrator.
             return true
         }
+        // Hash equality. True for this schema. False for an older store and a
+        // newer one, so it is not itself the refusal.
+        if model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) {
+            return false
+        }
+        guard let storeHashes = metadata[NSStoreModelVersionHashesKey] as? [String: Any] else {
+            return true
+        }
+        let modelHashes = model.entityVersionHashesByName
+        // An entity this schema does not have was written by a newer model.
+        if storeHashes.keys.contains(where: { modelHashes[$0] == nil }) {
+            return true
+        }
+        // Same hashes, fewer entities: this schema only adds entities.
+        if storeOnlyLacksEntities(storeHashes, modelHashes: modelHashes) {
+            return false
+        }
+        // Same names, different hashes. Migrate a copy. Rows that survive are
+        // an older store; a throw or an empty copy is not, and the original
+        // file is never opened.
+        return !copyKeepsRows(url)
+    }
+
+    private static func storeOnlyLacksEntities(
+        _ storeHashes: [String: Any],
+        modelHashes: [String: Data]
+    ) -> Bool {
+        guard modelHashes.count > storeHashes.count, !storeHashes.isEmpty else { return false }
+        for (name, value) in storeHashes {
+            guard let storeHash = value as? Data, let modelHash = modelHashes[name],
+                  storeHash == modelHash else { return false }
+        }
+        return true
+    }
+
+    private static func copyKeepsRows(_ source: URL) -> Bool {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kudos-store-probe-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let copyURL = directory.appendingPathComponent(source.lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try copyStoreFiles(from: source, to: copyURL)
+        } catch {
+            return false
+        }
+        let before = sqliteEntityRowCount(at: copyURL)
+        do {
+            try migrateCopy(at: copyURL)
+        } catch {
+            return false
+        }
+        if let before, before > 0, let after = sqliteEntityRowCount(at: copyURL), after < before {
+            return false
+        }
+        return true
+    }
+
+    private static func migrateCopy(at url: URL) throws {
+        let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [configuration])
+        withExtendedLifetime(container) {}
+    }
+
+    private static func copyStoreFiles(from source: URL, to destination: URL) throws {
+        let manager = FileManager.default
+        try manager.copyItem(at: source, to: destination)
+        for suffix in ["-wal", "-shm"] {
+            let side = URL(fileURLWithPath: source.path + suffix)
+            guard manager.fileExists(atPath: side.path) else { continue }
+            try manager.copyItem(at: side, to: URL(fileURLWithPath: destination.path + suffix))
+        }
+    }
+
+    /// Rows in entity tables (`ZSAVEDWORK`, not `Z_PRIMARYKEY`). Nil when the
+    /// file cannot be read. Used only to tell a migration from an emptied copy.
+    private static func sqliteEntityRowCount(at url: URL) -> Int? {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            if db != nil { sqlite3_close(db) }
+            return nil
+        }
+        defer { sqlite3_close(db) }
+        guard let names = sqliteEntityTables(db) else { return nil }
+        var total = 0
+        for name in names {
+            guard let count = sqliteRowCount(db, table: name) else { return nil }
+            total += count
+        }
+        return total
+    }
+
+    private static func sqliteEntityTables(_ db: OpaquePointer) -> [String]? {
+        var statement: OpaquePointer?
+        let sql = "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'Z%'"
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            return nil
+        }
+        defer { sqlite3_finalize(statement) }
+        var names: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let text = sqliteColumnText(statement, 0) else { continue }
+            if text.hasPrefix("Z") && !text.hasPrefix("Z_") && sqliteIdentifier(text) {
+                names.append(text)
+            }
+        }
+        return names
+    }
+
+    private static func sqliteRowCount(_ db: OpaquePointer, table: String) -> Int? {
+        guard sqliteIdentifier(table) else { return nil }
+        var statement: OpaquePointer?
+        let sql = "SELECT count(*) FROM \"\(table)\""
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            return nil
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return Int(sqlite3_column_int(statement, 0))
+    }
+
+    private static func sqliteColumnText(_ statement: OpaquePointer, _ column: Int32) -> String? {
+        guard let bytes = sqlite3_column_text(statement, column) else { return nil }
+        let count = Int(sqlite3_column_bytes(statement, column))
+        let buffer = UnsafeBufferPointer(start: bytes, count: count)
+        return String(decoding: buffer, as: UTF8.self)
+    }
+
+    private static func sqliteIdentifier(_ name: String) -> Bool {
+        !name.isEmpty && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
     }
 
     /// The replacement for `fatalError` in `MyApp`. Returns; it does not trap,

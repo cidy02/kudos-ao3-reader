@@ -1173,7 +1173,7 @@ private struct WebKitPrewarmView: View {
 }
 
 #Preview {
-    LibraryStoreOpener.root(LibraryStoreOpener.open(inMemory: true))
+    LibraryStoreOpener.root(MyApp.openLaunchStore(inMemory: true))
 }
 
 enum SystemReadAloudBoardCopy {
