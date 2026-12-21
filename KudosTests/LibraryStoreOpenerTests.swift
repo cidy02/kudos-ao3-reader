@@ -200,10 +200,11 @@ struct LibraryStoreOpenerTests {
     private func writeStoreWithExtraSavedWorkColumn(at url: URL) throws {
         let schema = try schemaAddingImportRating(to: LibraryStoreOpener.schema)
         let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        // Do not insert `SavedWork`: its class has no `importRatingUnverified`,
+        // and setting that key on the entity traps. Creating the container is
+        // what writes the column and the model hash.
         let container = try ModelContainer(for: schema, configurations: [configuration])
-        let context = ModelContext(container)
-        context.insert(SavedWork(title: "Kept", author: "A"))
-        try context.save()
+        withExtendedLifetime(container) {}
     }
 
     private func schemaAddingImportRating(to source: Schema) throws -> Schema {
