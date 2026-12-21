@@ -1,6 +1,7 @@
 import CoreData
 import CryptoKit
 import Foundation
+import SQLite3
 import SwiftData
 import Testing
 @testable import Kudos
@@ -52,6 +53,28 @@ struct LibraryStoreOpenerTests {
             break
         case .opened:
             Issue.record("opened a store written with a newer schema")
+        }
+    }
+
+    /// Release B adds defaulted attributes on existing entities and no new
+    /// entity. This store is Release A's schema plus one such column on
+    /// `SavedWork`. The pre-fix opener lightweight-migrates that column away.
+    @Test func addedAttributeStoreReturnsNewerVersionAndKeepsTheColumn() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeStoreWithExtraSavedWorkColumn(at: storeURL)
+        try expectIncompatible(storeURL)
+        let before = try digest(directory)
+        let outcome = MyApp.openLaunchStore(storeURL: storeURL)
+        let after = try digest(directory)
+        #expect(before == after)
+        #expect(try savedWorkHasColumn(named: addedSavedWorkColumn, at: storeURL))
+        switch outcome {
+        case .newerVersion:
+            break
+        case .opened:
+            Issue.record("opened a store that has a column this schema lacks")
         }
     }
 
@@ -163,6 +186,126 @@ struct LibraryStoreOpenerTests {
         let context = ModelContext(container)
         insert(context)
         try context.save()
+    }
+
+    /// `ZIMPORTRATINGUNVERIFIED`: the column Core Data writes for a defaulted
+    /// Bool added to `SavedWork`. Release A has no such field.
+    private let addedSavedWorkColumn = "ZIMPORTRATINGUNVERIFIED"
+
+    /// A store this schema just wrote, then one extra defaulted column and a
+    /// different `SavedWork` version hash. The hash has to differ: a matching
+    /// hash takes the compatible path and never looks at columns.
+    private func writeStoreWithExtraSavedWorkColumn(at url: URL) throws {
+        try writeReleaseARows(at: url)
+        try addColumnToSavedWork(at: url)
+        try flipSavedWorkModelHash(at: url)
+    }
+
+    private func writeReleaseARows(at url: URL) throws {
+        let schema = LibraryStoreOpener.schema
+        let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [configuration])
+        let context = ModelContext(container)
+        context.insert(SavedWork(title: "Kept", author: "A"))
+        try context.save()
+    }
+
+    private func addColumnToSavedWork(at url: URL) throws {
+        let db = try openSQLite(url)
+        defer { sqlite3_close(db) }
+        try sqliteExecute(db, "PRAGMA wal_checkpoint(TRUNCATE)")
+        let table = try savedWorkTable(db)
+        try sqliteExecute(
+            db,
+            "ALTER TABLE \"\(table)\" ADD COLUMN \(addedSavedWorkColumn) INTEGER DEFAULT 0"
+        )
+    }
+
+    private func flipSavedWorkModelHash(at url: URL) throws {
+        var metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: NSSQLiteStoreType, at: url
+        )
+        guard var hashes = metadata[NSStoreModelVersionHashesKey] as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let key = try #require(hashes.keys.first { $0 == "SavedWork" })
+        guard var data = hashes[key] as? Data, !data.isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        data[0] ^= 0xFF
+        hashes[key] = data
+        metadata[NSStoreModelVersionHashesKey] = hashes
+        try NSPersistentStoreCoordinator.setMetadata(
+            metadata, forPersistentStoreOfType: NSSQLiteStoreType, at: url
+        )
+    }
+
+    private func savedWorkHasColumn(named column: String, at url: URL) throws -> Bool {
+        let db = try openSQLite(url)
+        defer { sqlite3_close(db) }
+        let table = try savedWorkTable(db)
+        let columns = try columnNames(db, table: table)
+        return columns.contains(column)
+    }
+
+    private func savedWorkTable(_ db: OpaquePointer) throws -> String {
+        let tables = try sqliteTextColumn(
+            db,
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'Z%' AND name NOT LIKE 'Z_%'"
+        )
+        for table in tables where sqliteIdentifier(table) {
+            let columns = try columnNames(db, table: table)
+            if columns.contains("ZTITLE"), columns.contains("ZWORDCOUNT") {
+                return table
+            }
+        }
+        throw CocoaError(.fileReadCorruptFile)
+    }
+
+    private func columnNames(_ db: OpaquePointer, table: String) throws -> [String] {
+        guard sqliteIdentifier(table) else { throw CocoaError(.fileReadCorruptFile) }
+        return try sqliteTextColumn(db, "PRAGMA table_info(\"\(table)\")", column: 1)
+    }
+
+    private func openSQLite(_ url: URL) throws -> OpaquePointer {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            if db != nil { sqlite3_close(db) }
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return db
+    }
+
+    private func sqliteExecute(_ db: OpaquePointer, _ sql: String) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        let status = sqlite3_exec(db, sql, nil, nil, &error)
+        if status != SQLITE_OK {
+            sqlite3_free(error)
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    private func sqliteTextColumn(
+        _ db: OpaquePointer,
+        _ sql: String,
+        column: Int32 = 0
+    ) throws -> [String] {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        defer { sqlite3_finalize(statement) }
+        var values: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let bytes = sqlite3_column_text(statement, column) else { continue }
+            let count = Int(sqlite3_column_bytes(statement, column))
+            values.append(String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self))
+        }
+        return values
+    }
+
+    private func sqliteIdentifier(_ name: String) -> Bool {
+        !name.isEmpty && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
     }
 
     /// The fixture really is incompatible with this build's schema. A compatible
