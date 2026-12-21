@@ -59,17 +59,39 @@ import io.github.cidy02.kudos.works.WorkRepository
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import io.github.cidy02.kudos.settings.SubjectTextFieldRow
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 
 /**
- * Keysync v1 pairing entry point, shown in the Backup screen. Android's
- * pairing role is QR-generate-only (iOS scans — a sibling unit); this device
- * never scans a code itself.
+ * The Devices section of the Sync Folder page (iOS `TombstoneTrustSettingsSection`): this
+ * device, the paired devices with rename, undo and revoke, and the pairing sheet. Android's
+ * pairing role is QR-generate-only; this device never scans a code itself.
  */
 @Composable
 fun PairingCard(
     settingsRepository: SettingsRepository,
-    database: KudosDatabase,
-    workRepository: WorkRepository
+    @Suppress("UNUSED_PARAMETER") database: KudosDatabase,
+    @Suppress("UNUSED_PARAMETER") workRepository: WorkRepository,
+    /** iOS `lastSyncAt`: the This Device row says when it last synced. */
+    lastSyncAt: Instant? = null
 ) {
     val tokens = LocalKudosTokens.current
     MaterialTheme(
@@ -81,21 +103,22 @@ fun PairingCard(
             surfaceContainerLow = tokens.background
         )
     ) {
-        PairingContent(settingsRepository, database, workRepository)
+        PairingContent(settingsRepository, lastSyncAt)
     }
 }
 
 @Composable
 private fun PairingContent(
     settingsRepository: SettingsRepository,
-    database: KudosDatabase,
-    workRepository: WorkRepository
+    lastSyncAt: Instant?
 ) {
     val trustStore = remember { TombstoneTrustStore(settingsRepository) }
     val revocationService = remember {
         KeyRevocationService(trustStore)
     }
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val tokens = LocalKudosTokens.current
 
     var showSheet by remember { mutableStateOf(false) }
     var trustedDevices by remember { mutableStateOf<List<TrustedDevice>>(emptyList()) }
@@ -117,26 +140,41 @@ private fun PairingContent(
     LaunchedEffect(unknownSignerIds) {
         unknownSignerCount = unknownSignerIds.size
     }
+    val copyKey: () -> Unit = {
+        val hex = runCatching { TombstoneSigning.publicKeyHex() }.getOrDefault("")
+        if (hex.isNotBlank()) clipboard.setText(AnnotatedString(PairingKeyCodec.encode(hex)))
+    }
 
-    val deviceKey = remember {
-        runCatching { TombstoneSigning.publicKeyHex() }.getOrDefault("")
-    }.ifBlank { "Unavailable" }
-    val pairingContent: @Composable ColumnScope.() -> Unit = {
-        Text(
-            "This device",
-            modifier = Modifier.padding(horizontal = 13.dp),
-            color = LocalKudosTokens.current.primaryInk,
-            fontSize = 16.sp
-        )
-        SelectionContainer(modifier = Modifier.padding(horizontal = 13.dp)) {
-            Text(
-                text = deviceKey,
-                fontFamily = FontFamily.Monospace,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    SettingsSection(
+        label = "Devices",
+        // iOS trusts devices on the same Apple account automatically; Android has no such account,
+        // so two devices take each other's deletions only once each has paired the other.
+        footnote = "Kudos checks that deletions came from one of your devices. Pair each of your " +
+            "other devices here, and pair this one on each of them: scan its QR code or " +
+            "share its pairing code. Deletions from a device that is not paired are " +
+            "ignored. A backup file can never mark a device as trusted."
+    ) {
+        // iOS `thisDeviceRow`: Copy Key is its context menu and its accessibility action.
+        val thisTitle = TrustedDeviceCopy.thisDeviceTitle()
+        val thisDetail = TrustedDeviceCopy.thisDeviceStatus(lastSyncAt)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                // A long press is Android's context menu; there is no tap action.
+                .pointerInput(Unit) { detectTapGestures(onLongPress = { copyKey() }) }
+                .semantics(mergeDescendants = true) {
+                    customActions = listOf(CustomAccessibilityAction("Copy Key") { copyKey(); true })
+                }
+                .padding(horizontal = 13.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SyncDeviceIcon(Icons.Outlined.PhoneAndroid)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(thisTitle, color = tokens.primaryInk, fontSize = 16.sp, lineHeight = 22.sp)
+                Text(thisDetail, color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp)
+            }
         }
-        SubjectRowSeparator()
 
         if (unknownSignerCount > 0) {
             val label = if (unknownSignerCount == 1) {
@@ -144,8 +182,10 @@ private fun PairingContent(
             } else {
                 "$unknownSignerCount deletions skipped from an unpaired device"
             }
+            SubjectRowSeparator()
             SettingsActionRow(
                 label = label,
+                icon = Icons.Outlined.WarningAmber,
                 onClick = {
                     // iOS clears the count before the sheet, so the prompt is acted on.
                     unknownSignerCount = 0
@@ -155,17 +195,21 @@ private fun PairingContent(
             )
         }
 
+        SubjectRowSeparator()
         if (trustedDevices.isEmpty()) {
             Text(
-                "No other devices paired yet.",
-                modifier = Modifier.padding(horizontal = 13.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                TrustedDeviceCopy.emptyState,
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                color = tokens.secondaryInk,
+                fontSize = 13.sp,
+                lineHeight = 18.sp
             )
         } else {
-            trustedDevices.forEach { device ->
+            trustedDevices.forEachIndexed { index, device ->
+                if (index > 0) SubjectRowSeparator()
                 TrustedDeviceRow(
                     device = device,
+                    undoWindow = trustStore.undoWindow,
                     onRename = { newLabel ->
                         scope.launch {
                             trustStore.rename(device.publicKeyHex, newLabel)
@@ -186,30 +230,16 @@ private fun PairingContent(
         }
 
         SubjectRowSeparator()
-        SettingsActionRow(label = "Pair a Device", onClick = { showSheet = true })
+        SettingsActionRow(label = TrustedDeviceCopy.addDevice, icon = Icons.Outlined.Add, onClick = { showSheet = true })
         status?.let {
             Text(
                 it,
-                modifier = Modifier.padding(horizontal = 13.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
+                modifier = Modifier.padding(horizontal = 13.dp).padding(bottom = 12.dp),
+                color = tokens.secondaryInk,
+                fontSize = 13.sp,
+                lineHeight = 18.sp
             )
         }
-    }
-    SettingsSection(
-        label = "Deletion signing",
-        // Android has no automatic Apple-account trust: two devices take each other's
-        // deletions only once each has paired the other.
-        footnote = "Kudos checks that deletions came from one of your devices. Pair each of your " +
-            "other devices here, and pair this one on each of them: scan its QR code or " +
-            "share its pairing code. Deletions from a device that is not paired are " +
-            "ignored. A backup file can never mark a device as trusted."
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            content = pairingContent
-        )
     }
 
     if (showSheet) {
@@ -240,49 +270,84 @@ private fun PairingContent(
     }
 }
 
+/** iOS `SystemSyncDeviceIcon`: an accent glyph on a small rounded tile. */
+@Composable
+private fun SyncDeviceIcon(icon: ImageVector) {
+    val tokens = LocalKudosTokens.current
+    Box(
+        Modifier.size(26.dp).background(tokens.glassFill(0.12), RoundedCornerShape(6.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = tokens.accentInk, modifier = Modifier.size(16.dp))
+    }
+}
+
+/** iOS `TrustedDeviceRow`: icon, name, "Trusted since", Rename and Undo Trust or Revoke beside them. */
 @Composable
 private fun TrustedDeviceRow(
     device: TrustedDevice,
+    undoWindow: Duration,
     onRename: (String) -> Unit,
     onUndo: () -> Unit,
     onRevoke: () -> Unit
 ) {
+    val tokens = LocalKudosTokens.current
     var renaming by remember(device.publicKeyHex) { mutableStateOf(false) }
     var nameDraft by remember(device.publicKeyHex) { mutableStateOf(device.label) }
-    val withinUndoWindow = Duration.between(device.trustedAt, Instant.now()) <= Duration.ofHours(24)
+    val withinUndoWindow = Duration.between(device.trustedAt, Instant.now()) <= undoWindow
     val displayLabel = device.label.ifBlank { "Unnamed device" }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(horizontal = 13.dp)) {
-            Text(displayLabel, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                device.publicKeyHex.take(8) + "…",
-                fontFamily = FontFamily.Monospace,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    val stacked = isAccessibilityFontScale()
+    val actions: @Composable () -> Unit = {
+        TrustedDeviceAction("Rename") {
+            nameDraft = device.label
+            renaming = true
         }
-        SettingsActionRow(label = "Rename", onClick = { renaming = true })
         if (withinUndoWindow) {
-            SettingsActionRow(label = "Undo Trust", onClick = onUndo)
+            TrustedDeviceAction("Undo Trust", onClick = onUndo)
         } else {
-            SettingsActionRow(label = "Revoke", onClick = onRevoke, destructive = true)
-        }
-        if (renaming) {
-            // No text-input primitive exists in the settings chrome yet.
-            OutlinedTextField(
-                value = nameDraft,
-                onValueChange = { nameDraft = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp).padding(top = 4.dp),
-                singleLine = true,
-                label = { Text("Name this device") }
-            )
-            SettingsActionRow(label = "Save", onClick = {
-                onRename(nameDraft)
-                renaming = false
-            })
+            TrustedDeviceAction("Revoke", destructive = true, onClick = onRevoke)
         }
     }
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            SyncDeviceIcon(Icons.Outlined.Devices)
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(displayLabel, color = tokens.primaryInk, fontSize = 16.sp, lineHeight = 22.sp)
+                Text(TrustedDeviceCopy.trustedSince(device.trustedAt), color = tokens.secondaryInk,
+                    fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            if (!stacked) actions()
+        }
+        if (stacked) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { actions() }
+        if (renaming) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    SubjectTextFieldRow(
+                        label = "Name this device",
+                        value = nameDraft,
+                        placeholder = "Name this device",
+                        onValueChange = { nameDraft = it },
+                        fieldOnly = true
+                    )
+                }
+                TrustedDeviceAction("Save") {
+                    onRename(nameDraft)
+                    renaming = false
+                }
+            }
+        }
+    }
+}
+
+/** iOS's borderless footnote button in a device row. */
+@Composable
+private fun TrustedDeviceAction(label: String, destructive: Boolean = false, onClick: () -> Unit) {
+    val tokens = LocalKudosTokens.current
+    TextButton(
+        onClick = onClick,
+        colors = ButtonDefaults.textButtonColors(contentColor = if (destructive) tokens.destructive else tokens.accentInk)
+    ) { Text(label, fontSize = 13.sp) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -338,25 +403,43 @@ internal fun PairingSheetContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Pair a Device",
+                    "Add a Device",
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onDismiss) { Text("Close") }
             }
-            SettingsPanel {
-                Text(
-                    "Scan this device's code from your other device. Kudos on Android never scans a code itself.",
-                    color = tokens.secondaryInk,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp)
-                )
-            }
 
             if (justTrustedHex == null) {
+                // iOS's header card. Android never scans, so it takes iOS's non-scanning text (macOS's).
+                SettingsPanel {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Sync, contentDescription = null, tint = tokens.accentInk,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "Sync with another device",
+                                color = tokens.primaryInk, fontSize = 17.sp, lineHeight = 22.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                modifier = Modifier.semantics { heading() }
+                            )
+                            Text(
+                                "Show your code so another device can trust deletions from this device.",
+                                color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp
+                            )
+                        }
+                    }
+                }
+
                 // One card of icon rows, as iOS's (A88b); its Scan a QR Code is iOS's only.
                 SettingsPanel {
                     SettingsActionRow(
-                        label = if (showQr) "Hide My QR Code" else "Show My QR Code",
+                        label = if (showQr) "Hide My QR Code" else TrustedDeviceCopy.showCodeTitle(),
                         onClick = { showQr = !showQr },
                         icon = Icons.Outlined.QrCode2,
                         enabled = deviceHex.isNotBlank()
@@ -388,7 +471,7 @@ internal fun PairingSheetContent(
                 // iOS's DisclosureGroup: the field, the confirmation and Trust open under it.
                 SettingsPanel {
                     SettingsLinkRow(
-                        label = "Advanced: paste a key manually",
+                        label = "Type a Key Instead",
                         onClick = { showAdvanced = !showAdvanced },
                         expanded = showAdvanced
                     )
@@ -403,12 +486,12 @@ internal fun PairingSheetContent(
                             placeholder = { Text("kudos-pub-v1:… or 64-char hex") }
                         )
                         SubjectFormRow(
-                            label = "I got this key from my other device",
+                            label = "I got this key from my own device",
                             trailing = {
                                 SubjectToggle(
                                     checked = confirmedFromOwnDevice,
                                     onCheckedChange = { confirmedFromOwnDevice = it },
-                                    contentDescription = "I got this key from my other device"
+                                    contentDescription = "I got this key from my own device"
                                 )
                             }
                         )
@@ -488,7 +571,7 @@ private fun RevokeDeviceDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("Revoke ${device.label.ifBlank { "this device" }}?", color = LocalKudosTokens.current.primaryInk)
+            Text("Revoke ${device.label.ifBlank { "This Device" }}", color = LocalKudosTokens.current.primaryInk)
         },
         text = {
             Column(

@@ -84,10 +84,11 @@ class PickedBackupImportTest {
             }
         }
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Library records").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Saved links").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Import Backup").assertExists()
-        compose.onNodeWithText("Library records").assertExists()
+        // DATA-12: iOS's Restore sheet, Merge selected.
+        compose.onNodeWithText("Restore Backup").assertExists()
+        compose.onNodeWithText("Saved links").assertExists()
         runBlocking { assertTrue(database.workDao().getAll().isEmpty()) }
     }
 
@@ -103,7 +104,7 @@ class PickedBackupImportTest {
 
     @Test fun pickedBackupMergeRestoresFlagsAndProgressInsteadOfImportingAStandaloneBook() {
         showIncomingBackup()
-        compose.onNodeWithText("Merge").performScrollTo().performClick()
+        compose.onNodeWithText("Restore").performScrollTo().performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("OK").fetchSemanticsNodes().isNotEmpty()
         }

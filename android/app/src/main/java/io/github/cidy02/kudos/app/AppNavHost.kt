@@ -1643,8 +1643,14 @@ fun AppNavHost(
                 repository = container.backupRepository,
                 settingsRepository = container.settingsRepository,
                 database = container.database,
-                workRepository = container.workRepository
+                workRepository = container.workRepository,
+                onOpenSyncFolder = { navController.navigate(Routes.SyncFolder) }
             )
+        }
+        sharedComposable(Routes.SyncFolder) {
+            val settings by container.settingsRepository.settings
+                .collectAsState(initial = io.github.cidy02.kudos.core.model.KudosSettings.Defaults)
+            io.github.cidy02.kudos.settings.SettingsFolderSyncPage(container.settingsRepository, settings)
         }
 
         listOf(Routes.AuthorProfile, Routes.AuthorSeries, Routes.AuthorAbout).forEach { authorRoute -> sharedComposable(

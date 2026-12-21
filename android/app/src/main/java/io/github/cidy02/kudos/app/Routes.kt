@@ -38,6 +38,7 @@ enum class AccountSheetRoute(val route: String) {
     MoreOnAO3(Routes.AccountMoreOnAO3),
     Settings(Routes.Settings),
     BackupAndSync(Routes.Backup),
+    SyncFolder(Routes.SyncFolder),
     About(Routes.About),
     Shortcuts(Routes.AccountShortcuts),
     Login(Routes.AccountLogin),
@@ -211,6 +212,8 @@ object Routes {
     const val LocalDrafts = "writing-local-drafts"
     const val Settings = "settings"
     const val Backup = "backup"
+    /** iOS Settings › Library & Sync › Sync Folder, opened from the Backup page's summary row (DATA-12). */
+    const val SyncFolder = "sync-folder"
     const val QueueStorage = "queue_storage"
     const val AvailabilitySweep = "availability_sweep"
     const val RecentlyDeleted = "recently-deleted"
@@ -521,6 +524,7 @@ object Routes {
             AO3CollectionForm -> "Collection settings"
             Settings -> "Settings"
             Backup -> "Backup"
+            SyncFolder -> "Sync Folder"
             AvailabilitySweep -> "Check Availability"
             BrowseFandoms -> "Fandoms"
             BrowseWorks -> "Works"
@@ -751,7 +755,7 @@ object Routes {
         if (route == null) return false
         val base = route.substringBefore("?").substringBefore("/")
         return base == ReadingQueues.substringBefore("?").substringBefore("/") ||
-            base == Backup || base == AccountShortcuts || base == WritingDrafts || base == WritingWork.substringBefore("?") || base == WritingWorkNewDemo || base == WritingWorkDraftDemo ||
+            base == Backup || base == SyncFolder || base == AccountShortcuts || base == WritingDrafts || base == WritingWork.substringBefore("?") || base == WritingWorkNewDemo || base == WritingWorkDraftDemo ||
             base == WritingWorkPostedDemo || base == WritingChapterNewDraftDemo || base == WritingChapterDraftDemo || base == WritingEditorDemo || base == WritingEditorFixture ||
             base == LocalDocument.substringBefore("?") ||
             base == QueueDetail.substringBefore("?").substringBefore("/") ||
@@ -789,7 +793,7 @@ object Routes {
         WorkDetail, // WorkDetailView
         Search, // SearchView explicitly hides its tab bar
         BrowseFandoms, BrowseWorks, TagWorks, // FandomListView, NativeBrowseView
-        Settings, Backup, QueueStorage, AvailabilitySweep, About, BugReport, // SettingsPageForm
+        Settings, Backup, SyncFolder, QueueStorage, AvailabilitySweep, About, BugReport, // SettingsPageForm
         AO3Preferences, AO3Dashboard, AccountList, AccountMoreOnAO3, AccountInbox, AO3CollectionDetail, AO3CollectionItems, AO3ChallengeSettings, AO3ChallengeAssignments, AO3ChallengeSignUps, AO3ChallengeSignUp, AO3PromptMeme, AO3TagSet, AO3CollectionMaintainers, AO3UserCollectionItems, AO3CollectionModeration, AO3CollectionForm, // Account screens and AO3 lists
         Collections, // LibraryEntityGridView
         QueueDetail, // ReadingQueueSettingsView

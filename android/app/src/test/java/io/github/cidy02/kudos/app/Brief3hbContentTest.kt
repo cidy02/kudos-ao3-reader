@@ -258,9 +258,12 @@ class Brief3hbContentTest {
     @Test fun backupSummaryAndActionsUseElevatedGroundInLightAndSepia() {
         val pending = PendingBackupImport(null, BackupImportPreview(2, 3, 2, 1, 1),
             KudosBackupManifest(8, "2026-10-23T00:00:00Z"), false)
-        show { ImportBackupChoices(pending, false, false, false, true, {}, {}, {}, {}, {}, {}) }
+        show { ImportBackupChoices(pending, reviewingReplace = false, acknowledgeRemoval = false, pauseSync = true,
+            replaceEnabled = false, onReviewingReplace = {}, onAcknowledgeRemoval = {}, onPauseSync = {},
+            onDismiss = {}, onMerge = {}, onReplace = {}) }
+        // DATA-12: iOS's contents card and mode rows, both on the card surface.
         for (theme in listOf(KudosThemeMode.Light, KudosThemeMode.Sepia)) {
-            compose.runOnIdle { mode = theme }; assertCard("Library records"); assertCard("Merge")
+            compose.runOnIdle { mode = theme }; assertCard("Saved links"); assertCard(BackupRestoreCopy.mergeTitle)
         }
     }
     @Test fun queueManagerAddUsesDisabledInkUntilThereIsText() {

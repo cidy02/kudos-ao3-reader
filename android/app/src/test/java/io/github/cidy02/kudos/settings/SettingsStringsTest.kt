@@ -17,7 +17,8 @@ class SettingsStringsTest {
         // Import results now come from the app-wide import path (KudosApp), not this page.
         "Check Now",
         "Check what’s still on AO3",
-        "Auto Sync", "Disconnect", "Select sync folder", "Change sync folder", "Sync Now",
+        // DATA-12: iOS's Sync Folder labels ("Remove This Device from Sync" was Disconnect).
+        "Auto Sync", "Remove This", "Choose Sync Folder", "Change Folder", "Sync Now", "Sync Details",
         "Require biometric to reveal", "Clear Reading History", "Clear Browse Cache",
         "Reset settings to defaults", "Software Update", "Install Update", "Source on GitHub",
         "Kudos Android is Alpha until it reaches iOS feature parity"
@@ -27,6 +28,7 @@ class SettingsStringsTest {
     fun everyOldSettingsControlIsStillDrawn() {
         val files = File("src/main/java/io/github/cidy02/kudos/settings").listFiles { f -> f.extension == "kt" }!!.toList() +
             File("src/main/java/io/github/cidy02/kudos/backup/BackupScreen.kt") +
+            File("src/main/java/io/github/cidy02/kudos/backup/BackupSyncPageCopy.kt") +
             // Settings › About is the About screen itself (DATA-11), which draws "Source on GitHub".
             File("src/main/java/io/github/cidy02/kudos/account/AboutScreen.kt")
         val source = files.joinToString("\n") { it.readText() }
