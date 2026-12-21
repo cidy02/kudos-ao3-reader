@@ -636,6 +636,58 @@ struct PDFParagraphRepairTests {
         ])
     }
 
+    /// A run is consecutive pages in one form. A year on a later page, a digit after a gap, and
+    /// `1/2` beside `2/3` stay in the paragraph. `1 / 3` then `2 / 3` is still a page count.
+    /// `PDFWorkConverter.convert` calls `PDFParagraphRepair.repair`.
+    @Test func pageNumberRunRequiresConsecutivePagesOfTheSameForm() {
+        var years: [[String]] = [["The bell rang at dusk:\n1945"]]
+        for index in 1...8 {
+            years.append(["The sentence on page \(index) stays where it was written."])
+        }
+        years.append(["The bridge fell the next autumn:\n1946"])
+        #expect(PDFParagraphRepair.repair(years) == years)
+
+        var digits: [[String]] = [["1"], ["2"], ["3"]]
+        for _ in 0..<5 {
+            digits.append(["The road stayed dark."])
+        }
+        digits.append(["The lock needed one last digit:\n4."])
+        var expectedDigits = digits
+        expectedDigits[0] = []
+        expectedDigits[1] = []
+        expectedDigits[2] = []
+        #expect(PDFParagraphRepair.repair(digits) == expectedDigits)
+
+        #expect(PDFParagraphRepair.repair([
+            ["The first share was:\n1/2"],
+            ["The second share was:\n2/3"]
+        ]) == [
+            ["The first share was:\n1/2"],
+            ["The second share was:\n2/3"]
+        ])
+        #expect(PDFParagraphRepair.repair([
+            ["The count was:\n1"],
+            ["The second share was:\n2/3"]
+        ]) == [
+            ["The count was:\n1"],
+            ["The second share was:\n2/3"]
+        ])
+        #expect(PDFParagraphRepair.repair([
+            ["Short line.\n1 / 3"],
+            ["Another short line.\n2 / 3"]
+        ]) == [
+            ["Short line."],
+            ["Another short line."]
+        ])
+        #expect(PDFParagraphRepair.repair([
+            ["Short line.\n1 of 4"],
+            ["Another short line.\n2 of 4"]
+        ]) == [
+            ["Short line."],
+            ["Another short line."]
+        ])
+    }
+
     /// Both lines repeat, the pair does not. Peeling the first line leaves the footer with no newline; that
     /// remaining line is still chrome. `PDFWorkConverter.convert` calls `PDFParagraphRepair.repair`.
     @Test func twoLineEdgeBlockDropsBothRepeatedLines() {

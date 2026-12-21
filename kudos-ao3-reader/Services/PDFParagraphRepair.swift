@@ -219,8 +219,9 @@ nonisolated enum PDFParagraphRepair {
     /// does not itself repeat (one block, lines joined by newlines), only that line is
     /// removed and the paragraph stays. The same applies to a footer on the block's
     /// last line. A bare page number on either edge line is removed when the line is
-    /// labelled as one, or when the numbers at that edge count up across pages. A line
-    /// that remains after that peel and itself repeats is dropped too.
+    /// labelled as one, or when the numbers at that edge count up by one on consecutive
+    /// pages and share a form. A line that remains after that peel and itself repeats
+    /// is dropped too.
     static func withoutRunningHeadersAndFooters(_ pages: [[String]]) -> [[String]] {
         withoutRunningHeadersAndFooters(pages.map { $0.map { PDFStyledBlock(text: $0) } })
             .map { $0.map(\.text) }
@@ -234,7 +235,8 @@ nonisolated enum PDFParagraphRepair {
         // edge when frequencies are counted. A year or list number in the body is not
         // a page number. A number that is only the first or last line of a paragraph
         // needs more than the shape of the line: a label (`Page 3`) or the same edge
-        // counting 1, 2, 3 across pages. A code, a year or a fraction on its own stays.
+        // counting 1, 2, 3 on consecutive pages, in the same form. A year on a later
+        // page, or `1/2` beside `2/3`, stays.
         let numberedAtTop = sequencedPageIndexes(edgeNumberSamples(pages, atTop: true))
         let numberedAtBottom = sequencedPageIndexes(edgeNumberSamples(pages, atTop: false))
         let withoutPageNumbers: [[PDFStyledBlock]] = pages.enumerated().map { pageIndex, page in
@@ -538,34 +540,70 @@ nonisolated enum PDFParagraphRepair {
         return trimmed.range(of: #"page\s+\d"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    /// The integer a bare numeral line would contribute to a page sequence. Nil for a label or for prose.
-    private static func barePageIndex(_ trimmed: String) -> Int? {
-        guard isBarePageNumber(trimmed), !isLabelledPageNumber(trimmed),
-              let match = trimmed.range(of: #"\d{1,4}"#, options: .regularExpression)
-        else { return nil }
-        return Int(trimmed[match])
+    /// A bare page number's value and, for `a/b` or `a of b`, the shared total.
+    /// Nil for a label, for prose, or for a fraction whose page is past its total.
+    private static func barePageIndex(_ trimmed: String) -> (value: Int, total: Int?)? {
+        guard isBarePageNumber(trimmed), !isLabelledPageNumber(trimmed) else { return nil }
+        if trimmed.range(
+            of: #"\d{1,4}\s*(?:/|of)\s*\d{1,4}"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil {
+            return fractionPageNumber(trimmed).map { ($0.value, $0.total) }
+        }
+        guard let match = trimmed.range(of: #"\d{1,4}"#, options: .regularExpression),
+              let value = Int(trimmed[match]) else { return nil }
+        return (value, nil)
     }
 
-    /// Page indexes whose edge number runs 1, 2, 3 (each value one more than the page before it).
-    private static func edgeNumberSamples(_ pages: [[PDFStyledBlock]], atTop: Bool) -> [(page: Int, value: Int)] {
-        var samples: [(page: Int, value: Int)] = []
+    /// `1/9` and `2 of 9`. A fraction with the page past the total is not a page number.
+    private static func fractionPageNumber(_ trimmed: String) -> (value: Int, total: Int)? {
+        let folded = trimmed.lowercased()
+        guard let regex = try? NSRegularExpression(pattern: #"(\d{1,4})\s*(?:/|of)\s*(\d{1,4})"#) else {
+            return nil
+        }
+        let range = NSRange(folded.startIndex..., in: folded)
+        guard let match = regex.firstMatch(in: folded, range: range),
+              match.numberOfRanges == 3,
+              let valueRange = Range(match.range(at: 1), in: folded),
+              let totalRange = Range(match.range(at: 2), in: folded),
+              let value = Int(folded[valueRange]),
+              let total = Int(folded[totalRange]),
+              value <= total
+        else { return nil }
+        return (value, total)
+    }
+
+    /// One sample per page that has a bare edge number. Pages with none are absent, so a
+    /// run has to check the page index itself.
+    private static func edgeNumberSamples(
+        _ pages: [[PDFStyledBlock]],
+        atTop: Bool
+    ) -> [(page: Int, value: Int, total: Int?)] {
+        var samples: [(page: Int, value: Int, total: Int?)] = []
         for (pageIndex, page) in pages.enumerated() {
             guard let edges = edgeIndices(of: page) else { continue }
             let block = page[atTop ? edges.first : edges.last]
             let line = edgeLine(of: block, atTop: atTop)
-            if let value = barePageIndex(line) {
-                samples.append((pageIndex, value))
+            if let number = barePageIndex(line) {
+                samples.append((pageIndex, number.value, number.total))
             }
         }
         return samples
     }
 
-    private static func sequencedPageIndexes(_ samples: [(page: Int, value: Int)]) -> Set<Int> {
+    /// Pages whose edge numbers are 1, 2, 3 on consecutive pages, in one form.
+    /// A bare integer does not continue `1/3`, and a gap of unnumbered pages ends the run.
+    private static func sequencedPageIndexes(
+        _ samples: [(page: Int, value: Int, total: Int?)]
+    ) -> Set<Int> {
         var proven = Set<Int>()
         var runStart = 0
         var index = 1
         while index <= samples.count {
-            let continues = index < samples.count && samples[index].value == samples[index - 1].value + 1
+            let continues = index < samples.count
+                && samples[index].page == samples[index - 1].page + 1
+                && samples[index].value == samples[index - 1].value + 1
+                && samples[index].total == samples[index - 1].total
             if !continues {
                 if index - runStart >= 2 {
                     for sample in samples[runStart..<index] {
@@ -580,7 +618,7 @@ nonisolated enum PDFParagraphRepair {
     }
 
     /// A line of a multi-line edge block is a page number when it says so, or when this page's edge
-    /// belongs to an increasing run. A lone `7319.` does not.
+    /// belongs to an increasing run of the same form on consecutive pages. A lone `7319.` does not.
     private static func edgeLineIsPageNumber(_ line: String, onPage pageIndex: Int, sequenced: Set<Int>) -> Bool {
         if isLabelledPageNumber(line) { return true }
         return barePageIndex(line) != nil && sequenced.contains(pageIndex)

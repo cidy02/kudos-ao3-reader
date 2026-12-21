@@ -314,12 +314,14 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
 - **Blank lines and line pitch.** The in-paragraph pitch is the lowest well-populated cluster of baseline steps (a
   paragraph gap is larger and rarer than a line gap). When that cluster is a blank line (2.5 sizes or more), a tighter
   pair of at most 1.6 sizes is the line pitch, so one wrapped line and two paragraph gaps are not read as double
-  spacing. When there is no such pair, those gaps are blank lines: the page uses ordinary single spacing even when
+  spacing. When there is no such pair and every gap is a blank line, the page uses ordinary single spacing even when
   another page has set a larger document pitch, so a blank line starts a new block and a bare page number is not
-  joined onto the line above it. A page with too few ordinary gaps to judge still uses the document pitch. Double
+  joined onto the line above it. A double-spaced pair (under 2.5 sizes) beside those gaps keeps the document pitch,
+  so the wrapped lines stay one block. A page with too few ordinary gaps to judge still uses the document pitch. Double
   spacing, about 2.0 to 2.3 sizes, is under 2.5 and stays the pitch. `PDFParagraphRepair` peels a bare page number
   from the first or last line of an edge block when the line is labelled (`Page 3`) or the numbers at that edge
-  count up across pages. A code, a year or a fraction that does not is left in the paragraph. A repeated header or
+  count up by one on consecutive pages in the same form (bare integers, or `1/9` then `2/9`). A code, a year, a
+  fraction with another total, or the same numbers with unnumbered pages between them, stay in the paragraph. A repeated header or
   footer line is peeled when the rest of the block does not repeat. A line that remains after that peel and itself
   repeats is dropped too. A block that repeats in full still comes off whole. The first copy of a repeated chapter
   heading is kept on each pass.

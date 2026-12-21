@@ -1627,6 +1627,42 @@ def case_sole_rotated_line():
     return [Page(stamp)]
 
 
+# Page 1 of sparse_double_space: heading, a 36 pt gap, two lines 24 pt apart, a 36 pt gap, a closing line.
+# Ratios 3.0, 2.0, 3.0. The 2.0 pair is double spacing, not a blank line.
+SPARSE_HEADING = "Chapter 4: The Channel"
+SPARSE_WRAPPED = [
+    "The skiff rode the long grey swell until the fog hid the western mark and the channel bell",
+    "and the keeper counted the lamps along the wall until the tide covered the last of the slipway",
+]
+SPARSE_CLOSING = "She closed the book and watched the water go dark."
+
+
+def case_sparse_double_space():
+    # A sparse double-spaced page beside a double-spaced one. The sparse page's populated cluster is the
+    # 36 pt gap, and it also has a 24 pt wrapped pair. That pair is not a blank line, so the page keeps
+    # the document's double spacing and the sentence stays one block.
+    def at(lines_and_steps):
+        content = ""
+        y = TOP
+        for line, step in lines_and_steps:
+            content += text(line, LEFT, y)
+            y -= step
+        return content
+
+    page1 = at([
+        (SPARSE_HEADING, 36),
+        (SPARSE_WRAPPED[0], 24),
+        (SPARSE_WRAPPED[1], 36),
+        (SPARSE_CLOSING, 24),
+    ])
+    page2 = ""
+    y = TOP
+    for line in DOUBLE_SPACE_LINES:
+        page2 += text(line, LEFT, y)
+        y -= 24
+    return [Page(page1), Page(page2)]
+
+
 CASES = {
     "req1_paragraph_lines_one_block": case_req1_paragraph_lines_one_block,
     "req2_no_letters_lost": case_req2_no_letters_lost,
@@ -1690,6 +1726,7 @@ CASES = {
     "unicode_hyphen_joins": case_unicode_hyphen_joins,
     "blank_beside_double_space": case_blank_beside_double_space,
     "sole_rotated_line": case_sole_rotated_line,
+    "sparse_double_space": case_sparse_double_space,
 }
 
 

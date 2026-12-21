@@ -654,6 +654,23 @@ def check_blank_beside_double_space(doc):
           f"blank beside double: a three-line blank page borrowed the document pitch: {texts(pages[2])}")
 
 
+def check_sparse_double_space(doc):
+    # Page 1's smallest gap is double spacing (2.0) and its populated cluster is a blank line (3.0).
+    # The wrapped sentence stays one block. Page 2's double spacing stays one paragraph, which is the
+    # document pitch page 1 has to keep.
+    pages = doc["pages"]
+    check(len(pages) == 2, "sparse double: page count")
+    if len(pages) != 2:
+        return
+    blocks = texts(pages[0])
+    check(len(blocks) == 3 and blocks[0] == m.SPARSE_HEADING and blocks[2] == m.SPARSE_CLOSING
+          and blocks[1].replace("\n", " ") == " ".join(m.SPARSE_WRAPPED),
+          f"sparse double: wrapped sentence split or a blank line glued: {blocks}")
+    got = [t.replace("\n", " ") for t in texts(pages[1])]
+    check(got == [" ".join(m.DOUBLE_SPACE_LINES)],
+          f"sparse double: double-spaced page shattered: {[t[:40] for t in got]}")
+
+
 def check_sole_rotated_line(doc):
     # One rotated line and no upright text. The page's text layer is empty.
     pages = doc["pages"]
@@ -740,6 +757,7 @@ CHECKS = {
     "unicode_hyphen_joins": check_unicode_hyphen_joins,
     "blank_beside_double_space": check_blank_beside_double_space,
     "sole_rotated_line": check_sole_rotated_line,
+    "sparse_double_space": check_sparse_double_space,
 }
 
 
