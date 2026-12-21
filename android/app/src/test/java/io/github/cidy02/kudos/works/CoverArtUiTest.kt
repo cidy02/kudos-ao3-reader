@@ -15,6 +15,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
@@ -132,10 +136,22 @@ class CoverArtUiTest {
             .assertIsOn()
             .performClick()
 
-        compose.waitUntil(5_000) { !runBlocking { repository.snapshot().app.useEmbeddedCoverArt } }
+        awaitStoredAndShown(on = false)
         assertFalse(runBlocking { repository.snapshot().app.useEmbeddedCoverArt })
         compose.onNodeWithContentDescription("Use art from the work when there is some")
             .assertIsOff()
+    }
+
+    /**
+     * TEST-FLAKES round 2: the switch is drawn from the settings flow, which reaches the page a
+     * moment after the store has the new value. Waiting only for the store and then asserting the
+     * switch at once failed in CI with the switch still showing the old value ("found On").
+     */
+    private fun awaitStoredAndShown(on: Boolean) {
+        compose.waitUntil(5_000) { runBlocking { repository.snapshot().app.useEmbeddedCoverArt } == on }
+        val shown = hasContentDescription("Use art from the work when there is some") and
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState(on))
+        compose.waitUntil(5_000) { compose.onAllNodes(shown).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -161,11 +177,11 @@ class CoverArtUiTest {
             .performScrollTo()
             .assertIsOn()
             .performClick()
-        compose.waitUntil(5_000) { !runBlocking { repository.snapshot().app.useEmbeddedCoverArt } }
+        awaitStoredAndShown(on = false)
         compose.onNodeWithContentDescription("Use art from the work when there is some")
             .assertIsOff()
             .performClick()
-        compose.waitUntil(5_000) { runBlocking { repository.snapshot().app.useEmbeddedCoverArt } }
+        awaitStoredAndShown(on = true)
         compose.onNodeWithContentDescription("Use art from the work when there is some").assertIsOn()
 
         // Verify label and footnote render without overflow at 200% font scale across all four themes.
