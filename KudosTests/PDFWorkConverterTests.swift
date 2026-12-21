@@ -616,4 +616,82 @@ struct PDFWorkConverterTests {
             _ = try PDFWorkConverter.convert(fileAt: url, fallbackTitle: "Scan")
         }
     }
+
+    /// One vertical stamp and no upright text. `PDFWorkConverter.pageBlocks` reads that page through
+    /// `KudosPDFText.readStyledParagraphsPerPage`; an empty page is what `withOCRForEmptyPages` then OCRs.
+    /// The prose page keeps the document above the text-layer threshold, so the stamp page is not a reason
+    /// to OCR the book whole.
+    @Test func aPageWhoseOnlyTextIsOneVerticalStampHasNoTextLayer() throws {
+        let sentence = "The harbor lamps stayed lit until the fog covered the western breakwater and the bell rang twice."
+        let prose = [
+            sentence,
+            "Mara counted them from the wall and wrote the number in the margin of her damp notebook before dark.",
+            "The ferry horn sounded once and then the gulls lifted off the rail in one grey sheet over the water.",
+            "Tobin waited on the step with cold tea and did not speak until she closed the notebook and sat down."
+        ]
+        var page1 = ""
+        var y = 720
+        for line in prose {
+            page1 += "BT /F1 12 Tf 72 \(y) Td (\(line)) Tj ET\n"
+            y -= 16
+        }
+        // Same text matrix as Tests/pdf-layout's sole_rotated_line: one line running up the page.
+        let page2 = "BT /F1 12 Tf 0 1 -1 0 40 200 Tm (PROOF COPY) Tj ET\n"
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stamp-\(UUID().uuidString).pdf")
+        try pdfDocument(pages: [page1, page2]).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let pages = try KudosPDFText.readStyledParagraphsPerPage(forPDFAtPath: url.path)
+        #expect(pages.count == 2)
+        #expect(pages[0].contains { $0.text.contains(sentence) })
+        #expect(pages[1].isEmpty)
+
+        let body = bodies(try convert(url))
+        #expect(body.contains(sentence))
+    }
+
+    /// A one-font PDF. `Length` is the stream bytes only; the newline before `endstream` is the EOL, not part of it.
+    private func pdfDocument(pages: [String]) -> Data {
+        var objects: [Data] = []
+        func add(_ object: Data) -> Int {
+            objects.append(object)
+            return objects.count
+        }
+        let fontID = add(Data(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".utf8
+        ))
+        let pagesIndex = objects.count + 1 + 2 * pages.count
+        var kids: [Int] = []
+        for content in pages {
+            let body = Data(content.utf8)
+            var stream = Data("<< /Length \(body.count) >>\nstream\n".utf8)
+            stream.append(body)
+            stream.append(Data("\nendstream".utf8))
+            let contentID = add(stream)
+            let page = "<< /Type /Page /Parent \(pagesIndex) 0 R /MediaBox [0 0 612 792] "
+                + "/Resources << /Font << /F1 \(fontID) 0 R >> >> /Contents \(contentID) 0 R >>"
+            kids.append(add(Data(page.utf8)))
+        }
+        let kidsList = kids.map { "\($0) 0 R" }.joined(separator: " ")
+        _ = add(Data("<< /Type /Pages /Kids [\(kidsList)] /Count \(kids.count) >>".utf8))
+        let catalog = add(Data("<< /Type /Catalog /Pages \(pagesIndex) 0 R >>".utf8))
+
+        var out = Data("%PDF-1.7\n".utf8)
+        var offsets: [Int] = []
+        for (index, object) in objects.enumerated() {
+            offsets.append(out.count)
+            out.append(Data("\(index + 1) 0 obj\n".utf8))
+            out.append(object)
+            out.append(Data("\nendobj\n".utf8))
+        }
+        let xref = out.count
+        var trailer = "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+        for offset in offsets {
+            trailer += String(format: "%010d 00000 n \n", offset)
+        }
+        trailer += "trailer\n<< /Size \(objects.count + 1) /Root \(catalog) 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
+        out.append(Data(trailer.utf8))
+        return out
+    }
 }

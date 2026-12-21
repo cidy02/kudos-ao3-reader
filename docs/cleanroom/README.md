@@ -31,8 +31,9 @@ The code each writer produced (`.agents/skills/ao3-ground-truth/SKILL.md` refers
 Only these five editor-core files were rewritten clean-room. The rest of `editor-core/src/` (load, build, serializer,
 editor, paste cleaner, bridge) was not part of the rewrite. Fixes made later to the clean-room files in nineteen rounds
 of adversarial review (2026-12-14 to 2026-12-17), two outside reviews (GPT Astra, 2026-12-18; Gemini Carbon,
-2026-12-19), and a follow-up on 2026-12-20 to `KudosPDFLayout.c` (a blank-line gap is not the in-paragraph line
-pitch), in the PDF layout files, in `clean.ts`, `sanitize.ts`, `paragraph-maker.ts` and `addressable.ts`, and in
+2026-12-19), and follow-ups on 2026-12-20 to `KudosPDFLayout.c` (a blank-line gap is not the in-paragraph line
+pitch, including on a page beside a double-spaced one; a one-line rotated stamp is not the page's text), in the
+PDF layout files, in `clean.ts`, `sanitize.ts`, `paragraph-maker.ts` and `addressable.ts`, and in
 `AO3WordCounter.swift` (round 1: a corrected spec path in its header comment, no code), were made under the same rules
 (never open MuPDF, the old port or otwarchive); every fixer whose reads are recorded kept to them, and the round 3 and
 round 20 PDF fixers' full reads and the round 1 word counter edit's reads are not recorded. Who made each change and

@@ -591,6 +591,51 @@ struct PDFParagraphRepairTests {
         ])
     }
 
+    /// A code, a year or a fraction on the last line of a paragraph is story text. So is a bare `1` that no
+    /// other page continues. A labelled `Page 2` still comes off a one-page document, and two numbers that
+    /// do not count up both stay. `PDFWorkConverter.convert` calls `PDFParagraphRepair.repair`.
+    @Test func bareNumberInsideAParagraphStaysUnlessTheEdgeCountsUp() {
+        #expect(PDFParagraphRepair.repair([
+            ["The lock opened with this code:\n7319."]
+        ]) == [
+            ["The lock opened with this code:\n7319."]
+        ])
+        #expect(PDFParagraphRepair.repair([
+            ["The year the bells were cast:\n1984"]
+        ]) == [
+            ["The year the bells were cast:\n1984"]
+        ])
+        #expect(PDFParagraphRepair.repair([
+            ["The answer was:\n1/2"]
+        ]) == [
+            ["The answer was:\n1/2"]
+        ])
+        #expect(PDFParagraphRepair.repair([
+            ["1\nShe kept the secret close."]
+        ]) == [
+            ["1\nShe kept the secret close."]
+        ])
+        #expect(PDFParagraphRepair.repair([
+            ["The harbor was quiet.\n1"],
+            ["The road stayed dark.\n3"]
+        ]) == [
+            ["The harbor was quiet.\n1"],
+            ["The road stayed dark.\n3"]
+        ])
+        #expect(PDFParagraphRepair.repair([
+            ["The lock opened with this code:\n7319."],
+            ["The year the bells were cast:\n1984"]
+        ]) == [
+            ["The lock opened with this code:\n7319."],
+            ["The year the bells were cast:\n1984"]
+        ])
+        #expect(PDFParagraphRepair.repair([
+            ["Page 2\nThe harbor was quiet."]
+        ]) == [
+            ["The harbor was quiet."]
+        ])
+    }
+
     /// Both lines repeat, the pair does not. Peeling the first line leaves the footer with no newline; that
     /// remaining line is still chrome. `PDFWorkConverter.convert` calls `PDFParagraphRepair.repair`.
     @Test func twoLineEdgeBlockDropsBothRepeatedLines() {

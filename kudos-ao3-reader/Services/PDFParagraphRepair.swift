@@ -218,8 +218,9 @@ nonisolated enum PDFParagraphRepair {
     /// lines. When the extractor left a header on the first line of a paragraph that
     /// does not itself repeat (one block, lines joined by newlines), only that line is
     /// removed and the paragraph stays. The same applies to a footer on the block's
-    /// last line, and to a bare page number on either edge line. A line that remains
-    /// after that peel and itself repeats is dropped too.
+    /// last line. A bare page number on either edge line is removed when the line is
+    /// labelled as one, or when the numbers at that edge count up across pages. A line
+    /// that remains after that peel and itself repeats is dropped too.
     static func withoutRunningHeadersAndFooters(_ pages: [[String]]) -> [[String]] {
         withoutRunningHeadersAndFooters(pages.map { $0.map { PDFStyledBlock(text: $0) } })
             .map { $0.map(\.text) }
@@ -231,25 +232,28 @@ nonisolated enum PDFParagraphRepair {
         // Strip bare page numbers at the edges at any document length first so a
         // running footer sitting directly above a page number still sits at the page
         // edge when frequencies are counted. A year or list number in the body is not
-        // a page number.
-        let withoutPageNumbers: [[PDFStyledBlock]] = pages.map { page in
+        // a page number. A number that is only the first or last line of a paragraph
+        // needs more than the shape of the line: a label (`Page 3`) or the same edge
+        // counting 1, 2, 3 across pages. A code, a year or a fraction on its own stays.
+        let numberedAtTop = sequencedPageIndexes(edgeNumberSamples(pages, atTop: true))
+        let numberedAtBottom = sequencedPageIndexes(edgeNumberSamples(pages, atTop: false))
+        let withoutPageNumbers: [[PDFStyledBlock]] = pages.enumerated().map { pageIndex, page in
             guard let edges = edgeIndices(of: page) else { return page }
             return page.enumerated().compactMap { index, original -> PDFStyledBlock? in
                 guard index == edges.first || index == edges.last else { return original }
                 var block = original
                 let atFirst = index == edges.first
                 let atLast = index == edges.last
-                // A page number glued onto the first or last line of a paragraph is still a page number.
                 if atFirst, block.text.contains("\n") {
                     let line = edgeLine(of: block, atTop: true)
-                    if isBarePageNumber(line) {
+                    if edgeLineIsPageNumber(line, onPage: pageIndex, sequenced: numberedAtTop) {
                         guard let stripped = block.removingEdgeLine(line, atTop: true) else { return nil }
                         block = stripped
                     }
                 }
                 if atLast, block.text.contains("\n") {
                     let line = edgeLine(of: block, atTop: false)
-                    if isBarePageNumber(line) {
+                    if edgeLineIsPageNumber(line, onPage: pageIndex, sequenced: numberedAtBottom) {
                         guard let stripped = block.removingEdgeLine(line, atTop: false) else { return nil }
                         block = stripped
                     }
@@ -526,6 +530,60 @@ nonisolated enum PDFParagraphRepair {
             of: #"^(?:page\s+)?\d{1,4}\s*(?:/|of)\s*\d{1,4}$|^page\s+\d{1,4}$"#,
             options: [.regularExpression, .caseInsensitive]
         ) != nil
+    }
+
+    /// `Page 3` and `Page 3 of 9`. A bare `7319.` or `1/2` is not a label.
+    private static func isLabelledPageNumber(_ trimmed: String) -> Bool {
+        guard isBarePageNumber(trimmed) else { return false }
+        return trimmed.range(of: #"page\s+\d"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// The integer a bare numeral line would contribute to a page sequence. Nil for a label or for prose.
+    private static func barePageIndex(_ trimmed: String) -> Int? {
+        guard isBarePageNumber(trimmed), !isLabelledPageNumber(trimmed),
+              let match = trimmed.range(of: #"\d{1,4}"#, options: .regularExpression)
+        else { return nil }
+        return Int(trimmed[match])
+    }
+
+    /// Page indexes whose edge number runs 1, 2, 3 (each value one more than the page before it).
+    private static func edgeNumberSamples(_ pages: [[PDFStyledBlock]], atTop: Bool) -> [(page: Int, value: Int)] {
+        var samples: [(page: Int, value: Int)] = []
+        for (pageIndex, page) in pages.enumerated() {
+            guard let edges = edgeIndices(of: page) else { continue }
+            let block = page[atTop ? edges.first : edges.last]
+            let line = edgeLine(of: block, atTop: atTop)
+            if let value = barePageIndex(line) {
+                samples.append((pageIndex, value))
+            }
+        }
+        return samples
+    }
+
+    private static func sequencedPageIndexes(_ samples: [(page: Int, value: Int)]) -> Set<Int> {
+        var proven = Set<Int>()
+        var runStart = 0
+        var index = 1
+        while index <= samples.count {
+            let continues = index < samples.count && samples[index].value == samples[index - 1].value + 1
+            if !continues {
+                if index - runStart >= 2 {
+                    for sample in samples[runStart..<index] {
+                        proven.insert(sample.page)
+                    }
+                }
+                runStart = index
+            }
+            index += 1
+        }
+        return proven
+    }
+
+    /// A line of a multi-line edge block is a page number when it says so, or when this page's edge
+    /// belongs to an increasing run. A lone `7319.` does not.
+    private static func edgeLineIsPageNumber(_ line: String, onPage pageIndex: Int, sequenced: Set<Int>) -> Bool {
+        if isLabelledPageNumber(line) { return true }
+        return barePageIndex(line) != nil && sequenced.contains(pageIndex)
     }
 
     /// A repeated edge line is a header or footer. A sentence that happens to end

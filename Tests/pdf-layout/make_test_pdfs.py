@@ -1583,6 +1583,50 @@ def case_unicode_hyphen_joins():
     return pages
 
 
+# Page 1 of blank_beside_double_space: four lines a blank line apart (32 pt at 12 pt type, ratio 2.667).
+SHORE_LINE = "The skiff stayed out on the grey water until the fog hid the western shore."
+# Page 3: three lines, so only two gaps. Both are blank lines; the page must not borrow page 2's pitch.
+THREE_BLANK_SENTENCE = "The oars came up wet and the skiff turned back toward the lights along the inlet."
+# Page 2: ten full lines at 28 pt (ratio 2.333), the double spacing a real paragraph keeps.
+DOUBLE_SPACE_LINES = [
+    "The lake kept a long grey swell and the skiff rode it out past the last of the channel markers",
+    "while the fog lay flat on the water and the western shore was only a darker band beyond the swell",
+    "Mara shipped the oars and let the boat drift until the bell on the breakwater rang twice more",
+    "and counted the lamps along the wall the way the keeper had taught her to count them in winter",
+    "The first count came out odd so she started again from the quay and wrote each one in her book",
+    "By the time the ferry horn sounded the fog had lifted and the gulls had settled on the far rail",
+    "Tobin was waiting on the step with a paper cup of tea that had gone cold long before she arrived",
+    "They walked up the hill together arguing about whether forty had ever been the right number at all",
+    "Nobody in the village could settle it and the parish records disagreed with the postcard in the shop",
+    "She closed the notebook and watched the tide come in over the slipway until the light went orange",
+]
+
+
+def case_blank_beside_double_space():
+    # A blank-line page beside a double-spaced one. The blank-line page has no wrapped pair, so its own pitch
+    # would be unknown and the document pitch (page 2, about 2.33) would glue the chapter heading and the page
+    # number into the sentence. Page 3 has only two such gaps: too few to cluster, and still blank lines.
+    def stacked(lines, step):
+        content = ""
+        y = TOP
+        for line in lines:
+            content += text(line, LEFT, y)
+            y -= step
+        return content
+
+    page1 = stacked(["Rain Almanac", "Chapter 2: The Lake", SHORE_LINE, "1"], 32)
+    page2 = stacked(DOUBLE_SPACE_LINES, 28)
+    page3 = stacked(["Chapter 3: The Inlet", THREE_BLANK_SENTENCE, "2"], 32)
+    return [Page(page1), Page(page2), Page(page3)]
+
+
+def case_sole_rotated_line():
+    # No upright glyphs. One vertical line must not become the page's text: a scanned page whose only
+    # selectable text is a stamp stays empty so the converter can OCR the scan under it.
+    stamp = "BT /F5 12 Tf 0 1 -1 0 40 200 Tm (PROOF COPY) Tj ET\n"
+    return [Page(stamp)]
+
+
 CASES = {
     "req1_paragraph_lines_one_block": case_req1_paragraph_lines_one_block,
     "req2_no_letters_lost": case_req2_no_letters_lost,
@@ -1644,6 +1688,8 @@ CASES = {
     "wide_caesura_verse": case_wide_caesura_verse,
     "running_head_spacing": case_running_head_spacing,
     "unicode_hyphen_joins": case_unicode_hyphen_joins,
+    "blank_beside_double_space": case_blank_beside_double_space,
+    "sole_rotated_line": case_sole_rotated_line,
 }
 
 

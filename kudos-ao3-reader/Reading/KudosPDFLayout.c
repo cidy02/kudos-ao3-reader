@@ -1108,12 +1108,13 @@ static void kpl_quarter_turn_votes(FPDF_TEXTPAGE text, const KPLAffine *toPage, 
 /// text (a landscape page drawn turned), and then the left-to-right text becomes the side group, however little
 /// there is, so no letters are lost. Otherwise a side group needs two or more lines and a fifth of the page's
 /// characters (a page half set sideways). A single sideways line (a margin stamp, a watermark running up the
-/// page) never turns the page and is never a side group, whatever share of the characters it holds.
+/// page) never turns the page and is never a side group, whatever share of the characters it holds. That includes
+/// a page whose only text is that one line: the page stays upright and empty, so a scan under the stamp can be read.
 static void kpl_choose_turns(const int votes[4], const int lines[4], int total, int *mainTurns, int *sideTurns) {
     int best = 0;
     if (votes[0] == 0) {
         for (int turns = 1; turns < 4; turns++) {
-            if (votes[turns] > votes[best]) {
+            if (lines[turns] >= 2 && (best == 0 || votes[turns] > votes[best])) {
                 best = turns;
             }
         }
@@ -3263,12 +3264,30 @@ static size_t kpl_collect_pitch_ratios(const KPLPage *page, float *out, size_t c
 
 /// The in-paragraph pitch: the smallest pitch that a good share of line pairs use. Paragraph gaps are larger and
 /// rarer than line gaps, so the lowest well-populated cluster is the line gap. Returns 0 when there are too few
-/// pairs to say, and when that cluster is a blank line (2.5 sizes or more) with no wrapped pair: the caller then
-/// uses ordinary single spacing, so a blank line starts a new block. A tighter pair of at most 1.6 sizes, when the
+/// pairs to say, and when the gaps are blank lines (2.5 sizes or more) with no wrapped pair. Those two zeros are
+/// not the same: `*blankLine` is set only for the second, so a caller can use ordinary single spacing even when the
+/// document's pitch is larger. Pass NULL to treat both as unknown. A tighter pair of at most 1.6 sizes, when the
 /// blank line is the populated cluster and that pair is too small to be the cluster itself, is still the line pitch
 /// (one wrapped line against blank-line gaps). Double spacing, about 2.0 to 2.3 sizes, is under 2.5 and stays.
-static float kpl_cluster_pitch(float *ratios, size_t count) {
+static float kpl_cluster_pitch(float *ratios, size_t count, int *blankLine) {
+    if (blankLine != NULL) {
+        *blankLine = 0;
+    }
     if (count < 3) {
+        // One or two gaps, every one a blank line, is still that evidence. A short sample of ordinary
+        // leading is not: the caller keeps the document pitch.
+        if (blankLine != NULL && count > 0) {
+            int allBlank = 1;
+            for (size_t index = 0; index < count; index++) {
+                if (ratios[index] < 2.5f) {
+                    allBlank = 0;
+                    break;
+                }
+            }
+            if (allBlank) {
+                *blankLine = 1;
+            }
+        }
         return 0.0f;
     }
     qsort(ratios, count, sizeof(float), kpl_compare_float);
@@ -3297,6 +3316,9 @@ static float kpl_cluster_pitch(float *ratios, size_t count) {
     if (populated >= 2.5f) {
         if (tightEnd < needed && tight <= 1.6f) {
             return tight;
+        }
+        if (blankLine != NULL) {
+            *blankLine = 1;
         }
         return 0.0f;
     }
@@ -3649,12 +3671,16 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
     metrics.measure = kpl_page_measure(page, scratch);
 
     // In-paragraph pitch: this page's own when it has enough lines and agrees with the document, else the
-    // document's. A page made only of separate one-line paragraphs would otherwise make its paragraph gap look
-    // like a line gap.
+    // document's. A page whose gaps are blank lines, with no wrapped pair, uses ordinary single spacing even
+    // when another page has set a larger document pitch: a double-spaced page must not glue those lines.
+    // Too few ordinary gaps still use the document pitch.
     size_t ratioCount = kpl_collect_pitch_ratios(page, scratch, page->lineCount);
-    float pagePitch = kpl_cluster_pitch(scratch, ratioCount);
+    int blankLine = 0;
+    float pagePitch = kpl_cluster_pitch(scratch, ratioCount, &blankLine);
     float pitch;
-    if (pagePitch > 0.0f && (documentPitch <= 0.0f || pagePitch <= documentPitch * 1.3f)) {
+    if (blankLine) {
+        pitch = 1.25f;
+    } else if (pagePitch > 0.0f && (documentPitch <= 0.0f || pagePitch <= documentPitch * 1.3f)) {
         pitch = pagePitch;
     } else if (documentPitch > 0.0f) {
         pitch = documentPitch;
@@ -4122,7 +4148,7 @@ static KPLError kpl_estimate_line_pitch(KPLDocument *document, float *pitch) {
         kpl_page_free(page);
     }
     if (error == KPL_OK) {
-        document->linePitch = kpl_cluster_pitch(ratios, ratioCount);
+        document->linePitch = kpl_cluster_pitch(ratios, ratioCount, NULL);
         *pitch = document->linePitch;
     }
     free(ratios);

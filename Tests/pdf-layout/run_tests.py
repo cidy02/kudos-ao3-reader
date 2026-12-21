@@ -638,6 +638,29 @@ def check_running_head_spacing(doc):
               f"running head spacing: page {number + 1} top line came apart: {[b[:30] for b in blocks[number]]}")
 
 
+def check_blank_beside_double_space(doc):
+    # Page 1's 32 pt gaps are blank lines. Page 2's 28 pt gaps are double spacing and must stay one paragraph,
+    # so the document pitch is large. Page 1 must still break, and so must page 3, which has only two gaps.
+    pages = doc["pages"]
+    check(len(pages) == 3, "blank beside double: page count")
+    if len(pages) != 3:
+        return
+    check(texts(pages[0]) == ["Rain Almanac", "Chapter 2: The Lake", m.SHORE_LINE, "1"],
+          f"blank beside double: chapter heading or page number glued into the sentence: {texts(pages[0])}")
+    got = [t.replace("\n", " ") for t in texts(pages[1])]
+    check(got == [" ".join(m.DOUBLE_SPACE_LINES)],
+          f"blank beside double: double-spaced page shattered or lost a line: {[t[:40] for t in got]}")
+    check(texts(pages[2]) == ["Chapter 3: The Inlet", m.THREE_BLANK_SENTENCE, "2"],
+          f"blank beside double: a three-line blank page borrowed the document pitch: {texts(pages[2])}")
+
+
+def check_sole_rotated_line(doc):
+    # One rotated line and no upright text. The page's text layer is empty.
+    pages = doc["pages"]
+    check(len(pages) == 1 and texts(pages[0]) == [],
+          f"sole rotated line: a one-line stamp became the page's text: {texts(pages[0]) if pages else pages}")
+
+
 def check_wide_caesura_verse(doc):
     pages = doc["pages"]
     check(len(pages) == 2, "wide caesura: page count")
@@ -715,6 +738,8 @@ CHECKS = {
     "running_head_spacing": check_running_head_spacing,
     "wide_caesura_verse": check_wide_caesura_verse,
     "unicode_hyphen_joins": check_unicode_hyphen_joins,
+    "blank_beside_double_space": check_blank_beside_double_space,
+    "sole_rotated_line": check_sole_rotated_line,
 }
 
 

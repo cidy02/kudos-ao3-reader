@@ -314,12 +314,15 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
 - **Blank lines and line pitch.** The in-paragraph pitch is the lowest well-populated cluster of baseline steps (a
   paragraph gap is larger and rarer than a line gap). When that cluster is a blank line (2.5 sizes or more), a tighter
   pair of at most 1.6 sizes is the line pitch, so one wrapped line and two paragraph gaps are not read as double
-  spacing. When there is no such pair, the pitch is left unknown and the page uses ordinary single spacing: a blank
-  line starts a new block, and a bare page number is not joined onto the line above it. Double spacing, about 2.0 to
-  2.3 sizes, is under 2.5 and stays the pitch. `PDFParagraphRepair` peels a bare page number from the first or last
-  line of an edge block, and a repeated header or footer line when the rest of the block does not repeat. A line that
-  remains after that peel and itself repeats is dropped too. A block that repeats in full still comes off whole. The
-  first copy of a repeated chapter heading is kept on each pass.
+  spacing. When there is no such pair, those gaps are blank lines: the page uses ordinary single spacing even when
+  another page has set a larger document pitch, so a blank line starts a new block and a bare page number is not
+  joined onto the line above it. A page with too few ordinary gaps to judge still uses the document pitch. Double
+  spacing, about 2.0 to 2.3 sizes, is under 2.5 and stays the pitch. `PDFParagraphRepair` peels a bare page number
+  from the first or last line of an edge block when the line is labelled (`Page 3`) or the numbers at that edge
+  count up across pages. A code, a year or a fraction that does not is left in the paragraph. A repeated header or
+  footer line is peeled when the rest of the block does not repeat. A line that remains after that peel and itself
+  repeats is dropped too. A block that repeats in full still comes off whole. The first copy of a repeated chapter
+  heading is kept on each pass.
 - **Small caps.** A line's leading is compared with its largest character size (`KPLLine.maxSize`), and a type-size
   change needs both the median and the largest sizes to differ, so small caps lines stay one paragraph.
 - **Rotated text.** Each character's direction comes from its text matrix (`FPDFText_GetMatrix`) mapped to the page. A
@@ -339,10 +342,11 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   sideways). Such a group is read in its own turned frame: its lines and blocks come after the main text's (before
   them when it comes first in the text stream), and the page records which blocks they are and their own page box
   (`sideFirstBlock`, `sideBlockCount`, `sideBox`), so centring and margin tests use the right frame. A single
-  sideways line (a margin stamp such as "DRAFT - NOT FOR DISTRIBUTION", whatever share of a sparse page it holds)
-  and text more than about 10 degrees off any quarter turn (a diagonal watermark) are page furniture: marked
-  `KPL_CHAR_ROTATED` and kept out of lines and blocks, so they never become paragraphs or set the larger/heading
-  flag.
+  sideways line (a margin stamp such as "DRAFT - NOT FOR DISTRIBUTION", whatever share of a sparse page it holds,
+  and also when that line is the page's only text) and text more than about 10 degrees off any quarter turn (a
+  diagonal watermark) are page furniture: marked `KPL_CHAR_ROTATED` and kept out of lines and blocks, so they never
+  become paragraphs or set the larger/heading flag. A scanned page whose only selectable text is that stamp is left
+  with no text layer.
 - **Huge pages.** A page too large for 64 device units per point in an int is mapped at fewer units per point, and
   the mapping is built from the page box's own corner, so a normal-size page whose box starts tens of millions of
   points from the origin keeps its text. Coordinates are single-precision floats, so on a page tens of millions of
