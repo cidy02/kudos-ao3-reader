@@ -89,7 +89,11 @@ class RemoteWorkActionsTest {
     @After fun tearDown() {
         // Writes started from the UI finish before the database closes under them.
         compose.waitForIdle()
-        settingsScope.cancel(); downloadScope.cancel(); database.close(); roomExecutor.shutdown()
+        settingsScope.cancel(); downloadScope.cancel()
+        // DataStore 1.2 serves a new value before its temp file is renamed into place: let the
+        // store finish before its directory goes.
+        runBlocking { withTimeoutOrNull(5_000) { settingsScope.coroutineContext[Job]?.join() } }
+        database.close(); roomExecutor.shutdown()
         directory.toFile().deleteRecursively()
     }
 

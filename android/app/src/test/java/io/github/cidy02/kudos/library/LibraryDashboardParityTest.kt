@@ -133,9 +133,10 @@ class LibraryDashboardParityTest {
     }
 
     @After fun tearDown() {
-        // TEST-FLAKES round 2: a settings write the page started can still be renaming its temp
-        // file; deleting the directory under it failed the test ("Unable to rename …
-        // settings.preferences_pb.tmp"). The store's scope is cancelled and waited for first.
+        // TEST-FLAKES round 2: DataStore 1.2 updates the value it serves (so the page shows it)
+        // before it renames its temp file into place; deleting the directory in that window
+        // failed the test ("Unable to rename … settings.preferences_pb.tmp"). The store's scope is
+        // cancelled and waited for first.
         compose.waitForIdle()
         settingsScope.cancel()
         runBlocking { withTimeoutOrNull(5_000) { settingsScope.coroutineContext[Job]?.join() } }

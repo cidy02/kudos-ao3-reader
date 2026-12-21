@@ -82,10 +82,12 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -116,7 +118,11 @@ class CoverArtUiTest {
     @After
     fun tearDown() {
         createdFiles.forEach { it.delete() }
+        // TEST-FLAKES round 2: DataStore 1.2 serves a new value before it renames its temp file
+        // into place, so a switch write can still be finishing; wait for the store's scope before
+        // deleting its directory ("Unable to rename … settings.preferences_pb.tmp").
         storeScope.cancel()
+        runBlocking { withTimeoutOrNull(5_000) { storeScope.coroutineContext[Job]?.join() } }
         root.toFile().deleteRecursively()
     }
 
