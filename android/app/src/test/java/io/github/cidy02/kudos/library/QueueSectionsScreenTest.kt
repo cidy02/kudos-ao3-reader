@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.cidy02.kudos.app.LocalPushedShellChrome
@@ -17,6 +17,8 @@ import io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.data.local.KudosDatabase
 import io.github.cidy02.kudos.files.WorkFileStore
+import io.github.cidy02.kudos.testing.IdlingRoomExecutor
+import io.github.cidy02.kudos.testing.onExecutor
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
 import io.github.cidy02.kudos.works.WorkRepository
@@ -33,7 +35,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** LIB-5: the queue page's four sections, the New banner's two actions and Sort New. */
+/**
+ * LIB-5: the queue page's four sections, the New banner's two actions and Sort New.
+ *
+ * TEST-FLAKES round 2: the v2 rule runs the screen's coroutines on the main thread, and the
+ * database runs on its own executor that the rule waits for. With the v1 rule and Room's shared
+ * pool, Sort New's first card load went on on a Room thread after its first query, and the
+ * swipe-hint wait sometimes ran out in CI.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, qualifiers = "w411dp-h2400dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -44,6 +53,7 @@ class QueueSectionsScreenTest {
     private lateinit var queues: ReadingQueueRepository
     private val directory = Files.createTempDirectory("kudos-queue-sections")
     private var queueId = ""
+    private val roomExecutor = IdlingRoomExecutor()
 
     private fun work(n: Int, title: String) = SavedWork(
         id = "${n}f000000-0000-4000-8000-00000000000$n", title = title, author = "Anonymous",
@@ -52,7 +62,9 @@ class QueueSectionsScreenTest {
 
     @Before fun setUp(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).allowMainThreadQueries().build()
+        database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).allowMainThreadQueries()
+            .onExecutor(roomExecutor).build()
+        compose.registerIdlingResource(roomExecutor)
         works = WorkRepository(database, WorkFileStore(directory))
         queues = ReadingQueueRepository(database)
         val lined = work(1, "Lined work")
@@ -73,7 +85,21 @@ class QueueSectionsScreenTest {
         queues.addWork(queue.id, done.id, enqueueMissingEpub = false)
     }
 
-    @After fun tearDown() { database.close(); directory.toFile().deleteRecursively() }
+    @After fun tearDown() {
+        // A read the page started finishes before the database closes under it.
+        compose.waitForIdle()
+        database.close(); roomExecutor.shutdown(); directory.toFile().deleteRecursively()
+    }
+
+    /** A wait that, when it runs out, says what the screen showed instead. */
+    private fun awaitShown(what: String, timeoutMillis: Long = 5_000, condition: () -> Boolean) {
+        try {
+            compose.waitUntil(timeoutMillis, condition)
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Not shown: $what. On screen:\n" +
+                compose.onAllNodes(isRoot(), useUnmergedTree = true).printToString(), timeout)
+        }
+    }
 
     private fun show(content: @Composable () -> Unit) {
         val chrome = PushedShellChrome()
@@ -137,7 +163,7 @@ class QueueSectionsScreenTest {
         compose.onNodeWithText("1 of 1 · Summer").assertExists()
         // iOS `swipeHint` is drawn but hidden from VoiceOver; here it is drawn and hidden from TalkBack.
         // The hint is drawn with the first card, which can land a frame after the subtitle under load.
-        compose.waitUntil(5_000) {
+        awaitShown("the swipe hint") {
             compose.onAllNodesWithTag(QUEUE_SORT_SWIPE_HINT_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag(QUEUE_SORT_SWIPE_HINT_TAG, useUnmergedTree = true).assertExists()
