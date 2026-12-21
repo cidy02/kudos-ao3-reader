@@ -136,6 +136,12 @@ fun StudioDocumentsSection(
 ) {
     val snapshot = model.snapshot(drafts, isSignedIn, StudioDeviceName.SENTENCE, StudioDeviceName.BADGE, now)
     androidx.compose.runtime.SideEffect { StudioWorkItemRegistry.publish(snapshot.allWorks) }
+    // iOS `importedRoute`: an import that finished (even after Files was left) opens its manuscript once Documents shows.
+    val importedToOpen = model.importedToOpen
+    androidx.compose.runtime.LaunchedEffect(importedToOpen) {
+        val imported = model.takeImportedToOpen() ?: return@LaunchedEffect
+        actions.onOpenLocal(imported.work.id, imported.chapter.id, imported.work.title)
+    }
     val isLoadingAO3 = isSignedIn && (model.isLoadingPosted || isLoadingDrafts)
     val accessibility = isAccessibilityFontScale()
     KudosRefreshBox(onRefresh = onRefresh) {
@@ -156,6 +162,14 @@ fun StudioDocumentsSection(
                 }
             }
         }
+    }
+    model.importError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { model.importError = null },
+            title = { Text("Couldn't Import Document") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { model.importError = null }) { Text("OK") } },
+        )
     }
 }
 
@@ -754,30 +768,18 @@ private fun StudioDocumentsFiles(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var isImporting by remember { mutableStateOf(false) }
-    var importError by remember { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        isImporting = true
-        scope.launch {
-            try {
-                val imported = importPickedDocument(context, uri, store)
-                model.noteLocalChange()
-                actions.onLocalDocumentCreated()
-                actions.onOpenLocal(imported.work.id, imported.chapter.id, imported.work.title)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                importError = error.message ?: "This file couldn't be imported."
-            } finally {
-                isImporting = false
-            }
+        // The model runs it in the Writing entry's scope: leaving Files mid-import must not cancel the store writes.
+        val appContext = context.applicationContext
+        model.startImport(scope, onCreated = actions.onLocalDocumentCreated) {
+            importPickedDocument(appContext, uri, store)
         }
     }
     val folders = StudioDocumentsCatalog.sortFolders(snapshot.allWorks, model.sort)
 
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        ImportDocumentCard(isImporting) { launcher.launch(StudioDocumentImporter.OPEN_MIME_TYPES) }
+        ImportDocumentCard(model.isImporting) { launcher.launch(StudioDocumentImporter.OPEN_MIME_TYPES) }
         Column(Modifier.semantics { contentDescription = "Folders" }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SectionTitle("Folders")
             when {
@@ -793,14 +795,6 @@ private fun StudioDocumentsFiles(
         }
         RecentlyDeletedRow(model.local.deletedCount, actions.onOpenRecentlyDeleted)
         StorageFooterCard(model)
-    }
-    importError?.let { message ->
-        AlertDialog(
-            onDismissRequest = { importError = null },
-            title = { Text("Couldn't Import Document") },
-            text = { Text(message) },
-            confirmButton = { TextButton(onClick = { importError = null }) { Text("OK") } },
-        )
     }
 }
 
@@ -820,7 +814,8 @@ private suspend fun importPickedDocument(context: Context, uri: Uri, store: Writ
                 }
             }
         }
-        val fileName = name ?: uri.lastPathSegment.orEmpty()
+        val mimeType = runCatching { resolver.getType(uri) }.getOrNull()
+        val fileName = StudioDocumentImporter.nameForImport(name ?: uri.lastPathSegment.orEmpty(), mimeType)
         val input = resolver.openInputStream(uri) ?: throw java.io.FileNotFoundException("The file couldn't be opened.")
         input.use { StudioDocumentImporter.importFile(fileName, it, size, store) }
     }

@@ -20,6 +20,7 @@ import io.github.cidy02.kudos.ui.components.LocalSharedTransitionScope
 import io.github.cidy02.kudos.ui.components.LocalAnimatedVisibilityScope
 import androidx.navigation.NavBackStackEntry
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 import androidx.navigation.NavDeepLink
 import androidx.navigation.NavGraphBuilder
 import androidx.compose.runtime.collectAsState
@@ -482,6 +483,22 @@ fun AppNavHost(
                     io.github.cidy02.kudos.network.ao3.writing.AO3WorkFormRepository(
                         container.authenticatedClient, container.authRepository)
                 }
+                // iOS `workPrivacyBoundary(.ownManuscript(ao3ID:rating:))`: a known adult rating, from the listing or a
+                // library copy, covers the folder under Hide Mature until it is revealed for the session.
+                val privacy by remember(container) {
+                    container.settingsRepository.settings.map { it.privacy }
+                }.collectAsState(initial = io.github.cidy02.kudos.library.LibraryPrivacy.UNREAD_SETTING)
+                val library by remember(container) {
+                    container.libraryRepository.observeSavedWorks()
+                }.collectAsState(initial = emptyList())
+                val reveal by container.privacyGate.state.collectAsState()
+                val privacyTarget = io.github.cidy02.kudos.writing.studio.files.StudioWorkFilesPrivacy.target(
+                    item.ao3WorkID, item.ao3Rating, library)
+                val concealed = io.github.cidy02.kudos.writing.studio.files.StudioWorkFilesPrivacy.isConcealed(
+                    privacyTarget, privacy, reveal)
+                val concealedNow = androidx.compose.runtime.rememberUpdatedState(concealed)
+                val revealActivity = androidx.activity.compose.LocalActivity.current as?
+                    androidx.fragment.app.FragmentActivity
                 val controller = remember(item.id) {
                     io.github.cidy02.kudos.writing.studio.files.StudioWorkFilesController(
                         initialWork = item,
@@ -494,6 +511,7 @@ fun AppNavHost(
                                 "${it.lowercase()}|${container.authRepository.generation.value}"
                             }
                         },
+                        isConcealed = { concealedNow.value },
                     )
                 }
                 androidx.compose.runtime.key(generation) {
@@ -510,7 +528,15 @@ fun AppNavHost(
                                         io.github.cidy02.kudos.account.WritingWorkDestination.route(route.workID))
                             }
                         },
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        concealed = concealed,
+                        onReveal = {
+                            privacyTarget?.let {
+                                container.privacyGate.reveal(
+                                    io.github.cidy02.kudos.writing.studio.files.StudioWorkFilesPrivacy.revealIDs(it),
+                                    revealActivity)
+                            }
+                        }
                     )
                 }
             }

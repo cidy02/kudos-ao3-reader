@@ -13,15 +13,19 @@ import io.github.cidy02.kudos.network.ao3.writing.DraftExpiry
 import io.github.cidy02.kudos.writing.store.WritingDocumentStore
 import io.github.cidy02.kudos.writing.studio.StudioAO3Load
 import io.github.cidy02.kudos.writing.studio.StudioAuth
+import io.github.cidy02.kudos.writing.studio.files.StudioDocumentImportError
+import io.github.cidy02.kudos.writing.studio.files.StudioImportedDocument
 import io.github.cidy02.kudos.writing.studio.files.StudioStorageSummary
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What Documents reads from this device: the manuscripts, the bin's size and the storage line. */
@@ -110,6 +114,65 @@ class StudioDocumentsModel(
         private set
 
     fun noteLocalChange() { localReload += 1 }
+
+    // region Import a Document
+
+    /** True while a picked document is read, converted and saved. */
+    var isImporting by mutableStateOf(false)
+        private set
+
+    /** The "Couldn't Import Document" alert. */
+    var importError by mutableStateOf<String?>(null)
+
+    /**
+     * The manuscript an import just made, waiting for Documents to open it in the editor (iOS `importedRoute`, which
+     * `StudioDocumentsView`'s `navigationDestination` presents while Documents is on screen).
+     */
+    var importedToOpen by mutableStateOf<StudioImportedDocument?>(null)
+        private set
+
+    private var workScope: CoroutineScope? = null
+
+    /** The scope of whatever holds this model (the Writing tab entry's ViewModel), which outlives the Files list. */
+    fun attachWorkScope(scope: CoroutineScope) {
+        workScope = scope
+    }
+
+    /**
+     * iOS `handleFileImport`: runs [import] in the holder's scope, so leaving Files, switching tabs or rotating does
+     * not cancel it half-way (iOS's unstructured `Task`). [fallbackScope] serves only a model with no holder (tests).
+     * [onCreated] hears of the new manuscript (the Writing tab rule). Returns false while an import is running.
+     */
+    fun startImport(
+        fallbackScope: CoroutineScope,
+        onCreated: () -> Unit = {},
+        import: suspend () -> StudioImportedDocument,
+    ): Boolean {
+        if (isImporting) return false
+        isImporting = true
+        (workScope ?: fallbackScope).launch {
+            try {
+                val imported = import()
+                noteLocalChange()
+                onCreated()
+                importedToOpen = imported
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                importError = error.message ?: "This file couldn't be imported."
+            } catch (_: OutOfMemoryError) {
+                importError = StudioDocumentImportError.FileTooLarge(0).message
+            } finally {
+                isImporting = false
+            }
+        }
+        return true
+    }
+
+    /** Hands the imported manuscript to Documents once, to open in the editor. */
+    fun takeImportedToOpen(): StudioImportedDocument? = importedToOpen.also { importedToOpen = null }
+
+    // endregion
 
     /** A write on AO3 (or Try Again): read the posted works again behind what is shown. */
     fun noteAO3Write() { postedReload += 1 }

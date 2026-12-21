@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.TextSnippet
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.app.ProvidePushedShellChrome
+import io.github.cidy02.kudos.library.LibraryPrivacy
 import io.github.cidy02.kudos.ui.components.KudosButton
 import io.github.cidy02.kudos.ui.components.KudosButtonVariant
 import io.github.cidy02.kudos.ui.components.KudosRefreshBox
@@ -93,6 +95,9 @@ fun StudioWorkFilesScreen(
     isSignedIn: Boolean,
     onOpen: (StudioWorkFilesRoute) -> Unit,
     onBack: () -> Unit,
+    /** iOS `workPrivacyBoundary(.ownManuscript)`: Hide Mature covers this work now ([StudioWorkFilesPrivacy]). */
+    concealed: Boolean = false,
+    onReveal: () -> Unit = {},
 ) {
     val tokens = LocalKudosTokens.current
     val scope = rememberCoroutineScope()
@@ -107,6 +112,24 @@ fun StudioWorkFilesScreen(
 
     fun addChapter() {
         scope.launch { controller.addChapter()?.let(onOpen) }
+    }
+
+    // iOS `workPrivacyBoundary(onConceal:)`: a relock closes every open prompt, menu and sheet over the work.
+    LaunchedEffect(concealed) {
+        if (!concealed) return@LaunchedEffect
+        renamingChapter = null
+        deletingChapter = null
+        deletingNote = null
+        renamingWork = false
+        noteSheet = null
+        moreOpen = false
+        controller.errorMessage = null
+    }
+    if (concealed) {
+        // The boundary wraps the bar's actions too, and nothing is read from the store or AO3 behind it.
+        ProvidePushedShellChrome(hasSubjectHeader = false, hideTabBar = true, customTitle = "", onBack = onBack)
+        StudioWorkFilesConcealedView(onReveal = onReveal, onClose = onBack)
+        return
     }
 
     LaunchedEffect(controller, isSignedIn) {
@@ -304,6 +327,24 @@ fun StudioWorkFilesScreen(
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { controller.errorMessage = null }) { Text("OK") } },
         )
+    }
+}
+
+/** iOS `ConcealedMatureWorkView` (not a row): "Hidden mature work" with Reveal and Close. */
+@Composable
+private fun StudioWorkFilesConcealedView(onReveal: () -> Unit, onClose: () -> Unit) {
+    val tokens = LocalKudosTokens.current
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = SubjectMetrics.gutter, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(Icons.Outlined.VisibilityOff, contentDescription = null, tint = tokens.secondaryInk,
+            modifier = Modifier.size(40.dp))
+        Text(LibraryPrivacy.HIDDEN_WORK_TITLE, color = tokens.primaryInk, fontSize = 22.sp, lineHeight = 28.sp,
+            fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+        KudosButton("Reveal", onClick = onReveal)
+        KudosButton("Close", onClick = onClose, variant = KudosButtonVariant.Secondary)
     }
 }
 

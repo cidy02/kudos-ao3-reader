@@ -65,6 +65,11 @@ class StudioWorkFilesController(
     /** The signed-in account's scope (username and session), keying [StudioWorkChaptersCache]; null skips the cache. */
     private val sessionKey: () -> String? = { null },
     private val clock: () -> Instant = { Instant.now() },
+    /**
+     * iOS `privacy.allows(privacyTarget)`: true while Hide Mature covers this work. Every change is refused then, as
+     * iOS's actions return early once the screen has relocked.
+     */
+    private val isConcealed: () -> Boolean = { false },
 ) {
     private val initial = initialWork
 
@@ -105,9 +110,15 @@ class StudioWorkFilesController(
     fun canMove(chapter: StudioWorkChapterItem, direction: StudioWorkFilesLogic.MoveDirection): Boolean =
         chapter.localChapterID?.let { StudioWorkFilesLogic.canMove(it, direction, localChapters) } ?: false
 
-    /** iOS `reloadLocal`: a failed read keeps what is on screen. */
+    /**
+     * iOS `reloadLocal`: a failed read keeps what is on screen.
+     *
+     * An AO3-only folder adopts the manuscript linked to its work (the newest, as Add Chapter and a story note pick it).
+     * iOS keeps the one it made in `@State` across pushes; here the controller is rebuilt from Documents' last listing
+     * when the screen comes back, and that listing may predate the manuscript.
+     */
     suspend fun reloadLocal() {
-        val workID = localWork?.id ?: return
+        val workID = localWork?.id ?: adoptLinkedLocalWork() ?: return
         try {
             val work = store.openWork(workID)
             val chapters = store.listChapters(workID)
@@ -120,6 +131,21 @@ class StudioWorkFilesController(
             throw error
         } catch (_: Exception) {
             // Keep the prior snapshot on a transient disk error.
+        }
+    }
+
+    private suspend fun adoptLinkedLocalWork(): UUID? {
+        val ao3WorkID = initial.ao3WorkID ?: return null
+        return try {
+            val linked = StudioAddChapterPlanner.existingLocalWorkID(ao3WorkID, store.listWorks()) ?: return null
+            val work = store.openWork(linked)
+            if (!currentCoroutineContext().isActive || localWork != null) return localWork?.id
+            localWork = work
+            linked
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -181,7 +207,7 @@ class StudioWorkFilesController(
     }
 
     /** iOS `addChapter`. */
-    suspend fun addChapter(): StudioWorkFilesRoute? = attempt {
+    suspend fun addChapter(): StudioWorkFilesRoute? = if (isConcealed()) null else attempt {
         when (val outcome = StudioAddChapterPlanner.perform(currentWork, isSignedIn(), store, mergedChapters.size)) {
             is StudioAddChapterOutcome.OpenedLocal -> {
                 if (localWork?.id != outcome.workID) localWork = store.openWork(outcome.workID)
@@ -210,6 +236,7 @@ class StudioWorkFilesController(
 
     /** iOS `performRenameWork`: a blank title is ignored. */
     suspend fun renameWork(title: String) {
+        if (isConcealed()) return
         val workID = localWork?.id ?: return
         val trimmed = WritingText.trimWhitespaceAndNewlines(title)
         if (trimmed.isEmpty()) return
@@ -221,6 +248,7 @@ class StudioWorkFilesController(
 
     /** iOS `saveStoryNote`: an AO3-only work first gets a manuscript of its own (the newest linked one, else a new one). */
     suspend fun saveStoryNote(kind: WritingStoryNoteKind, name: String, detail: String, pinned: Boolean, existing: WritingStoryNote?) {
+        if (isConcealed()) return
         attempt {
             val workID = localWork?.id ?: companionLocalWork()
             if (existing != null) {
@@ -234,6 +262,7 @@ class StudioWorkFilesController(
     }
 
     suspend fun togglePin(note: WritingStoryNote) {
+        if (isConcealed()) return
         val workID = localWork?.id ?: return
         attempt {
             store.updateStoryNote(workID, note.copy(pinned = !note.pinned))
@@ -243,6 +272,7 @@ class StudioWorkFilesController(
     }
 
     suspend fun deleteNote(note: WritingStoryNote) {
+        if (isConcealed()) return
         val workID = localWork?.id ?: return
         attempt {
             store.deleteStoryNote(workID, note.id)
@@ -262,6 +292,7 @@ class StudioWorkFilesController(
     }
 
     private suspend fun localEdit(chapter: StudioWorkChapterItem, block: suspend (UUID, UUID) -> Any?) {
+        if (isConcealed()) return
         val workID = chapter.localWorkID ?: return
         val chapterID = chapter.localChapterID ?: return
         attempt {

@@ -2,6 +2,7 @@ package io.github.cidy02.kudos.writing.studio.files
 
 import io.github.cidy02.kudos.writing.docx.DocxReader
 import io.github.cidy02.kudos.writing.store.WritingChapter
+import io.github.cidy02.kudos.writing.store.WritingChapterDocument
 import io.github.cidy02.kudos.writing.store.WritingDocumentStore
 import io.github.cidy02.kudos.writing.store.WritingText
 import io.github.cidy02.kudos.writing.store.WritingWork
@@ -10,6 +11,9 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import java.util.UUID
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import org.jsoup.safety.Cleaner
 import org.jsoup.safety.Safelist
@@ -71,7 +75,7 @@ object StudioDocumentImporter {
         input: InputStream,
         reportedSize: Long?,
         store: WritingDocumentStore,
-    ): StudioImportedDocument {
+    ): StudioImportedDocument = outOfMemoryAsTooLarge(reportedSize) {
         val extension = extension(fileName)
         val data = if (extension in DOCX_EXTENSIONS) {
             DocxReader.readFileData(input, reportedSize, MAX_FILE_BYTES)
@@ -81,11 +85,20 @@ object StudioDocumentImporter {
             }
             readCapped(input)
         }
-        return importData(fileName, data, store)
+        importData(fileName, data, store)
     }
 
     /** The conversion and save once the bytes are read. */
-    suspend fun importData(fileName: String, data: ByteArray, store: WritingDocumentStore): StudioImportedDocument {
+    suspend fun importData(fileName: String, data: ByteArray, store: WritingDocumentStore): StudioImportedDocument =
+        importData(fileName, data, store) { workID, chapter, body -> store.saveChapter(workID, chapter, body) }
+
+    /** [saveBody] is the last of the three store writes; tests replace it to fail or stall that step. */
+    internal suspend fun importData(
+        fileName: String,
+        data: ByteArray,
+        store: WritingDocumentStore,
+        saveBody: suspend (UUID, WritingChapter, String) -> WritingChapterDocument,
+    ): StudioImportedDocument = outOfMemoryAsTooLarge(data.size.toLong()) {
         val format = detectFormat(fileName, data)
         val fallbackTitle = defaultTitle(fileName)
         val converted = if (format == StudioImportableFormat.Docx) {
@@ -93,10 +106,64 @@ object StudioDocumentImporter {
         } else {
             convertToHTML(decodeText(data), format, fallbackTitle)
         }
-        val work = store.createWork(converted.first, null)
-        val chapter = store.addChapter(work.id, "")
-        val saved = store.saveChapter(work.id, chapter, converted.second)
-        return StudioImportedDocument(work, saved.chapter, format)
+        saveManuscript(store, converted.first, converted.second, format, saveBody)
+    }
+
+    /**
+     * The three store writes, as one step. They run to the end even when the caller is cancelled (iOS runs the import
+     * in a `Task` that a disappearing view does not cancel), and a failure after the work exists removes it again, so
+     * the store never keeps a manuscript with no chapter or an empty one.
+     */
+    private suspend fun saveManuscript(
+        store: WritingDocumentStore,
+        title: String,
+        bodyHTML: String,
+        format: StudioImportableFormat,
+        saveBody: suspend (UUID, WritingChapter, String) -> WritingChapterDocument,
+    ): StudioImportedDocument = withContext(NonCancellable) {
+        val work = store.createWork(title, null)
+        try {
+            val chapter = store.addChapter(work.id, "")
+            val saved = saveBody(work.id, chapter, bodyHTML)
+            StudioImportedDocument(work, saved.chapter, format)
+        } catch (failure: Throwable) {
+            // Into the bin, then out of it: nothing of the half-made manuscript is left behind.
+            val binned = runCatching { store.deleteWork(work.id) }.isSuccess
+            if (binned) runCatching { store.deleteNow(work.id) }
+            throw failure
+        }
+    }
+
+    /**
+     * A hostile or huge document can exhaust a small heap while it is read or parsed. That fails as "too large" with
+     * iOS's message instead of crashing the app.
+     */
+    private inline fun <T> outOfMemoryAsTooLarge(size: Long?, block: () -> T): T = try {
+        block()
+    } catch (_: OutOfMemoryError) {
+        throw StudioDocumentImportError.FileTooLarge((size ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt())
+    }
+
+    /**
+     * The name the format is decided by. A provider may report a display name without an extension (or a dotted name
+     * whose last part is not one); the type the picker matched then supplies it, so a Word file is not refused as an
+     * unknown format. iOS always gets a file URL with its extension, so it has no such step.
+     */
+    fun nameForImport(displayName: String, mimeType: String?): String {
+        val ext = extension(displayName)
+        if (ext in IMPORTABLE_EXTENSIONS || ext == "doc") return displayName
+        val typeExtension = when (mimeType?.substringBefore(';')?.trim()?.lowercase()) {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+            "text/plain" -> "txt"
+            "text/markdown", "text/x-markdown" -> "md"
+            "text/html", "application/xhtml+xml" -> "html"
+            else -> return displayName
+        }
+        return "$displayName.$typeExtension"
+    }
+
+    private val IMPORTABLE_EXTENSIONS: Set<String> by lazy {
+        PLAIN_TEXT_EXTENSIONS + MARKDOWN_EXTENSIONS + HTML_EXTENSIONS + DOCX_EXTENSIONS
     }
 
     fun detectFormat(fileName: String, data: ByteArray): StudioImportableFormat {

@@ -45,6 +45,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.cidy02.kudos.account.AO3AccountListCountsCache
 import io.github.cidy02.kudos.account.WritingDraftsRepository
@@ -229,7 +230,12 @@ class AppStudioDataSource(
 class WritingStudioHolder(
     val model: WritingStudioModel,
     val documents: io.github.cidy02.kudos.writing.studio.documents.StudioDocumentsModel,
-) : ViewModel()
+) : ViewModel() {
+    init {
+        // An import started in Files outlives the Files list (iOS runs it in an unstructured Task).
+        documents.attachWorkScope(viewModelScope)
+    }
+}
 
 /**
  * iOS `WritingStudioView` (T-574): "Writing" with the pseud switcher or the offline line, the four-part section bar,
