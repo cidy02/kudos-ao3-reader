@@ -12,22 +12,17 @@ import SwiftUI
     /// convenience) so the same container can also be handed to
     /// `FolderSyncBackgroundTask.register(container:)`, which — per Apple's
     /// documented requirement — must happen during `init()`, before the scene
-    /// attaches, not from inside `body`.
-    static let sharedModelContainer: ModelContainer = {
-        let schema = Schema([
-            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
-            WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
-            SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self, ReadingAnnotation.self,
-            ReadingSession.self, ReadingFavorite.self, FandomReadWatermark.self,
-            ChapterUpdateEvent.self, OwnAO3ActionEvent.self, FollowedTag.self,
-            TagAlias.self, SavedSeries.self
-        ])
-        do {
-            return try ModelContainer(for: schema)
-        } catch {
-            fatalError("Could not create ModelContainer: \(error)")
+    /// attaches, not from inside `body`. A store this build cannot read stays
+    /// closed: the window shows `LibraryNewerVersionScreen` and nothing registers
+    /// a task that would write the library.
+    static let libraryLaunch = LibraryStoreOpener.open()
+
+    static var sharedModelContainer: ModelContainer {
+        if case .opened(let container) = libraryLaunch {
+            return container
         }
-    }()
+        return LibraryStoreOpener.memoryContainerForSchemaAccess()
+    }
 
     init() {
         #if DEBUG
@@ -35,7 +30,9 @@ import SwiftUI
         DemoNetworkBlock.installGlobally()
         #endif
         #if os(iOS)
-        FolderSyncBackgroundTask.register(container: Self.sharedModelContainer)
+        if case .opened(let container) = Self.libraryLaunch {
+            FolderSyncBackgroundTask.register(container: container)
+        }
         // iOS-only: `Kudos-iOS.entitlements` carries the KVS identifier,
         // `Kudos.entitlements` (macOS) does not. Constructing the real store
         // without that entitlement logs "BUG IN CLIENT OF KVS" and breaks
@@ -46,8 +43,7 @@ import SwiftUI
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            LibraryStoreOpener.root(Self.libraryLaunch)
         }
-        .modelContainer(Self.sharedModelContainer)
     }
 }

@@ -1173,15 +1173,7 @@ private struct WebKitPrewarmView: View {
 }
 
 #Preview {
-    ContentView()
-        .modelContainer(for: [
-            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
-            WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
-            SavedSearch.self, QueueSavedSearchLink.self, ReadingAnnotation.self,
-            ReadingSession.self, ReadingFavorite.self, FandomReadWatermark.self,
-            ChapterUpdateEvent.self, OwnAO3ActionEvent.self,
-            FollowedTag.self, TagAlias.self, SavedSeries.self
-        ], inMemory: true)
+    LibraryStoreOpener.root(LibraryStoreOpener.open(inMemory: true))
 }
 
 enum SystemReadAloudBoardCopy {
