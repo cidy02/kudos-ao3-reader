@@ -1,5 +1,6 @@
 import CoreData
 import Foundation
+import OSLog
 import SwiftData
 import SwiftUI
 #if os(macOS)
