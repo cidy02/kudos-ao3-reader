@@ -15,6 +15,8 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.cidy02.kudos.core.model.KudosSettings
 import io.github.cidy02.kudos.core.model.WorkSymbolPlacement
 import io.github.cidy02.kudos.data.local.KudosDatabase
+import io.github.cidy02.kudos.testing.IdlingRoomExecutor
+import io.github.cidy02.kudos.testing.onExecutor
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.WorkFileStore
 import io.github.cidy02.kudos.ui.theme.KudosTheme
@@ -124,7 +126,11 @@ class SettingsA66ParityTest {
 
     @Test fun downloadsUsesThePrivacyTotalIncludingCacheAndExcludingOtherFiles() = runBlocking<Unit> {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).build()
+        // TEST-FLAKES round 2: the database's own Room threads, which the rule waits for; Room's
+        // default pool is shared by the whole test JVM.
+        val roomExecutor = IdlingRoomExecutor()
+        val database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).onExecutor(roomExecutor).build()
+        compose.registerIdlingResource(roomExecutor)
         val works = WorkRepository(database, WorkFileStore(root))
         val scanner = LocalDataFootprintScanner(database, works, root, root.resolve("cache"))
         Files.createDirectories(root.resolve("fonts"))
@@ -156,5 +162,6 @@ class SettingsA66ParityTest {
         }
         // The scan completed before closing the in-memory database.
         database.close()
+        roomExecutor.shutdown()
     }
 }

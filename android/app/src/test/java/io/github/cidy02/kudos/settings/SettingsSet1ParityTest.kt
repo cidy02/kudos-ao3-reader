@@ -33,6 +33,8 @@ import io.github.cidy02.kudos.core.model.ReaderThemeSetting
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.WorkSymbolPlacement
 import io.github.cidy02.kudos.data.local.KudosDatabase
+import io.github.cidy02.kudos.testing.IdlingRoomExecutor
+import io.github.cidy02.kudos.testing.onExecutor
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.CustomFontRepository
 import io.github.cidy02.kudos.files.FileWriteResult
@@ -75,6 +77,7 @@ class SettingsSet1ParityTest {
     private val root = Files.createTempDirectory("settings-set1")
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private var database: KudosDatabase? = null
+    private val roomExecutor = IdlingRoomExecutor()
     private val repository = SettingsRepository(object : DataStore<Preferences> {
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
@@ -84,12 +87,16 @@ class SettingsSet1ParityTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(object : ExternalResource() {
         override fun after() {
             database?.close()
+            roomExecutor.shutdown()
             root.toFile().deleteRecursively()
         }
     }).around(compose)
 
-    private fun openDatabase() = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).build()
-        .also { database = it }
+    // TEST-FLAKES round 2: the database's own Room threads, which the rule waits for; Room's
+    // default pool is shared by the whole test JVM (the storage total did not show within 5 s).
+    private fun openDatabase() = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java)
+        .onExecutor(roomExecutor).build()
+        .also { database = it; compose.registerIdlingResource(roomExecutor) }
 
     private fun show(scale: Float = 1f, content: @Composable (KudosSettings) -> Unit) {
         compose.setContent {
