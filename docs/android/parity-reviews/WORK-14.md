@@ -193,6 +193,20 @@ list's measure, the same test that fails on the wave2 base run 50622764079 and t
 `CoverArtBackupTest` (flaky list). Kokoro variant: `SettingsSet1ParityTest` (flaky list) and
 `QueueSectionsScreenTest.sortOpensSortNewAndKeepSortsTheWork` (LIB-5's swipe-hint wait at line 140; not on the
 flaky list, outside this package, and it failed the same way on this branch before round 1, run 50673063058).
-Failed jobs rerun; result below.
+Failed jobs rerun three times (the most the gate allows):
 
-CI_FINAL_PLACEHOLDER
+- Attempt 2: each job failed only `QueueSectionsScreenTest.sortOpensSortNewAndKeepSortsTheWork` (as above).
+- Attempt 3: Kokoro failed only `SettingsSet1ParityTest` (flaky list); QueueSectionsScreenTest passed. Build and unit
+  tests ran out of test heap (`OutOfMemoryError` in `ManifestRound4Test`, `ManifestRound5Test` and
+  `CommentsViewModelDraftTest`; 5017 of 5299 tests ran), as the LIB-5 run 50622733694 did; no WORK-14 test involved.
+- **Attempt 4 (final): passes the gate.** Build and unit tests: 5299 tests, 1 failed, `Parity3hgControlsTest`
+  (flaky list; "performMeasureAndLayout called during measure layout"). Kokoro variant: 5299 tests, 1 failed,
+  `SettingsA66ParityTest` (flaky list). Nothing outside the flaky list failed, and every WORK-14 test passed in
+  every attempt.
+
+For the orchestrator: `QueueSectionsScreenTest.sortOpensSortNewAndKeepSortsTheWork` (LIB-5) failed in four of the
+eight job runs on this branch and passed in the rest; it waits 5 seconds for the swipe hint inside the Sort New
+dialog. It looks like a timing flake under load, not a WORK-14 effect (this package touches nothing in the queue
+screens); a candidate for the flaky list or a longer wait in LIB-5's test.
+
+Final CI: run 50707802399 (commit bc6735bb), attempt 4: pass by the gate (only flaky-list tests failed).
