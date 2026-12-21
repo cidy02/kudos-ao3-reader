@@ -1,8 +1,26 @@
 package io.github.cidy02.kudos.reader
 
+import kotlin.math.roundToInt
+
 /** iOS's speech estimate; the position card keeps its separate silent-reading pace. */
 object ReaderTimeEstimate {
     data class Timing(val duration: Double, val elapsed: Double)
+
+    /** iOS `secondsPerPosition`: one Readium position (~1 KB) at a silent-reading pace. */
+    const val SECONDS_PER_POSITION = 55.0
+
+    /** iOS `readingWordsPerMinute`: silent reading speed behind every "time left" label. */
+    const val READING_WORDS_PER_MINUTE = 200.0
+
+    /** iOS `minutes(forPositions:)`: minutes for [count] positions, rounded to the nearest minute. */
+    fun minutesForPositions(count: Int): Int =
+        maxOf(0, (maxOf(0, count) * SECONDS_PER_POSITION / 60.0).roundToInt())
+
+    /** iOS `durationLabel(minutes:)`: "12 min" / "1 hr" / "1 hr 5 min", no "left" suffix. */
+    fun durationLabel(minutes: Int): String = ReaderProgressDisplay.durationLabel(minutes)
+
+    /** iOS `workRemainingLabel(positions:)`: "1 hr 5 min left". */
+    fun workRemainingLabel(positions: Int): String = "${durationLabel(minutesForPositions(positions))} left"
 
     fun ttsSecondsPerPosition(rate: Double): Double =
         (200.0 * 55.0 / 60.0) / maxOf(0.01, 160.0 * rate) * 60.0

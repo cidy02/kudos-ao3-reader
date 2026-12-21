@@ -421,6 +421,8 @@ private fun ReaderReading(
             }
             val tocEntries = remember(publication) { ReadiumTocAdapter.entries(publication) }
             val sections = remember(publication) { ReadiumTocAdapter.sections(publication) }
+            // Story chapters' word counts for Contents' time estimates (iOS `ChapterLengthCache`).
+            val chapterLengths = io.github.cidy02.kudos.works.rememberChapterLengths(state.work)
             val initialLocator = remember(publication, state.restoreTarget, state.openingStoryChapter) {
                 // An AO3 chapter link opens at the start of that chapter (iOS `initialSpineIndex`
                 // wins over the saved locator); a chapter this copy lacks opens as usual.
@@ -497,10 +499,10 @@ private fun ReaderReading(
                     }
                 )
             }
-            fun bookmarkChapter(entry: ReaderTocEntry, editNote: Boolean = false) {
-                val locator = ReadiumTocAdapter.chapterStartLocator(positions, entry.href) ?: return
+            fun bookmarkChapter(section: ReaderSection, editNote: Boolean = false) {
+                val locator = ReadiumTocAdapter.chapterStartLocator(positions, section.href) ?: return
                 val progress = ReadiumProgressAdapter.toReaderProgress(publication, locator)
-                viewModel.addBookmarkAtProgress(progress, progress.locatorJson.orEmpty(), entry.title, editNote)
+                viewModel.addBookmarkAtProgress(progress, progress.locatorJson.orEmpty(), section.title, editNote)
             }
             var scrubOriginLocator by remember(publication) { mutableStateOf<Locator?>(null) }
             // READ-10 (iOS `ReadiumBook` turn attribution): an edge tap or key Readium accepts is
@@ -819,7 +821,8 @@ private fun ReaderReading(
                             onFind = { showSearchSheet = true },
                             onComments = onOpenComments,
                             onSettings = { settingsSheet = ReaderSettingsSheet.Display },
-                            onRebuild = if (staleConversion) ({ rebuildingOriginal = true }) else null
+                            onRebuild = if (staleConversion) ({ rebuildingOriginal = true }) else null,
+                            bookmarkCount = state.bookmarks.size + state.highlights.size
                         )
 
                         // Round Actions
@@ -1150,10 +1153,7 @@ private fun ReaderReading(
                     ?.let(ReadiumNavigatorController::locatorFromJson) ?: initialLocator
                 // Match the live href against sections, exactly as grouping does.
                 // A position-list index can drift when a spine item has no positions.
-                val currentSpineIndex = currentLocator?.let { locator ->
-                    val key = ReaderSectionBuilder.hrefKey(locator.href.toString())
-                    sections.firstOrNull { ReaderSectionBuilder.hrefKey(it.href) == key }?.spineIndex
-                }
+                val currentSpineIndex = readerSectionSpineIndex(currentLocator, sections)
                 ReaderSearchSheet(
                     publication = publication,
                     sections = sections,
@@ -1225,14 +1225,28 @@ private fun ReaderReading(
                 ) {
                     SheetSystemBars(tokens)
                     CompositionLocalProvider(LocalKudosTokens provides tokens) {
+                        val contentsLocator = state.liveProgress?.locatorJson
+                            ?.let(ReadiumNavigatorController::locatorFromJson)
+                        val contentsWorkRemaining = contentsLocator?.locations?.position
+                            ?.takeIf { positions.isNotEmpty() }
+                            ?.let { (positions.sumOf { chapter -> chapter.size } - it).coerceAtLeast(0) }
                         ReaderContentsSheet(
-                            entries = tocEntries,
+                            sections = sections,
                             bookmarks = state.bookmarks,
                             highlights = state.highlights,
                             initialTab = tocInitialTab,
-                            onSelectEntry = { entry ->
-                                val link = ReadiumTocAdapter.resolveLink(publication, entry)
-                                if (link != null) {
+                            title = state.work.title,
+                            // iOS `currentSpineIndex ?? work.lastSpineIndex`, matched by href as Find does.
+                            currentSpineIndex = readerSectionSpineIndex(contentsLocator ?: initialLocator, sections)
+                                ?: state.liveProgress?.spineIndex ?: state.work.lastSpineIndex,
+                            currentChapterProgression = contentsLocator?.locations?.progression
+                                ?: state.work.lastScrollFraction.takeIf { it > 0 } ?: 0.0,
+                            storyChapterWords = chapterLengths?.words,
+                            progressLabel = ReaderProgressDisplay.percent(state.liveProgress)
+                                ?.let { ReaderContentsLabels.progress(it, contentsWorkRemaining) },
+                            onSelectSection = { section ->
+                                // iOS `go(toSpineIndex:)`: the spine item's own link.
+                                publication.readingOrder.getOrNull(section.spineIndex)?.let { link ->
                                     navigatorController.go(link, animated = true)
                                 }
                                 scope.launch {
@@ -1256,12 +1270,12 @@ private fun ReaderReading(
                             onDeleteAnnotation = { annotation ->
                                 viewModel.deleteAnnotation(annotation.id)
                             },
-                            onBookmarkEntry = { bookmarkChapter(it) },
-                            onAddNoteToEntry = { entry ->
+                            onBookmarkSection = { bookmarkChapter(it) },
+                            onAddNoteToSection = { section ->
                                 scope.launch {
                                     sheetState.hide()
                                     showTocSheet = false
-                                    bookmarkChapter(entry, editNote = true)
+                                    bookmarkChapter(section, editNote = true)
                                 }
                             },
                             onDone = {
@@ -1270,8 +1284,8 @@ private fun ReaderReading(
                                     showTocSheet = false
                                 }
                             },
-                            startPercent = { entry ->
-                                ReadiumTocAdapter.chapterStartLocator(positions, entry.href)
+                            startPercent = { section ->
+                                ReadiumTocAdapter.chapterStartLocator(positions, section.href)
                                     ?.locations?.totalProgression?.let { (it * 100).roundToInt() }
                             }
                         )
@@ -1572,3 +1586,12 @@ internal fun readerChromeTokens(
     return KudosTokens.of(readerTheme, userAccent)
 }
 
+/**
+ * The [ReaderSection] spine index of [locator], matched by href as Find in Work's grouping
+ * does: a position-list index can drift when a spine item has no positions (iOS
+ * `ReadiumReaderView.currentSpineIndex`).
+ */
+internal fun readerSectionSpineIndex(locator: Locator?, sections: List<ReaderSection>): Int? {
+    val key = ReaderSectionBuilder.hrefKey(locator?.href?.toString() ?: return null)
+    return sections.firstOrNull { ReaderSectionBuilder.hrefKey(it.href) == key }?.spineIndex
+}

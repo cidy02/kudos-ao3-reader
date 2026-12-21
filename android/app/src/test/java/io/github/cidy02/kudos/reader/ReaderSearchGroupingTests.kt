@@ -1,6 +1,7 @@
 package io.github.cidy02.kudos.reader
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -85,5 +86,32 @@ class ReaderSearchGroupingTests {
         val group = ReaderSearchGrouping.grouped(listOf("ch2.xhtml"), { it }, sections, 4).single()
         assertEquals(4, group.spineIndex)
         assertEquals("This Chapter", group.title)
+    }
+
+    /** READ-11 (iOS `ReaderSearchView.visibleGroups` / `resultList`): the This Chapter scope. */
+    @Test
+    fun thisChapterScopeKeepsOnlyTheCurrentChapterAndSaysWhenItHasNone() {
+        val groups = ReaderSearchGrouping.grouped(
+            listOf("ch1.xhtml", "ch3.xhtml", "ch3.xhtml"), { it }, sections(), 2
+        )
+        val thisChapter = ReaderSearchGrouping.visibleGroups(groups, ReaderSearchCopy.Scope.ThisChapter, 2)
+        assertEquals(listOf("This Chapter (Ch. 3)"), thisChapter.map { it.title })
+        assertEquals(groups, ReaderSearchGrouping.visibleGroups(groups, ReaderSearchCopy.Scope.WholeWork, 2))
+        // No live chapter: the scope can't narrow anything.
+        assertEquals(groups, ReaderSearchGrouping.visibleGroups(groups, ReaderSearchCopy.Scope.ThisChapter, null))
+
+        val elsewhere = ReaderSearchGrouping.grouped(listOf("ch1.xhtml"), { it }, sections(), 1)
+        val none = ReaderSearchGrouping.visibleGroups(elsewhere, ReaderSearchCopy.Scope.ThisChapter, 1)
+        assertTrue(none.isEmpty())
+        // Still paging toward chapter 2: "Searching…", not the empty view.
+        val pending = ReaderSearchGrouping.isCurrentChapterPending(elsewhere, true, 1)
+        assertTrue(pending)
+        assertFalse(ReaderSearchGrouping.showsEmptyThisChapter(ReaderSearchCopy.Scope.ThisChapter, pending, none))
+        // Finished: say so, and only in This Chapter.
+        assertFalse(ReaderSearchGrouping.isCurrentChapterPending(elsewhere, false, 1))
+        assertTrue(ReaderSearchGrouping.showsEmptyThisChapter(ReaderSearchCopy.Scope.ThisChapter, false, none))
+        assertFalse(ReaderSearchGrouping.showsEmptyThisChapter(ReaderSearchCopy.Scope.WholeWork, false, none))
+        // The current chapter's group landing first ends the wait.
+        assertFalse(ReaderSearchGrouping.isCurrentChapterPending(groups, true, 2))
     }
 }

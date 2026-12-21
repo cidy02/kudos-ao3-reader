@@ -162,4 +162,16 @@ class ReaderFanMenuTest {
         assertFalse("a page away, though within 2% of the work",
             readerIsBookmarked(marks, ReaderProgress(2, 0.4, at(41), totalProgression = 0.401)))
     }
+
+    /** READ-11 (iOS `bookmarksPillTitle`): the pill counts this work's bookmarks and highlights. */
+    @Test
+    fun theBookmarksPillCountsTheWorksMarks() {
+        fun pills(count: Int, percent: Int?) = readerFanPills(
+            percent = percent, searchable = true, ao3WorkId = null, commentsChapter = null,
+            onContents = {}, onFind = {}, onComments = { _, _ -> }, onSettings = {}, bookmarkCount = count
+        )
+        assertEquals("Bookmarks & Highlights · 5", pills(5, 22).single { it.id == "bookmarks" }.title)
+        assertEquals("Bookmarks & Highlights", pills(0, null).single { it.id == "bookmarks" }.title)
+        assertEquals("Contents · 22%", pills(5, 22).single { it.id == "contents" }.title)
+    }
 }
