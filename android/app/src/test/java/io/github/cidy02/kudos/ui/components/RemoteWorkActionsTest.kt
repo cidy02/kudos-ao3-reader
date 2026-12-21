@@ -4,7 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -17,6 +17,8 @@ import io.github.cidy02.kudos.files.WorkFileStore
 import io.github.cidy02.kudos.library.ReadingQueueRepository
 import io.github.cidy02.kudos.network.ao3.*
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
+import io.github.cidy02.kudos.testing.IdlingRoomExecutor
+import io.github.cidy02.kudos.testing.onExecutor
 import io.github.cidy02.kudos.network.ao3.work.AO3EpubDownloader
 import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadataRepository
 import io.github.cidy02.kudos.ui.theme.KudosTheme
@@ -33,6 +35,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+/**
+ * TEST-FLAKES round 2: the v2 rule keeps the rows' coroutines on the main thread, and the database
+ * runs on its own executor that the rule waits for, so `waitForIdle()` (and the `@After`) cover a
+ * read a row started. With the v1 rule and Room's shared pool, a row's Saved for Later read could
+ * still be running when `@After` closed the database ("connection pool has been closed").
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, qualifiers = "w411dp-h1800dp")
 class RemoteWorkActionsTest {
@@ -48,6 +56,7 @@ class RemoteWorkActionsTest {
     private val settingsScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val downloadScope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private val gate = PrivacyGate()
+    private val roomExecutor = IdlingRoomExecutor()
     private val opened = mutableListOf<String>()
     private var requests = 0
     private var selectionTaps = 0
@@ -56,7 +65,9 @@ class RemoteWorkActionsTest {
 
     @Before fun setUp() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).allowMainThreadQueries().build()
+        database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).allowMainThreadQueries()
+            .onExecutor(roomExecutor).build()
+        compose.registerIdlingResource(roomExecutor)
         store = WorkFileStore(directory.resolve("files"))
         works = WorkRepository(database, store)
         queues = ReadingQueueRepository(database)
@@ -78,7 +89,7 @@ class RemoteWorkActionsTest {
     @After fun tearDown() {
         // Writes started from the UI finish before the database closes under them.
         compose.waitForIdle()
-        settingsScope.cancel(); downloadScope.cancel(); database.close()
+        settingsScope.cancel(); downloadScope.cancel(); database.close(); roomExecutor.shutdown()
         directory.toFile().deleteRecursively()
     }
 
@@ -100,6 +111,10 @@ class RemoteWorkActionsTest {
                 }
             }
         }
+    }
+
+    private fun awaitQueuePickerIdle() {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction() and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun awaitText(text: String) {
@@ -169,8 +184,11 @@ class RemoteWorkActionsTest {
         awaitText("My queue")
         val created = runBlocking { queues.listQueues().single { it.displayName == "My queue" } }
         compose.waitUntil(10_000) { runBlocking { queues.listWorks(created.id).size == 1 } }
+        // The picker ignores taps until the reload after a change is done (TEST-FLAKES round 1):
+        // wait for its field to be enabled again, then check the row is.
+        awaitQueuePickerIdle()
         // Selecting it again removes membership and keeps the work.
-        compose.onNodeWithText("My queue").performClick()
+        compose.onNodeWithText("My queue").assertIsEnabled().performClick()
         compose.waitUntil(10_000) { runBlocking { queues.listWorks(created.id).isEmpty() } }
         assertEquals(0, requests)
     }
