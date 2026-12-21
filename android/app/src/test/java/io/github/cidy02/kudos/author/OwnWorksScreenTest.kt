@@ -7,7 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import io.github.cidy02.kudos.app.LocalPushedShellChrome
 import io.github.cidy02.kudos.app.PushedShellChrome
 import io.github.cidy02.kudos.network.ao3.*
@@ -30,6 +30,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+/**
+ * TEST-FLAKES round 2: the v2 rule keeps the page's coroutines on the main thread. With the v1
+ * rule (an unconfined test dispatcher) a reload went on on a Dispatchers.IO thread after the
+ * header's `withContext(Dispatchers.IO)`, so the list was cleared and refilled from that thread
+ * while the main thread measured it (an IndexOutOfBounds in the lazy list) and after
+ * `waitForIdle()` had returned (no "Edit 1" yet). On a phone those coroutines run on Main.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w411dp-h2600dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -88,6 +95,19 @@ class OwnWorksScreenTest {
             val expectedTitle = if (username == "AO3_Reader") title else "Two Voices at Dawn"
             compose.waitUntil(15_000) { compose.onAllNodesWithText(expectedTitle).fetchSemanticsNodes().isNotEmpty() }
         }
+    }
+    /**
+     * The page reads the header, then the list, then the totals once the list is in: the totals'
+     * read is the reload's last step, so the list has been replaced by then. Waiting only for the
+     * list's request let the check run while that request's answer was still being shown.
+     */
+    private fun awaitReloadAfterWrite(after: Int, dashboard: String, works: String) {
+        compose.waitUntil(15_000) {
+            requests.drop(after).let { reads ->
+                dashboard in reads && works in reads && reads.any { it.endsWith("/users/AO3_Reader/stats") }
+            }
+        }
+        compose.waitForIdle()
     }
     private fun idleRequests(count: Int) {
         compose.waitForIdle()
@@ -176,8 +196,7 @@ class OwnWorksScreenTest {
         compose.onNodeWithText("Pseud").performTextInput("Writer")
         val formOpen = requests.size
         compose.onNodeWithContentDescription("Save").performClick()
-        compose.waitUntil(15_000) { requests.drop(formOpen).let { dashboard in it && works in it } }
-        compose.waitForIdle()
+        awaitReloadAfterWrite(formOpen, dashboard, works)
         compose.onNodeWithText("Edit 1").assertExists() // the selection stays, as on iOS
     }
     /** A work saved from its row's Edit went back to the list as it was read before the Save. */
@@ -191,8 +210,7 @@ class OwnWorksScreenTest {
         (compose.onAllNodesWithContentDescription("Save").fetchSemanticsNodes().isNotEmpty()).let { described ->
             if (described) compose.onNodeWithContentDescription("Save").performClick() else compose.onNodeWithText("Save").performClick()
         }
-        compose.waitUntil(15_000) { requests.drop(formOpen).let { dashboard in it && works in it } }
-        compose.waitForIdle()
+        awaitReloadAfterWrite(formOpen, dashboard, works)
         compose.onNodeWithContentDescription("Select Works").assertExists() // back on the list
         assertEquals(1, recorder.posts.size)
     }
