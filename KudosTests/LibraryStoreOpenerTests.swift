@@ -250,7 +250,8 @@ struct LibraryStoreOpenerTests {
         ).filter { $0.hasPrefix("Z") && !$0.hasPrefix("Z_") }
         for table in tables where sqliteIdentifier(table) {
             let columns = try columnNames(db, table: table)
-            if columns.contains("ZTITLE"), columns.contains("ZWORDCOUNT") {
+            // SavedSeries also has ZTITLE and ZWORDCOUNT. ZAUTHOR is SavedWork.
+            if columns.contains("ZAUTHOR"), columns.contains("ZREADIUMLOCATOR") {
                 return table
             }
         }
