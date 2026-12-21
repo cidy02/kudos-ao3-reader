@@ -97,10 +97,23 @@ enum LibraryStoreOpener {
         guard let model = NSManagedObjectModel.makeManagedObjectModel(for: schema) else {
             return true
         }
+        // Opening the live sqlite rewrites its `-shm` when a WAL frame is still
+        // uncheckpointed, including a read-only metadata read. Inspect a copy.
+        // `open` is what touches the live file, and only after this returns false.
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kudos-store-probe-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let copyURL = directory.appendingPathComponent(url.lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try copyStoreFiles(from: url, to: copyURL)
+        } catch {
+            return true
+        }
         let metadata: [String: Any]
         do {
             metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
-                ofType: NSSQLiteStoreType, at: url
+                ofType: NSSQLiteStoreType, at: copyURL
             )
         } catch {
             // Unreadable metadata. Do not hand the file to the migrator.
@@ -131,7 +144,7 @@ enum LibraryStoreOpener {
         // Same names, different hashes. An added column is still a newer store:
         // lightweight migration drops it. Compare a copy with this schema, and
         // migrate that copy only when every table and column is already here.
-        return !copyKeepsRows(url)
+        return !copyKeepsRows(copyURL, in: directory)
     }
 
     /// True when `NSStoreModelVersionIdentifiers` contains a `Schema.Version`
@@ -179,19 +192,11 @@ enum LibraryStoreOpener {
         return true
     }
 
-    private static func copyKeepsRows(_ source: URL) -> Bool {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kudos-store-probe-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let copyURL = directory.appendingPathComponent(source.lastPathComponent)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try copyStoreFiles(from: source, to: copyURL)
-        } catch {
-            return false
-        }
+    /// `copyURL` is the copy `refusesExistingStore` already made. This never
+    /// opens the live store.
+    private static func copyKeepsRows(_ copyURL: URL, in directory: URL) -> Bool {
         // A table or column this schema lacks would be dropped by the migration
-        // below. Refuse before that, and do not open the live file.
+        // below. Refuse before that.
         if storeAddsStructure(copyURL, in: directory) {
             return false
         }
