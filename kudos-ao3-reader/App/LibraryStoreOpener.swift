@@ -106,6 +106,11 @@ enum LibraryStoreOpener {
             // Unreadable metadata. Do not hand the file to the migrator.
             return true
         }
+        // A higher schema version was written by a newer Kudos, even when the
+        // entity hashes happen to match.
+        if metadataHasNewerSchemaVersion(metadata) {
+            return true
+        }
         // Hash equality. True for this schema. False for an older store and a
         // newer one, so it is not itself the refusal.
         if model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) {
@@ -123,10 +128,43 @@ enum LibraryStoreOpener {
         if storeOnlyLacksEntities(storeHashes, modelHashes: modelHashes) {
             return false
         }
-        // Same names, different hashes. Migrate a copy. Rows that survive are
-        // an older store; a throw or an empty copy is not, and the original
-        // file is never opened.
+        // Same names, different hashes. An added column is still a newer store:
+        // lightweight migration drops it. Compare a copy with this schema, and
+        // migrate that copy only when every table and column is already here.
         return !copyKeepsRows(url)
+    }
+
+    /// True when `NSStoreModelVersionIdentifiers` contains a `Schema.Version`
+    /// newer than this build. Unparseable identifiers are ignored.
+    private static func metadataHasNewerSchemaVersion(_ metadata: [String: Any]) -> Bool {
+        let current = schema.version
+        for text in versionIdentifierStrings(metadata[NSStoreModelVersionIdentifiersKey]) {
+            guard let found = schemaVersion(parsing: text), found > current else { continue }
+            return true
+        }
+        return false
+    }
+
+    private static func versionIdentifierStrings(_ raw: Any?) -> [String] {
+        if let texts = raw as? [String] { return texts }
+        if let texts = raw as? [Any] { return texts.compactMap { $0 as? String } }
+        if let text = raw as? String { return [text] }
+        return []
+    }
+
+    private static func schemaVersion(parsing text: String) -> Schema.Version? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body: String
+        if trimmed.hasPrefix("Version("), trimmed.hasSuffix(")") {
+            body = String(trimmed.dropFirst("Version(".count).dropLast())
+        } else if trimmed.allSatisfy({ $0.isNumber || $0 == "." }) {
+            body = trimmed
+        } else {
+            return nil
+        }
+        let numbers = body.split { $0 == "." || $0 == "," || $0.isWhitespace }.compactMap { Int($0) }
+        guard numbers.count == 3, numbers.allSatisfy({ $0 >= 0 }) else { return nil }
+        return Schema.Version(numbers[0], numbers[1], numbers[2])
     }
 
     private static func storeOnlyLacksEntities(
@@ -152,16 +190,90 @@ enum LibraryStoreOpener {
         } catch {
             return false
         }
-        let before = sqliteEntityRowCount(at: copyURL)
+        // A table or column this schema lacks would be dropped by the migration
+        // below. Refuse before that, and do not open the live file.
+        if storeAddsStructure(copyURL, in: directory) {
+            return false
+        }
+        guard let before = sqliteEntityRowCount(at: copyURL) else { return false }
         do {
             try migrateCopy(at: copyURL)
         } catch {
             return false
         }
-        if let before, before > 0, let after = sqliteEntityRowCount(at: copyURL), after < before {
-            return false
-        }
+        guard let after = sqliteEntityRowCount(at: copyURL), after >= before else { return false }
         return true
+    }
+
+    /// True when `copyURL` has an entity table or column that an empty store of
+    /// this schema does not, or a shared column whose declared type differs.
+    /// Unreadable sqlite is treated as newer so the live file stays closed.
+    private static func storeAddsStructure(_ copyURL: URL, in directory: URL) -> Bool {
+        let referenceURL = directory.appendingPathComponent("Reference.store")
+        do {
+            try writeEmptyReference(at: referenceURL)
+        } catch {
+            return true
+        }
+        guard let store = sqliteColumns(at: copyURL), let reference = sqliteColumns(at: referenceURL) else {
+            return true
+        }
+        for (table, columns) in store {
+            guard let referenceColumns = reference[table] else { return true }
+            var referenceTypes: [String: String] = [:]
+            for column in referenceColumns {
+                referenceTypes[column.name] = column.type
+            }
+            for column in columns {
+                guard let referenceType = referenceTypes[column.name] else { return true }
+                if referenceType != column.type { return true }
+            }
+        }
+        return false
+    }
+
+    private static func writeEmptyReference(at url: URL) throws {
+        let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [configuration])
+        withExtendedLifetime(container) {}
+    }
+
+    private struct SQLiteColumn {
+        var name: String
+        var type: String
+    }
+
+    private static func sqliteColumns(at url: URL) -> [String: [SQLiteColumn]]? {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            if db != nil { sqlite3_close(db) }
+            return nil
+        }
+        defer { sqlite3_close(db) }
+        guard let tables = sqliteEntityTables(db) else { return nil }
+        var columns: [String: [SQLiteColumn]] = [:]
+        for table in tables {
+            guard let info = sqliteTableInfo(db, table: table) else { return nil }
+            columns[table] = info
+        }
+        return columns
+    }
+
+    private static func sqliteTableInfo(_ db: OpaquePointer, table: String) -> [SQLiteColumn]? {
+        guard sqliteIdentifier(table) else { return nil }
+        var statement: OpaquePointer?
+        let sql = "PRAGMA table_info(\"\(table)\")"
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            return nil
+        }
+        defer { sqlite3_finalize(statement) }
+        var columns: [SQLiteColumn] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let name = sqliteColumnText(statement, 1) else { continue }
+            let type = (sqliteColumnText(statement, 2) ?? "").uppercased()
+            columns.append(SQLiteColumn(name: name, type: type))
+        }
+        return columns
     }
 
     private static func migrateCopy(at url: URL) throws {
@@ -173,7 +285,7 @@ enum LibraryStoreOpener {
     private static func copyStoreFiles(from source: URL, to destination: URL) throws {
         let manager = FileManager.default
         try manager.copyItem(at: source, to: destination)
-        for suffix in ["-wal", "-shm"] {
+        for suffix in ["-wal", "-shm", "-journal"] {
             let side = URL(fileURLWithPath: source.path + suffix)
             guard manager.fileExists(atPath: side.path) else { continue }
             try manager.copyItem(at: side, to: URL(fileURLWithPath: destination.path + suffix))
@@ -184,7 +296,7 @@ enum LibraryStoreOpener {
     /// file cannot be read. Used only to tell a migration from an emptied copy.
     private static func sqliteEntityRowCount(at url: URL) -> Int? {
         var db: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
             if db != nil { sqlite3_close(db) }
             return nil
         }
