@@ -97,7 +97,7 @@ class QueueSectionsScreenTest {
             compose.waitUntil(timeoutMillis, condition)
         } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
             throw AssertionError("Not shown: $what. On screen:\n" +
-                compose.onAllNodes(isRoot(), useUnmergedTree = true).printToString(), timeout)
+                compose.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = Int.MAX_VALUE), timeout)
         }
     }
 

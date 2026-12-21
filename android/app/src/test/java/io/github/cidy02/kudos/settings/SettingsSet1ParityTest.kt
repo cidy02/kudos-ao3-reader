@@ -287,7 +287,7 @@ class SettingsSet1ParityTest {
             // TEST-FLAKES round 2: not fixed yet; say whether the page was still measuring or showed
             // another total, so the next failure tells which.
             throw AssertionError("$total not shown. On screen:\n" +
-                compose.onAllNodes(isRoot()).printToString(), timeout)
+                compose.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE), timeout)
         }
         assertOrder("Kudos on this device", "Downloads", "Download on subscribe", "Keep works you read",
             "Preserve series", "Library", "Show zero counts", "Confirm before deleting", "AO3", "Check Availability")
