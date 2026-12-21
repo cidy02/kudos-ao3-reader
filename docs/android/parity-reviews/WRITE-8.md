@@ -163,7 +163,7 @@ the Select screen.
 
 - Studio Select (bulk edit, orphan, delete), Import from a URL, the Ideas inbox above local drafts.
 - Posted-chapter editing and Work Details from Work Files (WRITE-9); they open the work form for now.
-- Swipe actions (decision 7) and the privacy boundary.
+- Swipe actions (decision 7). (The Work Files privacy boundary was added in review round 1, below.)
 
 ## CI
 
@@ -179,3 +179,99 @@ Final gate: run 50704309153 (workflow "Android") on ea21272d, attempt 1.
 Earlier run 50674198523 on 0e037e95: attempt 1 failed `LibraryDashboardParityTest` (not this package's, see the
 self-review notes); attempt 2 failed `StudioDocumentsScreenTest > recentlyDeletedListsTheBinAndRestoresAWork`, fixed
 in ea21272d (see Tests added).
+
+## Review round 1
+
+The adversarial review (verdict FIX) found three P2 defects and five P3 notes. Fixed on commits c501827f (code) and
+d8261567 (tests and the notify-before-reload change).
+
+### P2-1: leaving Files mid-import left a partial manuscript and dropped the import (fixed)
+
+- The import no longer runs in `StudioDocumentsFiles`' `rememberCoroutineScope`. `StudioDocumentsModel.startImport`
+  runs it in the Writing entry's ViewModel scope (`WritingStudioHolder` attaches `viewModelScope`), as iOS runs it in
+  an unstructured `Task`. Leaving Files, switching section or tab, or rotating no longer cancels it.
+- The model keeps `isImporting`, `importError` and `importedToOpen`. `StudioDocumentsSection` opens the new manuscript
+  when Documents is on screen (iOS `importedRoute` with `navigationDestination`) and shows "Couldn't Import Document".
+- `StudioDocumentImporter` runs its three store writes (create, add chapter, save body) under `NonCancellable`. If a
+  later step fails, it moves the new work to the bin and deletes it there, so nothing half-made is kept.
+- Tests (`StudioDocumentImportReviewTests`): `aSaveThatFailsAfterTheWorkExistsLeavesNothingBehind`, which fails on the
+  old code because the work and its empty chapter stayed; `cancellingTheCallerMidImportStillFinishesTheManuscript`,
+  which cancels the caller between the chapter and its body and fails on the old code; and
+  `anImportOutlivesTheFilesScopeThatStartedIt` and `aFailedImportShowsItsMessageAndOpensNothing` for the model.
+- Difference from iOS: an import that ends while the writer is outside Documents opens its editor the next time
+  Documents shows. iOS behaves the same way through its state-driven route. If this is unwanted, clear
+  `importedToOpen` in `takeImportedToOpen` callers when the section is not visible.
+
+### P2-2: Work Files forgot a manuscript it had just made after a round trip (fixed)
+
+- `StudioWorkFilesController.reloadLocal` now handles an AO3-only folder that has no `localWork`: it adopts the newest
+  manuscript linked to that AO3 work (`StudioAddChapterPlanner.existingLocalWorkID`), the one Add Chapter and a story
+  note would reuse. iOS keeps the same manuscript in `@State localWork`.
+- Test: `StudioWorkFilesControllerTests.anAO3OnlyFolderRebuiltAfterARoundTripKeepsTheManuscriptItMade`. It rebuilds
+  the controller from the same AO3-only item, which is what the nav destination does. On the old code `localWork`
+  stays null and the note is missing.
+- Not done: the controller is still held in `remember` rather than a ViewModel. With the adoption that no longer loses
+  data. The remaining effect is that the chapter index is re-shown from `StudioWorkChaptersCache` on return.
+
+### P2-3: Work Files had no privacy boundary (fixed)
+
+- New `StudioWorkFilesPrivacy` ports iOS `WorkPrivacyTarget.ownManuscript(ao3ID:rating:in:)` and
+  `PrivacyGate.isConcealed(CanonicalWork)`:
+  - A folder with no AO3 work is not covered, and neither is one whose rating is unknown both in the listing
+    (`StudioWorkItem.ao3Rating`) and in a library copy.
+  - Otherwise a known adult rating covers the folder in either mode until it is revealed.
+  - A blank rating on one side defers to a known rating on the other, as iOS does.
+  - Revealing reveals the library copy and the AO3 id together. A copy in Recently Deleted does not count.
+- The `StudioWorkFiles` route reads Hide Mature (`LibraryPrivacy.UNREAD_SETTING` until the setting is read), the
+  Library and the `PrivacyGate` state. While the folder is covered, the screen shows "Hidden mature work" with Reveal
+  (through `PrivacyGate.reveal`, biometric when that setting is on) and Close.
+  - The bar's actions are hidden, and nothing is read from the store or from AO3.
+  - A relock closes the rename and delete prompts, the More menu, the story-note sheet and the error alert (iOS
+    `onConceal`).
+  - Every controller action returns early while the folder is covered, as iOS's `guard privacy.allows` does.
+- Difference from iOS: iOS replaces the story-note sheet's content with the placeholder and leaves the sheet up.
+  Android closes the sheet. Either way the typed note is lost (SwiftUI drops the sheet's state when the boundary
+  swaps it out).
+- Tests: `StudioWorkFilesPrivacyTests` (5 cases for the rules);
+  `StudioWorkFilesControllerTests.aConcealedFolderRefusesEveryChange`; and the Robolectric
+  `StudioWorkFilesScreenTest.aCoveredFolderNamesNothingAndARelockClosesTheOpenPrompt`, which opens Delete Chapter,
+  relocks, finds no title or chapter names, then reveals and finds the prompt still closed.
+
+### P3s
+
+- P3-1, files with no extension (done): `StudioDocumentImporter.nameForImport` adds the extension of the picker's MIME
+  type when the display name has no importable extension, keeping `.doc` so its own message still shows. Tested in
+  `thePickedTypeNamesAFileWhoseNameHasNoExtension`. Left as a follow-up: virtual Google Docs, which need
+  `openTypedAssetFileDescriptor`, still fail with the system's message.
+- P3-2, Recently Deleted tests (done): `StudioDocumentsScreenTest.recentlyDeletedDeleteNowAsksThenRemovesTheWorkForGood`
+  (Cancel keeps the item, Delete Now removes it from the bin and the store) and
+  `recentlyDeletedRestoresAChapterIntoItsWork` (the chapter returns to its old place).
+- P3-3, a late notice lost on leaving (done, though not asked for): Work Files and the bin now call `onChanged` before
+  their reload. Not separately tested.
+- P3-4, the chapter cache (done): `StudioWorkChaptersCache` is cleared whenever the session generation advances
+  (sign-out, account switch and sign-in), next to `AO3PageCache` in `AO3AuthRepository`. This matches iOS
+  `purgeAccountCaches`. Test: `CachedAO3SessionTest.logoutDropsWorkFilesChapterIndexes`. Left as a follow-up: iOS also
+  clears the cache after Studio writes made from screens outside Work Files.
+- P3-5, running out of memory (partly done): an `OutOfMemoryError` while reading, converting or saving fails with the
+  too-large message ("This file is too large to import as a single chapter."), and the model catches it too, so the app
+  no longer crashes. A save that runs out of memory rolls back. Tested in `runningOutOfMemoryFailsAsTooLargeAndRollsBack`.
+  Left as a follow-up: the streaming `<!ENTITY` scan, which would lower peak memory in `DocxReader`.
+
+### Not verified
+
+- No device run. The import surviving a rotation or a tab switch, the biometric Reveal, and the relock on leaving the
+  app (`PrivacyGate.handleScenePhase`) were checked only through the tests above and by reading the code.
+- A Library that has not loaded yet counts as no library copy. For a folder whose listing has no rating but whose
+  library copy is adult, the folder could show for a moment before the cover.
+
+### CI
+
+Run 50720969359 (workflow "Android") on d8261567, attempt 1. The gate passes:
+
+- Build and unit tests: passed, including lint and the release build. BUILD SUCCESSFUL, no test failures.
+- Kokoro v1.0 variant: 5349 tests, 1 failed, 10 skipped. The only failure is
+  `CoverArtBackupTest > aCoverEditLeavesTheWorkClockAloneMarksSyncDirtyAndHealsAFarFutureStamp`, a DataStore
+  `first()` timeout. That test is on LESSONS.md's flaky list and is unrelated to this package. All 17 new tests passed
+  in both jobs.
+- The "CI" workflow (run 50720969372) passed.
+
