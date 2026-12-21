@@ -47,4 +47,17 @@ class CachedAO3SessionTest {
         assertTrue(auth.generation.value > generation)
         assertNull(AO3PageCache.shared.value(key, stale = true))
     }
+
+    /** iOS `purgeAccountCaches` clears `StudioAO3LoadCache` (Work Files' chapter index) on sign-out (WRITE-8 review). */
+    @Test fun logoutDropsWorkFilesChapterIndexes() = runBlocking<Unit> {
+        val auth = AO3AuthRepository(Store(session), cookies)
+        auth.restoreSession()
+        val cache = io.github.cidy02.kudos.writing.studio.files.StudioWorkChaptersCache
+        val key = "reader|${auth.generation.value}|42"
+        cache.put(key, io.github.cidy02.kudos.writing.studio.files.StudioWorkChaptersCache.Entry(
+            listOf(io.github.cidy02.kudos.network.ao3.chapters.AO3ChapterRef(9001, 1, "Drafted, owner only", "2026-10-01")),
+            null, java.time.Instant.parse("2026-11-02T09:00:00Z")))
+        auth.logout()
+        assertNull(cache.get(key))
+    }
 }

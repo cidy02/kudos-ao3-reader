@@ -52,7 +52,8 @@ sealed interface StudioWorkFilesRoute {
 /**
  * The state and actions of iOS `StudioWorkFilesView` (`Studio-Work-Files`): the manuscript's chapters and story notes
  * from the store, the posted work's chapter index from AO3, and rename, duplicate, move, delete, Add Chapter and the
- * story-note edits. Every local change reloads the store's copy and tells Documents ([onChanged]).
+ * story-note edits. Every local change tells Documents ([onChanged]) and then reloads the store's copy, so leaving the
+ * screen during the reload does not lose the notice.
  *
  * Main-confined Compose state; the screen runs the suspending actions in its own scope.
  */
@@ -211,8 +212,8 @@ class StudioWorkFilesController(
         when (val outcome = StudioAddChapterPlanner.perform(currentWork, isSignedIn(), store, mergedChapters.size)) {
             is StudioAddChapterOutcome.OpenedLocal -> {
                 if (localWork?.id != outcome.workID) localWork = store.openWork(outcome.workID)
-                reloadLocal()
                 onChanged()
+                reloadLocal()
                 StudioWorkFilesRoute.LocalChapter(outcome.workID, outcome.chapterID, outcome.workTitle)
             }
             is StudioAddChapterOutcome.OpenAO3 -> StudioWorkFilesRoute.AO3Work(outcome.workID)
@@ -256,8 +257,8 @@ class StudioWorkFilesController(
             } else {
                 store.addStoryNote(workID, kind, name, detail, pinned)
             }
-            reloadLocal()
             onChanged()
+            reloadLocal()
         }
     }
 
@@ -266,8 +267,8 @@ class StudioWorkFilesController(
         val workID = localWork?.id ?: return
         attempt {
             store.updateStoryNote(workID, note.copy(pinned = !note.pinned))
-            reloadLocal()
             onChanged()
+            reloadLocal()
         }
     }
 
@@ -276,8 +277,8 @@ class StudioWorkFilesController(
         val workID = localWork?.id ?: return
         attempt {
             store.deleteStoryNote(workID, note.id)
-            reloadLocal()
             onChanged()
+            reloadLocal()
         }
     }
 
@@ -297,8 +298,8 @@ class StudioWorkFilesController(
         val chapterID = chapter.localChapterID ?: return
         attempt {
             block(workID, chapterID)
-            reloadLocal()
             onChanged()
+            reloadLocal()
         }
     }
 

@@ -57,7 +57,11 @@ class StudioWorkFilesControllerTests {
         wordCount = 4_000, chapters = "2/2", isComplete = true, updatedDate = "2026-10-08",
     )
 
-    private fun controller(item: StudioWorkItem, session: String? = "saltwindow|1") = StudioWorkFilesController(
+    private fun controller(
+        item: StudioWorkItem,
+        session: String? = "saltwindow|1",
+        concealed: () -> Boolean = { false },
+    ) = StudioWorkFilesController(
         initialWork = item,
         store = store,
         isSignedIn = { signedIn },
@@ -68,6 +72,7 @@ class StudioWorkFilesControllerTests {
         onChanged = { changes += 1 },
         sessionKey = { session },
         clock = { clock },
+        isConcealed = concealed,
     )
 
     private suspend fun localItem(title: String, chapters: List<String>): StudioWorkItem {
@@ -217,5 +222,56 @@ class StudioWorkFilesControllerTests {
             StudioStoryNoteDraft.KINDS.map(StudioWorkFilesLogic::storyNoteKindTitle),
         )
         assertEquals("Story notes stay on this device and never go to AO3.", StudioStoryNoteDraft.FOOTER)
+    }
+
+    /**
+     * WRITE-8 review P2-2: the screen rebuilds its controller from Documents' last listing after a round trip, which
+     * predates the manuscript a story note made. iOS keeps it in `@State localWork`; here reloadLocal adopts it.
+     */
+    @Test
+    fun anAO3OnlyFolderRebuiltAfterARoundTripKeepsTheManuscriptItMade() = runBlocking {
+        val item = StudioWorkItem(id = "ao3:42", ao3PostedWork = posted(42, "Harbour Lights"))
+        val first = controller(item)
+        first.saveStoryNote(WritingStoryNoteKind.CHARACTER, "Mara", "Keeper.", false, null)
+        val made = first.localWork!!
+        assertEquals(42, made.ao3WorkID)
+
+        val rebuilt = controller(item)
+        assertNull(rebuilt.localWork)
+        rebuilt.reloadLocal()
+        assertEquals(made.id, rebuilt.localWork?.id)
+        assertEquals(listOf("Mara"), rebuilt.storyNotes.map { it.name })
+
+        // Another note reuses it: nothing is duplicated.
+        rebuilt.saveStoryNote(WritingStoryNoteKind.PLACE, "The Breakwater", "", false, null)
+        assertEquals(1, store.listWorks().size)
+    }
+
+    /** iOS `guard privacy.allows(privacyTarget) else { return }` on every Work Files action. */
+    @Test
+    fun aConcealedFolderRefusesEveryChange() = runBlocking {
+        var concealed = false
+        val controller = controller(localItem("Low Tide", listOf("One", "Two")), concealed = { concealed })
+        controller.saveStoryNote(WritingStoryNoteKind.CHARACTER, "Mara", "", false, null)
+        val workID = controller.localWork!!.id
+        val changesBefore = changes
+        concealed = true
+
+        val first = controller.mergedChapters.first()
+        controller.renameChapter(first, "Ebb")
+        controller.duplicateChapter(first)
+        controller.moveChapter(first, StudioWorkFilesLogic.MoveDirection.Down)
+        controller.deleteChapter(first)
+        controller.renameWork("High Tide")
+        controller.saveStoryNote(WritingStoryNoteKind.PLACE, "The Breakwater", "", false, null)
+        val note = controller.storyNotes.single()
+        controller.togglePin(note)
+        controller.deleteNote(note)
+        assertNull(controller.addChapter())
+
+        assertEquals(changesBefore, changes)
+        assertEquals("Low Tide", store.openWork(workID).title)
+        assertEquals(listOf("One", "Two"), store.listChapters(workID).map { it.title })
+        assertEquals(listOf("Mara" to false), store.listStoryNotes(workID).map { it.name to it.pinned })
     }
 }

@@ -175,4 +175,65 @@ class StudioDocumentsScreenTest {
         assertEquals(1, changes)
         assertEquals(listOf(gone.id), runBlocking { store.listWorks() }.map { it.id })
     }
+
+    /** WRITE-8 review P3-2: Delete Now asks first; Cancel keeps the item, Delete Now removes it for good. */
+    @Test
+    fun recentlyDeletedDeleteNowAsksThenRemovesTheWorkForGood() {
+        var changes = 0
+        val gone = runBlocking { store.createWork("Set aside").also { store.deleteWork(it.id) } }
+        compose.setContent {
+            KudosTheme(KudosThemeMode.Light) {
+                StudioRecentlyDeletedScreen(store = store, onChanged = { changes += 1 }, onBack = {}, clock = { now })
+            }
+        }
+        waitForText("Set aside")
+        compose.onAllNodes(hasContentDescription("Actions for Set aside"), useUnmergedTree = true)[0].performClick()
+        waitForText("Delete Now").performClick()
+        waitForText("Delete Permanently?")
+        waitForText("Cancel").performClick()
+        awaitCondition {
+            compose.onAllNodes(hasText("Delete Permanently?"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(0, changes)
+        assertEquals(listOf(gone.id), runBlocking { store.listRecentlyDeleted() }.map { it.id })
+
+        compose.onAllNodes(hasContentDescription("Actions for Set aside"), useUnmergedTree = true)[0].performClick()
+        waitForText("Delete Now").performClick()
+        waitForText("Delete Permanently?")
+        // The alert's own button, once the closing menu's item has left the tree.
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Delete Now"), useUnmergedTree = true).fetchSemanticsNodes().size == 1
+        }
+        compose.onAllNodes(hasText("Delete Now"), useUnmergedTree = true)[0].performClick()
+        waitForText("Recently Deleted Is Empty")
+        assertEquals(1, changes)
+        assertTrue(runBlocking { store.listRecentlyDeleted() }.isEmpty())
+        assertTrue(runBlocking { store.listWorks() }.isEmpty())
+    }
+
+    /** WRITE-8 review P3-2: a chapter row restores into its work, at its old place. */
+    @Test
+    fun recentlyDeletedRestoresAChapterIntoItsWork() {
+        var changes = 0
+        val work = runBlocking {
+            store.createWork("What the Tide Keeps").also { work ->
+                store.addChapter(work.id, "Spring Tide")
+                val slack = store.addChapter(work.id, "Slack Water")
+                store.addChapter(work.id, "Neap")
+                store.deleteChapter(work.id, slack.id)
+            }
+        }
+        compose.setContent {
+            KudosTheme(KudosThemeMode.Light) {
+                StudioRecentlyDeletedScreen(store = store, onChanged = { changes += 1 }, onBack = {}, clock = { now })
+            }
+        }
+        waitForText("Slack Water")
+        compose.onAllNodes(hasContentDescription("Actions for Slack Water"), useUnmergedTree = true)[0].performClick()
+        waitForText("Restore").performClick()
+        waitForText("Recently Deleted Is Empty")
+        assertEquals(1, changes)
+        assertEquals(listOf("Spring Tide", "Slack Water", "Neap"), runBlocking { store.listChapters(work.id) }.map { it.title })
+        assertEquals(listOf(work.id), runBlocking { store.listWorks() }.map { it.id })
+    }
 }

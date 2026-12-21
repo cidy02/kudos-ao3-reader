@@ -110,8 +110,9 @@ fun StudioRecentlyDeletedScreen(
         scope.launch {
             try {
                 block()
-                reload(sweepExpired = false)
+                // Before the reload: leaving the screen cancels the reload, and the write has happened either way.
                 onChanged()
+                reload(sweepExpired = false)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
