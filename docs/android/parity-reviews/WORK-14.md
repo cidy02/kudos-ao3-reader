@@ -127,7 +127,7 @@ the posting line or Stats (they cover routes, parsing, loading and the overview)
 - "Share Profile" was left as it was, outside this package. Noticed while reading: iOS shows it only on your own Works
   and Series (`isOwnWorksOrSeries`), before Open on AO3; Android shows it on every profile page, after Open on AO3.
   A follow-up row could match it.
-- Other tests that open your own Works were not read one by one; the full suite passed in CI (below).
+- Other tests that open your own Works were not read one by one; the full suite ran in CI (see "Review round 1").
 
 ## Not done
 
@@ -136,4 +136,63 @@ the posting line or Stats (they cover routes, parsing, loading and the overview)
 
 ## CI
 
-See the final section below, filled in after the last run.
+The first round's note recorded no run (the review's P3). The run for the fixed branch is in "Review round 1".
+
+## Review round 1
+
+An adversarial review (verdict FIX: two P2s, no P1) found the following. Each with what was done.
+
+- **P2: a pseud picked after switching segments put the page back on its opening tab.** `tab` was kept per
+  `route.id` and session generation, so a new pseud (or a new session) started a fresh `tab` at `initialTab`:
+  My Works > Series > pick a pseud showed that pseud's Works and read its works list. iOS `selectScope` and
+  `resetForAuthenticationChange` keep `selectedTab`. Fixed: `tab` is now kept for the page
+  (`profile-tab:<user>:<opening pseud>`), so it survives a pseud and a session change, and going back to the first
+  pseud no longer brings back a tab from the old key. The same reset hit the Gifts list: a pseud change after
+  leaving Gifts went back to Gifts (the scope's initial value is the See All's scope). iOS `resetWorksScoping`
+  keeps Gifts only while the Gifts tab shows, so leaving Gifts is now remembered for the page (`leftGifts`) and the
+  next pseud's scope starts on the plain works. Leaving Gifts for Series now also drops the gifts already read (iOS
+  `selectTab` empties `works`), so Works afterwards reads the plain list instead of showing the gifts as Works.
+  Test: `YourWorksSegmentScreenTest.aPseudPickedAfterSwitchingToSeriesStaysOnSeries` (Series stays selected, the
+  pseud's series is read and its works are not; it fails on the old code, which selected Works and read
+  `/pseuds/NightShift/works`).
+- **P2: the "no second read" test could pass with the feature broken, and depended on test order.** The screen's
+  repository used `AO3PageCache.shared`, which the class never cleared, so a second read was a cache hit the test
+  did not count, and a series page cached by an earlier test made `assertEquals(1, /series)` see 0. Fixed: the class
+  clears the shared cache in `@Before`, and its repository gets its own `AO3PageCache(ttlMillis = 0,
+  staleMillis = 0)`, which keeps nothing, so every list asked for again is a request the fake counts. The test now
+  also checks no series read before the tap, and both counts after the last switch.
+- **P3: Stats was offered on the Gifts list.** iOS's condition is `selectedTab == .works`, false on its Gifts tab.
+  Fixed: `!showsGiftsDestination` added. Tests: `statsIsLeftOutOnTheGiftsList`,
+  `leavingTheGiftsListForWorksOffersStatsAgain`.
+- **P3: the Works segment's last count fallback counted whatever list `works` held.** Fixed: the loaded rows count
+  only while they are the plain works list (Works scope, no fandom). Note: iOS's `yourWorksCountText` falls back to
+  `model.works.count` in any scope, so iOS can show the same wrong figure on its Gifts tab or In collections; this
+  is a small, deliberate difference (recorded as a possible iOS bug). To match iOS exactly, pass
+  `works?.works?.size ?: 0` again.
+- **P3: Stats said "AO3 requires login." while the sign-in was still restoring.** Fixed: `WritingStatsScreen` takes
+  `restoring` (from `AO3AuthState.Restoring` in `AppNavHost`) and stays on its loading state without reading, as
+  the drafts screen does. Test: `WritingStatsScreenTest.whileTheSignInIsRestoringItWaitsAndDoesNotAskForALogin`.
+- **P3: `reloadToken` was saved, so a restored screen read past the kept page without a tap.** Fixed: it is kept with
+  `remember`. Test: `aRestoredScreenAfterTryAgainReadsTheKeptPage` (`StateRestorationTester`: after Try Again, a
+  restore reads with `bypassCache = false`).
+- **P3: the CI section pointed to a section that did not exist.** Fixed: the run is recorded below.
+- **P3 (cosmetic): "Loading stats…" was plain text.** Fixed, as it was small: a spinner beside the label (iOS
+  `ProgressView`), as the drafts screen draws it.
+- **P3 (device check): "Your Works Sections" on a non-merging container is probably not spoken by TalkBack.** Left as
+  a follow-up: it needs a TalkBack check on a phone before choosing between a traversal group with a heading and a
+  pane title.
+
+Still not verified: device behaviour (TalkBack on the segments, the largest text size, switching on a slow
+connection); the pseud test uses the demo dashboard with its two pseud links rewritten to your account.
+
+### CI (round 1)
+
+Run 50707802399 (bc6735bb), first attempt: 5299 tests, 2 failed per job. Build and unit tests:
+`OwnWorksScreenTest.aSavedBulkEditReadsTheListAgainFromAO3` (flaky list; `IndexOutOfBoundsException` in a lazy
+list's measure, the same test that fails on the wave2 base run 50622764079 and the LIB-5 run 50622733694) and
+`CoverArtBackupTest` (flaky list). Kokoro variant: `SettingsSet1ParityTest` (flaky list) and
+`QueueSectionsScreenTest.sortOpensSortNewAndKeepSortsTheWork` (LIB-5's swipe-hint wait at line 140; not on the
+flaky list, outside this package, and it failed the same way on this branch before round 1, run 50673063058).
+Failed jobs rerun; result below.
+
+CI_FINAL_PLACEHOLDER
