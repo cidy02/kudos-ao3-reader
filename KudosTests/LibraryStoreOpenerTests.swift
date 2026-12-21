@@ -64,6 +64,7 @@ struct LibraryStoreOpenerTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeStoreWithExtraSavedWorkColumn(at: storeURL)
+        try expectSavedWorkColumn(at: storeURL)
         try expectIncompatible(storeURL)
         let before = try digest(directory)
         let outcome = MyApp.openLaunchStore(storeURL: storeURL)
@@ -192,17 +193,12 @@ struct LibraryStoreOpenerTests {
     /// Bool added to `SavedWork`. Release A has no such field.
     private let addedSavedWorkColumn = "ZIMPORTRATINGUNVERIFIED"
 
-    /// A store this schema just wrote, then one extra defaulted column and a
-    /// different `SavedWork` version hash. The hash has to differ: a matching
-    /// hash takes the compatible path and never looks at columns.
+    /// Written by SwiftData with Release A's schema plus one defaulted Bool on
+    /// `SavedWork`, so the store's model hash and sqlite column both include it.
+    /// A hand-edited hash makes `ModelContainer` throw, which the pre-fix opener
+    /// already turns into `.newerVersion`.
     private func writeStoreWithExtraSavedWorkColumn(at url: URL) throws {
-        try writeReleaseARows(at: url)
-        try addColumnToSavedWork(at: url)
-        try flipSavedWorkModelHash(at: url)
-    }
-
-    private func writeReleaseARows(at url: URL) throws {
-        let schema = LibraryStoreOpener.schema
+        let schema = try schemaAddingImportRating(to: LibraryStoreOpener.schema)
         let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, configurations: [configuration])
         let context = ModelContext(container)
@@ -210,45 +206,31 @@ struct LibraryStoreOpenerTests {
         try context.save()
     }
 
-    private func addColumnToSavedWork(at url: URL) throws {
+    private func schemaAddingImportRating(to source: Schema) throws -> Schema {
+        let data = try JSONEncoder().encode(source)
+        let copy = try JSONDecoder().decode(Schema.self, from: data)
+        guard let saved = copy.entitiesByName["SavedWork"] else {
+            throw StoreFixtureError("decoded schema has \(copy.entitiesByName.keys.sorted())")
+        }
+        let extra = Schema.Attribute(
+            name: "importRatingUnverified",
+            originalName: nil,
+            options: [],
+            valueType: Bool.self,
+            defaultValue: false
+        )
+        saved.storedProperties.append(extra)
+        return copy
+    }
+
+    private func expectSavedWorkColumn(at url: URL) throws {
         let db = try openSQLite(url)
         defer { sqlite3_close(db) }
-        try sqliteExecute(db, "PRAGMA wal_checkpoint(TRUNCATE)")
         let table = try savedWorkTable(db)
-        try sqliteExecute(
-            db,
-            "ALTER TABLE \"\(table)\" ADD COLUMN \(addedSavedWorkColumn) INTEGER DEFAULT 0"
-        )
-    }
-
-    private func flipSavedWorkModelHash(at url: URL) throws {
-        var metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
-            ofType: NSSQLiteStoreType, at: url
-        )
-        guard var hashes = hashDictionary(metadata[NSStoreModelVersionHashesKey]) else {
-            throw StoreFixtureError("version hashes were \(String(describing: metadata[NSStoreModelVersionHashesKey]))")
+        let columns = try columnNames(db, table: table)
+        if !columns.contains(addedSavedWorkColumn) {
+            throw StoreFixtureError("\(table) columns \(columns.sorted())")
         }
-        let key = try #require(
-            hashes.keys.first { $0 == "SavedWork" },
-            "SavedWork hash missing from \(hashes.keys.sorted())"
-        )
-        guard var data = hashes[key] as? Data, !data.isEmpty else {
-            throw StoreFixtureError("SavedWork hash was \(String(describing: hashes[key]))")
-        }
-        data[0] ^= 0xFF
-        hashes[key] = data
-        metadata[NSStoreModelVersionHashesKey] = hashes
-        try NSPersistentStoreCoordinator.setMetadata(
-            metadata, forPersistentStoreOfType: NSSQLiteStoreType, at: url
-        )
-    }
-
-    private func hashDictionary(_ raw: Any?) -> [String: Any]? {
-        if let hashes = raw as? [String: Any] { return hashes }
-        if let hashes = raw as? [String: Data] {
-            return hashes.reduce(into: [:]) { $0[$1.key] = $1.value }
-        }
-        return nil
     }
 
     private func savedWorkHasColumn(named column: String, at url: URL) throws -> Bool {
@@ -288,16 +270,6 @@ struct LibraryStoreOpenerTests {
             throw StoreFixtureError("sqlite open \(url.lastPathComponent): \(message)")
         }
         return db
-    }
-
-    private func sqliteExecute(_ db: OpaquePointer, _ sql: String) throws {
-        var error: UnsafeMutablePointer<CChar>?
-        let status = sqlite3_exec(db, sql, nil, nil, &error)
-        if status != SQLITE_OK {
-            let message = error.map { String(cString: $0) } ?? "sqlite \(status)"
-            sqlite3_free(error)
-            throw StoreFixtureError(message)
-        }
     }
 
     private func sqliteTextColumn(
