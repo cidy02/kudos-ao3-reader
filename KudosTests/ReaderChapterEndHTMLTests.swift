@@ -853,6 +853,56 @@ struct ReaderChapterEndHTMLTests {
         #expect(rtl.backwardCalls == 1)
     }
 
+    /// A forward key at The End follows privacy changed after `openBook` built
+    /// the closure. Deleting the `book.endCardAllowed` read in
+    /// `ReaderEndCardKey.claim` leaves the key on the value from `install`.
+    /// `openBook` calls `install`. `onChange(of: allowsEndCard)` writes
+    /// `endCardAllowed`. This test does not host the view, so removing only
+    /// that write stays green.
+    @Test func forwardKeyAtTheEndFollowsPrivacyAfterTheClosureIsBuilt() async throws {
+        let book = ReadiumBook()
+        let file = URL(fileURLWithPath: "/tmp/kudos-endcard-privacy.epub")
+        let page = try makePage(href: "end.xhtml", progression: 1, position: 40, total: 1)
+        book.seedChaptersForTests([[page]], current: page, presentedFileURL: file)
+        book.endCard.arrive(at: .publication)
+
+        let gate = PrivacyGate()
+        let work = SavedWork(
+            title: "Serial", author: "Writer", sourceURL: "https://archiveofourown.org/works/440"
+        )
+        work.ao3WorkID = 440
+        work.rating = ""
+        var covered = AO3WorkSummary.subscription(id: 440, title: "Serial", authors: ["Writer"])
+        covered.rating = "Explicit"
+        var revealed = AO3WorkSummary.subscription(id: 440, title: "Serial", authors: ["Writer"])
+        revealed.rating = "General Audiences"
+        let coveredNow = ReaderEndState.allowsCard(work: work, remote: covered, gate: gate, hideMature: true)
+        let revealedNow = ReaderEndState.allowsCard(work: work, remote: revealed, gate: gate, hideMature: true)
+        #expect(!coveredNow && revealedNow)
+
+        book.endCardAllowed = coveredNow
+        let navigator = EndTurnSpyNavigator(progression: .ltr)
+        ReaderEndCardKey.install(
+            on: book,
+            chapterCards: { false },
+            chromeBlocks: { false },
+            editingSlider: { false },
+            onAdvance: {}
+        )
+        book.bindPageTurns(to: navigator)
+
+        book.endCardAllowed = revealedNow
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
+        #expect(book.endCard.presented == .publication)
+        #expect(navigator.forwardCalls == 0)
+
+        book.endCard.dismiss()
+        book.endCardAllowed = coveredNow
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
+        #expect(book.endCard.presented == nil)
+        #expect(navigator.forwardCalls == 1)
+    }
+
     /// `openBook`'s recreate order: `resumeForBookReload`, then `beginSession`
     /// with `openingSpineIndex`. The flush closure is `flushProgress(shelfStamp: false)`.
     private func reloadLikeOpenBook(

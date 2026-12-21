@@ -356,6 +356,10 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// Hands web links in EPUB content to the app's in-app Browse tab.
     var onOpenExternalURL: ((URL) -> Void)?
     var endCard = ReaderEndState()
+    /// Copy of the view's `allowsEndCard`. `onChange` writes it, including the
+    /// first value. The forward-key closure reads it at the press: the view that
+    /// closure kept does not see a later `remote`, and that change does not reload.
+    @ObservationIgnored var endCardAllowed = true
 
     /// Fraction through the whole publication (0...1), when known.
     var totalProgression: Double? {

@@ -1408,7 +1408,8 @@ struct ReadiumReaderView: View {
                 .allowsHitTesting(!endCardOnScreen)
                 .overlay(alignment: .top) { cutoutTapStrip }
                 .overlay { endCardBackdrop }
-                .onChange(of: allowsEndCard) { _, allowed in
+                .onChange(of: allowsEndCard, initial: true) { _, allowed in
+                    book.endCardAllowed = allowed
                     book.endCard.applyAllowsCard(allowed)
                 }
                 .animation(unlessReduced: .easeOut(duration: 0.2), value: book.endCard.presented)
@@ -2168,23 +2169,16 @@ struct ReadiumReaderView: View {
             in: context
         )
         book.onUserPageTurn = { hideControlsAfterTurn() }
-        // Edge taps and keys use the same card decision as the swipe. The closure
-        // is read at the turn, so a setting or privacy change applies before the
-        // reload that hides or shows the note finishes.
-        book.consumeForwardPageTurn = {
-            guard ReaderEndState.consumesForwardTurn(
-                boundary: book.endCard.boundary,
-                presented: book.endCard.presented,
-                chapterCards: chapterCards,
-                allowsCard: allowsEndCard,
-                hasPresentedFirstPage: book.hasPresentedFirstPage,
-                chromeBlocks: hasChromeBlockingOverlay,
-                editingSlider: isEditingSlider,
-                requireUnpresented: false
-            ) else { return false }
-            handleEndInput(.forward)
-            return true
-        }
+        // Same decision as the swipe. This closure keeps the view from this open,
+        // so it reads `endCardAllowed`, which `onChange(of: allowsEndCard)` copies
+        // from the current view when `remote` changes. That does not reload the book.
+        ReaderEndCardKey.install(
+            on: book,
+            chapterCards: { chapterCards },
+            chromeBlocks: { hasChromeBlockingOverlay },
+            editingSlider: { isEditingSlider },
+            onAdvance: { hideControlsAfterTurn() }
+        )
         book.onLocatorSettled = { locator in
             guard let string = locator.persistenceString else { return }
             initialPositionPersistence.observeSettledLocator(string)
