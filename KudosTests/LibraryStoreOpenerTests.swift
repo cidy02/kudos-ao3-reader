@@ -79,6 +79,49 @@ struct LibraryStoreOpenerTests {
         }
     }
 
+    /// The extra column is already checkpointed. One later commit stays in the
+    /// WAL. `metadataForPersistentStore` on that live URL rewrites `-shm`
+    /// before the refusal, read-only included. The directory hash covers it.
+    @Test func uncheckpointedWalStoreReturnsNewerVersionAndKeepsBytes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeStoreWithExtraSavedWorkColumn(at: storeURL)
+        try leaveUncheckpointedFrame(at: storeURL)
+        let before = try digest(directory)
+        let outcome = MyApp.openLaunchStore(storeURL: storeURL)
+        let after = try digest(directory)
+        #expect(before == after)
+        #expect(try savedWorkHasColumn(named: addedSavedWorkColumn, at: storeURL))
+        switch outcome {
+        case .newerVersion:
+            break
+        case .opened:
+            Issue.record("opened a newer store that still had a WAL frame")
+        }
+    }
+
+    /// Same uncheckpointed frame on a store this schema can migrate. A refusal
+    /// of every store that has a `-wal` would pass the test above and block
+    /// the upgrade path.
+    @Test func olderAttributeStoreWithUncheckpointedWalOpensAndKeepsRows() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeOlderAttributeStore(at: storeURL)
+        try leaveUncheckpointedFrame(at: storeURL)
+        switch MyApp.openLaunchStore(storeURL: storeURL) {
+        case .newerVersion:
+            Issue.record("refused an older store because it had a WAL frame")
+        case .opened(let container):
+            let context = ModelContext(container)
+            let titles = try context.fetch(FetchDescriptor<SavedWork>()).map(\.title)
+            let sessions = try context.fetch(FetchDescriptor<ReadingSession>())
+            #expect(titles == ["WALFRAME"])
+            #expect(sessions.map(\.durationSeconds) == [600])
+        }
+    }
+
     @Test func normalStoreOpensAndReopens() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -264,6 +307,76 @@ struct LibraryStoreOpenerTests {
     private func columnNames(_ db: OpaquePointer, table: String) throws -> [String] {
         guard sqliteIdentifier(table) else { throw CocoaError(.fileReadCorruptFile) }
         return try sqliteTextColumn(db, "PRAGMA table_info(\"\(table)\")", column: 1)
+    }
+
+    /// Commits one SavedWork title change, then puts the pre-close files back.
+    /// Closing the connection checkpoints, so the uncheckpointed `-wal` is the
+    /// copy taken while that connection was still open.
+    private func leaveUncheckpointedFrame(at url: URL) throws {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            let message = db.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "no handle"
+            if db != nil { sqlite3_close(db) }
+            throw StoreFixtureError("sqlite open \(url.lastPathComponent): \(message)")
+        }
+        var closed = false
+        defer {
+            if !closed { sqlite3_close(db) }
+        }
+        var errmsg: UnsafeMutablePointer<CChar>?
+        defer { sqlite3_free(UnsafeMutableRawPointer(errmsg)) }
+        func exec(_ sql: String) throws {
+            guard sqlite3_exec(db, sql, nil, nil, &errmsg) == SQLITE_OK else {
+                let text = errmsg.map { String(cString: $0) } ?? sql
+                throw StoreFixtureError(text)
+            }
+        }
+        try exec("PRAGMA wal_autocheckpoint=0;")
+        try exec("UPDATE ZSAVEDWORK SET ZTITLE = 'WALFRAME';")
+        guard sqlite3_changes(db) > 0 else {
+            throw StoreFixtureError("update matched no SavedWork row")
+        }
+        let side = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kudos-wal-frame-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: side) }
+        try copyFixtureStore(from: url, to: side)
+        let copiedWal = URL(fileURLWithPath: side.appendingPathComponent(url.lastPathComponent).path + "-wal")
+        let copied = try Data(contentsOf: copiedWal)
+        guard copied.range(of: Data("WALFRAME".utf8)) != nil else {
+            throw StoreFixtureError("wal has no uncheckpointed frame (\(copied.count) bytes)")
+        }
+        sqlite3_close(db)
+        closed = true
+        try restoreFixtureStore(at: url, from: side)
+        let restored = try Data(contentsOf: URL(fileURLWithPath: url.path + "-wal"))
+        guard restored.range(of: Data("WALFRAME".utf8)) != nil else {
+            throw StoreFixtureError("restored wal lost the frame")
+        }
+    }
+
+    private func copyFixtureStore(from source: URL, to directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent(source.lastPathComponent)
+        try FileManager.default.copyItem(at: source, to: destination)
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let side = URL(fileURLWithPath: source.path + suffix)
+            guard FileManager.default.fileExists(atPath: side.path) else { continue }
+            try FileManager.default.copyItem(at: side, to: URL(fileURLWithPath: destination.path + suffix))
+        }
+    }
+
+    private func restoreFixtureStore(at url: URL, from directory: URL) throws {
+        let source = directory.appendingPathComponent(url.lastPathComponent)
+        let manager = FileManager.default
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let live = URL(fileURLWithPath: url.path + suffix)
+            if manager.fileExists(atPath: live.path) {
+                try manager.removeItem(at: live)
+            }
+            let from = URL(fileURLWithPath: source.path + suffix)
+            guard manager.fileExists(atPath: from.path) else { continue }
+            try manager.copyItem(at: from, to: live)
+        }
     }
 
     private func openSQLite(_ url: URL) throws -> OpaquePointer {
