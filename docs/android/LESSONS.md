@@ -10,7 +10,7 @@ with what to do instead. Builders get the relevant lines in their brief.
   `--stacktrace`) and new Room schema files are printed by the "Room schemas not in git" step and
   copied from the log byte for byte (DATA-2, -3, -4).
 - A full run takes about 30 minutes per job. Docs-only pushes don't start it (path filter).
-- Test JVM heap: tests fork a fresh JVM every 150 classes. Don't raise the heap instead; cover and
+- Test JVM heap: tests fork a fresh JVM every 100 classes (150 still ran out in ManifestRound tests twice on 2026-12-21). Don't raise the heap instead; cover and
   backup limits are sized from it.
 - Gradle daemon needs 6 GB or `:app:packageRelease` runs out of memory in `ApkFlinger.close`.
 - Maven Central 429s and plugin-portal failures are infrastructure; rerun failed jobs.
@@ -21,7 +21,7 @@ SettingsA66ParityTest, SettingsSet1ParityTest, LibraryHistoryScreenTest, CoverAr
 OwnWorksScreenTest, Brief3caScreenTest, WritingChapterFormScreenTest, WritingWorkActionsScreenTest,
 LargeTextScreensTest, Parity3hgControlsTest, RemoteWorkActionsTest, ReadingLogServiceTest,
 EmbeddedWorkCoverImageTest, PickedDocumentReaderTest, AccountShortcutsScreenTest, ReaderFanMenuUiTest,
-WorkDetailSaveForLaterTest, PrivacyDataScreenTest, NamedSubscriptionsBrowserTest. Fixed and removed:
+WorkDetailSaveForLaterTest, PrivacyDataScreenTest, NamedSubscriptionsBrowserTest, QueueSectionsScreenTest (LIB-5's Sort New hint wait; still times out sometimes), LibraryDashboardParityTest. Fixed and removed:
 ActionParityFormsTest, CommentsViewModelDraftTest (TEST-FLAKES). Read the message of any listed test
 in the area a package touches before calling it flaky.
 
@@ -42,3 +42,16 @@ in the area a package touches before calling it flaky.
   five times, and only pushed or committed work could be picked up.
 - Name new types for the package (iOS lesson 11) so parallel lanes don't collide.
 - Two packages touching the same file is fine when hunks are separate; read the merged hunks.
+
+## Writing tests
+
+- A Compose test over `WritingDocumentStore` should pass `dispatcher = Dispatchers.Unconfined`: the
+  default disk lane is one thread shared by the whole test JVM (WRITE-8).
+- Long work started from a screen must not live in that screen's `rememberCoroutineScope`; leaving
+  the screen cancels it between store writes (WRITE-8 review).
+
+## Reviews
+
+- Round 1 of the adversarial review found real P2s in two of three lanes on 2026-12-21 (WORK-14 tab
+  reset, WRITE-8 cancelled import, lost manuscript and missing privacy cover). Builders' self-reviews
+  had passed all of them. Review every lane before it joins a wave.

@@ -9,6 +9,8 @@ Newest first. Each entry: decision · why · evidence · how to reverse · backu
 - **A lessons playbook, `docs/android/LESSONS.md`**, holds the flaky list and the traps that broke gates more than once.
 - **Not the same as iOS:** reviews are by Claude agents, not Codex, Gemini or Grok, which run only on the owner's Mac; and the owner still lands wave branches. Whether Claude should land reviewed work itself, as the iOS orchestrator does, is asked of the owner.
 - The voice pack release stays held (owner, 2026-12-20: "Not yet").
+- **First lanes under the new process (2026-12-21):** READ-11 landed on its first review; WORK-14 and WRITE-8 each needed one fix round (two and three P2s) before a second review gave LAND. Their P3s are follow-up rows A-F09 to A-F11. Reviews are kept beside each package note as `<ID>-REVIEW.md`.
+- **Test JVM forks every 100 classes, not 150**: 150 still ran out of heap in the ManifestRound tests twice. Reverse: set it back to 150.
 
 ## 2026-12-17: Android parity task, wave 2 combined (Claude, under the owner's grant of 2026-12-13)
 

@@ -72,6 +72,9 @@ note and merge hunks (before 2026-12-20); **adv** means an independent adversari
 | A-040 | WRITE-7 Writing Studio shell | `claude/android-parity-write-7` | green | self | 2 | ✅ |
 | A-041 | LIB-5 queue membership states | `claude/android-parity-lib-5` | green | self | 2 | ✅ |
 | A-042 | READ-10 page turning | `claude/android-parity-read-10` | green | self | 2 | ✅ |
+| A-043 | WRITE-8 Documents section | `claude/android-parity-write-8` | green (50720969359) | adv r1 FIX (3 P2) → r2 LAND | 2 | ✅ |
+| A-044 | READ-11 Contents and Find | `claude/android-parity-read-11` | green (50641484589) | adv r1 LAND (4 P3) | 2 | ✅ |
+| A-045 | WORK-14 own-profile extras | `claude/android-parity-work-14` | green (50707802399) | adv r1 FIX (2 P2) → r2 LAND | 2 | ✅ |
 
 Kokoro (KOKORO-G2P, KOKORO-ENGINE, KOKORO-JOIN) lives on `claude/android-parity-kokoro`, outside
 the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
@@ -80,9 +83,6 @@ the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
 
 | ID | Package | Branch | Status | Next step |
 |----|---------|--------|--------|-----------|
-| A-043 | WRITE-8 Documents section | `claude/android-parity-write-8` | ✋ | Builder stopped by a usage limit; resume, gate, review. |
-| A-044 | READ-11 Contents and Find | `claude/android-parity-read-11` | ✋ | Same. |
-| A-045 | WORK-14 own-profile extras | `claude/android-parity-work-14` | ✋ | Same. |
 | A-046 | Adversarial review of wave 2 | — | ⏳ | Every wave 2 row above reviewed "self" gets an independent review before the owner lands wave 2. |
 
 ## Follow-ups (from package notes; each needs its own row when started)
@@ -96,6 +96,9 @@ the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
 | A-F05 | WRITE-7 | Studio Comments (WRITE-10) and Stats with history (WRITE-11). |
 | A-F06 | TEST-FLAKES | `CoverArtBackupTest` DataStore timeout: cause not confirmed; a warm-up write before the checked edit is proposed. |
 | A-F07 | SHELL-3 | Move each area's toasts onto the toast centre; REGRESSION_TEST_MATRIX row. |
+| A-F09 | WRITE-8 r2 | Work Files privacy: read every library copy (not saved only) and keep the folder covered until the Library has loaded (N1, N2); a finished import should not open hours later (N3); rollback must not hard-delete a manuscript the user already opened (N4). |
+| A-F10 | READ-11 | Fan pill can clip its count at Large and Largest text; Find and Contents choose the current chapter differently; no test for the ReaderScreen Contents wiring. |
+| A-F11 | WORK-14 r2 | `leftGifts` not set by scope chips; per-pseud Gifts scope can return; Works-count difference from iOS not listed in the note's iOS-bugs section; TalkBack group label needs a phone check. |
 | A-F08 | Docs | `docs/KUDOSBACKUP_FORMAT.md` and `docs/SYNC_OPERATION_MATRIX.md` rows 37, 42–46 are out of date (shared docs). |
 
 ## Owner questions open

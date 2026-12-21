@@ -241,3 +241,13 @@ built and lint found 0 errors. Failures were `CoverArtBackupTest` and `RemoteWor
 flaky) and `NamedSubscriptionsBrowserTest`, a test unchanged since October that passed in the other
 job; no package in this batch touched the subscriptions browser, so it joins the watch list.
 Failed jobs were rerun.
+
+## Seventh batch, the first under the new review process: READ-11, WORK-14, WRITE-8
+
+Cut from eab4b0a9. Each had an independent adversarial review (`<ID>-REVIEW.md` beside its note):
+READ-11 LAND on round 1 (four P3s); WORK-14 FIX (two P2s: a pseud change reset the tab, and a test
+that could pass with the feature broken), fixed, then LAND; WRITE-8 FIX (three P2s: an import
+cancelled by leaving Files left an empty manuscript, Work Files forgot a new manuscript after a
+round trip, and Work Files had no privacy cover), fixed, then LAND. Their P3s are rows A-F09 to
+A-F11 in `docs/android/TASKS_ANDROID.md`. No textual conflicts in the merge. Test forks went from
+every 150 to every 100 classes in the same push.
