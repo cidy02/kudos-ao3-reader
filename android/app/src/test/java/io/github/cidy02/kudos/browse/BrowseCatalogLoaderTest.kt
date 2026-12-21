@@ -75,7 +75,7 @@ class BrowseCatalogLoaderTest {
     }
 
     private fun cache(): FandomCatalogCache =
-        FandomCatalogCache(Files.createTempDirectory("find4-catalog").also { directories += it })
+        FandomCatalogCache(Files.createTempDirectory("find4-catalog").also { directories.add(it) })
 
     private fun category(name: String) = AO3MediaCategory(name, "/media/$name/fandoms")
 
