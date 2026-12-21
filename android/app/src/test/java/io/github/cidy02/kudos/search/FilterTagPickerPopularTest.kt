@@ -7,6 +7,7 @@ import io.github.cidy02.kudos.network.ao3.*
 import io.github.cidy02.kudos.network.ao3.search.AO3TagAutocompleteRepository
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -19,7 +20,8 @@ import org.robolectric.annotation.Config
 class FilterTagPickerPopularTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun oneCharacterSearchReachesTheAutocompleteClient() {
+    /** FIND-3, iOS pickerEnforcesTwoCharacterFloor (T-665): one character asks AO3 nothing. */
+    @Test fun oneCharacterAsksNothingAndTwoReachTheAutocompleteClient() {
         val urls = java.util.concurrent.CopyOnWriteArrayList<String>()
         val repository = AO3TagAutocompleteRepository(object : AO3Client {
             override suspend fun get(url: String, headers: Map<String, String>): AO3Result<AO3HttpResponse> {
@@ -32,7 +34,48 @@ class FilterTagPickerPopularTest {
         } }
         compose.onNodeWithText("Fandoms").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("A")
-        compose.waitUntil(5_000) { urls.any { it.contains("term=A") } }
+        compose.onNodeWithContentDescription("Searching…").assertDoesNotExist()
+        val askedForOne = runCatching { compose.waitUntil(1_500) { urls.isNotEmpty() } }.isSuccess
+        assertFalse(askedForOne)
+        assertTrue(urls.isEmpty())
+        compose.onNode(hasSetTextAction()).performTextInput("b")
+        compose.waitUntil(5_000) { urls.any { it.contains("term=Ab") } }
+        assertEquals(1, urls.size)
+        assertTrue(urls.single().contains("/autocomplete/fandom?"))
+    }
+
+    /**
+     * FIND-3: with a fandom chosen, Characters asks AO3's fandom-scoped route (iOS
+     * `autocompleteURL(kind:term:fandoms:)`), and a typed name is added in AO3's spelling.
+     */
+    @Test fun charactersAskTheChosenFandomAndTypedNamesTakeAO3sSpelling() {
+        val urls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val repository = AO3TagAutocompleteRepository(object : AO3Client {
+            override suspend fun get(url: String, headers: Map<String, String>): AO3Result<AO3HttpResponse> {
+                urls += url
+                val body = if ("/autocomplete/" in url) """[{"id":"James T. Kirk","name":"James T. Kirk"}]""" else "<html></html>"
+                return AO3Result.Success(AO3HttpResponse(url, 200, emptyMap(), body))
+            }
+        })
+        var included by mutableStateOf("")
+        compose.setContent { KudosTheme(KudosThemeMode.Light) {
+            FilterTagRow("Characters", "character", included, "", emptyList(), repository,
+                fandomContext = listOf("Star Trek"), onChange = { yes, _ -> included = yes })
+        } }
+        compose.onNodeWithText("Characters").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("james t. kirk")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("James T. Kirk").fetchSemanticsNodes().isNotEmpty()
+        }
+        val asked = urls.map { it.toHttpUrl() }.filter { it.encodedPath.startsWith("/autocomplete/") }
+        assertEquals(1, asked.size)
+        assertEquals("/autocomplete/character_in_fandom", asked.single().encodedPath)
+        assertEquals("Star Trek", asked.single().queryParameter("fandom"))
+        assertEquals("james t. kirk", asked.single().queryParameter("term"))
+        // Only the field still holds the reader's casing: the row is AO3's.
+        assertEquals(1, compose.onAllNodesWithText("james t. kirk").fetchSemanticsNodes().size)
+        compose.onNodeWithText("James T. Kirk").performClick()
+        assertEquals("James T. Kirk", included)
     }
 
     @Test fun anOutstandingTagSearchShowsTheSharedPlaceholder() {

@@ -61,6 +61,28 @@ class DemoTagAutocompleteTest {
         assertEquals(17, reads)
     }
 
+    /** FIND-3: the demo answers AO3's fandom-scoped routes locally, as their unscoped kinds. */
+    @Test fun fandomScopedRoutesAnswerLocallyWithoutSockets() = runBlocking {
+        val http = OkHttpClient.Builder()
+            .addInterceptor(DemoNetworkInterceptor(isActive = { true }, fixtures = { FixtureSource { null } }))
+            .addInterceptor { throw AssertionError("Autocomplete demo attempted a socket") }.build()
+        val paths = mutableListOf<String>()
+        val local = object : AO3Client {
+            override suspend fun get(url: String, headers: Map<String, String>): AO3Result<AO3HttpResponse> {
+                paths += url.toHttpUrl().encodedPath
+                return http.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                    AO3Result.Success(AO3HttpResponse(url, response.code, emptyMap(), response.body.string()))
+                }
+            }
+        }
+        val repository = AO3TagAutocompleteRepository(local)
+        assertEquals(listOf("Demo A", "Demo B", "Demo C"),
+            (repository.autocomplete("character", "demo", fandoms = listOf("Demo Fandom")) as AO3Result.Success).value)
+        assertEquals(listOf("Demo A/Demo B", "Demo A & Demo B", "Demo B/Demo C"),
+            (repository.autocomplete("relationship", "demo", fandoms = listOf("Demo Fandom")) as AO3Result.Success).value)
+        assertEquals(listOf("/autocomplete/character_in_fandom", "/autocomplete/relationship_in_fandom"), paths)
+    }
+
     @Test fun sharedParserReturnsOnlyNamesAndNeverFetchesWorkCounts() = runBlocking {
         val urls = mutableListOf<String>()
         val client = object : AO3Client {
