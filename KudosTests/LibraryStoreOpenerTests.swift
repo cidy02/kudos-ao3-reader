@@ -260,10 +260,11 @@ struct LibraryStoreOpenerTests {
     }
 
     private func savedWorkTable(_ db: OpaquePointer) throws -> String {
+        // `_` is a LIKE wildcard, so the Z_ tables are dropped in Swift.
         let tables = try sqliteTextColumn(
             db,
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'Z%' AND name NOT LIKE 'Z_%'"
-        )
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'Z%'"
+        ).filter { $0.hasPrefix("Z") && !$0.hasPrefix("Z_") }
         for table in tables where sqliteIdentifier(table) {
             let columns = try columnNames(db, table: table)
             if columns.contains("ZTITLE"), columns.contains("ZWORDCOUNT") {
