@@ -193,35 +193,38 @@ struct LibraryStoreOpenerTests {
     /// Bool added to `SavedWork`. Release A has no such field.
     private let addedSavedWorkColumn = "ZIMPORTRATINGUNVERIFIED"
 
-    /// Written by SwiftData with Release A's schema plus one defaulted Bool on
-    /// `SavedWork`, so the store's model hash and sqlite column both include it.
-    /// A hand-edited hash makes `ModelContainer` throw, which the pre-fix opener
-    /// already turns into `.newerVersion`.
+    /// Release A's managed-object model plus one defaulted Bool on `SavedWork`,
+    /// written by Core Data. SwiftData's schema copy does not add the column:
+    /// `ModelContainer` keeps the class's entity. A flipped hash makes
+    /// `ModelContainer` throw, which the pre-fix opener already refuses.
     private func writeStoreWithExtraSavedWorkColumn(at url: URL) throws {
-        let schema = try schemaAddingImportRating(to: LibraryStoreOpener.schema)
-        let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
-        // Do not insert `SavedWork`: its class has no `importRatingUnverified`,
-        // and setting that key on the entity traps. Creating the container is
-        // what writes the column and the model hash.
-        let container = try ModelContainer(for: schema, configurations: [configuration])
-        withExtendedLifetime(container) {}
-    }
-
-    private func schemaAddingImportRating(to source: Schema) throws -> Schema {
-        let data = try JSONEncoder().encode(source)
-        let copy = try JSONDecoder().decode(Schema.self, from: data)
-        guard let saved = copy.entitiesByName["SavedWork"] else {
-            throw StoreFixtureError("decoded schema has \(copy.entitiesByName.keys.sorted())")
+        guard let model = NSManagedObjectModel.makeManagedObjectModel(
+            for: LibraryStoreOpener.schema
+        )?.copy() as? NSManagedObjectModel else {
+            throw StoreFixtureError("no managed object model")
         }
-        let extra = Schema.Attribute(
-            name: "importRatingUnverified",
-            originalName: nil,
-            options: [],
-            valueType: Bool.self,
-            defaultValue: false
+        guard let saved = model.entitiesByName["SavedWork"] else {
+            throw StoreFixtureError("entities \(model.entitiesByName.keys.sorted())")
+        }
+        let attribute = NSAttributeDescription()
+        attribute.name = "importRatingUnverified"
+        attribute.attributeType = .booleanAttributeType
+        attribute.isOptional = false
+        attribute.defaultValue = false
+        saved.properties.append(attribute)
+        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        try coordinator.addPersistentStore(
+            ofType: NSSQLiteStoreType,
+            configurationName: nil,
+            at: url,
+            options: nil
         )
-        saved.storedProperties.append(extra)
-        return copy
+        let context = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
+        context.persistentStoreCoordinator = coordinator
+        let work = NSManagedObject(entity: saved, insertInto: context)
+        work.setValue("Kept", forKey: "title")
+        work.setValue("A", forKey: "author")
+        try context.save()
     }
 
     private func expectSavedWorkColumn(at url: URL) throws {
