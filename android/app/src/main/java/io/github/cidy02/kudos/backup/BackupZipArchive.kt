@@ -52,6 +52,26 @@ internal class FileZipSource(file: File) : ZipByteSource {
     override fun close() = channel.close()
 }
 
+/**
+ * iOS `MiniZip.Limits`: what an archive may claim before anything trusts it. [BACKUP] is `Limits.backup`; a Word
+ * document's tighter profile lives with its reader (`writing/docx/DocxReader.kt`).
+ */
+internal data class ZipArchiveLimits(
+    val maxEntryCount: Int,
+    val maxEntryBytes: Long,
+    val maxTotalUncompressedBytes: Long,
+    val maxCompressionRatio: Long,
+) {
+    companion object {
+        val BACKUP = ZipArchiveLimits(
+            maxEntryCount = BackupLimits.MAX_ENTRY_COUNT,
+            maxEntryBytes = BackupLimits.MAX_ENTRY_BYTES,
+            maxTotalUncompressedBytes = BackupLimits.MAX_TOTAL_UNCOMPRESSED_BYTES,
+            maxCompressionRatio = BackupLimits.MAX_COMPRESSION_RATIO,
+        )
+    }
+}
+
 /** One central-directory record, every size resolved through ZIP64 where the classic field was saturated. */
 internal class BackupZipEntry(
     val name: String,
@@ -150,32 +170,33 @@ internal class BackupZipArchive private constructor(
         private const val METHOD_STORED = 0
         private const val METHOD_DEFLATED = 8
 
-        fun open(file: File): BackupZipArchive {
+        fun open(file: File, limits: ZipArchiveLimits = ZipArchiveLimits.BACKUP): BackupZipArchive {
             val source = FileZipSource(file)
             return try {
-                open(source)
+                open(source, limits)
             } catch (error: Throwable) {
                 runCatching { source.close() }
                 throw error
             }
         }
 
-        fun open(bytes: ByteArray): BackupZipArchive = open(ByteArrayZipSource(bytes))
+        fun open(bytes: ByteArray, limits: ZipArchiveLimits = ZipArchiveLimits.BACKUP): BackupZipArchive =
+            open(ByteArrayZipSource(bytes), limits)
 
         /** Parses and validates the whole central directory. The archive owns [source] once this returns. */
-        fun open(source: ZipByteSource): BackupZipArchive {
+        fun open(source: ZipByteSource, limits: ZipArchiveLimits = ZipArchiveLimits.BACKUP): BackupZipArchive {
             val eocd = findEocd(source) ?: throw BackupError.InvalidPackage(MALFORMED)
             val (count, start) = locate(source, eocd)
-            if (count > BackupLimits.MAX_ENTRY_COUNT) throw BackupError.InvalidPackage(ARCHIVE_TOO_LARGE)
+            if (count > limits.maxEntryCount) throw BackupError.InvalidPackage(ARCHIVE_TOO_LARGE)
             val entries = ArrayList<BackupZipEntry>(count.toInt())
             val seen = HashSet<String>()
             var total = 0L
             val reader = SourceCursor(source, start)
             repeat(count.toInt()) {
                 val entry = readCentralRecord(reader)
-                validate(entry)
+                validate(entry, limits)
                 total = checkedAdd(total, entry.uncompressedSize)
-                    ?.takeIf { it <= BackupLimits.MAX_TOTAL_UNCOMPRESSED_BYTES }
+                    ?.takeIf { it <= limits.maxTotalUncompressedBytes }
                     ?: throw BackupError.ArchiveTooLarge()
                 BackupPaths.requireSafeZipEntryName(entry.name)
                 if (!seen.add(entry.name)) throw BackupError.DuplicateEntry(entry.name)
@@ -185,16 +206,16 @@ internal class BackupZipArchive private constructor(
         }
 
         /** iOS `validateMethodAndSize`. */
-        private fun validate(entry: BackupZipEntry) {
+        private fun validate(entry: BackupZipEntry, limits: ZipArchiveLimits) {
             if (entry.method == METHOD_STORED && entry.compressedSize != entry.uncompressedSize) {
                 throw BackupError.InvalidPackage(MALFORMED)
             }
             if (entry.method == METHOD_DEFLATED && entry.compressedSize == 0L && entry.uncompressedSize > 0) {
                 throw BackupError.InvalidPackage(SUSPICIOUS_RATIO)
             }
-            if (entry.uncompressedSize > BackupLimits.MAX_ENTRY_BYTES) throw BackupError.EntryTooLarge(entry.name)
+            if (entry.uncompressedSize > limits.maxEntryBytes) throw BackupError.EntryTooLarge(entry.name)
             if (entry.compressedSize > 0 &&
-                entry.uncompressedSize / entry.compressedSize > BackupLimits.MAX_COMPRESSION_RATIO
+                entry.uncompressedSize / entry.compressedSize > limits.maxCompressionRatio
             ) {
                 throw BackupError.InvalidPackage(SUSPICIOUS_RATIO)
             }

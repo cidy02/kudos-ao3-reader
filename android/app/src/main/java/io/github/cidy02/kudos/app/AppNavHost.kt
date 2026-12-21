@@ -20,6 +20,7 @@ import io.github.cidy02.kudos.ui.components.LocalSharedTransitionScope
 import io.github.cidy02.kudos.ui.components.LocalAnimatedVisibilityScope
 import androidx.navigation.NavBackStackEntry
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 import androidx.navigation.NavDeepLink
 import androidx.navigation.NavGraphBuilder
 import androidx.compose.runtime.collectAsState
@@ -454,7 +455,97 @@ fun AppNavHost(
                 onLogin = { navController.navigate(Routes.AccountLogin) },
                 onOpenSettings = { navController.navigate(Routes.Settings) { launchSingleTop = true } },
                 onOpenLocalDocument = { target -> navController.navigate(target.route()) },
-                onOpenAO3Work = { work -> navigateToWorkDetail(WorkDetailSource.RemoteSummary(work)) }
+                onOpenAO3Work = { work -> navigateToWorkDetail(WorkDetailSource.RemoteSummary(work)) },
+                onOpenWorkFiles = { itemID -> navController.navigate(Routes.studioWorkFiles(itemID)) },
+                onOpenRecentlyDeleted = { navController.navigate(Routes.StudioRecentlyDeleted) },
+                onOpenLocalChapter = { workID, chapterID, title ->
+                    navController.navigate(Routes.localDocument(workID.uuidStringForRoute(),
+                        chapterID?.uuidStringForRoute(), title))
+                }
+            )
+        }
+        sharedComposable(Routes.StudioWorkFiles, arguments = listOf(
+            navArgument("item") { type = NavType.StringType; defaultValue = "" }
+        )) { entry ->
+            val itemID = entry.arguments?.getString("item").orEmpty()
+            val store = container.writingDocumentStore
+            val authState by container.authRepository.state.collectAsState()
+            val generation by container.authRepository.generation.collectAsState()
+            val isSignedIn = authState is AO3AuthState.SignedIn
+            val registry = io.github.cidy02.kudos.writing.studio.documents.StudioWorkItemRegistry
+            val initial by androidx.compose.runtime.produceState(registry.item(itemID), itemID) {
+                if (value == null) value = registry.fallbackItem(itemID, store)
+                if (value == null) navController.popBackStack()
+            }
+            val item = initial
+            if (item != null) {
+                val workForms = remember(container) {
+                    io.github.cidy02.kudos.network.ao3.writing.AO3WorkFormRepository(
+                        container.authenticatedClient, container.authRepository)
+                }
+                // iOS `workPrivacyBoundary(.ownManuscript(ao3ID:rating:))`: a known adult rating, from the listing or a
+                // library copy, covers the folder under Hide Mature until it is revealed for the session.
+                val privacy by remember(container) {
+                    container.settingsRepository.settings.map { it.privacy }
+                }.collectAsState(initial = io.github.cidy02.kudos.library.LibraryPrivacy.UNREAD_SETTING)
+                val library by remember(container) {
+                    container.libraryRepository.observeSavedWorks()
+                }.collectAsState(initial = emptyList())
+                val reveal by container.privacyGate.state.collectAsState()
+                val privacyTarget = io.github.cidy02.kudos.writing.studio.files.StudioWorkFilesPrivacy.target(
+                    item.ao3WorkID, item.ao3Rating, library)
+                val concealed = io.github.cidy02.kudos.writing.studio.files.StudioWorkFilesPrivacy.isConcealed(
+                    privacyTarget, privacy, reveal)
+                val concealedNow = androidx.compose.runtime.rememberUpdatedState(concealed)
+                val revealActivity = androidx.activity.compose.LocalActivity.current as?
+                    androidx.fragment.app.FragmentActivity
+                val controller = remember(item.id) {
+                    io.github.cidy02.kudos.writing.studio.files.StudioWorkFilesController(
+                        initialWork = item,
+                        store = store,
+                        isSignedIn = { container.authRepository.state.value is AO3AuthState.SignedIn },
+                        loadAO3Chapters = { workID -> workForms.loadChapters(workID) },
+                        onChanged = { WritingTabEvents.notifyLocalDocumentsChanged(store.root) },
+                        sessionKey = {
+                            (container.authRepository.state.value as? AO3AuthState.SignedIn)?.username?.let {
+                                "${it.lowercase()}|${container.authRepository.generation.value}"
+                            }
+                        },
+                        isConcealed = { concealedNow.value },
+                    )
+                }
+                androidx.compose.runtime.key(generation) {
+                    io.github.cidy02.kudos.writing.studio.files.StudioWorkFilesScreen(
+                        controller = controller,
+                        isSignedIn = isSignedIn,
+                        onOpen = { route ->
+                            when (route) {
+                                is io.github.cidy02.kudos.writing.studio.files.StudioWorkFilesRoute.LocalChapter ->
+                                    navController.navigate(Routes.localDocument(route.workID.uuidStringForRoute(),
+                                        route.chapterID.uuidStringForRoute(), route.workTitle))
+                                is io.github.cidy02.kudos.writing.studio.files.StudioWorkFilesRoute.AO3Work ->
+                                    navController.navigate(
+                                        io.github.cidy02.kudos.account.WritingWorkDestination.route(route.workID))
+                            }
+                        },
+                        onBack = { navController.popBackStack() },
+                        concealed = concealed,
+                        onReveal = {
+                            privacyTarget?.let {
+                                container.privacyGate.reveal(
+                                    io.github.cidy02.kudos.writing.studio.files.StudioWorkFilesPrivacy.revealIDs(it),
+                                    revealActivity)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+        sharedComposable(Routes.StudioRecentlyDeleted) {
+            io.github.cidy02.kudos.writing.studio.files.StudioRecentlyDeletedScreen(
+                store = container.writingDocumentStore,
+                onChanged = { WritingTabEvents.notifyLocalDocumentsChanged(container.writingDocumentStore.root) },
+                onBack = { navController.popBackStack() }
             )
         }
         sharedComposable(Routes.Browse) {
@@ -745,7 +836,19 @@ fun AppNavHost(
                 onStartWriting = {
                     leaveAccount(Routes.Home, io.github.cidy02.kudos.account.WritingWorkDestination.route())
                 },
-                onStartWritingLocally = startWritingLocally
+                onStartWritingLocally = startWritingLocally,
+                onOpenLocalDrafts = { navController.navigate(Routes.LocalDrafts) }
+            )
+        }
+        sharedComposable(Routes.LocalDrafts) {
+            io.github.cidy02.kudos.writing.studio.documents.StudioLocalDraftsScreen(
+                store = container.writingDocumentStore,
+                onNewDraft = startWritingLocally,
+                onOpenWork = { workID, title ->
+                    val route = Routes.localDocument(workId = workID.uuidStringForRoute(), title = title)
+                    if (accountRoutesOnly) leaveAccount(Routes.Writing, route) else navController.navigate(route)
+                },
+                onBack = { navController.popBackStack() }
             )
         }
         sharedComposable(Routes.AccountInbox) {

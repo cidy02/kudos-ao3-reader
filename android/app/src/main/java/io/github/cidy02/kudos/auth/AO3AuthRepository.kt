@@ -417,6 +417,9 @@ class AO3AuthRepository(
 
     private fun advanceSessionGenerationLocked(): Int {
         io.github.cidy02.kudos.network.ao3.AO3PageCache.shared.clear()
+        // iOS `purgeAccountCaches` (`StudioAO3LoadCache.shared.clear()`): the ending session's chapter indexes, owner-only
+        // titles included, leave memory. Their keys already carry the session, so this frees rather than fences them.
+        io.github.cidy02.kudos.writing.studio.files.StudioWorkChaptersCache.clear()
         sessionGeneration += 1
         mutableGeneration.value = sessionGeneration
         return sessionGeneration

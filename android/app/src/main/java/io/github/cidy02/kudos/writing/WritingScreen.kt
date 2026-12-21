@@ -7,12 +7,10 @@ import android.content.IntentFilter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.EditNote
@@ -30,7 +28,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -48,6 +45,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.cidy02.kudos.account.AO3AccountListCountsCache
 import io.github.cidy02.kudos.account.WritingDraftsRepository
@@ -78,11 +76,9 @@ import io.github.cidy02.kudos.ui.subject.SubjectMetrics
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
 import io.github.cidy02.kudos.ui.subject.ToolbarCircleButton
 import io.github.cidy02.kudos.ui.subject.subjectPanel
-import io.github.cidy02.kudos.writing.editor.EditorThisDeviceName
 import io.github.cidy02.kudos.writing.editor.grouped
 import io.github.cidy02.kudos.writing.studio.StudioAuth
 import io.github.cidy02.kudos.writing.studio.StudioDataSource
-import io.github.cidy02.kudos.writing.studio.StudioDateCopy
 import io.github.cidy02.kudos.writing.studio.StudioDayLogSnapshot
 import io.github.cidy02.kudos.writing.studio.StudioInboxPhase
 import io.github.cidy02.kudos.writing.studio.StudioLocalDocumentSummary
@@ -97,7 +93,6 @@ import io.github.cidy02.kudos.writing.studio.StudioSectionBar
 import io.github.cidy02.kudos.writing.studio.StudioSignedOutSectionPanel
 import io.github.cidy02.kudos.writing.studio.StudioStartWritingAction
 import io.github.cidy02.kudos.writing.studio.StudioStartWritingCopy
-import io.github.cidy02.kudos.writing.studio.StudioWordCount
 import io.github.cidy02.kudos.writing.studio.StudioWritingDayLog
 import io.github.cidy02.kudos.writing.studio.StudioWritingGoal
 import io.github.cidy02.kudos.writing.studio.StudioWritingGoalSheet
@@ -232,7 +227,15 @@ class AppStudioDataSource(
 }
 
 /** Keeps the Studio's state for as long as the Writing tab's entry lives, as iOS's `@State` does. */
-class WritingStudioHolder(val model: WritingStudioModel) : ViewModel()
+class WritingStudioHolder(
+    val model: WritingStudioModel,
+    val documents: io.github.cidy02.kudos.writing.studio.documents.StudioDocumentsModel,
+) : ViewModel() {
+    init {
+        // An import started in Files outlives the Files list (iOS runs it in an unstructured Task).
+        documents.attachWorkScope(viewModelScope)
+    }
+}
 
 /**
  * iOS `WritingStudioView` (T-574): "Writing" with the pseud switcher or the offline line, the four-part section bar,
@@ -264,6 +267,11 @@ fun WritingScreen(
     onOpenSettings: () -> Unit = {},
     onOpenLocalDocument: (StudioLocalDocumentTarget) -> Unit = {},
     onOpenAO3Work: (AO3WorkSummary) -> Unit = {},
+    /** Documents (WRITE-8): a work's folder (Work Files, by its catalog id) and the manuscript bin. */
+    onOpenWorkFiles: (itemID: String) -> Unit = {},
+    onOpenRecentlyDeleted: () -> Unit = {},
+    /** A manuscript chapter by id, without a [StudioLocalDocumentTarget] (Documents' rows). */
+    onOpenLocalChapter: (workID: java.util.UUID, chapterID: java.util.UUID?, title: String) -> Unit = { _, _, _ -> },
 ) {
     val auth by authRepository.state.collectAsState()
     val generation by authRepository.generation.collectAsState()
@@ -278,18 +286,28 @@ fun WritingScreen(
     val scope = rememberCoroutineScope()
     val holder: WritingStudioHolder = viewModel(factory = object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T = WritingStudioHolder(
-            WritingStudioModel(
-                source = dataSource ?: AppStudioDataSource(documentStore, dayLog, draftsRepository, authorRepository,
-                    inboxRepository),
-                auth = {
-                    StudioAuth((authRepository.state.value as? AO3AuthState.SignedIn)?.username,
-                        authRepository.generation.value)
-                },
-            )
-        ) as T
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            val currentAuth = {
+                StudioAuth((authRepository.state.value as? AO3AuthState.SignedIn)?.username,
+                    authRepository.generation.value)
+            }
+            return WritingStudioHolder(
+                WritingStudioModel(
+                    source = dataSource ?: AppStudioDataSource(documentStore, dayLog, draftsRepository, authorRepository,
+                        inboxRepository),
+                    auth = currentAuth,
+                ),
+                io.github.cidy02.kudos.writing.studio.documents.StudioDocumentsModel(
+                    store = documentStore,
+                    postedSource = io.github.cidy02.kudos.writing.studio.documents.AppStudioPostedWorksSource(
+                        authorRepository),
+                    auth = currentAuth,
+                ),
+            ) as T
+        }
     })
     val model = holder.model
+    val documentsModel = holder.documents
     val dailyGoal = StudioWritingGoal.resolvedGoal(storedGoal)
     val header = remember(username, cacheRevision, authorRepository) {
         username?.let { authorRepository.cachedDashboard(AO3AuthorRoute(it)) }
@@ -355,6 +373,23 @@ fun WritingScreen(
     // iOS `didChangeNotification`: a recorded change re-reads Today (the first value is the one already read).
     LaunchedEffect(dayLog) { dayLog.revision.drop(1).collect { model.noteLocalChange() } }
     StudioForegroundEffect(model)
+    // Work Files and Recently Deleted are pushed screens: a change there (or anywhere under this store) re-reads both.
+    DisposableEffect(documentStore) {
+        val unregister = WritingTabEvents.register { payload ->
+            if (payload is WritingTabEvents.Payload.LocalDocumentsChanged && payload.root == documentStore.root) {
+                scope.launch {
+                    model.noteLocalChange()
+                    documentsModel.noteLocalChange()
+                }
+            }
+        }
+        onDispose { unregister() }
+    }
+    if (section == StudioSection.Documents) {
+        LaunchedEffect(studioAuth) { documentsModel.resetIfSignedOut() }
+        LaunchedEffect(documentsModel.localReload, model.localReload) { documentsModel.reloadLocal() }
+        LaunchedEffect(studioAuth, documentsModel.postedReload) { documentsModel.loadPostedWorks() }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Column(
@@ -406,13 +441,35 @@ fun WritingScreen(
                         onSignIn = onLogin,
                     ),
                 )
-                StudioSection.Documents -> StudioDocumentsInterim(
-                    documentStore = documentStore,
-                    reloadKey = model.localReload,
+                StudioSection.Documents -> io.github.cidy02.kudos.writing.studio.documents.StudioDocumentsSection(
+                    model = documentsModel,
+                    store = documentStore,
+                    drafts = model.drafts,
+                    draftsError = model.draftsError,
+                    isLoadingDrafts = model.isLoadingDrafts,
+                    isSignedIn = isSignedIn,
                     now = model.now,
-                    isCreating = isCreatingDocument,
-                    onOpen = onOpenLocalDocument,
-                    onNewDocument = ::startNewLocalDocument,
+                    actions = io.github.cidy02.kudos.writing.studio.documents.StudioDocumentsActions(
+                        onOpenLocal = { workID, chapterID, title ->
+                            if (workID == null) startNewLocalDocument() else onOpenLocalChapter(workID, chapterID, title)
+                        },
+                        onOpenAO3Work = onOpenDraft,
+                        onOpenWorkFiles = onOpenWorkFiles,
+                        onOpenRecentlyDeleted = onOpenRecentlyDeleted,
+                        onLocalDocumentCreated = {
+                            tabController?.noteLocalDocumentCreated()
+                            WritingTabEvents.notifyLocalDocumentsChanged(documentStore.root)
+                        },
+                    ),
+                    onRetryAO3 = {
+                        model.retryDrafts()
+                        documentsModel.noteAO3Write()
+                    },
+                    onRefresh = {
+                        model.refreshAll()
+                        documentsModel.reloadLocal()
+                        documentsModel.loadPostedWorks(force = true)
+                    },
                 )
                 StudioSection.Comments -> if (isSignedIn) {
                     StudioSignedInInterimPanel(
@@ -492,71 +549,6 @@ private fun StudioForegroundEffect(model: WritingStudioModel) {
                 androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         }.isSuccess
         onDispose { if (registered) runCatching { context.unregisterReceiver(receiver) } }
-    }
-}
-
-/**
- * Until the Documents section lands (WRITE-8), the manuscripts on this device as plain rows that open the editor, and
- * New Document. iOS's Pages, Files and Work Files views replace this.
- */
-@Composable
-private fun StudioDocumentsInterim(
-    documentStore: WritingDocumentStore,
-    reloadKey: Int,
-    now: Instant,
-    isCreating: Boolean,
-    onOpen: (StudioLocalDocumentTarget) -> Unit,
-    onNewDocument: () -> Unit,
-) {
-    val tokens = LocalKudosTokens.current
-    val documents by produceState<List<StudioLocalDocumentSummary>?>(null, documentStore, reloadKey) {
-        value = try {
-            StudioLocalLibraryLoader.loadRecent(documentStore, limit = Int.MAX_VALUE)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            value.orEmpty()
-        }
-    }
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = SubjectMetrics.accountGutter, end = SubjectMetrics.accountGutter,
-            top = 14.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item(key = "heading") {
-            Text("On this $EditorThisDeviceName", color = tokens.primaryInk, fontSize = 20.sp, lineHeight = 25.sp,
-                fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-        }
-        val list = documents
-        if (list != null && list.isEmpty()) {
-            item(key = "empty") {
-                Text("No documents yet. New Document starts one on this $EditorThisDeviceName.",
-                    color = tokens.secondaryInk, fontSize = 15.sp, lineHeight = 20.sp)
-            }
-        } else if (list != null) {
-            item(key = "list") {
-                Column(Modifier.fillMaxWidth().subjectPanel()) {
-                    list.forEachIndexed { index, doc ->
-                        if (index > 0) SubjectRowSeparator()
-                        SubjectFormRow(
-                            label = doc.displayWorkTitle,
-                            value = listOf(
-                                if (doc.totalWordCount > 0) StudioWordCount.label(doc.totalWordCount) else "Draft",
-                                StudioDateCopy.shortDate(doc.updatedAt, now),
-                            ).joinToString(" · "),
-                            showsDisclosure = true,
-                            onClick = { onOpen(doc.target()) },
-                        )
-                    }
-                }
-            }
-        }
-        item(key = "new") {
-            KudosButton(onClick = onNewDocument, enabled = !isCreating) {
-                Text(if (isCreating) "Starting…" else "New Document")
-            }
-        }
     }
 }
 
