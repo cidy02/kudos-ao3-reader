@@ -1,5 +1,10 @@
 import Foundation
 import Testing
+#if os(iOS)
+import ReadiumNavigator
+import ReadiumShared
+import UIKit
+#endif
 @testable import Kudos
 
 @MainActor
@@ -210,4 +215,90 @@ struct ReaderEndStateTests {
         #expect(ReaderEndState.allowsQueuedWork(local, gate: gate, hideMature: true))
         #expect(ReaderEndState.allowsQueuedWork(local, gate: gate, hideMature: false))
     }
+
+    #if os(iOS)
+    /// A forward key at The End follows privacy changed after the closure was built.
+    /// Deleting the `book.endCardAllowed` read in `ReaderEndCardKey.claim` leaves
+    /// the key on the value from `install`. `openBook` calls `install`.
+    /// `onChange(of: allowsEndCard)` writes `endCardAllowed`. This test does not
+    /// host the view, so removing only that write stays green.
+    @Test func forwardKeyAtTheEndFollowsPrivacyAfterTheClosureIsBuilt() async {
+        let book = ReadiumBook()
+        book.seedChaptersForTests(
+            [[Locator]](), current: nil,
+            presentedFileURL: URL(fileURLWithPath: "/tmp/kudos-endcard-privacy.epub")
+        )
+        book.endCard.arrive(at: .publication)
+        let gate = PrivacyGate()
+        let work = SavedWork(
+            title: "Serial", author: "Writer",
+            sourceURL: "https://archiveofourown.org/works/440"
+        )
+        work.ao3WorkID = 440
+        work.rating = ""
+        var covered = AO3WorkSummary.subscription(id: 440, title: "Serial", authors: ["Writer"])
+        covered.rating = "Explicit"
+        var revealed = AO3WorkSummary.subscription(id: 440, title: "Serial", authors: ["Writer"])
+        revealed.rating = "General Audiences"
+        let coveredNow = ReaderEndState.allowsCard(
+            work: work, remote: covered, gate: gate, hideMature: true
+        )
+        let revealedNow = ReaderEndState.allowsCard(
+            work: work, remote: revealed, gate: gate, hideMature: true
+        )
+        #expect(!coveredNow && revealedNow)
+
+        book.endCardAllowed = coveredNow
+        let navigator = EndCardKeySpyNavigator(progression: .ltr)
+        ReaderEndCardKey.install(
+            on: book,
+            chapterCards: { false },
+            chromeBlocks: { false },
+            editingSlider: { false },
+            onAdvance: {}
+        )
+        book.bindPageTurns(to: navigator)
+
+        book.endCardAllowed = revealedNow
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
+        #expect(book.endCard.presented == .publication)
+        #expect(navigator.forwardCalls == 0)
+
+        book.endCard.dismiss()
+        book.endCardAllowed = coveredNow
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
+        #expect(book.endCard.presented == nil)
+        #expect(navigator.forwardCalls == 1)
+    }
+    #endif
 }
+
+#if os(iOS)
+private final class EndCardKeySpyNavigator: @preconcurrency VisualNavigator {
+    let publication = Publication(manifest: Manifest())
+    let view: UIView! = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    var presentation: VisualNavigatorPresentation
+    var currentLocation: Locator?
+    var forwardCalls = 0
+    var backwardCalls = 0
+
+    init(progression: ReadiumNavigator.ReadingProgression) {
+        presentation = VisualNavigatorPresentation(
+            readingProgression: progression, scroll: false, axis: .horizontal
+        )
+    }
+
+    func addObserver(_ observer: any InputObserving) -> InputObservableToken { InputObservableToken() }
+    func removeObserver(_ token: InputObservableToken) {}
+    func go(to locator: Locator, options: NavigatorGoOptions) async -> Bool { false }
+    func go(to link: ReadiumShared.Link, options: NavigatorGoOptions) async -> Bool { false }
+    func goForward(options: NavigatorGoOptions) async -> Bool {
+        forwardCalls += 1
+        return true
+    }
+    func goBackward(options: NavigatorGoOptions) async -> Bool {
+        backwardCalls += 1
+        return true
+    }
+}
+#endif
