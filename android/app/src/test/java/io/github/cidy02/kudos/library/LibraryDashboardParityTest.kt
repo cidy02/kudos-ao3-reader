@@ -59,10 +59,12 @@ import java.time.Instant
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -131,7 +133,12 @@ class LibraryDashboardParityTest {
     }
 
     @After fun tearDown() {
+        // TEST-FLAKES round 2: a settings write the page started can still be renaming its temp
+        // file; deleting the directory under it failed the test ("Unable to rename …
+        // settings.preferences_pb.tmp"). The store's scope is cancelled and waited for first.
+        compose.waitForIdle()
         settingsScope.cancel()
+        runBlocking { withTimeoutOrNull(5_000) { settingsScope.coroutineContext[Job]?.join() } }
         database.close()
         directory.toFile().deleteRecursively()
     }
