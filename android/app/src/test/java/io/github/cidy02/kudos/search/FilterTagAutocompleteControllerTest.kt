@@ -24,10 +24,12 @@ import org.junit.Test
 class FilterTagAutocompleteControllerTest {
     private data class Call(val kind: String, val term: String, val fandoms: List<String>)
 
+    // The test scope itself, not backgroundScope: advanceUntilIdle does not wait for background work.
+
     private fun TestScope.controller(
         calls: MutableList<Call>,
         answer: suspend (Call) -> List<String>? = { listOf("James T. Kirk") }
-    ) = FilterTagAutocompleteController(backgroundScope) { kind, term, fandoms ->
+    ) = FilterTagAutocompleteController(this) { kind, term, fandoms ->
         val call = Call(kind, term, fandoms)
         calls += call
         answer(call)
