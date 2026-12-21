@@ -225,12 +225,15 @@ struct LibraryStoreOpenerTests {
         var metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
             ofType: NSSQLiteStoreType, at: url
         )
-        guard var hashes = metadata[NSStoreModelVersionHashesKey] as? [String: Any] else {
-            throw CocoaError(.fileReadCorruptFile)
+        guard var hashes = hashDictionary(metadata[NSStoreModelVersionHashesKey]) else {
+            throw StoreFixtureError("version hashes were \(String(describing: metadata[NSStoreModelVersionHashesKey]))")
         }
-        let key = try #require(hashes.keys.first { $0 == "SavedWork" })
+        let key = try #require(
+            hashes.keys.first { $0 == "SavedWork" },
+            "SavedWork hash missing from \(hashes.keys.sorted())"
+        )
         guard var data = hashes[key] as? Data, !data.isEmpty else {
-            throw CocoaError(.fileReadCorruptFile)
+            throw StoreFixtureError("SavedWork hash was \(String(describing: hashes[key]))")
         }
         data[0] ^= 0xFF
         hashes[key] = data
@@ -238,6 +241,14 @@ struct LibraryStoreOpenerTests {
         try NSPersistentStoreCoordinator.setMetadata(
             metadata, forPersistentStoreOfType: NSSQLiteStoreType, at: url
         )
+    }
+
+    private func hashDictionary(_ raw: Any?) -> [String: Any]? {
+        if let hashes = raw as? [String: Any] { return hashes }
+        if let hashes = raw as? [String: Data] {
+            return hashes.reduce(into: [:]) { $0[$1.key] = $1.value }
+        }
+        return nil
     }
 
     private func savedWorkHasColumn(named column: String, at url: URL) throws -> Bool {
@@ -259,7 +270,7 @@ struct LibraryStoreOpenerTests {
                 return table
             }
         }
-        throw CocoaError(.fileReadCorruptFile)
+        throw StoreFixtureError("no SavedWork table in \(tables)")
     }
 
     private func columnNames(_ db: OpaquePointer, table: String) throws -> [String] {
@@ -269,9 +280,11 @@ struct LibraryStoreOpenerTests {
 
     private func openSQLite(_ url: URL) throws -> OpaquePointer {
         var db: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+        let flags = SQLITE_OPEN_READWRITE
+        guard sqlite3_open_v2(url.path, &db, flags, nil) == SQLITE_OK, let db else {
+            let message = db.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "no handle"
             if db != nil { sqlite3_close(db) }
-            throw CocoaError(.fileReadCorruptFile)
+            throw StoreFixtureError("sqlite open \(url.lastPathComponent): \(message)")
         }
         return db
     }
@@ -280,8 +293,9 @@ struct LibraryStoreOpenerTests {
         var error: UnsafeMutablePointer<CChar>?
         let status = sqlite3_exec(db, sql, nil, nil, &error)
         if status != SQLITE_OK {
+            let message = error.map { String(cString: $0) } ?? "sqlite \(status)"
             sqlite3_free(error)
-            throw CocoaError(.fileWriteUnknown)
+            throw StoreFixtureError(message)
         }
     }
 
@@ -292,7 +306,7 @@ struct LibraryStoreOpenerTests {
     ) throws -> [String] {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-            throw CocoaError(.fileReadCorruptFile)
+            throw StoreFixtureError(String(cString: sqlite3_errmsg(db)))
         }
         defer { sqlite3_finalize(statement) }
         var values: [String] = []
@@ -306,6 +320,12 @@ struct LibraryStoreOpenerTests {
 
     private func sqliteIdentifier(_ name: String) -> Bool {
         !name.isEmpty && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
+    }
+
+    private struct StoreFixtureError: LocalizedError {
+        var message: String
+        init(_ message: String) { self.message = message }
+        var errorDescription: String? { message }
     }
 
     /// The fixture really is incompatible with this build's schema. A compatible
