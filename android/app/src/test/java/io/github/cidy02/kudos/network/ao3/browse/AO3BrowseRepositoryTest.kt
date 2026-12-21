@@ -10,6 +10,7 @@ import io.github.cidy02.kudos.network.ao3.search.AO3SearchRepository
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.nio.file.Files
 import java.time.Duration
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
@@ -287,5 +288,140 @@ class AO3BrowseRepositoryTest {
         )
         assertEquals(1, client.requestedUrls.size)
         assertEquals(listOf("Live Cache"), cache.load()[category.name]?.fandoms?.map { it.name })
+    }
+
+    // FIND-4: fandom and tag works are read in the reader's session when signed in, as iOS
+    // `FandomWorksView` / `TagWorksView` pass `auth.authenticatedRequest()` to
+    // `fandomWorksPage` / `worksPage(at:filters:page:request:)` and as Search already did.
+
+    private val blurb = """
+        <ol class="work index group">
+          <li id="work_789" class="work blurb group">
+            <h4 class="heading"><a href="/works/789">Restricted Work</a></h4>
+          </li>
+        </ol>
+    """.trimIndent()
+
+    private class SessionFake(
+        private val account: String?,
+        private val answer: AO3Result<AO3HttpResponse>
+    ) : io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient {
+        val urls = mutableListOf<String>()
+        override fun username() = account
+        override suspend fun getAuthenticated(url: String): AO3Result<AO3HttpResponse> {
+            urls += url
+            return answer
+        }
+        override suspend fun postAuthenticated(
+            url: String,
+            formFields: List<Pair<String, String>>,
+            headers: Map<String, String>
+        ) = error("Browse never writes")
+    }
+
+    private fun signedInRepo(client: FakeAO3Client, session: SessionFake) =
+        AO3BrowseRepository(client = client, authenticatedClient = session)
+
+    @Test fun signedInFandomWorksAreReadInTheSession() = runTest {
+        val publicClient = FakeAO3Client { error("a signed-in fandom page must not be read anonymously") }
+        val session = SessionFake("reader", ok(blurb))
+        val result = signedInRepo(publicClient, session).worksForFandom("Naruto")
+        assertEquals(789L, (result as AO3Result.Success).value.works.single().id)
+        assertEquals("/tags/Naruto/works", session.urls.single().toHttpUrl().encodedPath)
+        assertTrue(publicClient.requestedUrls.isEmpty())
+    }
+
+    @Test fun signedInTagWorksAreReadInTheSession() = runTest {
+        val publicClient = FakeAO3Client { error("a signed-in tag page must not be read anonymously") }
+        val session = SessionFake("reader", ok(blurb))
+        assertTrue(signedInRepo(publicClient, session).worksForTag("Fluff") is AO3Result.Success)
+        val url = session.urls.single().toHttpUrl()
+        assertEquals("/tags/Fluff/works", url.encodedPath)
+        assertEquals("true", url.queryParameter("view_adult"))
+        // A full tag address (a tag tapped in a work's text) goes the same way.
+        signedInRepo(publicClient, session).worksForTag("https://archiveofourown.org/tags/Angst/works")
+        assertEquals("/tags/Angst/works", session.urls.last().toHttpUrl().encodedPath)
+        assertTrue(publicClient.requestedUrls.isEmpty())
+    }
+
+    @Test fun signedOutTagWorksStayAnonymous() = runTest {
+        val publicClient = FakeAO3Client { ok(blurb) }
+        val session = SessionFake(account = null, answer = AO3Result.Failure(AO3Error.Network("unused")))
+        val repository = signedInRepo(publicClient, session)
+        assertTrue(repository.worksForTag("Fluff") is AO3Result.Success)
+        assertTrue(repository.worksForFandom("Naruto") is AO3Result.Success)
+        assertEquals(2, publicClient.requestedUrls.size)
+        assertTrue(session.urls.isEmpty())
+        assertNull(repository.readingAccount())
+    }
+
+    @Test fun aSignedInRefusalIsNotReadAgainAnonymously() = runTest {
+        // An expired session shows "log in", never the anonymous page with restricted works gone.
+        val publicClient = FakeAO3Client { ok(blurb) }
+        val session = SessionFake("reader", AO3Result.Failure(AO3Error.AuthenticationRequired))
+        val result = signedInRepo(publicClient, session).worksForTag("Fluff")
+        assertEquals(AO3Error.AuthenticationRequired, (result as AO3Result.Failure).error)
+        assertEquals(1, session.urls.size)
+        assertTrue(publicClient.requestedUrls.isEmpty())
+    }
+
+    @Test fun aFamilyResolvesIdsAnonymouslyAndReadsTheUnionInTheSession() = runTest {
+        // iOS: `fandomFilterID(for:)` uses plain `getHTML` (an id is the same for everyone), and the
+        // union search passes the authenticated request.
+        val publicClient = FakeAO3Client { url ->
+            when {
+                "/tags/First/works" in url -> ok("<head><link rel='alternate' type='application/atom+xml' href='/tags/11/feed.atom'></head>")
+                "/tags/Second/works" in url -> ok("<head><link rel='alternate' type='application/atom+xml' href='/tags/22/feed.atom'></head>")
+                else -> error("the union must be read in the session")
+            }
+        }
+        val session = SessionFake("reader", ok(blurb))
+        assertTrue(signedInRepo(publicClient, session).worksForFandoms(listOf("First", "Second")) is AO3Result.Success)
+        assertEquals(2, publicClient.requestedUrls.size)
+        assertEquals("/works/search", session.urls.single().toHttpUrl().encodedPath)
+    }
+
+    @Test fun theReadingAccountIsTheSessionsName() {
+        val session = SessionFake("reader", ok(blurb))
+        assertEquals("reader", signedInRepo(FakeAO3Client { ok("") }, session).readingAccount())
+        assertNull(repoWith(FakeAO3Client { ok("") }).readingAccount())
+    }
+
+    @Test fun invalidatingCachedResponsesLiftsTheClientsHold() {
+        // The Browse pulls' entry point to iOS `AO3Client.invalidateCachedResponses`.
+        var lifted = 0
+        val client = object : AO3Client {
+            override fun invalidateCachedResponses() { lifted++ }
+            override suspend fun get(url: String, headers: Map<String, String>) = ok("")
+        }
+        AO3BrowseRepository(client = client, searchRepository = AO3SearchRepository(client)).invalidateCachedResponses()
+        assertEquals(1, lifted)
+    }
+
+    @Test fun twoCategoriesSavedAtOnceBothStayInTheCatalog() = runTest {
+        // Browse reads two categories at the same time; each used to save the file as it had read
+        // it before its request, so one list was lost and read from AO3 again next open.
+        val cache = FandomCatalogCache(Files.createTempDirectory("kudos-fandom-cache"))
+        val bothAsked = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var asked = 0
+        val client = object : AO3Client {
+            override suspend fun get(url: String, headers: Map<String, String>): AO3Result<AO3HttpResponse> {
+                if (++asked == 2) bothAsked.complete(Unit)
+                bothAsked.await()
+                return ok(browseFixture("ao3/browse/fandom_list.html"))
+            }
+        }
+        val repository = AO3BrowseRepository(
+            client = client, searchRepository = AO3SearchRepository(client), cache = cache,
+            clock = AO3Clock { 0L }, demoActive = { false }
+        )
+        val first = AO3MediaCategory("Anime & Manga", "/media/Anime/fandoms")
+        val second = AO3MediaCategory("TV Shows", "/media/TV/fandoms")
+        kotlinx.coroutines.coroutineScope {
+            val a = async { repository.fandoms(first) }
+            val b = async { repository.fandoms(second) }
+            a.await(); b.await()
+        }
+        assertEquals(setOf(first.name, second.name), cache.load().keys)
     }
 }

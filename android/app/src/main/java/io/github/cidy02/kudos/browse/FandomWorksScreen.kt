@@ -71,6 +71,9 @@ import io.github.cidy02.kudos.ui.components.rememberRemoteWorkSelection
 import io.github.cidy02.kudos.ui.components.rememberStoredBool
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import io.github.cidy02.kudos.search.summaryLabels
 import io.github.cidy02.kudos.network.ao3.displayMessage
 
@@ -90,7 +93,9 @@ fun FandomWorksScreen(
     isTag: Boolean = false,
     includedFandoms: List<String> = listOf(fandomName),
     onOpenSeries: ((String) -> Unit)? = null,
-    sessionGeneration: StateFlow<Int>? = null
+    sessionGeneration: StateFlow<Int>? = null,
+    /** Sign-in, sign-out and account changes: the page is read in the reader's session (FIND-4). */
+    authState: StateFlow<io.github.cidy02.kudos.auth.AO3AuthState>? = null
 ) {
     var state by navigationEntryState<FandomWorksState>("tag:$fandomName:state") { FandomWorksState.Loading }
     // The *browse* baseline, not a bare AO3SearchFilters(): AO3's tag listing has no
@@ -154,21 +159,47 @@ fun FandomWorksScreen(
     suspend fun fetch(page: Int, with: AO3SearchFilters) =
         if (isTag) repository.worksForTag(fandomName, page, with) else repository.worksForFandoms(includedFandoms, page, with)
 
-    fun load(page: Int = 1) {
+    // The read in flight: its page, so a session change can ask for it again, and the account
+    // it was read as. Null page: none started on this screen since it was last shown.
+    var requestedPage by remember { mutableStateOf<Int?>(null) }
+    var requestedAccount by remember { mutableStateOf<String?>(null) }
+
+    /**
+     * One read, or null when the session changed under it: a signed-in read is fenced to the
+     * session it started in (`DefaultAO3AuthenticatedClient.getAuthenticated`), and its answer is
+     * not this session's. The session effect below asks again.
+     */
+    suspend fun fetchInSession(page: Int, with: AO3SearchFilters): AO3Result<AO3SearchPage>? = try {
+        fetch(page, with)
+    } catch (fenced: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+    }
+
+    fun load(page: Int = 1, with: AO3SearchFilters = filters) {
         rankTop.leaveRanking()
-        loadedFilters = filters
+        loadedFilters = with
         val previous = state as? FandomWorksState.Loaded
         if (selection.isSelecting) selection.enter()
         state = previous?.copy(loading = true, error = null) ?: FandomWorksState.Loading
         val generation = ++loadGeneration
         val pageSession = sessionGeneration?.value ?: 0
+        val pageAccount = repository.readingAccount()
+        requestedPage = page
+        requestedAccount = pageAccount
         scope.launch {
-            val result = when (val result = fetch(page, filters)) {
-                is AO3Result.Success -> FandomWorksState.Loaded(result.value, sessionGeneration = pageSession)
-                is AO3Result.Failure -> previous?.copy(loading = false, error = result.error, failedPage = page)
-                    ?: FandomWorksState.Error(result.error.displayMessage(), page)
+            val fetched = fetchInSession(page, with) ?: return@launch
+            val result = when (fetched) {
+                is AO3Result.Success -> FandomWorksState.Loaded(
+                    fetched.value, sessionGeneration = pageSession, account = pageAccount
+                )
+                is AO3Result.Failure -> previous?.copy(loading = false, error = fetched.error, failedPage = page)
+                    ?: FandomWorksState.Error(fetched.error.displayMessage(), page)
             }
-            if (generation == loadGeneration) state = result
+            if (generation == loadGeneration) {
+                state = result
+                requestedPage = null
+            }
         }
     }
 
@@ -179,22 +210,61 @@ fun FandomWorksScreen(
     suspend fun refresh() {
         val previous = state as? FandomWorksState.Loaded ?: return
         val page = previous.page.currentPage
+        // iOS `.refreshable { invalidateCachedResponses(); load(page: 1) }`: the reader asking
+        // AO3 again lifts a maintenance hold for one probe.
+        repository.invalidateCachedResponses()
         rankTop.leaveRanking()
         if (selection.isSelecting) selection.enter()
         state = previous.copy(loading = true, error = null)
         val generation = ++loadGeneration
         val pageSession = sessionGeneration?.value ?: 0
-        val result = when (val result = fetch(page, loadedFilters)) {
-            is AO3Result.Success -> FandomWorksState.Loaded(result.value, sessionGeneration = pageSession)
-            is AO3Result.Failure -> previous.copy(loading = false, error = result.error, failedPage = page)
+        val pageAccount = repository.readingAccount()
+        requestedPage = page
+        requestedAccount = pageAccount
+        val fetched = fetchInSession(page, loadedFilters) ?: return
+        val result = when (fetched) {
+            is AO3Result.Success -> FandomWorksState.Loaded(
+                fetched.value, sessionGeneration = pageSession, account = pageAccount
+            )
+            is AO3Result.Failure -> previous.copy(loading = false, error = fetched.error, failedPage = page)
         }
-        if (generation == loadGeneration) state = result
+        if (generation == loadGeneration) {
+            state = result
+            requestedPage = null
+        }
     }
 
-    LaunchedEffect(fandomName) {
+    // The first load, a load the screen was left in the middle of, and AGENTS rule 10: read
+    // again after a sign-in or sign-out, never because the page was shown. The page is read in
+    // the reader's session, so one account's page (restricted works included) must not stay on
+    // screen under another account, or signed out.
+    val authNow = authState?.collectAsState()?.value
+    var shownBefore by remember { mutableStateOf(false) }
+    LaunchedEffect(fandomName, session, authNow) {
+        val firstRun = !shownBefore
+        shownBefore = true
         val current = state
-        if (current == FandomWorksState.Loading) load()
-        else if (current is FandomWorksState.Loaded && current.loading) load(current.page.currentPage)
+        val loadedNow = current as? FandomWorksState.Loaded
+        val action = FandomWorksSessionChange.decide(
+            hasPage = loadedNow != null,
+            pageAccount = loadedNow?.account,
+            readInFlight = current == FandomWorksState.Loading || loadedNow?.loading == true,
+            inFlightAccount = requestedAccount.takeIf { requestedPage != null },
+            inFlightKnown = requestedPage != null,
+            accountNow = repository.readingAccount(),
+            firstRun = firstRun
+        )
+        when (action) {
+            FandomWorksSessionChange.Action.None -> Unit
+            FandomWorksSessionChange.Action.AskAgain ->
+                load(requestedPage ?: loadedNow?.page?.currentPage ?: 1, loadedFilters)
+            FandomWorksSessionChange.Action.ReloadKeepingPage ->
+                load(loadedNow?.page?.currentPage ?: 1, loadedFilters)
+            FandomWorksSessionChange.Action.ClearAndReload -> {
+                state = FandomWorksState.Loading
+                load(1, loadedFilters)
+            }
+        }
     }
 
     ProvidePushedShellChrome(
@@ -406,7 +476,9 @@ private sealed interface FandomWorksState {
         val loading: Boolean = false,
         val error: AO3Error? = null,
         val failedPage: Int? = null,
-        val sessionGeneration: Int = 0
+        val sessionGeneration: Int = 0,
+        /** The account the page was read as; null when read signed out. */
+        val account: String? = null
     ) : FandomWorksState
     data class Error(val message: String, val page: Int) : FandomWorksState
 }

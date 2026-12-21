@@ -709,6 +709,7 @@ fun AppNavHost(
                     repository = container.browseRepository,
                     onOpenSeries = { url -> navController.navigate(Routes.seriesWorks(url)) },
                     sessionGeneration = container.authRepository.generation,
+                    authState = container.authRepository.state,
                     onOpenWork = { work ->
                         navigateToWorkDetail(WorkDetailSource.RemoteSummary(work))
                     }
@@ -734,6 +735,7 @@ fun AppNavHost(
                     repository = container.browseRepository,
                     onOpenSeries = { url -> navController.navigate(Routes.seriesWorks(url)) },
                     sessionGeneration = container.authRepository.generation,
+                    authState = container.authRepository.state,
                     onOpenWork = { work ->
                         navigateToWorkDetail(WorkDetailSource.RemoteSummary(work))
                     }
