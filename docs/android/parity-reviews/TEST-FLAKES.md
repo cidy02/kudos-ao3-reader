@@ -124,7 +124,7 @@ Read from the library sources (Compose ui-test 1.11.3, Room 2.8.4), not guessed:
   or IO thread, not on Main; and the rule's `waitForIdle()` does not wait for that thread. On a
   phone the same coroutines run on Main. The v2 rule
   (`androidx.compose.ui.test.junit4.v2.createComposeRule`, a `StandardTestDispatcher`) brings them
-  back to the main thread. 158 test files still use v1.
+  back to the main thread. 155 test files still use v1.
 - **Room's default executor is shared by the whole test JVM.** A test database built without an
   executor runs its queries, transactions and invalidation refreshes on
   `ArchTaskExecutor.getIOThreadExecutor()`, one four-thread pool for the JVM, so for all 100
@@ -293,5 +293,5 @@ For comparison, without these fixes at least one of the five main tests of this 
   did not show which one did it.
 - `CoverArtBackupTest`: whether the own executor is what keeps it passing; its new message says
   which step failed if it fails again.
-- The v1-rule and DataStore-teardown races remain in the many other tests that use them (158
+- The v1-rule and DataStore-teardown races remain in the many other tests that use them (155
   files on v1); only the classes above were changed.
