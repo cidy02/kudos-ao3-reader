@@ -24,6 +24,8 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,7 +53,12 @@ class YourWorksSegmentScreenTest {
     private var statsOpened = 0
     private val worksTitle = "The Cartographer’s \"Second\" Tide & 星"
 
-    private fun show(username: String = "AO3_Reader", initialTab: AuthorTab = AuthorTab.Works, pseud: String? = null) {
+    // Review round 1: other tests keep pages in the shared cache, which hid a second read and let
+    // test order decide what was asked for. The screen's repository below keeps nothing.
+    @Before fun clearSharedPageCache() { AO3PageCache.shared.clear() }
+
+    private fun show(username: String = "AO3_Reader", initialTab: AuthorTab = AuthorTab.Works, pseud: String? = null,
+        initialView: AuthorSeeAll? = null) {
         setup = runBlocking { workFormSetup(signedIn = true) }
         counts.put(AO3AccountListCountsCache.DRAFTS, AO3AccountListCountsCache.scope("AO3_Reader", setup.auth.generation.value),
             AO3AccountListCountsCache.Count(exact = 1204))
@@ -63,20 +70,29 @@ class YourWorksSegmentScreenTest {
                 synchronized(requests) { requests += url }
                 val html = demo.answer(Request.Builder().url(url).build(), source, null)?.second
                     ?: DemoNetwork.webFixture(url.toHttpUrl(), source)?.decodeToString() ?: error("Unbundled address $url")
-                return AO3Result.Success(AO3HttpResponse(url, 200, emptyMap(),
-                    org.jsoup.Jsoup.parse(html).apply { select("img").remove() }.outerHtml()))
+                val doc = org.jsoup.Jsoup.parse(html).apply { select("img").remove() }
+                // The demo dashboard's two pseuds belong to its other reader; here they are yours.
+                if (url.toHttpUrl().encodedPath.trimEnd('/') == "/users/AO3_Reader") {
+                    doc.select("#dashboard a[href*=/pseuds/]").forEach {
+                        it.attr("href", it.attr("href").replace("/users/Avery_Archive/", "/users/AO3_Reader/"))
+                    }
+                }
+                return AO3Result.Success(AO3HttpResponse(url, 200, emptyMap(), doc.outerHtml()))
             }
             override suspend fun postAuthenticated(url: String, formFields: List<Pair<String, String>>,
                 headers: Map<String, String>): AO3Result<AO3HttpResponse> = error("No writes expected")
         }
-        val repo = AO3AuthorRepository(client, client, parseDispatcher = Dispatchers.Unconfined)
+        // No kept pages: every list the screen asks for again is a request the test counts.
+        val repo = AO3AuthorRepository(client, client, parseDispatcher = Dispatchers.Unconfined,
+            pageCache = AO3PageCache(ttlMillis = 0, staleMillis = 0))
         val chrome = PushedShellChrome()
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
                 CompositionLocalProvider(LocalPushedShellChrome provides chrome) {
                     Column {
                         Row { chrome.trailingContent?.invoke(this) }
-                        AuthorProfileScreen(username, initialPseud = pseud, initialTab = initialTab, onOpenAbout = {},
+                        AuthorProfileScreen(username, initialPseud = pseud, initialTab = initialTab, initialView = initialView,
+                            onOpenAbout = {},
                             authorRepository = repo, authRepository = setup.auth, onOpenWork = {}, countsCache = counts,
                             onOpenDrafts = { draftsOpened++ }, onOpenStats = { statsOpened++ },
                             postingPseudNames = postingChoices)
@@ -86,6 +102,7 @@ class YourWorksSegmentScreenTest {
         }
         val expected = when {
             initialTab == AuthorTab.Series -> "The Dawn Cycle"
+            initialView == AuthorSeeAll.Gifts -> "Two Voices at Dawn"
             username == "AO3_Reader" -> worksTitle
             else -> "Two Voices at Dawn"
         }
@@ -123,6 +140,8 @@ class YourWorksSegmentScreenTest {
     @Test fun seriesSwitchesInPlaceAndWorksComesBackWithoutAnotherRead() {
         show()
         val worksReads = requestCount("/works")
+        assertTrue("the works list was read to open the page", worksReads >= 1)
+        assertEquals(0, requestCount("/series"))
         segment("Series").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithText("The Dawn Cycle").fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
@@ -138,7 +157,31 @@ class YourWorksSegmentScreenTest {
         // And back to Series: also kept.
         segment("Series").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithText("The Dawn Cycle").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        segment("Series").assertIsSelected()
         assertEquals(1, requestCount("/series"))
+        assertEquals(worksReads, requestCount("/works"))
+    }
+
+    // Review round 1 (iOS `selectScope` keeps `selectedTab`): a pseud picked on Series stays on Series and
+    // reads that pseud's series, not its works. Before, the page fell back to its opening tab, Works.
+    @Test fun aPseudPickedAfterSwitchingToSeriesStaysOnSeries() {
+        show()
+        segment("Series").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("The Dawn Cycle").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Author scope").performClick()
+        compose.onNode(hasText("NightShift") and hasClickAction()).performClick()
+        compose.waitForIdle()
+        compose.waitUntil(15_000) { requestCount("/pseuds/NightShift/series") == 1 }
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithText("The Dawn Cycle").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithContentDescription("Your Works Sections").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+        segment("Series").assertIsSelected()
+        segment("Works · ").assertIsNotSelected()
+        assertEquals("the pseud's works list is not read while Series shows", 0, requestCount("/pseuds/NightShift/works"))
     }
 
     @Test fun draftsOpensTheDraftsScreenAndIsNeverSelected() {
@@ -162,6 +205,24 @@ class YourWorksSegmentScreenTest {
         compose.onNodeWithText("Stats").performClick()
         compose.waitForIdle()
         assertEquals(1, statsOpened)
+    }
+
+    // Review round 1: iOS offers Stats on the Works tab only, and the Gifts list is its own tab there.
+    @Test fun statsIsLeftOutOnTheGiftsList() {
+        show(initialView = AuthorSeeAll.Gifts)
+        segment("Works").assertIsNotSelected()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onAllNodesWithText("Stats").assertCountEquals(0)
+    }
+
+    @Test fun leavingTheGiftsListForWorksOffersStatsAgain() {
+        show(initialView = AuthorSeeAll.Gifts)
+        segment("Works").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText(worksTitle).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        segment("Works").assertIsSelected()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Stats").assertExists()
     }
 
     @Test fun statsIsLeftOutOnSeries() {

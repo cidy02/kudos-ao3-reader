@@ -146,7 +146,12 @@ fun AuthorProfileScreen(
     
     var expandAll by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:expandAll") { false }
     var expandsFandoms by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:expandsFandoms") { false }
-    var tab by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:tab") { initialTab ?: AuthorTab.Works }
+    // iOS `selectScope` and an account change keep `selectedTab`: the tab belongs to the page, not to
+    // one pseud or session, so a pseud picked after switching to Series stays on Series.
+    var tab by navigationEntryState("profile-tab:$username:$initialPseud") { initialTab ?: AuthorTab.Works }
+    // The Gifts list opened from See All, once left for Works or Series, is not come back to by a
+    // pseud or account change (iOS `resetWorksScoping` keeps Gifts only while the Gifts tab shows).
+    var leftGifts by navigationEntryState("profile-left-gifts:$username:$initialPseud") { false }
     var page by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:page") { 1 }
     
     var works by navigationEntryState<AO3SearchPage?>("profile:$username:${route.id}:$sessionGeneration:works") { null }
@@ -157,7 +162,8 @@ fun AuthorProfileScreen(
     var tabLoading by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:tabLoading") { false }
     var tabError by navigationEntryState<String?>("profile:$username:${route.id}:$sessionGeneration:tabError") { null }
     
-    var scopeState by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:scopeState") { initialView?.scope ?: AO3AuthorWorksScope.Works }
+    var scopeState by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:scopeState") {
+        if (leftGifts) AO3AuthorWorksScope.Works else initialView?.scope ?: AO3AuthorWorksScope.Works }
     // iOS `AO3AuthorFandomFilterSection`: one of the author's fandoms, from the list AO3 prints
     // beside the plain works list. Android read that list and never offered it.
     var selectedFandom by navigationEntryState<io.github.cidy02.kudos.network.ao3.author.AO3AuthorFandom?>("profile:$username:${route.id}:$sessionGeneration:selectedFandom") { null }
@@ -521,13 +527,19 @@ fun AuthorProfileScreen(
     // iOS `selectTab` from the segments: Works and Series switch in place, a list already read is
     // shown again without a request, and leaving the Gifts list goes back to the plain works.
     fun selectOwnTab(target: AuthorTab) {
-        if (target == AuthorTab.Works && showsGiftsDestination) {
+        if (showsGiftsDestination && (target == AuthorTab.Works || target == AuthorTab.Series)) {
+            // iOS: leaving the Gifts tab puts the works list back on the plain works and drops the
+            // gifts already read, so neither the Works segment nor its count shows them.
             selection.exit()
             selectedFandom = null
             scopeState = AO3AuthorWorksScope.Works
-            tab = AuthorTab.Works
-            loadTab(AuthorTab.Works, 1)
-            return
+            works = null
+            leftGifts = true
+            if (target == AuthorTab.Works) {
+                tab = AuthorTab.Works
+                loadTab(AuthorTab.Works, 1)
+                return
+            }
         }
         if (tab == target) return
         tab = target
@@ -720,8 +732,9 @@ fun AuthorProfileScreen(
                         )
                         HorizontalDivider()
                     }
-                    // iOS: your own account's page (not a pseud's), on Works, and not the dashboard.
-                    if (onOpenStats != null && ownAccount && route.pseud == null && !isDashboard && tab == AuthorTab.Works) {
+                    // iOS: your own account's page (not a pseud's), on Works (not the Gifts tab), and not the dashboard.
+                    if (onOpenStats != null && ownAccount && route.pseud == null && !isDashboard && tab == AuthorTab.Works &&
+                        !showsGiftsDestination) {
                         DropdownMenuItem(
                             text = { Text("Stats", color = tokens.primaryInk, lineHeight = 22.sp) },
                             onClick = { showMenu = false; onOpenStats() }
@@ -941,8 +954,10 @@ fun AuthorProfileScreen(
                                 YourWorksSegmentControl(
                                     worksSelected = tab == AuthorTab.Works && !showsGiftsDestination,
                                     seriesSelected = tab == AuthorTab.Series,
+                                    // The rows already read count only while they are the plain works list.
                                     worksCount = YourWorksFacts.works(h, route, cached(AccountListType.MyWorks.listKey),
-                                        works?.works?.size ?: 0),
+                                        works?.takeIf { scopeState == AO3AuthorWorksScope.Works && selectedFandom == null }
+                                            ?.works?.size ?: 0),
                                     seriesCount = YourWorksFacts.series(h, route,
                                         cached(io.github.cidy02.kudos.account.AO3AccountListCountsCache.SERIES),
                                         series?.series?.size ?: 0),

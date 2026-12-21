@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,8 +18,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -78,15 +80,20 @@ internal sealed interface WritingStatsPhase {
 fun WritingStatsScreen(
     sessionKey: Any?,
     load: suspend (bypassCache: Boolean) -> AO3Result<AO3UserStats>?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The sign-in is still being restored: wait, as the drafts screen does, rather than ask for a login. */
+    restoring: Boolean = false
 ) {
     val tokens = LocalKudosTokens.current
     var phase by remember(sessionKey) { mutableStateOf<WritingStatsPhase>(WritingStatsPhase.Loading) }
-    var reloadToken by rememberSaveable(sessionKey) { mutableIntStateOf(0) }
+    // Not saved: a screen restored after a Try Again reads the kept page again, not past it, until
+    // the next tap.
+    var reloadToken by remember(sessionKey) { mutableIntStateOf(0) }
     // iOS `.task(id: loadKey)`: a new session or Try Again reads again; a stale answer is dropped
     // with the effect that asked for it.
-    LaunchedEffect(sessionKey, reloadToken) {
+    LaunchedEffect(sessionKey, reloadToken, restoring) {
         phase = WritingStatsPhase.Loading
+        if (restoring) return@LaunchedEffect
         phase = when (val result = load(reloadToken > 0)) {
             null -> WritingStatsPhase.Failed(AO3Error.AuthenticationRequired.displayMessage())
             is AO3Result.Success -> WritingStatsPhase.Loaded(result.value)
@@ -103,9 +110,14 @@ fun WritingStatsScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         when (val current = phase) {
+            // iOS `ProgressView("Loading stats…")`: the spinner and its label.
             WritingStatsPhase.Loading -> item {
-                Text("Loading stats…", color = tokens.secondaryInk, fontSize = 15.sp, lineHeight = 20.sp,
-                    modifier = Modifier.padding(top = 18.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(color = tokens.secondaryInk, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Text("Loading stats…", color = tokens.secondaryInk, fontSize = 15.sp, lineHeight = 20.sp,
+                        modifier = Modifier.padding(start = 8.dp))
+                }
             }
             is WritingStatsPhase.Failed -> item {
                 Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

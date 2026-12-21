@@ -929,6 +929,7 @@ fun AppNavHost(
             val generation by container.authRepository.generation.collectAsState()
             io.github.cidy02.kudos.writing.WritingStatsScreen(
                 sessionKey = signedIn to generation,
+                restoring = account == io.github.cidy02.kudos.auth.AO3AuthState.Restoring,
                 load = { bypassCache ->
                     signedIn?.let {
                         container.authorRepository.loadOwnStats(

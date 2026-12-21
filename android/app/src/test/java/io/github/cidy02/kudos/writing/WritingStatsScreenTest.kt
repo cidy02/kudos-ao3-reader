@@ -1,7 +1,11 @@
 package io.github.cidy02.kudos.writing
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -76,6 +80,49 @@ class WritingStatsScreenTest {
         compose.onNodeWithText("Kudos").assertExists()
         compose.onAllNodesWithText("Try Again").assertCountEquals(0)
         assertEquals(listOf(false, true), reads)
+    }
+
+    // Review round 1: a cold start onto Stats waits for the sign-in instead of asking for one.
+    @Test fun whileTheSignInIsRestoringItWaitsAndDoesNotAskForALogin() {
+        var restoring by mutableStateOf(true)
+        var key by mutableStateOf<Any?>(null to 0)
+        compose.setContent {
+            KudosTheme(KudosThemeMode.Light) {
+                WritingStatsScreen(sessionKey = key, restoring = restoring, load = { bypassCache ->
+                    reads += bypassCache
+                    AO3Result.Success(figures)
+                })
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Loading stats…").assertExists()
+        compose.onAllNodesWithText("AO3 requires login.").assertCountEquals(0)
+        assertEquals(emptyList<Boolean>(), reads)
+        compose.runOnIdle { restoring = false; key = "tester" to 1 }
+        compose.waitForIdle()
+        compose.onNodeWithText("Hits").assertExists()
+        assertEquals(listOf(false), reads)
+    }
+
+    // Review round 1: Try Again's read past the kept page is for that tap only, not for a restored screen.
+    @Test fun aRestoredScreenAfterTryAgainReadsTheKeptPage() {
+        val restoration = StateRestorationTester(compose)
+        val answers = listOf<AO3Result<AO3UserStats>>(AO3Result.Failure(AO3Error.NotFound), AO3Result.Success(figures))
+        restoration.setContent {
+            KudosTheme(KudosThemeMode.Light) {
+                WritingStatsScreen(sessionKey = "tester" to 1, load = { bypassCache ->
+                    reads += bypassCache
+                    answers[(reads.size - 1).coerceAtMost(answers.size - 1)]
+                })
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Try Again").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(false, true), reads)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertEquals(listOf(false, true, false), reads)
     }
 
     @Test fun withNoSignedInAccountItAsksForALogin() {
