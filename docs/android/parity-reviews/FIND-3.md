@@ -134,4 +134,16 @@ REGRESSION_TEST_MATRIX "Networking politeness" is an iOS document; it is not edi
 
 ## CI
 
-Final run: (filled in below by the last commit).
+Final run **50879123179** on 07893844 (the last commit touching `android/`; this note's commit is
+docs-only and starts no run): **success**, both jobs green on attempt 3.
+
+- Attempt 1: "Build and unit tests" failed in 28 s resolving the Kotlin Compose Gradle plugin from
+  the plugin portal (infrastructure); the Kokoro v1.0 variant job passed (assemble and all unit
+  tests).
+- Attempt 2: 5,419 tests, 1 failed: `QueueSectionsScreenTest > sortOpensSortNewAndKeepSortsTheWork`
+  (Compose wait timeout in Sort New; on the LESSONS.md flaky list, area not touched here).
+- Attempt 3: success (`./gradlew build`: compile, unit tests, lint).
+
+Earlier run 50875110710 (84619057) found four of this package's controller tests failing: they ran
+the controller in `backgroundScope`, which `advanceUntilIdle` does not wait for. Fixed in 07893844
+by running it in the test scope.
