@@ -204,8 +204,8 @@ Failed jobs rerun three times (the most the gate allows):
   `SettingsA66ParityTest` (flaky list). Nothing outside the flaky list failed, and every WORK-14 test passed in
   every attempt.
 
-For the orchestrator: `QueueSectionsScreenTest.sortOpensSortNewAndKeepSortsTheWork` (LIB-5) failed in four of the
-eight job runs on this branch and passed in the rest; it waits 5 seconds for the swipe hint inside the Sort New
+For the orchestrator: `QueueSectionsScreenTest.sortOpensSortNewAndKeepSortsTheWork` (LIB-5) failed in three of the
+eight job runs of run 50707802399 (and the Kokoro job of run 50673063058) and passed in the rest; it waits 5 seconds for the swipe hint inside the Sort New
 dialog. It looks like a timing flake under load, not a WORK-14 effect (this package touches nothing in the queue
 screens); a candidate for the flaky list or a longer wait in LIB-5's test.
 
