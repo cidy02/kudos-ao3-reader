@@ -21,7 +21,7 @@ SettingsA66ParityTest, SettingsSet1ParityTest, LibraryHistoryScreenTest, CoverAr
 OwnWorksScreenTest, Brief3caScreenTest, WritingChapterFormScreenTest, WritingWorkActionsScreenTest,
 LargeTextScreensTest, Parity3hgControlsTest, RemoteWorkActionsTest, ReadingLogServiceTest,
 EmbeddedWorkCoverImageTest, PickedDocumentReaderTest, AccountShortcutsScreenTest, ReaderFanMenuUiTest,
-WorkDetailSaveForLaterTest, PrivacyDataScreenTest, NamedSubscriptionsBrowserTest, QueueSectionsScreenTest (LIB-5's Sort New hint wait; still times out sometimes), LibraryDashboardParityTest. Fixed and removed:
+WorkDetailSaveForLaterTest, PrivacyDataScreenTest, NamedSubscriptionsBrowserTest, QueueSectionsScreenTest (LIB-5's Sort New hint wait; still times out sometimes), LibraryDashboardParityTest, CoverArtUiTest (order-dependent). Fixed and removed:
 ActionParityFormsTest, CommentsViewModelDraftTest (TEST-FLAKES). Read the message of any listed test
 in the area a package touches before calling it flaky.
 

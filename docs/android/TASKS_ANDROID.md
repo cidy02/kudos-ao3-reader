@@ -83,6 +83,7 @@ the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
 
 | ID | Package | Branch | Status | Next step |
 |----|---------|--------|--------|-----------|
+| A-047 | TEST-FLAKES round 2 | — | ⏳ | Fix QueueSectionsScreenTest, LibraryDashboardParityTest, CoverArtUiTest (state left by an earlier test), RemoteWorkActionsTest (closed pool), OwnWorksScreenTest (lazy list index). The flaky list has grown to 21. |
 | A-046 | Adversarial review of wave 2 | — | ⏳ | Every wave 2 row above reviewed "self" gets an independent review before the owner lands wave 2. |
 
 ## Follow-ups (from package notes; each needs its own row when started)

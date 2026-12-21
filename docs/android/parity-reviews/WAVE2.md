@@ -251,3 +251,10 @@ cancelled by leaving Files left an empty manuscript, Work Files forgot a new man
 round trip, and Work Files had no privacy cover), fixed, then LAND. Their P3s are rows A-F09 to
 A-F11 in `docs/android/TASKS_ANDROID.md`. No textual conflicts in the merge. Test forks went from
 every 150 to every 100 classes in the same push.
+
+Combined run 50725573789 on 0833333e: lint 0 errors, release built, 5,390 tests in each job. Failures:
+`LibraryDashboardParityTest`, `Brief3caScreenTest` and `QueueSectionsScreenTest` (flaky list) and
+`CoverArtUiTest.appearancePageCoversSectionScalesTo200PercentInDarkAndAllThemes`, which found a
+switch already on in one job and passed in the other: it depends on state an earlier test in the
+same JVM left behind. It is added to the flaky list and to a second TEST-FLAKES round (row A-047).
+Failed jobs were rerun.
