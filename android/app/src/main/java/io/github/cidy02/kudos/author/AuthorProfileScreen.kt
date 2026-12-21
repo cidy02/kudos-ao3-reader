@@ -113,7 +113,13 @@ fun AuthorProfileScreen(
     onSeeAll: (AO3AuthorRoute, AuthorSeeAll) -> Unit = { r, target -> onOpenAuthorTab(r, target.tab) },
     /** Works opened as Gifts or Most Kudos from the overview's See All. */
     initialView: AuthorSeeAll? = null,
-    countsCache: io.github.cidy02.kudos.account.AO3AccountListCountsCache? = null
+    countsCache: io.github.cidy02.kudos.account.AO3AccountListCountsCache? = null,
+    /** Your own Works and Series: the Drafts segment (iOS `isShowingDrafts`). Without it the segment is left out. */
+    onOpenDrafts: (() -> Unit)? = null,
+    /** Your own Works: the menu's Stats (iOS `isShowingStats`). Without it the item is left out. */
+    onOpenStats: (() -> Unit)? = null,
+    /** The "Posting As" choice per account (`AO3PostingPseudStore.mapFlow`), for iOS's "Posting as" line. */
+    postingPseudNames: kotlinx.coroutines.flow.Flow<Map<String, String>>? = null
 ) {
     val account by ((authRepository ?: seriesFormRepository?.auth)?.state?.collectAsState() ?: remember {
         mutableStateOf<io.github.cidy02.kudos.auth.AO3AuthState>(io.github.cidy02.kudos.auth.AO3AuthState.SignedOut) })
@@ -140,7 +146,12 @@ fun AuthorProfileScreen(
     
     var expandAll by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:expandAll") { false }
     var expandsFandoms by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:expandsFandoms") { false }
-    var tab by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:tab") { initialTab ?: AuthorTab.Works }
+    // iOS `selectScope` and an account change keep `selectedTab`: the tab belongs to the page, not to
+    // one pseud or session, so a pseud picked after switching to Series stays on Series.
+    var tab by navigationEntryState("profile-tab:$username:$initialPseud") { initialTab ?: AuthorTab.Works }
+    // The Gifts list opened from See All, once left for Works or Series, is not come back to by a
+    // pseud or account change (iOS `resetWorksScoping` keeps Gifts only while the Gifts tab shows).
+    var leftGifts by navigationEntryState("profile-left-gifts:$username:$initialPseud") { false }
     var page by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:page") { 1 }
     
     var works by navigationEntryState<AO3SearchPage?>("profile:$username:${route.id}:$sessionGeneration:works") { null }
@@ -151,7 +162,8 @@ fun AuthorProfileScreen(
     var tabLoading by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:tabLoading") { false }
     var tabError by navigationEntryState<String?>("profile:$username:${route.id}:$sessionGeneration:tabError") { null }
     
-    var scopeState by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:scopeState") { initialView?.scope ?: AO3AuthorWorksScope.Works }
+    var scopeState by navigationEntryState("profile:$username:${route.id}:$sessionGeneration:scopeState") {
+        if (leftGifts) AO3AuthorWorksScope.Works else initialView?.scope ?: AO3AuthorWorksScope.Works }
     // iOS `AO3AuthorFandomFilterSection`: one of the author's fandoms, from the list AO3 prints
     // beside the plain works list. Android read that list and never offered it.
     var selectedFandom by navigationEntryState<io.github.cidy02.kudos.network.ao3.author.AO3AuthorFandom?>("profile:$username:${route.id}:$sessionGeneration:selectedFandom") { null }
@@ -178,6 +190,14 @@ fun AuthorProfileScreen(
     val selection = rememberRemoteWorkSelection()
     val ownWorks = !overview && isOwnWorks(signedInUsername, route.username) && tab == AuthorTab.Works && !isDashboard &&
         scopeState != AO3AuthorWorksScope.Gifts
+    // iOS `isOwnWorksOrSeries`: your own Works (in any scope) or Series, opened as a list. The page
+    // that carries the "Posting as" line and the Works / Series / Drafts segments (board 41).
+    val ownWorksOrSeries = ownAccount && !isDashboard && !overview && (tab == AuthorTab.Works || tab == AuthorTab.Series)
+    // iOS's Gifts tab selects no segment; Android opens it as the Works list in the Gifts scope.
+    val showsGiftsDestination = initialView == AuthorSeeAll.Gifts && scopeState == AO3AuthorWorksScope.Gifts
+    val postingPseudChoices by remember(postingPseudNames) {
+        postingPseudNames ?: kotlinx.coroutines.flow.flowOf(emptyMap())
+    }.collectAsState(initial = emptyMap())
     var rowAction by remember(username) { mutableStateOf<Pair<AO3WorkSummary, String>?>(null) }
     var bulkModel by remember(username) { mutableStateOf<WritingBulkEditState?>(null) }
     var bulkFocus by remember(username) { mutableStateOf<String?>(null) }
@@ -504,6 +524,42 @@ fun AuthorProfileScreen(
         loadTab(tab, 1, bypassCache = true)
         scope.launch { tabTask?.join(); loadOwnStats(bypassCache = true) }
     }
+    // iOS `selectTab` from the segments: Works and Series switch in place, a list already read is
+    // shown again without a request, and leaving the Gifts list goes back to the plain works.
+    fun selectOwnTab(target: AuthorTab) {
+        if (showsGiftsDestination && (target == AuthorTab.Works || target == AuthorTab.Series)) {
+            // iOS: leaving the Gifts tab puts the works list back on the plain works and drops the
+            // gifts already read, so neither the Works segment nor its count shows them.
+            selection.exit()
+            selectedFandom = null
+            scopeState = AO3AuthorWorksScope.Works
+            works = null
+            leftGifts = true
+            if (target == AuthorTab.Works) {
+                tab = AuthorTab.Works
+                loadTab(AuthorTab.Works, 1)
+                return
+            }
+        }
+        if (tab == target) return
+        tab = target
+        val loadedPage = when (target) {
+            AuthorTab.Works -> works?.currentPage
+            AuthorTab.Series -> series?.currentPage
+            AuthorTab.Bookmarks -> bookmarks?.currentPage
+            AuthorTab.About -> about?.let { 1 }
+        }
+        if (loadedPage != null) {
+            loadGeneration++
+            tabTask?.cancel()
+            tabLoading = false
+            tabError = null
+            page = loadedPage
+        } else {
+            loadTab(target, 1)
+        }
+    }
+
     // After the header and the list, as iOS: the figures are no reason to hold either up.
     LaunchedEffect(route, sessionGeneration, header != null && works != null) {
         if (header != null && works != null && !statsAsked) { statsAsked = true; loadOwnStats() }
@@ -675,6 +731,14 @@ fun AuthorProfileScreen(
                             onClick = { showMenu = false; expandAll = !expandAll }
                         )
                         HorizontalDivider()
+                    }
+                    // iOS: your own account's page (not a pseud's), on Works (not the Gifts tab), and not the dashboard.
+                    if (onOpenStats != null && ownAccount && route.pseud == null && !isDashboard && tab == AuthorTab.Works &&
+                        !showsGiftsDestination) {
+                        DropdownMenuItem(
+                            text = { Text("Stats", color = tokens.primaryInk, lineHeight = 22.sp) },
+                            onClick = { showMenu = false; onOpenStats() }
+                        )
                     }
                     DropdownMenuItem(
                         text = { Text("Open on AO3", color = tokens.primaryInk, lineHeight = 22.sp) },
@@ -851,25 +915,58 @@ fun AuthorProfileScreen(
                 item {
                     Column(modifier = Modifier.padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 56.dp)) {
                         if (usesAccountHeader) {
+                            val subtitle = when {
+                                isDashboard -> null
+                                // The plain list only: under "In collections", or narrowed to
+                                // complete works, AO3's count is of a different list.
+                                tab == AuthorTab.Works && scopeState == AO3AuthorWorksScope.Works && route.pseud == null &&
+                                    selectedFandom == null &&
+                                    worksSort.completion == io.github.cidy02.kudos.network.ao3.author.AO3AuthorWorksCompletion.Any ->
+                                    ownWorksLine(route.displayName, works?.summary?.total, stats)
+                                else -> route.displayName
+                            }
+                            // Board 41's "Posting as" sits above the counts line, which keeps its
+                            // works · words · kudos facts (iOS `accountHeader`).
+                            val postingLine = if (ownWorksOrSeries) YourWorksFacts.postingPseud(route.pseud,
+                                signedInUsername?.let { postingPseudChoices[it.trim().lowercase()] }, signedInUsername) else null
                             SubjectHeaderBlock(
                                 kicker = "AO3 Account",
                                 title = if (isDashboard) route.displayName else tab.label,
-                                subtitle = when {
-                                    isDashboard -> null
-                                    // The plain list only: under "In collections", or narrowed to
-                                    // complete works, AO3's count is of a different list.
-                                    tab == AuthorTab.Works && scopeState == AO3AuthorWorksScope.Works && route.pseud == null &&
-                                        selectedFandom == null &&
-                                        worksSort.completion == io.github.cidy02.kudos.network.ao3.author.AO3AuthorWorksCompletion.Any ->
-                                        ownWorksLine(route.displayName, works?.summary?.total, stats)
-                                    else -> route.displayName
-                                },
+                                subtitle = subtitle.takeIf { postingLine == null },
                                 palette = palette,
-                                gutter = 0.dp
+                                gutter = 0.dp,
+                                trailing = postingLine?.let { line ->
+                                    val below = YourWorksFacts.subtitleBelowPostingLine(subtitle, line)
+                                    val lines: @Composable () -> Unit = { YourWorksPostingLines(line, below) }
+                                    lines
+                                }
                             )
                             if (h.pseuds.size > 1) {
                                 Spacer(Modifier.size(8.dp))
                                 AuthorPseudSelector(h.pseuds, route) { route = it }
+                            }
+                            if (ownWorksOrSeries) {
+                                val countsScope = signedInUsername?.let {
+                                    io.github.cidy02.kudos.account.AO3AccountListCountsCache.scope(it, sessionGeneration)
+                                }
+                                fun cached(key: String) = countsScope?.let { countsCache?.get(key, it) }
+                                Spacer(Modifier.size(10.dp))
+                                YourWorksSegmentControl(
+                                    worksSelected = tab == AuthorTab.Works && !showsGiftsDestination,
+                                    seriesSelected = tab == AuthorTab.Series,
+                                    // The rows already read count only while they are the plain works list.
+                                    worksCount = YourWorksFacts.works(h, route, cached(AccountListType.MyWorks.listKey),
+                                        works?.takeIf { scopeState == AO3AuthorWorksScope.Works && selectedFandom == null }
+                                            ?.works?.size ?: 0),
+                                    seriesCount = YourWorksFacts.series(h, route,
+                                        cached(io.github.cidy02.kudos.account.AO3AccountListCountsCache.SERIES),
+                                        series?.series?.size ?: 0),
+                                    draftsCount = YourWorksFacts.drafts(h,
+                                        cached(io.github.cidy02.kudos.account.AO3AccountListCountsCache.DRAFTS)),
+                                    onSelectWorks = { selectOwnTab(AuthorTab.Works) },
+                                    onSelectSeries = { selectOwnTab(AuthorTab.Series) },
+                                    onSelectDrafts = onOpenDrafts
+                                )
                             }
                         } else if (overview) {
                             AuthorOverviewHeader(
