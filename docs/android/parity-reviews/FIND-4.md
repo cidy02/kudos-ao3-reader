@@ -102,9 +102,10 @@ All fakes answer locally; nothing contacts AO3.
 ## What I did not verify
 
 - No local Android SDK: compile, lint and tests ran only in GitHub Actions.
-- No Compose UI test drives the pull gesture on the Browse root or a session change on a works
-  page; the logic is tested through `BrowseCatalogLoader` and `FandomWorksSessionChange`, and the
-  screen wiring was read, not run.
+- No Compose UI test drives the pull gesture on the Browse root. Since review round 1,
+  `FandomWorksSessionExpiryTest` drives a works page's session effect through expiry, sign-in and
+  sign-out with a fake session; account switches are still covered only through
+  `FandomWorksSessionChange`.
 - The order of `LaunchedEffect` runs on the first frame and the timing of auth-state emissions
   against `username()` were read from `AO3AuthRepository`, not observed.
 
@@ -134,3 +135,48 @@ All fakes answer locally; nothing contacts AO3.
 - Run 50875750320 (the first push) failed to compile one test (`Path` is `Iterable`, so `+=` on a
   list of paths meant `plus`); fixed in 645ac4f8.
 - The final commit adds only this note (`docs/`), which the Android workflow's path filter skips.
+
+## Review round 1
+
+Adversarial review at dcb840a8: FIX, one P1 and three P3s.
+
+- **P1-1, an expired session read the works page again anonymously and hid the refusal.** Fixed.
+  `FandomWorksSessionChange.decide` now takes the auth state. On `AO3AuthState.Expired`, a page or
+  a read in flight made as the account gives the new `ShowSignInError`: the screen drops the page
+  and the answer of any read in flight (`loadGeneration` moves), and shows "Your AO3 session
+  expired. Please log in again." (iOS `AO3Error.authenticationRequired.errorDescription`) under
+  "Couldn't load works" with Try Again, reading nothing. Try Again then reads publicly on the
+  reader's tap; a later sign-in reads the page in the new session. The first-load race is closed
+  by a wait rule: while the auth state still names an account other than the one reads go out as
+  (`clearSessionLocked` has moved the generation and dropped the session but not yet set Expired
+  or SignedOut), nothing read as the account is cleared or asked again; the state's own change
+  runs the effect again. A real sign-out and an account switch still clear and reload. A failed
+  read answered `AuthenticationRequired` now shows the same sentence (it showed "AO3 requires
+  login."), and the works page's error button reads Try Again, as iOS (it read Retry).
+  Tests: `FandomWorksSessionChangeTest` (expiry with a page on screen, before the first page,
+  during the generation-moved window, real sign-out, account switch, sign-in after expiry, signed-
+  out page under expiry) and the new Robolectric `FandomWorksSessionExpiryTest`, which drives the
+  screen with a fake session that moves the generation, drops the session, waits, then sets
+  Expired, in `sessionDidExpire`'s order: expiry with a settled page on screen, expiry before the
+  first page and expiry with a read in flight (Next Page) each show the sign-in error with zero
+  anonymous reads (each made one anonymous read on the old code); signing in again reads in the
+  session; a real sign-out still clears and reads signed out.
+  Decision: a page left mid-load and shown again while the session is Expired (the screen does not
+  know the account the abandoned read was made as) is read in the current state, i.e. publicly,
+  as any page opened signed out. To change it, keep `requestedAccount` in `navigationEntryState`
+  and treat that read as made as the account.
+- **P3-1, two-category limit per pass, not per loader.** Fixed. The semaphore is a field of
+  `BrowseCatalogLoader`; `twoPassesAtOnceStillReadAtMostTwoCategoryPages` starts a first-open
+  `loadMissing` and a pull's `refresh` at once and sees two reads at a time, not four.
+- **P3-2, maintenance device check.** Fixed: the device check now says a pull with cards on screen
+  during maintenance asks once and shows no message (iOS only logs), and the message shows only on
+  the error screen. A device check for the expiry was added.
+- **P3-3, group-of-fandoms exact total after sign-out.** Left as a recorded follow-up (possible iOS
+  bug 3 above; same on iOS; a figure, not a page). Fix later by keying
+  `FandomFamilyExactCountCache` by auth scope or clearing it on a generation change.
+
+CI: Android run 50954424000 on 22421bfd (the last code commit): "Build and unit tests"
+(`./gradlew build --continue`, unit tests, lint, release build) passed, BUILD SUCCESSFUL with no
+failed test, the flaky list included; "Kokoro v1.0 variant (build and unit tests)" passed. No rerun
+needed. Run 50954343303 on 4a52d0ca was cancelled by the next push. This note's commit is docs only
+and starts no Android run.
