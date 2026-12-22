@@ -76,6 +76,7 @@ note and merge hunks (before 2026-12-20); **adv** means an independent adversari
 | A-044 | READ-11 Contents and Find | `claude/android-parity-read-11` | green (50641484589) | adv r1 LAND (4 P3) | 2 | ✅ |
 | A-047 | TEST-FLAKES round 2 | `claude/android-parity-test-flakes-2` | green (50903882942, 2 full runs) | adv r1 LAND (4 P3) | 2 | ✅ |
 | A-048 | FIND-3 tag autocomplete | `claude/android-parity-find-3` | green (50879123179) | adv r1 LAND (4 P3) | 2 | ✅ |
+| A-049 | FIND-4 signed-in Browse reads | `claude/android-parity-find-4` | green (50960482021) | adv r1 FIX (P1) → r2 FIX (P2) → r3 LAND | 2 | ✅ |
 | A-050 | DATA-12 Backup, Sync Folder, Devices | `claude/android-parity-data-12` | green (50953967914) | adv r1 FIX (P2) → r2 LAND | 2 | ✅ |
 | A-045 | WORK-14 own-profile extras | `claude/android-parity-work-14` | green (50707802399) | adv r1 FIX (2 P2) → r2 LAND | 2 | ✅ |
 
@@ -86,7 +87,6 @@ the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
 
 | ID | Package | Branch | Status | Next step |
 |----|---------|--------|--------|-----------|
-| A-049 | FIND-4 signed-in Browse reads | `claude/android-parity-find-4` | 🔄 | adv r1 FIX (P1), r2 FIX (P2 at launch), r3 review running. |
 | A-046 | Adversarial review of wave 2 | — | ⏳ | Every wave 2 row above reviewed "self" gets an independent review before the owner lands wave 2. |
 
 ## Follow-ups (from package notes; each needs its own row when started)
@@ -106,7 +106,7 @@ the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
 | A-F12 | TEST-FLAKES-2 | SettingsSet1ParityTest still flaky (Downloads footprint still measuring after 5 s); 155 test files on the v1 Compose rule; teardown try/finally and DataStore join timeouts (review P3s). |
 | A-F13 | FIND-3 | Author and account Works filters pass no autocomplete repository (header says Matching but asks nothing); typed-tag casing before AO3 answers; tests for sheet-close cancellation and non-ASCII. |
 | A-F14 | DATA-12 | Disabled Sync Folder row doesn't look disabled; Copy Key status line stale and not a live region; no test of the Replace 1.5 s gate; Sync Details lacks the three remote-file counts. |
-| A-F15 | FIND-4 | Group-of-fandoms exact total cached from a signed-in search shows after sign-out (same on iOS); Search's pull doesn't lift the maintenance hold and keeps a previous account's page after sign-out. |
+| A-F15 | FIND-4 | Group-of-fandoms exact total cached from a signed-in search shows after sign-out (same on iOS); Search's pull doesn't lift the maintenance hold and keeps a previous account's page after sign-out; a session clear that throws (unwritable storage) still stops half-way, leaving Restoring for good (r3 P3). |
 | A-F08 | Docs | `docs/KUDOSBACKUP_FORMAT.md` and `docs/SYNC_OPERATION_MATRIX.md` rows 37, 42–46 are out of date (shared docs). |
 
 ## Owner questions open
