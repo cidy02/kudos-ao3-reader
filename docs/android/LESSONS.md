@@ -21,11 +21,14 @@ SettingsA66ParityTest, SettingsSet1ParityTest, LibraryHistoryScreenTest, CoverAr
 OwnWorksScreenTest, Brief3caScreenTest, WritingChapterFormScreenTest, WritingWorkActionsScreenTest,
 LargeTextScreensTest, Parity3hgControlsTest, RemoteWorkActionsTest, ReadingLogServiceTest,
 EmbeddedWorkCoverImageTest, PickedDocumentReaderTest, AccountShortcutsScreenTest, ReaderFanMenuUiTest,
-WorkDetailSaveForLaterTest, PrivacyDataScreenTest, NamedSubscriptionsBrowserTest, QueueSectionsScreenTest (LIB-5's Sort New hint wait; still times out sometimes), LibraryDashboardParityTest, CoverArtUiTest (order-dependent). Fixed and removed:
+WorkDetailSaveForLaterTest, PrivacyDataScreenTest, NamedSubscriptionsBrowserTest, Brief3caScreenTest. Fixed in round 2 and removed: QueueSectionsScreenTest, LibraryDashboardParityTest, CoverArtUiTest, RemoteWorkActionsTest, OwnWorksScreenTest, CoverArtBackupTest. Fixed and removed:
 ActionParityFormsTest, CommentsViewModelDraftTest (TEST-FLAKES). Read the message of any listed test
 in the area a package touches before calling it flaky.
 
 ## Robolectric and Compose tests
+
+- Prefer the v2 Compose rule (`androidx.compose.ui.test.junit4.v2`) and `testing/IdlingRoomExecutor` for test databases: v1 lets screen coroutines resume on Room or IO threads, and Room's default pool is shared and not waited on (TEST-FLAKES-2).
+- Cancel and join a DataStore's scope before deleting its folder in teardown: DataStore serves the new value before it renames its temp file.
 
 - A tap on a form that is busy reloading is dropped; wait for the form to be enabled, not for the
   database write (ActionParityFormsTest).
@@ -55,3 +58,5 @@ in the area a package touches before calling it flaky.
 - Round 1 of the adversarial review found real P2s in two of three lanes on 2026-12-21 (WORK-14 tab
   reset, WRITE-8 cancelled import, lost manuscript and missing privacy cover). Builders' self-reviews
   had passed all of them. Review every lane before it joins a wave.
+
+- Sign-in state needs care in every reader of AO3: an expiry, a sign-out and a launch-time restore all clear the session while the auth state says something else for a moment. A screen that refetches on a session change must tell them apart, or it reads anonymously when it should show "log in again" (FIND-4, two review rounds).

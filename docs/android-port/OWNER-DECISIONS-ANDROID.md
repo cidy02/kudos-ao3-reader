@@ -152,7 +152,10 @@ rather than remove anything without you:
 - **A.** Remove both from the Backup page, to match iOS.
 - **B.** Keep them.
 
-Until answered: kept.
+Until answered: the notes are kept. **Update 2026-12-22 (row A-050, DATA-12):** the pairing
+section now sits only on the Sync Folder page, as on iOS, because the Sync Folder and Devices pages
+were rebuilt to iOS's layout. So half of this question is settled to A; only the two blocks of
+technical notes remain, and they are still on the Backup page.
 
 ## 10. An emptied section on the Library's front page (both apps)
 

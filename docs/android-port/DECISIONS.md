@@ -2,6 +2,14 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-22: second batch under the review process (Claude, under the owner's grant of 2026-12-13)
+
+- **TEST-FLAKES round 2, FIND-3, DATA-12 join wave 2; FIND-4 is in its third review.** TEST-FLAKES-2 and FIND-3 landed on their first review; DATA-12 needed one fix round (the Sync Folder row could cancel a running export or import, and the Android-only Backup notes had been removed); FIND-4 needed two (an expired session silently re-read the works page anonymously, first while signed in and then at app launch).
+- **Tests move to the v2 Compose rule and a per-test Room executor** where they were flaky (TEST-FLAKES-2): the v1 rule lets screen coroutines resume off the main thread, and Room's default executor is shared and not waited on. 155 test files still use v1; they move as they turn flaky. Reverse: the old rule is one line per class.
+- **FIND-3 keeps free-text tag entry** (an owner question in the audit) and now takes AO3's spelling for a typed tag when AO3 has answered it while the picker is open.
+- **DATA-12 moves the pairing section to the Sync Folder page only**, as on iOS; owner question 9 is updated to say so. "Reset settings to defaults" stays on the Backup page pending the owner.
+- **FIND-4 makes the whole session clear non-cancellable** in `AO3AuthRepository` (shared auth code), so a cancelled expiry or sign-out can't leave a signed-in state with no session. Reverse: restore the old clear; the cancellation gap returns.
+
 ## 2026-12-20: the Android work runs like the iOS orchestrator (Claude, at the owner's request)
 
 - **A task board, `docs/android/TASKS_ANDROID.md`**, one row per package (A-NNN, so it never collides with iOS `T-NNN`), with branch, gate, review and wave, and follow-up rows. It lives on the wave branch because the rules forbid pushing to the integration branch, where `TASKS.md` is.
