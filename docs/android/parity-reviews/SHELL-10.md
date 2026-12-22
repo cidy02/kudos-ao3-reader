@@ -143,4 +143,11 @@ iOS has no tests for its icon or launch screen, so none are mirrored.
 
 ## CI
 
-Final run: (filled in below at the last push).
+- Run 51142860055 (commit 20ec9662, core-splashscreen 1.0.1): Kokoro variant passed; the main job
+  failed only on `CoverArtBackupTest` ("Sync was not marked dirty within 5 s"), which is on the
+  LESSONS.md flaky list and outside this package's area; lint 0 errors, none of its warnings on
+  this package's files (5,506 tests, 1 failed, 10 skipped).
+- **Final run 51149972811 (commit 5adf0240): success**, both jobs (build, unit tests, lint 0 errors).
+  Later commits change only this note, which the Android workflow's path filter skips.
+- The repository's separate "CI" workflow (SwiftLint on macOS, iOS only) was cancelled on the first
+  push and is not part of this gate.
