@@ -180,3 +180,50 @@ CI: Android run 50954424000 on 22421bfd (the last code commit): "Build and unit 
 failed test, the flaky list included; "Kokoro v1.0 variant (build and unit tests)" passed. No rerun
 needed. Run 50954343303 on 4a52d0ca was cancelled by the next push. This note's commit is docs only
 and starts no Android run.
+
+## Review round 2
+
+Verdict FIX. Each finding and what was done:
+
+- **P2-1, the wait rule covered only `SignedIn`, so a launch-time expiry still read the page
+  anonymously.** Fixed. At launch the state reads `Restoring` while the saved session is already
+  back and the works page reads as it; when AO3 refuses that cookie, `clearSessionLocked` drops the
+  session while the state still reads `Restoring`. `FandomWorksSessionChange.decide` now also waits
+  (returns `None`) when the state is `Restoring`, nobody is signed in, and a page or read in flight
+  was made as the account; the state's change to `Expired` then shows the sign-in error. That
+  combination exists only inside the clear (the removal-pending and no-saved-session branches never
+  had a session to read as), and since P3 below the clear always finishes, so the wait cannot hold
+  for good. `Restoring` with nothing read as an account, or with the saved session back, loads as
+  before. Tests: `FandomWorksSessionChangeTest.anExpiryWhileTheSavedSessionIsCheckedWaitsForTheAuthState`
+  (was `ClearAndReload` / `AskAgain`), and two Robolectric cases in `FandomWorksSessionExpiryTest`
+  whose fake session starts at `Restoring`: a settled page when the saved session is refused, and
+  the first load refused, each showing the sign-in error with zero anonymous reads (each made one
+  anonymous read on the round 1 code, by reading).
+- **P3 (new), a cancel inside `clearSessionLocked` left `SignedIn(A)` with no session.** Fixed in
+  shared auth code. `AO3AuthRepository.clearSessionLocked` now runs the whole clear (comment
+  submissions, generation, memory, durable delete and removal marker, WebView cookies) and the
+  state that says why (passed in as `settle`) under `NonCancellable`. Its four callers keep their
+  behaviour: the launch check's and Verify Session's `Expired` branches and `sessionDidExpire` go
+  through the new `expireSessionLocked` (same state, notice and health as before), and `logout`
+  sets SignedOut with the same two notices. Every caller of `sessionDidExpire` (account lists,
+  collections, drafts, work and series forms, authenticated client, account view model) and of
+  `logout` (account view model, Settings account page, Privacy & Data) gets the same result; only
+  a cancel during the clear now finishes the clear instead of stopping half-way. A caller that is
+  cancelled still sees its cancellation once the clear is done. Tests: new
+  `AO3SessionClearCancelTest` cancels `sessionDidExpire` and `logout` while the store's delete is
+  suspended and checks the state ends Expired / SignedOut, with the session gone and the cookies
+  cleared (on the old code the cancel stopped at the delete and the state stayed SignedIn).
+  Decision for DECISIONS (not written there, out of this package's files): a session clear is not
+  cancellable once begun. To reverse, drop the `withContext(NonCancellable)` in
+  `clearSessionLocked`.
+- **Observation, Try Again sent the sheet's unapplied filters.** Fixed: the error screen's Try
+  Again calls `load(current.page, loadedFilters)`, as iOS `FandomWorksView.load(page:)` reads with
+  `loadedFilters`. No test added (a one-word change; the sheet's unapplied state is covered by
+  A20-3's tests).
+
+Not verified: nothing was run locally (no Android SDK); the `Restoring` window's frame timing is
+read from code, not observed on a phone. Device check: with a works page open and signed in, let
+the cookie expire, have Android kill the app in the background, reopen it: the page should show
+"Your AO3 session expired. Please log in again." with Try Again, never an anonymous listing.
+
+CI: see the final line below.
