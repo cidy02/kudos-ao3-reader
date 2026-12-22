@@ -451,6 +451,9 @@ internal fun BackupSyncFolderSummaryRow(
 internal fun rememberFolderSyncSnapshot(sync: io.github.cidy02.kudos.core.model.SyncSettings): FolderSyncSnapshot {
     val context = LocalContext.current
     val folderName by produceState<String?>(initialValue = null, sync.folderUri) {
+        // A new folder drops the old folder's name at once; its last segment stands in until the
+        // provider answers (DATA-12 review P3-4).
+        value = null
         val uri = sync.folderUri
         value = if (uri == null) null else withContext(Dispatchers.IO) {
             runCatching {
