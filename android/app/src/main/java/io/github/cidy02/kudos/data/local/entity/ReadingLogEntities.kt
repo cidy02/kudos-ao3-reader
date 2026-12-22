@@ -44,7 +44,7 @@ data class ReadingSessionEntity(
     val didFinish: Boolean = false,
     val lastModifiedAt: Instant,
     // DATA-4, iOS `ReadingSession` metadata snapshot (T-536). The values a sitting saw of its work.
-    // iOS writes them; Android keeps and re-exports them (it does not record them yet).
+    // Both platforms record them once per sitting (READ-12, `ReadingSessionSnapshot`).
     @ColumnInfo(defaultValue = "'[]'") val fandoms: List<String> = emptyList(),
     @ColumnInfo(defaultValue = "'[]'") val relationships: List<String> = emptyList(),
     @ColumnInfo(defaultValue = "'[]'") val characters: List<String> = emptyList(),
@@ -59,7 +59,8 @@ data class ReadingSessionEntity(
     val ao3SeriesID: Int? = null,
     @ColumnInfo(defaultValue = "0") val seriesPosition: Int = 0,
     val publishedYear: Int? = null,
-    // DATA-4, iOS D7 chapter timing (T-536). Null = not recorded (older rows, Android sittings).
+    // DATA-4, iOS D7 chapter timing (T-536), recorded since READ-12. Null = not recorded (older
+    // rows, a sitting with no chapter signal).
     val chapterSecondsJSON: String? = null,
     val chapterWordsJSON: String? = null,
     val skimmedChaptersJSON: String? = null,

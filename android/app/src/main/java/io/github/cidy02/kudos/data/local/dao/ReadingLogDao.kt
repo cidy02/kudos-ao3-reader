@@ -18,6 +18,19 @@ interface ReadingLogDao {
     @Query("SELECT * FROM reading_sessions ORDER BY startedAt DESC")
     suspend fun getAllSessions(): List<ReadingSessionEntity>
 
+    @Query("SELECT * FROM reading_sessions WHERE id = :id LIMIT 1")
+    suspend fun getSession(id: String): ReadingSessionEntity?
+
+    /**
+     * Read-mode sittings with D7 chapter timing other than [excludingId]: the pace history the
+     * skim judgement reads (iOS `ReadingLogService.chapterPace(excluding:in:)`).
+     */
+    @Query(
+        "SELECT * FROM reading_sessions WHERE id != :excludingId AND modeRaw = 'read' " +
+            "AND chapterWordsJSON IS NOT NULL AND chapterSecondsJSON IS NOT NULL"
+    )
+    suspend fun getChapterPaceSessions(excludingId: String): List<ReadingSessionEntity>
+
     @Query("SELECT * FROM reading_sessions ORDER BY startedAt DESC")
     fun observeSessions(): Flow<List<ReadingSessionEntity>>
 
