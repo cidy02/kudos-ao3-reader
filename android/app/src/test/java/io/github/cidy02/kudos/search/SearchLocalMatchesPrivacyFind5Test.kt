@@ -22,9 +22,11 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -57,6 +59,15 @@ class SearchLocalMatchesPrivacyFind5Test {
     private val hide = PrivacySettings(hideMatureContent = true, matureContentMode = MatureContentMode.Hide)
     private val off = PrivacySettings(hideMatureContent = false)
 
+    // Main is set for the whole test and reset only after runTest has cancelled its collectors:
+    // the view model's sharing resumes on Main when its last collector leaves, so a reset inside
+    // runTest's body made that resume throw into the next test class.
+    private val main = StandardTestDispatcher()
+
+    @Before fun installMain() = Dispatchers.setMain(main)
+
+    @After fun restoreMain() = Dispatchers.resetMain()
+
     private val offline = object : AO3Client {
         override suspend fun get(url: String, headers: Map<String, String>): AO3Result<AO3HttpResponse> =
             AO3Result.Failure(AO3Error.Forbidden)
@@ -88,50 +99,44 @@ class SearchLocalMatchesPrivacyFind5Test {
         return harness.model.localMatches.value
     }
 
-    @Test fun blurMatchesACoveredWorkByNoFieldWhileTyping() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        try {
-            val h = harness(listOf(covered, open), blur)
-            // The probe: every prefix of the covered title, then its summary and its tag.
-            for (end in 1.."Lighthouse".length) {
-                val prefix = "Lighthouse".take(end)
-                val matches = type(h, prefix)
-                assertTrue("\"$prefix\" matched a covered work", matches.works.none { it.id == covered.id })
-            }
-            assertTrue(type(h, "harbour").works.isEmpty())
-            assertTrue(type(h, "quaytag").works.isEmpty())
-            assertTrue(type(h, "invented").works.isEmpty())
-            // Its fandom is not offered as one of the Library's own.
-            assertTrue(type(h, "covered").libraryFandoms.isEmpty())
+    @Test fun blurMatchesACoveredWorkByNoFieldWhileTyping() = runTest(main) {
+        val h = harness(listOf(covered, open), blur)
+        // The probe: every prefix of the covered title, then its summary and its tag.
+        for (end in 1.."Lighthouse".length) {
+            val prefix = "Lighthouse".take(end)
+            val matches = type(h, prefix)
+            assertTrue("\"$prefix\" matched a covered work", matches.works.none { it.id == covered.id })
+        }
+        assertTrue(type(h, "harbour").works.isEmpty())
+        assertTrue(type(h, "quaytag").works.isEmpty())
+        assertTrue(type(h, "invented").works.isEmpty())
+        // Its fandom is not offered as one of the Library's own.
+        assertTrue(type(h, "covered").libraryFandoms.isEmpty())
 
-            // The uncovered work still matches by its own fields.
-            assertEquals(listOf(open.id), type(h, "lan").works.map { it.id })
-            assertEquals(listOf("Open Fandom"), type(h, "open").libraryFandoms)
-        } finally { Dispatchers.resetMain() }
+        // The uncovered work still matches by its own fields.
+        assertEquals(listOf(open.id), type(h, "lan").works.map { it.id })
+        assertEquals(listOf("Open Fandom"), type(h, "open").libraryFandoms)
     }
 
-    @Test fun revealRestoresTheMatchAndRelockOrHideDropsItAgain() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        try {
-            val h = harness(listOf(covered, open), blur)
-            assertTrue(type(h, "lighthouse").works.isEmpty())
+    @Test fun revealRestoresTheMatchAndRelockOrHideDropsItAgain() = runTest(main) {
+        val h = harness(listOf(covered, open), blur)
+        assertTrue(type(h, "lighthouse").works.isEmpty())
 
-            h.reveal.value = PrivacyRevealState(revealedIds = setOf(covered.id))
-            assertEquals(listOf(covered.id), type(h, "lighthouse").works.map { it.id })
-            assertEquals(listOf("Covered Fandom"), type(h, "covered").libraryFandoms)
+        h.reveal.value = PrivacyRevealState(revealedIds = setOf(covered.id))
+        assertEquals(listOf(covered.id), type(h, "lighthouse").works.map { it.id })
+        assertEquals(listOf("Covered Fandom"), type(h, "covered").libraryFandoms)
 
-            // Relock: the next pass drops it without a new keystroke.
-            h.reveal.value = PrivacyRevealState()
-            advanceUntilIdle()
-            assertTrue(h.model.localMatches.value.libraryFandoms.isEmpty())
-            assertTrue(type(h, "lighthouse").works.isEmpty())
+        // Relock: the next pass drops it without a new keystroke.
+        h.reveal.value = PrivacyRevealState()
+        advanceUntilIdle()
+        assertTrue(h.model.localMatches.value.libraryFandoms.isEmpty())
+        assertTrue(type(h, "lighthouse").works.isEmpty())
 
-            h.privacy.value = hide
-            assertTrue(type(h, "harbour").works.isEmpty())
+        h.privacy.value = hide
+        assertTrue(type(h, "harbour").works.isEmpty())
 
-            h.privacy.value = off
-            assertEquals(listOf(covered.id), type(h, "harbour").works.map { it.id })
-        } finally { Dispatchers.resetMain() }
+        h.privacy.value = off
+        assertEquals(listOf(covered.id), type(h, "harbour").works.map { it.id })
     }
 
     /** iOS `SearchView.localWorks` / `localChips`: the snapshot is rechecked against the gate now. */
