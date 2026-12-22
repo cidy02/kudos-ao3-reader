@@ -424,8 +424,8 @@ class ReadingLogService(
      * iOS `chapterPace(excluding:in:)`: the lifetime median across works. Rows without either
      * measurement contribute no samples, including visits from before chapter timing.
      */
-    private suspend fun chapterPace(excluding ownId: String): Double? {
-        val samples = dao.getChapterPaceSessions(ownId).flatMap {
+    private suspend fun chapterPace(excluding: String): Double? {
+        val samples = dao.getChapterPaceSessions(excluding).flatMap {
             ReadingChapterTiming.paceSamples(
                 seconds = ReadingChapterTiming.decodeSeconds(it.chapterSecondsJSON),
                 words = ReadingChapterTiming.decodeWords(it.chapterWordsJSON),
