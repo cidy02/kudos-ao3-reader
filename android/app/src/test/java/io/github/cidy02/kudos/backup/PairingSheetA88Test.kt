@@ -75,10 +75,10 @@ class PairingSheetA88Test {
     private fun Bitmap.at(x: Float, y: Float) = Color(getPixel(x.toInt(), y.toInt()))
     private fun distance(a: Color, b: Color) = maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue))
 
-    /** iOS: Show My QR Code and Copy My Key are icon rows in one card on the card surface. */
+    /** iOS: Show a Code on This Device and Copy My Key are icon rows in one card on the card surface. */
     @Test fun theTwoActionsAreOneCardOfIconRows() {
         show()
-        val show = compose.onNodeWithText("Show My QR Code", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val show = compose.onNodeWithText("Show a Code on This Device", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val copy = compose.onNodeWithText("Copy My Key", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val image = snapshot()
         val card = ReaderTheme.Light.cardSurface
@@ -94,13 +94,13 @@ class PairingSheetA88Test {
     @Test fun advancedOpensInPlaceAndSaysSo() {
         show()
         fun state(value: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value)
-        val advanced = compose.onNodeWithText("Advanced: paste a key manually")
+        val advanced = compose.onNodeWithText("Type a Key Instead")
         advanced.assert(state("Collapsed"))
         compose.onNodeWithText("Other device's key").assertDoesNotExist()
         advanced.performClick()
         advanced.assert(state("Expanded"))
         compose.onNodeWithText("Other device's key").assertExists()
-        compose.onNodeWithText("I got this key from my other device").assertExists()
+        compose.onNodeWithText("I got this key from my own device").assertExists()
         advanced.performClick()
         advanced.assert(state("Collapsed"))
         compose.onNodeWithText("Other device's key").assertDoesNotExist()

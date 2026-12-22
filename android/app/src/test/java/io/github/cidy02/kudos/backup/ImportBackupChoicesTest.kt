@@ -8,8 +8,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
 import org.junit.Rule
@@ -24,35 +34,105 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ImportBackupChoicesTest {
     @get:Rule val compose = createComposeRule()
+    private val savedZone = java.util.TimeZone.getDefault()
+    private val savedLocale = java.util.Locale.getDefault()
+
+    // The contents card formats the export day in the default zone and locale (iOS does the same);
+    // pin both so 12:00Z on Oct 20 is "Oct 20" whatever zone and language the test JVM has.
+    @org.junit.Before fun pinZoneAndLocale() {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"))
+        java.util.Locale.setDefault(java.util.Locale.US)
+    }
+
+    @org.junit.After fun restoreZoneAndLocale() {
+        java.util.TimeZone.setDefault(savedZone)
+        java.util.Locale.setDefault(savedLocale)
+    }
+
+    /** iOS `BackupImportSheet.chooseStep`: the contents card, Merge selected, one Restore button. */
+    @Test
+    fun chooseStepShowsTheContentsCardTheTwoModesAndOneRestoreButton() {
+        show(preview(localWorkCount = 1, hasReplaceableRecords = true), archiveBytes = 31_000_000)
+        compose.onNodeWithText("Restore Backup").assertExists()
+        compose.onNodeWithText("Kudos backup, Oct 20").assertExists()
+        compose.onNodeWithText("1 work · 2 queues · 0 collections · 31 MB").assertExists()
+        compose.onNodeWithText("Saved links").assertExists()
+        compose.onNodeWithText("Custom fonts").assertExists()
+        compose.onNodeWithText(BackupRestoreCopy.mergeTitle).assertIsSelected()
+        compose.onNodeWithText(BackupRestoreCopy.replaceTitle).assertIsNotSelected()
+        compose.onNodeWithText(BackupRestoreCopy.mergeDetail).assertExists()
+        compose.onNodeWithText(BackupRestoreCopy.replaceDetail).assertExists()
+        compose.onAllNodesWithText("Restore").assertCountEquals(1)
+        compose.onNodeWithText(BackupRestoreCopy.replaceNote).assertExists()
+    }
 
     @Test
     fun replaceIsOfferedWhenABookmarkWouldBeRemovedAndNotOnlyWhenThereAreWorks() {
         show(preview(localWorkCount = 0, hasReplaceableRecords = true))
-        compose.onNodeWithText("Replace Library…").assertExists()
-        compose.onNodeWithText("Merge adds works that are not already here. It does not delete local works or apply unsigned deletion claims from the file.").assertDoesNotExist()
-        compose.onNodeWithText("Restore from Backup").assertDoesNotExist()
+        compose.onNodeWithText(BackupRestoreCopy.replaceTitle).assertExists()
     }
 
     @Test
-    fun anEmptyLibraryOffersMergeWithTheSameExplanation() {
+    fun anEmptyLibraryOffersMergeAloneAndRestoreMerges() {
         show(preview(localWorkCount = 0, hasReplaceableRecords = false))
-        compose.onNodeWithText("Merge").assertExists()
-        compose.onNodeWithText("Restore from Backup").assertDoesNotExist()
-        compose.onNodeWithText("Merge keeps everything already on this device and adds anything you don't have from the backup. It removes nothing.").assertExists()
-        compose.onNodeWithText("Replace Library…").assertDoesNotExist()
+        compose.onNodeWithText(BackupRestoreCopy.mergeTitle).assertIsSelected()
+        compose.onNodeWithText(BackupRestoreCopy.replaceTitle).assertDoesNotExist()
+        compose.onNodeWithText(BackupRestoreCopy.replaceNote).assertDoesNotExist()
+        compose.onNodeWithText("Restore").performClick()
+        compose.runOnIdle {
+            assertEquals(1, merges)
+            assertFalse(reviewing)
+        }
+    }
+
+    /** iOS: Restore with Merge selected merges at once; nothing asks again. */
+    @Test
+    fun restoreWithMergeSelectedMerges() {
+        show(preview(localWorkCount = 3, hasReplaceableRecords = true))
+        compose.onNodeWithText("Restore").performClick()
+        compose.runOnIdle {
+            assertEquals(1, merges)
+            assertFalse(reviewing)
+        }
+    }
+
+    /** iOS: Restore with Replace selected opens the Replace step in the same sheet; Cancel goes back. */
+    @Test
+    fun restoreWithReplaceSelectedOpensTheReplaceStepAndCancelReturnsToTheChoice() {
+        show(preview(localWorkCount = 3, willRemove = 2, hasReplaceableRecords = true))
+        compose.onNodeWithText(BackupRestoreCopy.replaceTitle).performClick()
+        compose.onNodeWithText(BackupRestoreCopy.replaceTitle).assertIsSelected()
+        compose.onNodeWithText(BackupRestoreCopy.mergeTitle).assertIsNotSelected()
+        compose.onNodeWithText("Restore").performClick()
+        compose.runOnIdle {
+            assertEquals(0, merges)
+            assertTrue(reviewing)
+        }
+        compose.onNodeWithText("Remove 2 works that are not in this backup").assertExists()
+        compose.onNodeWithTag(ReplaceLibraryConfirmTag).assertIsNotEnabled()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { assertFalse(reviewing) }
+        // The reader's choice is kept: changing their mind about Replace is not about importing.
+        compose.onNodeWithText(BackupRestoreCopy.replaceTitle).assertIsSelected()
+    }
+
+    /** Nothing is replaced until the removal is ticked and the delay has passed (enabled here). */
+    @Test
+    fun replaceLibraryRunsOnlyFromTheEnabledConfirmButton() {
+        replaceEnabled = true
+        show(preview(localWorkCount = 3, willRemove = 2, hasReplaceableRecords = true), syncEnabled = true)
+        compose.onNodeWithText(BackupRestoreCopy.replaceTitle).performClick()
+        compose.onNodeWithText("Restore").performClick()
+        compose.onNodeWithText("Pause Library Sync on this device").assertExists()
+        compose.onNodeWithTag(ReplaceLibraryConfirmTag).assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf(true), replaces) }
     }
 
     @Test
-    fun bothReplaceFootersExplainThatOmittedKindsAreKept() {
+    fun theReplaceStepsFooterExplainsThatOmittedKindsAreKept() {
         show(preview(localWorkCount = 1, hasReplaceableRecords = true))
-        compose.onNodeWithText(
-            "Replace makes this device match the backup. Your works, reading positions, " +
-                "notes, collections, and queues change to match it. Items the backup does not list " +
-                "are removed, but a kind of data the backup leaves out entirely is kept. You " +
-                "will confirm before it starts, and Kudos saves a copy of your current library first."
-        ).assertExists()
-
-        compose.onNodeWithText("Replace Library…").performClick()
+        compose.onNodeWithText(BackupRestoreCopy.replaceTitle).performClick()
+        compose.onNodeWithText("Restore").performClick()
         compose.onNodeWithText(
             "Replace only changes this device. Removed works go to Recently Deleted and " +
                 "can return through Merge; saved links, saved searches, reading history, stars, " +
@@ -76,7 +156,7 @@ class ImportBackupChoicesTest {
             )
         )
         compose.onNodeWithText(FAR_FEWER).assertDoesNotExist()
-        compose.onNodeWithText("Replace Library…").performClick()
+        openReplace()
         compose.onNodeWithText(FAR_FEWER).assertExists()
     }
 
@@ -92,14 +172,25 @@ class ImportBackupChoicesTest {
                 hasReplaceableRecords = true
             )
         )
-        compose.onNodeWithText("Replace Library…").performClick()
+        openReplace()
         compose.onNodeWithText(FAR_FEWER).assertDoesNotExist()
     }
 
-    private var reviewing by mutableStateOf(false)
+    private fun openReplace() {
+        compose.onNodeWithText(BackupRestoreCopy.replaceTitle).performClick()
+        compose.onNodeWithText("Restore").performClick()
+        compose.onNodeWithText("Works in your library").assertExists()
+    }
 
-    private fun show(preview: BackupImportPreview) {
+    private var reviewing by mutableStateOf(false)
+    private var replaceSelected by mutableStateOf(false)
+    private var merges = 0
+    private var replaceEnabled = false
+    private val replaces = mutableListOf<Boolean>()
+
+    private fun show(preview: BackupImportPreview, archiveBytes: Long? = null, syncEnabled: Boolean = false) {
         reviewing = false
+        replaceSelected = false
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
                 Box(Modifier.fillMaxSize()) {
@@ -109,20 +200,27 @@ class ImportBackupChoicesTest {
                             preview = preview,
                             manifest = KudosBackupManifest(
                                 version = BackupVersion.CURRENT,
-                                exportedAt = "2026-10-20T00:00:00Z"
+                                // The zone and locale are pinned before each test, so this reads "Oct 20" anywhere.
+                                exportedAt = "2026-10-20T12:00:00Z",
+                                works = listOf(BackupWork(id = "00000000-0000-4000-8000-000000000001", title = "W", author = "A")),
+                                readingQueues = List(2) { BackupReadingQueue(id = "q$it", name = "Q$it") },
+                                collections = emptyList()
                             ),
-                            syncEnabled = false
+                            syncEnabled = syncEnabled,
+                            archiveByteCount = archiveBytes
                         ),
                         reviewingReplace = reviewing,
+                        replaceSelected = replaceSelected,
                         acknowledgeRemoval = false,
                         pauseSync = true,
-                        replaceEnabled = false,
+                        replaceEnabled = replaceEnabled,
                         onReviewingReplace = { reviewing = it },
+                        onReplaceSelected = { replaceSelected = it },
                         onAcknowledgeRemoval = {},
                         onPauseSync = {},
                         onDismiss = {},
-                        onMerge = {},
-                        onReplace = {}
+                        onMerge = { merges++ },
+                        onReplace = { replaces += it }
                     )
                 }
             }

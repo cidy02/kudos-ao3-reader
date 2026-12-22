@@ -56,8 +56,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.KudosApplication
-import io.github.cidy02.kudos.backup.PairingCard
-import io.github.cidy02.kudos.backup.SyncResult
 import io.github.cidy02.kudos.core.model.AppThemeSetting
 import io.github.cidy02.kudos.core.model.KudosSettings
 import io.github.cidy02.kudos.core.model.LibraryPageArrangement
@@ -611,151 +609,6 @@ internal fun settingsBuiltInFontFamily(id: String): FontFamily = when (ReaderSet
 }
 
 @Composable
-fun SettingsFolderSyncPage(repository: SettingsRepository, settings: KudosSettings) {
-    val scope = rememberCoroutineScope()
-    val tokens = LocalKudosTokens.current
-    val context = LocalContext.current
-    val container = (context.applicationContext as? KudosApplication)?.container
-    val syncRepository = container?.syncRepository
-    val metadataCheck = container?.backupRepository?.metadataCheck
-    val metadataFlow = remember(metadataCheck) {
-        metadataCheck?.status ?: kotlinx.coroutines.flow.MutableStateFlow(io.github.cidy02.kudos.backup.SyncMetadataCheck.Status())
-    }
-    val metadata by metadataFlow.collectAsState()
-    LaunchedEffect(metadataCheck) {
-        if (metadata.lastChecked == null) metadataCheck?.run()
-    }
-    var lastSyncResult by remember { mutableStateOf<SyncResult.Success?>(null) }
-    var syncBusy by remember { mutableStateOf(false) }
-
-    fun syncNow() {
-        if (syncBusy) return
-        syncBusy = true
-        scope.launch {
-            val result = syncRepository?.runSync() as? SyncResult.Success
-            lastSyncResult = result
-            syncBusy = false
-        }
-    }
-
-    val syncFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            // iOS syncs as soon as a folder is connected.
-            scope.launch { syncRepository?.connect(uri); syncNow() }
-        }
-    }
-    // Connected is a chosen folder, as on iOS. `sync.isEnabled` is iOS's Auto Sync: off, the
-    // folder stays and only Sync Now runs (Replace's "Pause Library Sync" turns it off too).
-    val connected = settings.sync.folderUri != null
-    val folderLabel = settings.sync.folderUri?.let(::syncFolderName)
-
-    SettingsPage(title = "Sync Folder") {
-        item {
-            // The section the Backup page shows too: this device's key, the paired devices
-            // with rename, undo and revoke, and the pairing sheet.
-            if (container != null) {
-                PairingCard(
-                    settingsRepository = container.settingsRepository,
-                    database = container.database,
-                    workRepository = container.workRepository
-                )
-            }
-        }
-        item {
-            Column(Modifier.padding(top = 22.dp)) {
-                SettingsPanel {
-                    SubjectFormRow("Metadata", value = metadata.title, leadingIcon = Icons.Outlined.Storage)
-                    SubjectRowSeparator()
-                    if (folderLabel != null) {
-                        SubjectFormRow("Folder", value = folderLabel, leadingIcon = Icons.Outlined.Folder)
-                        SubjectRowSeparator()
-                        SubjectFormRow(
-                            label = "Auto Sync",
-                            leadingIcon = Icons.Outlined.Sync,
-                            trailing = {
-                                SubjectToggle(
-                                    checked = settings.sync.isEnabled,
-                                    onCheckedChange = { enabled ->
-                                        scope.launch { syncRepository?.setAutoSync(enabled) }
-                                    }
-                                )
-                            }
-                        )
-                        SubjectRowSeparator()
-                        SettingsActionRow(
-                            label = "Sync Now",
-                            icon = Icons.Outlined.Sync,
-                            enabled = !syncBusy && !metadata.checking,
-                            onClick = ::syncNow
-                        )
-                        SubjectRowSeparator()
-                        SettingsActionRow(
-                            label = "Change Folder",
-                            icon = Icons.Outlined.FolderOpen,
-                            contentDescription = "Change sync folder",
-                            enabled = !syncBusy && !metadata.checking,
-                            onClick = { syncFolderLauncher.launch(null) }
-                        )
-                        SubjectRowSeparator()
-                        SettingsActionRow(
-                            label = "Disconnect",
-                            icon = Icons.Outlined.Cancel,
-                            destructive = true,
-                            enabled = !syncBusy && !metadata.checking,
-                            onClick = { scope.launch { syncRepository?.disconnect() } }
-                        )
-                    } else {
-                        SettingsActionRow(
-                            label = "Choose Sync Folder",
-                            icon = Icons.Outlined.FolderOpen,
-                            contentDescription = "Select sync folder",
-                            enabled = !syncBusy && !metadata.checking,
-                            onClick = { syncFolderLauncher.launch(null) }
-                        )
-                    }
-                    metadata.lastChecked?.let { instant ->
-                        SubjectRowSeparator()
-                        SubjectFormRow("Last Checked", value = formatSyncInstant(instant))
-                    }
-                    settings.sync.lastSyncAt?.let { instant ->
-                        SubjectRowSeparator()
-                        SubjectFormRow("Last Synced", value = formatSyncInstant(instant))
-                    }
-                    SubjectRowSeparator()
-                    SettingsActionRow(
-                        label = metadata.action,
-                        icon = Icons.Outlined.Refresh,
-                        enabled = metadataCheck != null && !metadata.checking && !syncBusy,
-                        onClick = { scope.launch { metadataCheck?.run() } }
-                    )
-                    if (syncBusy || metadata.checking) {
-                        SubjectRowSeparator()
-                        SubjectFormRow(if (syncBusy) "Syncing library…" else "Preparing your library…")
-                    }
-                }
-                metadata.error?.let { SettingsFootnote(it) }
-                // The stored error covers manual, lifecycle and background worker runs.
-                settings.sync.lastError?.takeIf { connected && it.isNotBlank() }?.let { SettingsFootnote(it) }
-                if (connected) {
-                    for (line in lastSyncResult?.footnoteLines().orEmpty()) {
-                        SettingsFootnote(line)
-                    }
-                }
-                SettingsFootnote(
-                    "Kudos stores your library data, including reading history, in the folder you " +
-                        "choose using the same kind of file as a backup. If the folder belongs to a " +
-                        "cloud storage app, that app shares changes through your account with it; " +
-                        "changes may not appear immediately, and Kudos still works offline. Turning off Auto Sync " +
-                        "stops automatic updates, but Sync Now still works."
-                )
-            }
-        }
-    }
-}
-
-@Composable
 internal fun SeriesLimitStepper(value: Int, enabled: Boolean, onChange: (Int) -> Unit) {
     val tokens = LocalKudosTokens.current
     Row(
@@ -801,14 +654,4 @@ enum class ThemeChipOption(val label: String, val setting: AppThemeSetting) {
     Dark("Dark", AppThemeSetting.Dark),
     Oled("OLED", AppThemeSetting.Oled),
     System("System", AppThemeSetting.System)
-}
-
-private fun syncFolderName(uri: String): String {
-    val last = Uri.parse(uri).lastPathSegment?.substringAfter(':')?.substringAfterLast('/')
-    return last?.takeIf { it.isNotBlank() } ?: "Selected folder"
-}
-
-private fun formatSyncInstant(instant: java.time.Instant): String {
-    val formatter = DateTimeFormatter.ofPattern("MMM d, yyyy 'at' h:mm a")
-    return formatter.format(instant.atZone(ZoneId.systemDefault()))
 }

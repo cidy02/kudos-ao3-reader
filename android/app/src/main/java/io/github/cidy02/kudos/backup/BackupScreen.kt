@@ -57,22 +57,50 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import io.github.cidy02.kudos.ui.components.KudosButton
+import io.github.cidy02.kudos.ui.components.KudosButtonSize
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun BackupScreen(
     repository: BackupRepository,
     settingsRepository: SettingsRepository,
-    database: KudosDatabase,
-    workRepository: WorkRepository,
+    // Kept for the callers: the Devices section that used them moved to the Sync Folder page (DATA-12).
+    @Suppress("UNUSED_PARAMETER") database: KudosDatabase,
+    @Suppress("UNUSED_PARAMETER") workRepository: WorkRepository,
     incomingUri: Uri? = null,
     importOnly: Boolean = false,
-    onIncomingHandled: () -> Unit = {}
+    onIncomingHandled: () -> Unit = {},
+    /** iOS's Sync Folder summary row opens the Sync Folder page; null leaves the row without a link. */
+    onOpenSyncFolder: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
-    var statusIsError by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    // iOS `SettingsNotice`: every result is an alert with its own title (DATA-12).
+    var notice by remember { mutableStateOf<BackupNotice?>(null) }
     var pendingImport by remember { mutableStateOf<PendingBackupImport?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
     DebugShotEffect("backup") {
@@ -87,7 +115,7 @@ fun BackupScreen(
             BackupImporter.openV2Zip(file, context.cacheDir).use { it.pack.manifest }
         }
         pendingImport = PendingBackupImport(file, repository.previewImport(KudosBackupPackage(manifest)), manifest,
-            settingsRepository.settings.first().sync.isEnabled)
+            settingsRepository.settings.first().sync.isEnabled, archiveByteCount = file.length())
     }
     // A review left open when the screen goes deletes its cached copy.
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -100,7 +128,6 @@ fun BackupScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             busy = true
-            statusMessage = null
             // iOS `exportBackup()`: the archive is streamed to a cache file, then copied out.
             val staged = withContext(Dispatchers.IO) { BackupStagingFiles.newFile(context.cacheDir, "export-") }
             try {
@@ -117,11 +144,11 @@ fun BackupScreen(
                         discard = { android.provider.DocumentsContract.deleteDocument(resolver, uri) }
                     )
                 }
-                statusIsError = false
-                statusMessage = result.toUserMessage()
+                notice = BackupNotice("Backup Exported", result.toUserMessage())
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                statusIsError = true
-                statusMessage = userFacingError("Export failed", error)
+                notice = BackupNotice("Couldn't Export Backup", userFacingError("Export failed", error))
             } finally {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { staged.delete() }
                 busy = false
@@ -132,7 +159,6 @@ fun BackupScreen(
     fun prepareImport(uri: Uri) {
         scope.launch {
             busy = true
-            statusMessage = null
             var file: java.io.File? = null
             try {
                 // Copied once to the cache and read in place: a backup of any size the format allows
@@ -148,19 +174,20 @@ fun BackupScreen(
                 }
                 val preview = repository.previewImport(KudosBackupPackage(manifest))
                 val syncEnabled = settingsRepository.settings.first().sync.isEnabled
+                val byteCount = withContext(Dispatchers.IO) { copied.length() }
                 pendingImport?.file?.delete()
                 pendingImport = PendingBackupImport(
                     file = copied,
                     preview = preview,
                     manifest = manifest,
-                    syncEnabled = syncEnabled
+                    syncEnabled = syncEnabled,
+                    archiveByteCount = byteCount
                 )
                 file = null
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                statusIsError = true
-                statusMessage = userFacingError("Import failed", error)
+                notice = BackupNotice("Couldn't Read Backup", userFacingError("Import failed", error))
             } finally {
                 file?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { it.delete() } }
                 busy = false
@@ -191,7 +218,7 @@ fun BackupScreen(
         if (pending == null) return
         scope.launch {
             busy = true
-            statusMessage = null
+            importing = true
             var safetyName: String? = null
             try {
                 if (mode == BackupImportMode.REPLACE_LIBRARY) {
@@ -213,8 +240,9 @@ fun BackupScreen(
                 }
                 val source = pending.file ?: error("The backup to import is no longer available.")
                 val summary = repository.importV2ZipFile(source, mode)
-                statusIsError = false
-                statusMessage = buildString {
+                // iOS: "Library Replaced" or "Backup Imported"; Android's own summary as the message.
+                val title = if (mode == BackupImportMode.REPLACE_LIBRARY) "Library Replaced" else "Backup Imported"
+                notice = BackupNotice(title, buildString {
                     append(summary.toUserMessage())
                     if (safetyName != null) {
                         append(" Current library saved as ")
@@ -224,12 +252,15 @@ fun BackupScreen(
                     if (pauseSync && pending.syncEnabled) {
                         append(" Sync paused on this device.")
                     }
-                }
+                })
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                statusIsError = true
                 // iOS's "Could not save an undo copy". Android never offers iOS's second-attempt
                 // "I understand the risks" override: no copy, no Replace (DECISIONS 2026-10-16).
-                statusMessage = if (mode == BackupImportMode.REPLACE_LIBRARY && safetyName == null) {
+                val noUndoCopy = mode == BackupImportMode.REPLACE_LIBRARY && safetyName == null
+                notice = BackupNotice(if (noUndoCopy) "Could Not Save an Undo Copy" else "Couldn't Import Backup",
+                    if (noUndoCopy) {
                     userFacingError("Could not save an undo copy", error) +
                         ". Your library was not replaced. Free some space and try again."
                 } else userFacingError("Import failed", error) + (safetyName?.let {
@@ -239,23 +270,31 @@ fun BackupScreen(
                     } else {
                         " Your library was not replaced. The safety copy is $it."
                     }
-                } ?: "")
+                } ?: ""))
             } finally {
                 pending.file?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { it.delete() } }
                 busy = false
+                importing = false
             }
         }
     }
 
     val tokens = LocalKudosTokens.current
+    val syncFlow = remember(settingsRepository) { settingsRepository.settings.map { it.sync } }
+    val sync by syncFlow.collectAsState(initial = null)
+    val syncSnapshot = if (importOnly) null else sync?.let { rememberFolderSyncSnapshot(it) }
     if (!importOnly) SettingsPage(title = "Backup") {
+        // iOS board 49's Sync folder card, as one summary row; the controls stay on the Sync
+        // Folder page. iOS's Devices section lives only on that page too (DATA-12).
         item {
-            SettingsSection(
-                footnote = "Your backup file includes your Library, Reading Queues, downloaded copies, " +
-                    "User Tags, saved links, custom fonts, imported original files, and app " +
-                    "settings. Importing adds anything you don't have without removing what is " +
-                    "already here. Your AO3 sign-in and password are never included."
-            ) {
+            SettingsSection(label = "Sync folder", footnote = null) {
+                // Disabled while an export or import runs: opening the page would dispose this
+                // one and cancel the run in its scope (DATA-12 review P2-1).
+                BackupSyncFolderSummaryRow(syncSnapshot, enabled = !busy, onOpen = onOpenSyncFolder)
+            }
+        }
+        item {
+            SettingsSection(label = "Backup file", footnote = BackupSettingsCopy.footerText) {
                 SettingsActionRow(
                     label = "Export Backup…",
                     icon = Icons.Outlined.FileUpload,
@@ -264,7 +303,7 @@ fun BackupScreen(
                         exportLauncher.launch(repository.suggestedExportFileName())
                     }
                 )
-                SubjectRowSeparator()
+                SubjectRowSeparator(inset = 47.dp)
                 SettingsActionRow(
                     label = "Import Backup…",
                     icon = Icons.Outlined.FileDownload,
@@ -279,29 +318,21 @@ fun BackupScreen(
                         )
                     }
                 )
+                // iOS: a full-width bar while either side works. Indeterminate on purpose: neither
+                // the export nor the restore reports per-record progress.
                 if (busy) {
                     LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 13.dp, vertical = 10.dp)
+                            .semantics { contentDescription = if (importing) "Importing backup" else "Preparing backup" },
                         color = tokens.accentInk,
                         trackColor = tokens.glassFill(0.12)
                     )
-                    Text(
-                        text = "Working…",
-                        color = tokens.secondaryInk,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
-                    )
-                }
-                statusMessage?.let { message ->
-                    Text(
-                        text = message,
-                        color = if (statusIsError) MaterialTheme.colorScheme.error else tokens.secondaryInk,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp)
-                    )
                 }
             }
-            // Keep Android's existing compatibility and trust-boundary warnings visible.
+            // Android's two blocks of technical notes, below iOS's footer. Owner question 9
+            // (docs/android-port/OWNER-DECISIONS-ANDROID.md) keeps them until it is answered.
             SettingsFootnote(
                 "Export writes ZIP packages at manifest v${BackupVersion.CURRENT} (Apple-compatible).\n" +
                     "Import accepts Apple/Android .kudosbackup ZIP versions ${BackupVersion.APPLE_V1}–${BackupVersion.CURRENT}.\n" +
@@ -315,13 +346,7 @@ fun BackupScreen(
             )
         }
         item {
-            PairingCard(
-                settingsRepository = settingsRepository,
-                database = database,
-                workRepository = workRepository
-            )
-        }
-        item {
+            // Android only (iOS has no such row); kept until the owner decides (DATA-12).
             Column(Modifier.padding(top = 22.dp)) {
                 SettingsPanel {
                     SettingsActionRow(
@@ -367,14 +392,76 @@ fun BackupScreen(
             confirmButton = {}
         )
     }
-    if (importOnly && !busy && statusMessage != null) {
+    notice?.takeIf { !busy }?.let { shown ->
+        val close = {
+            notice = null
+            if (importOnly) onIncomingHandled()
+        }
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = onIncomingHandled,
-            title = { Text("Import Backup") },
-            text = { Text(statusMessage!!) },
-            confirmButton = { TextButton(onClick = onIncomingHandled) { Text("OK") } }
+            onDismissRequest = close,
+            title = { Text(shown.title) },
+            text = { Text(shown.message) },
+            confirmButton = { TextButton(onClick = close) { Text("OK") } }
         )
     }
+}
+
+/** iOS `SettingsNotice`: an alert's title and message. */
+internal data class BackupNotice(val title: String, val message: String)
+
+/** iOS `SettingsRowSummary` for the Sync Folder: title, trailing status and a detail line. */
+@Composable
+internal fun BackupSyncFolderSummaryRow(
+    sync: FolderSyncSnapshot?,
+    enabled: Boolean = true,
+    onOpen: (() -> Unit)?
+) {
+    val tokens = LocalKudosTokens.current
+    val status = sync?.let(SyncFolderDisplayCopy::hubValue).orEmpty()
+    val detail = sync?.let { BackupSyncSummary.detail(it) }.orEmpty()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .then(if (onOpen != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onOpen) else Modifier)
+            .semantics(mergeDescendants = true) {}
+            .padding(horizontal = 13.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Sync Folder", color = tokens.primaryInk, fontSize = 16.sp, lineHeight = 22.sp)
+            Text(detail, color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        Text(status, color = tokens.secondaryInk, fontSize = 16.sp, lineHeight = 22.sp)
+        if (onOpen != null) {
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+                tint = tokens.tertiaryInk, modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+/**
+ * iOS `FolderSyncService.snapshot()` for a page: the folder's own name is read from its
+ * provider off the main thread, and the address's last segment stands in until then.
+ */
+@Composable
+internal fun rememberFolderSyncSnapshot(sync: io.github.cidy02.kudos.core.model.SyncSettings): FolderSyncSnapshot {
+    val context = LocalContext.current
+    val folderName by produceState<String?>(initialValue = null, sync.folderUri) {
+        // A new folder drops the old folder's name at once; its last segment stands in until the
+        // provider answers (DATA-12 review P3-4).
+        value = null
+        val uri = sync.folderUri
+        value = if (uri == null) null else withContext(Dispatchers.IO) {
+            runCatching {
+                androidx.documentfile.provider.DocumentFile.fromTreeUri(context, Uri.parse(uri))?.name
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+    }
+    return FolderSyncSnapshot.of(sync, folderName)
 }
 
 internal data class PendingBackupImport(
@@ -382,7 +469,9 @@ internal data class PendingBackupImport(
     val file: java.io.File?,
     val preview: BackupImportPreview,
     val manifest: KudosBackupManifest,
-    val syncEnabled: Boolean
+    val syncEnabled: Boolean,
+    /** The picked file's size, for the contents card (iOS `archiveByteCount`). */
+    val archiveByteCount: Long? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -397,6 +486,8 @@ private fun ImportBackupDialog(
     val tokens = LocalKudosTokens.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var reviewingReplace by remember { mutableStateOf(false) }
+    // iOS `RestoreChoice`: Merge is selected when the sheet opens.
+    var replaceSelected by remember { mutableStateOf(false) }
     var acknowledgeRemoval by remember { mutableStateOf(false) }
     var pauseSync by remember { mutableStateOf(true) }
     var replaceArmed by remember { mutableStateOf(false) }
@@ -419,10 +510,12 @@ private fun ImportBackupDialog(
         ImportBackupChoices(
             pending = pending,
             reviewingReplace = reviewingReplace,
+            replaceSelected = replaceSelected,
             acknowledgeRemoval = acknowledgeRemoval,
             pauseSync = pauseSync,
             replaceEnabled = replaceEnabled,
             onReviewingReplace = { reviewingReplace = it },
+            onReplaceSelected = { replaceSelected = it },
             onAcknowledgeRemoval = { acknowledgeRemoval = it },
             onPauseSync = { pauseSync = it },
             onDismiss = onDismiss,
@@ -432,14 +525,21 @@ private fun ImportBackupDialog(
     }
 }
 
+/**
+ * iOS `BackupImportSheet`: one sheet for the whole decision. The choose step shows what the file
+ * holds, the Merge and Replace rows to pick from and one Restore button; Replace's gate
+ * (iOS `ReplaceLibraryConfirmationView`) is the second step of the same sheet.
+ */
 @Composable
 internal fun ImportBackupChoices(
     pending: PendingBackupImport,
     reviewingReplace: Boolean,
+    replaceSelected: Boolean = false,
     acknowledgeRemoval: Boolean,
     pauseSync: Boolean,
     replaceEnabled: Boolean,
     onReviewingReplace: (Boolean) -> Unit,
+    onReplaceSelected: (Boolean) -> Unit = {},
     onAcknowledgeRemoval: (Boolean) -> Unit,
     onPauseSync: (Boolean) -> Unit,
     onDismiss: () -> Unit,
@@ -448,32 +548,56 @@ internal fun ImportBackupChoices(
 ) {
     val preview = pending.preview
     val tokens = LocalKudosTokens.current
+    // Replace is a choice only while the library has something it would remove.
+    val replaceChosen = preview.hasReplaceableRecords && replaceSelected
     CompositionLocalProvider(LocalSettingsFormGround provides true) {
-    Column(Modifier.fillMaxHeight(0.9f)) {
+        Column(Modifier.fillMaxHeight(0.9f)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = SubjectMetrics.accountGutter),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // iOS: Cancel is the leading (cancellation) item in both steps; in the Replace
+                // step it goes back to the choice, not out of the flow (DATA-12 review P3-5).
+                TextButton(
+                    onClick = {
+                        if (reviewingReplace) {
+                            onReviewingReplace(false)
+                            onAcknowledgeRemoval(false)
+                        } else {
+                            onDismiss()
+                        }
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk)
+                ) { Text("Cancel") }
                 Text(
-                    text = if (reviewingReplace) "Replace Library" else "Import Backup",
+                    text = if (reviewingReplace) "Replace Library" else BackupRestoreCopy.sheetTitle,
                     color = tokens.primaryInk,
-                    fontSize = 20.sp,
-                    modifier = Modifier.weight(1f)
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    // iOS `.navigationBarTitleDisplayMode(.inline)`: a centred title in both steps.
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f).semantics { heading() }
                 )
                 if (reviewingReplace) {
                     TextButton(
-                        onClick = {
-                            onReviewingReplace(false)
-                            onAcknowledgeRemoval(false)
-                        },
-                        colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk)
-                    ) { Text("Back") }
+                        onClick = { onReplace(pending.syncEnabled && pauseSync) },
+                        enabled = replaceEnabled,
+                        modifier = Modifier.testTag(ReplaceLibraryConfirmTag),
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = tokens.destructive,
+                            disabledContentColor = tokens.secondaryInk
+                        )
+                    ) { Text("Replace Library") }
+                } else {
+                    // iOS has no trailing item here; this keeps the title centred. Hidden from
+                    // TalkBack and taps.
+                    TextButton(
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier.alpha(0f).clearAndSetSemantics {}
+                    ) { Text("Cancel") }
                 }
-                TextButton(
-                    onClick = onDismiss,
-                    colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk)
-                ) { Text("Cancel") }
             }
             Column(
                 modifier = Modifier
@@ -481,134 +605,199 @@ internal fun ImportBackupChoices(
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = 24.dp)
             ) {
-                SettingsSection(label = "This backup", footnote = null) {
-                    if (reviewingReplace) {
-                        SubjectFormRow("Works in your library", value = "${preview.localWorkCount}")
-                        SubjectRowSeparator()
-                        SubjectFormRow("Works in this backup", value = "${preview.fileWorkCount}")
-                        SubjectRowSeparator()
-                        SubjectFormRow("Will be added", value = "${preview.willAdd}")
-                        SubjectRowSeparator()
-                        SubjectFormRow("Will be removed", value = "${preview.willRemove}")
-                        SubjectRowSeparator()
-                        SubjectFormRow("In both", value = "${preview.inBoth}")
-                    } else {
-                        SubjectFormRow("Library records", value = "${pending.manifest.works.size}")
-                        SubjectRowSeparator()
-                        SubjectFormRow("Saved links", value = "${pending.manifest.bookmarks.size}")
-                        SubjectRowSeparator()
-                        SubjectFormRow("Reading queues", value = "${pending.manifest.readingQueues.orEmpty().size}")
-                        SubjectRowSeparator()
-                        SubjectFormRow("Collections", value = "${pending.manifest.collections.orEmpty().size}")
-                        SubjectRowSeparator()
-                        SubjectFormRow("Custom fonts", value = "${pending.manifest.fonts.size}")
-                    }
-                }
                 if (reviewingReplace) {
-                    // iOS shows this only on the Replace review, and only for a large removal.
-                    if (!preview.isLibraryEmpty && preview.isMuchSmallerThanLibrary) {
-                        Text(
-                            text = "This backup has far fewer works than your current library.",
-                            color = MaterialTheme.colorScheme.tertiary,
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                            modifier = Modifier.padding(horizontal = SubjectMetrics.accountGutter).padding(top = 16.dp)
-                        )
-                    }
-                    SettingsSection(
-                        footnote = "Replace only changes this device. Removed works go to Recently Deleted and " +
-                            "can return through Merge; saved links, saved searches, reading history, stars, " +
-                            "and fandom visits the backup does not list are deleted completely and " +
-                            "remembered as deleted, so Merge will not bring them back; a kind of data an " +
-                            "older backup leaves out entirely is kept. To restore everything, import the " +
-                            "saved copy and choose Replace."
-                    ) {
-                        // iOS asks for acknowledgement even when the removal count is zero.
-                        SubjectFormRow(
-                            label = "Remove ${preview.willRemove} works that are not in this backup",
-                            trailing = {
-                                SubjectToggle(
-                                    checked = acknowledgeRemoval,
-                                    onCheckedChange = onAcknowledgeRemoval,
-                                    contentDescription = "Remove ${preview.willRemove} works that are not in this backup"
+                    ReplaceLibraryReview(pending, acknowledgeRemoval, pauseSync, onAcknowledgeRemoval, onPauseSync)
+                } else {
+                    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        BackupContentsCard(pending)
+                        // One radio group for TalkBack ("1 of 2"), as iOS's Picker reads (P3-5).
+                        SettingsPanel(Modifier.selectableGroup()) {
+                            BackupModeRow(
+                                title = BackupRestoreCopy.mergeTitle,
+                                detail = BackupRestoreCopy.mergeDetail,
+                                selected = !replaceChosen,
+                                onClick = { onReplaceSelected(false) }
+                            )
+                            if (preview.hasReplaceableRecords) {
+                                SubjectRowSeparator(inset = 16.dp)
+                                BackupModeRow(
+                                    title = BackupRestoreCopy.replaceTitle,
+                                    detail = BackupRestoreCopy.replaceDetail,
+                                    selected = replaceChosen,
+                                    onClick = { onReplaceSelected(true) }
                                 )
                             }
+                        }
+                        KudosButton(
+                            text = BackupRestoreCopy.restoreButton,
+                            onClick = { if (replaceChosen) onReviewingReplace(true) else onMerge() },
+                            size = KudosButtonSize.Confirm,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = SubjectMetrics.accountGutter)
                         )
-                        if (pending.syncEnabled) {
-                            SubjectRowSeparator()
-                            SubjectFormRow(
-                                label = "Pause Library Sync on this device",
-                                trailing = {
-                                    SubjectToggle(
-                                        checked = pauseSync,
-                                        onCheckedChange = onPauseSync,
-                                        contentDescription = "Pause Library Sync on this device"
-                                    )
-                                }
-                            )
+                        if (preview.hasReplaceableRecords) {
                             Text(
-                                text = "If you leave Library Sync on, it will add the removed works back. " +
-                                    "Pause it on this device?",
+                                text = BackupRestoreCopy.replaceNote,
                                 color = tokens.secondaryInk,
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
-                            )
-                            Text(
-                                text = "Pause sync (recommended). The sync folder is not wiped.",
-                                color = tokens.secondaryInk,
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                                modifier = Modifier.padding(horizontal = 13.dp).padding(bottom = 8.dp)
-                            )
-                        }
-                        Text(
-                            text = "Kudos saves a copy of your current library before replacing it. " +
-                                "If the copy cannot be saved, your library will not be replaced.",
-                            color = tokens.secondaryInk,
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp)
-                        )
-                        SubjectRowSeparator()
-                        SettingsActionRow(
-                            label = "Replace Library",
-                            destructive = true,
-                            enabled = replaceEnabled,
-                            onClick = { onReplace(pending.syncEnabled && pauseSync) }
-                        )
-                    }
-                } else {
-                    if (!preview.hasReplaceableRecords) {
-                        SettingsSection(
-                            footnote = "Merge keeps everything already on this device and adds anything you don't " +
-                                "have from the backup. It removes nothing."
-                        ) {
-                            SettingsActionRow(label = "Merge", onClick = onMerge)
-                        }
-                    } else {
-                        SettingsSection(
-                            footnote = "Merge keeps everything already on this device and adds anything you don't " +
-                                "have from the backup. It removes nothing."
-                        ) {
-                            SettingsActionRow(label = "Merge", onClick = onMerge)
-                        }
-                        SettingsSection(
-                            footnote = "Replace makes this device match the backup. Your works, reading positions, " +
-                                "notes, collections, and queues change to match it. Items the backup does not list " +
-                                "are removed, but a kind of data the backup leaves out entirely is kept. You " +
-                                "will confirm before it starts, and Kudos saves a copy of your current library first."
-                        ) {
-                            SettingsActionRow(
-                                label = "Replace Library…",
-                                destructive = true,
-                                onClick = { onReviewingReplace(true) }
+                                modifier = Modifier.padding(horizontal = SubjectMetrics.accountGutter + 16.dp)
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+internal const val ReplaceLibraryConfirmTag = "replaceLibraryConfirm"
+
+/** iOS `BackupImportSheet.contentsCard`. */
+@Composable
+private fun BackupContentsCard(pending: PendingBackupImport) {
+    val tokens = LocalKudosTokens.current
+    val manifest = pending.manifest
+    SettingsPanel {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                Icon(Icons.Outlined.Download, contentDescription = null, tint = tokens.accentInk,
+                    modifier = Modifier.size(22.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        SystemBackupBoardCopy.title(SystemBackupBoardCopy.exportedAt(manifest.exportedAt)),
+                        color = tokens.primaryInk, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        SystemBackupBoardCopy.summary(
+                            works = manifest.works.size,
+                            queues = manifest.readingQueues.orEmpty().size,
+                            collections = manifest.collections.orEmpty().size,
+                            byteCount = pending.archiveByteCount
+                        ),
+                        color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp
+                    )
+                }
+            }
+            BackupContentsCount("Saved links", manifest.bookmarks.size)
+            BackupContentsCount("Custom fonts", manifest.fonts.size)
+        }
+    }
+}
+
+@Composable
+private fun BackupContentsCount(label: String, count: Int) {
+    val tokens = LocalKudosTokens.current
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        Text(label, Modifier.weight(1f), color = tokens.primaryInk, fontSize = 13.sp, lineHeight = 18.sp)
+        Text("$count", color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp)
+    }
+}
+
+/** iOS `BackupImportSheet.modeRow`: a selectable row with a radio mark, title and detail. */
+@Composable
+private fun BackupModeRow(title: String, detail: String, selected: Boolean, onClick: () -> Unit) {
+    val tokens = LocalKudosTokens.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            if (selected) Icons.Filled.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked,
+            contentDescription = null,
+            tint = if (selected) tokens.accentInk else tokens.secondaryInk,
+            modifier = Modifier.size(24.dp)
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = tokens.primaryInk, fontSize = 16.sp, lineHeight = 22.sp)
+            Text(detail, color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+    }
+}
+
+/** iOS `ReplaceLibraryConfirmationView`'s form: counts, the warning, the tick and pause-sync. */
+@Composable
+private fun ReplaceLibraryReview(
+    pending: PendingBackupImport,
+    acknowledgeRemoval: Boolean,
+    pauseSync: Boolean,
+    onAcknowledgeRemoval: (Boolean) -> Unit,
+    onPauseSync: (Boolean) -> Unit
+) {
+    val preview = pending.preview
+    val tokens = LocalKudosTokens.current
+    SettingsSection(label = "This backup", footnote = null) {
+        SubjectFormRow("Works in your library", value = "${preview.localWorkCount}")
+        SubjectRowSeparator()
+        SubjectFormRow("Works in this backup", value = "${preview.fileWorkCount}")
+        SubjectRowSeparator()
+        SubjectFormRow("Will be added", value = "${preview.willAdd}")
+        SubjectRowSeparator()
+        SubjectFormRow("Will be removed", value = "${preview.willRemove}")
+        SubjectRowSeparator()
+        SubjectFormRow("In both", value = "${preview.inBoth}")
+    }
+    // iOS shows this only on the Replace review, and only for a large removal.
+    if (!preview.isLibraryEmpty && preview.isMuchSmallerThanLibrary) {
+        SettingsSection(footnote = null) {
+            Text(
+                text = "This backup has far fewer works than your current library.",
+                color = MaterialTheme.colorScheme.tertiary,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp)
+            )
+        }
+    }
+    SettingsSection(footnote = BackupRestoreCopy.replaceFooterText) {
+        // iOS asks for acknowledgement even when the removal count is zero.
+        SubjectFormRow(
+            label = "Remove ${preview.willRemove} works that are not in this backup",
+            trailing = {
+                SubjectToggle(
+                    checked = acknowledgeRemoval,
+                    onCheckedChange = onAcknowledgeRemoval,
+                    contentDescription = "Remove ${preview.willRemove} works that are not in this backup"
+                )
+            }
+        )
+        if (pending.syncEnabled) {
+            SubjectRowSeparator()
+            SubjectFormRow(
+                label = "Pause Library Sync on this device",
+                trailing = {
+                    SubjectToggle(
+                        checked = pauseSync,
+                        onCheckedChange = onPauseSync,
+                        contentDescription = "Pause Library Sync on this device"
+                    )
+                }
+            )
+            Text(
+                text = "If you leave Library Sync on, it will add the removed works back. " +
+                    "Pause it on this device?",
+                color = tokens.secondaryInk,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                modifier = Modifier.padding(horizontal = 13.dp).padding(bottom = 8.dp)
+            )
+        }
+        // Android takes the undo copy when Replace is confirmed, not when this step opens, and
+        // never replaces without one (DECISIONS 2026-10-16), so it says so here.
+        Text(
+            text = "Kudos saves a copy of your current library before replacing it. " +
+                "If the copy cannot be saved, your library will not be replaced.",
+            color = tokens.secondaryInk,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp)
+        )
     }
 }
 
