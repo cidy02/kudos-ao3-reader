@@ -34,6 +34,20 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ImportBackupChoicesTest {
     @get:Rule val compose = createComposeRule()
+    private val savedZone = java.util.TimeZone.getDefault()
+    private val savedLocale = java.util.Locale.getDefault()
+
+    // The contents card formats the export day in the default zone and locale (iOS does the same);
+    // pin both so 12:00Z on Oct 20 is "Oct 20" whatever zone and language the test JVM has.
+    @org.junit.Before fun pinZoneAndLocale() {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"))
+        java.util.Locale.setDefault(java.util.Locale.US)
+    }
+
+    @org.junit.After fun restoreZoneAndLocale() {
+        java.util.TimeZone.setDefault(savedZone)
+        java.util.Locale.setDefault(savedLocale)
+    }
 
     /** iOS `BackupImportSheet.chooseStep`: the contents card, Merge selected, one Restore button. */
     @Test
@@ -186,7 +200,7 @@ class ImportBackupChoicesTest {
                             preview = preview,
                             manifest = KudosBackupManifest(
                                 version = BackupVersion.CURRENT,
-                                // Noon UTC, so the day is the 20th in any zone the test JVM runs in.
+                                // The zone and locale are pinned before each test, so this reads "Oct 20" anywhere.
                                 exportedAt = "2026-10-20T12:00:00Z",
                                 works = listOf(BackupWork(id = "00000000-0000-4000-8000-000000000001", title = "W", author = "A")),
                                 readingQueues = List(2) { BackupReadingQueue(id = "q$it", name = "Q$it") },

@@ -142,7 +142,16 @@ private fun PairingContent(
     }
     val copyKey: () -> Unit = {
         val hex = runCatching { TombstoneSigning.publicKeyHex() }.getOrDefault("")
-        if (hex.isNotBlank()) clipboard.setText(AnnotatedString(PairingKeyCodec.encode(hex)))
+        if (hex.isNotBlank()) {
+            clipboard.setText(AnnotatedString(PairingKeyCodec.encode(hex)))
+            // Android 13 and later confirm a copy themselves; earlier versions show nothing, so the
+            // Devices status line says it (DATA-12 review P3-5).
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+                status = "Copied this device's key."
+            }
+        } else {
+            status = "This device's key is unavailable."
+        }
     }
 
     SettingsSection(

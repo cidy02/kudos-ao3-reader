@@ -61,6 +61,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.outlined.Download
@@ -69,7 +70,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -285,7 +288,9 @@ fun BackupScreen(
         // Folder page. iOS's Devices section lives only on that page too (DATA-12).
         item {
             SettingsSection(label = "Sync folder", footnote = null) {
-                BackupSyncFolderSummaryRow(syncSnapshot, onOpenSyncFolder)
+                // Disabled while an export or import runs: opening the page would dispose this
+                // one and cancel the run in its scope (DATA-12 review P2-1).
+                BackupSyncFolderSummaryRow(syncSnapshot, enabled = !busy, onOpen = onOpenSyncFolder)
             }
         }
         item {
@@ -326,11 +331,18 @@ fun BackupScreen(
                     )
                 }
             }
-            // Android's compatibility and trust-boundary notes, below iOS's footer.
+            // Android's two blocks of technical notes, below iOS's footer. Owner question 9
+            // (docs/android-port/OWNER-DECISIONS-ANDROID.md) keeps them until it is answered.
             SettingsFootnote(
                 "Export writes ZIP packages at manifest v${BackupVersion.CURRENT} (Apple-compatible).\n" +
                     "Import accepts Apple/Android .kudosbackup ZIP versions ${BackupVersion.APPLE_V1}–${BackupVersion.CURRENT}.\n" +
+                    "Merge adds works that are not already here. Replace Library makes this device match the file.\n" +
                     "Unsigned deletion claims in a backup or sync folder are ignored. Signed tombstones apply only from devices you already trust."
+            )
+            SettingsFootnote(
+                "AO3 passwords are never stored.\n" +
+                    "AO3 cookies, CSRF tokens, and session files are excluded from backups.\n" +
+                    "Backup import treats ZIP paths and filenames as untrusted input."
             )
         }
         item {
@@ -399,7 +411,11 @@ internal data class BackupNotice(val title: String, val message: String)
 
 /** iOS `SettingsRowSummary` for the Sync Folder: title, trailing status and a detail line. */
 @Composable
-internal fun BackupSyncFolderSummaryRow(sync: FolderSyncSnapshot?, onOpen: (() -> Unit)?) {
+internal fun BackupSyncFolderSummaryRow(
+    sync: FolderSyncSnapshot?,
+    enabled: Boolean = true,
+    onOpen: (() -> Unit)?
+) {
     val tokens = LocalKudosTokens.current
     val status = sync?.let(SyncFolderDisplayCopy::hubValue).orEmpty()
     val detail = sync?.let { BackupSyncSummary.detail(it) }.orEmpty()
@@ -407,7 +423,7 @@ internal fun BackupSyncFolderSummaryRow(sync: FolderSyncSnapshot?, onOpen: (() -
         Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 52.dp)
-            .then(if (onOpen != null) Modifier.clickable(role = Role.Button, onClick = onOpen) else Modifier)
+            .then(if (onOpen != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onOpen) else Modifier)
             .semantics(mergeDescendants = true) {}
             .padding(horizontal = 13.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -538,22 +554,26 @@ internal fun ImportBackupChoices(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (reviewingReplace) {
-                    // iOS: Cancel goes back to the choice, not out of the flow.
-                    TextButton(
-                        onClick = {
+                // iOS: Cancel is the leading (cancellation) item in both steps; in the Replace
+                // step it goes back to the choice, not out of the flow (DATA-12 review P3-5).
+                TextButton(
+                    onClick = {
+                        if (reviewingReplace) {
                             onReviewingReplace(false)
                             onAcknowledgeRemoval(false)
-                        },
-                        colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk)
-                    ) { Text("Cancel") }
-                }
+                        } else {
+                            onDismiss()
+                        }
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk)
+                ) { Text("Cancel") }
                 Text(
                     text = if (reviewingReplace) "Replace Library" else BackupRestoreCopy.sheetTitle,
                     color = tokens.primaryInk,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
-                    textAlign = if (reviewingReplace) TextAlign.Center else TextAlign.Start,
+                    // iOS `.navigationBarTitleDisplayMode(.inline)`: a centred title in both steps.
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f).semantics { heading() }
                 )
                 if (reviewingReplace) {
@@ -567,9 +587,12 @@ internal fun ImportBackupChoices(
                         )
                     ) { Text("Replace Library") }
                 } else {
+                    // iOS has no trailing item here; this keeps the title centred. Hidden from
+                    // TalkBack and taps.
                     TextButton(
-                        onClick = onDismiss,
-                        colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk)
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier.alpha(0f).clearAndSetSemantics {}
                     ) { Text("Cancel") }
                 }
             }
@@ -584,7 +607,8 @@ internal fun ImportBackupChoices(
                 } else {
                     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         BackupContentsCard(pending)
-                        SettingsPanel {
+                        // One radio group for TalkBack ("1 of 2"), as iOS's Picker reads (P3-5).
+                        SettingsPanel(Modifier.selectableGroup()) {
                             BackupModeRow(
                                 title = BackupRestoreCopy.mergeTitle,
                                 detail = BackupRestoreCopy.mergeDetail,
