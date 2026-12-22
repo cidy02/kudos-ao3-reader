@@ -256,7 +256,7 @@ fun FandomWorksScreen(
             firstRun = firstRun,
             authNow = authNow,
             // Shown signed out (the session had gone), so a sign-in since is a reason to read.
-            showsSignInError = errorNow?.signInError == true && errorNow.account == null
+            showsSignInError = errorNow != null && errorNow.signInError && errorNow.account == null
         )
         when (action) {
             FandomWorksSessionChange.Action.None -> Unit
