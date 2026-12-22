@@ -172,7 +172,11 @@ fun FandomListScreen(
         }
     )
 
-    KudosRefreshBox(onRefresh = { loadNow(bypassCache = true) }, modifier = Modifier.fillMaxSize()) {
+    // iOS `FandomListView` `.refreshable`: a pull lifts a maintenance hold for one probe too.
+    KudosRefreshBox(onRefresh = {
+        repository.invalidateCachedResponses()
+        loadNow(bypassCache = true)
+    }, modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()

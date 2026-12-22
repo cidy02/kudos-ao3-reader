@@ -21,6 +21,12 @@ class AO3SearchRepository(
         return if (auth == null) client.get(url) else auth.getAuthenticated(url)
     }
 
+    /**
+     * The account [search] and [searchTagWorks] read as right now, or null when they read
+     * anonymously. A page loaded under one account must not stay on screen under another.
+     */
+    fun readingAccount(): String? = authenticatedClient?.username()
+
     suspend fun search(
         filters: AO3SearchFilters,
         page: Int = 1
@@ -47,7 +53,10 @@ class AO3SearchRepository(
         } else {
             urlBuilder.buildFandomWorksUrl(tag, filters, page)
         } ?: return AO3Result.Failure(AO3Error.Validation("No fandom selected."))
-        return when (val result = client.get(url)) {
+        // Signed in, the tag page is read in the reader's session, as Search is: AO3 leaves
+        // restricted works out of an anonymous listing (iOS `fandomWorksPage` / `worksPage`
+        // with `auth.authenticatedRequest()`). A refusal there is never retried anonymously.
+        return when (val result = fetch(url)) {
             is AO3Result.Failure -> result
             is AO3Result.Success -> parse(result.value.body, result.value.statusCode, page)
         }

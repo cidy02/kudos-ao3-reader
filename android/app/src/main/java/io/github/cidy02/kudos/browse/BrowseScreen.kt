@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import io.github.cidy02.kudos.ui.components.navigationEntryState
 import androidx.compose.runtime.Composable
@@ -36,15 +37,8 @@ import io.github.cidy02.kudos.ui.components.KudosRefreshBox
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.works.WorkRepository
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 private data class BrowseDerived(
@@ -66,6 +60,8 @@ fun BrowseScreen(
     var state by navigationEntryState<BrowseCategoriesState>("browse:state") { BrowseCategoriesState.Loading }
     var fandomLists by navigationEntryState<Map<String, List<AO3Fandom>>>("browse:fandomLists") { emptyMap() }
     val scope = rememberCoroutineScope()
+    val catalogLoader = remember(repository) { BrowseCatalogLoader(repository) }
+    val listState = rememberLazyListState()
     val libraryFlow = remember(workRepository) {
         workRepository?.observeLibraryWorks() ?: flowOf(emptyList())
     }
@@ -125,7 +121,7 @@ fun BrowseScreen(
         when (val result = repository.categories()) {
             is AO3Result.Success -> {
                 state = BrowseCategoriesState.Loaded(result.value)
-                prefetchFandomLists(repository, result.value) { name, list ->
+                catalogLoader.loadMissing(result.value) { name, list ->
                     fandomLists = fandomLists + (name to list)
                 }
             }
@@ -133,6 +129,26 @@ fun BrowseScreen(
                 state = BrowseCategoriesState.Error(result.error.displayMessage())
             }
         }
+    }
+
+    /**
+     * Pull to refresh (iOS `MediaBrowserView` `.refreshable`): lifts a maintenance hold for one
+     * probe, reads the media index again and asks AO3 again for the categories on screen past the
+     * catalog's week. Loading by itself never did either, so a pull showed the same cached lists.
+     * A failed read keeps the categories on screen (rule 10: never blank data while reloading).
+     */
+    suspend fun refreshNow() {
+        val onScreen = (state as? BrowseCategoriesState.Loaded)?.categories.orEmpty()
+        val error = catalogLoader.refreshRoot(
+            categoriesOnScreen = onScreen,
+            visibleNames = {
+                listState.layoutInfo.visibleItemsInfo.mapNotNullTo(mutableSetOf()) { it.key as? String }
+            },
+            listedNames = { fandomLists.keys },
+            onCategories = { state = BrowseCategoriesState.Loaded(it) },
+            onLoaded = { name, list -> fandomLists = fandomLists + (name to list) }
+        )
+        if (error != null) state = BrowseCategoriesState.Error(error.displayMessage())
     }
 
     fun load() { scope.launch { loadNow() } }
@@ -146,7 +162,7 @@ fun BrowseScreen(
 
     LaunchedEffect(Unit) { if (state == BrowseCategoriesState.Loading) loadNow() }
 
-    KudosRefreshBox(onRefresh = { loadNow() }, modifier = Modifier.fillMaxSize()) {
+    KudosRefreshBox(onRefresh = { refreshNow() }, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             when (val current = state) {
                 BrowseCategoriesState.Loading -> SubjectSkeletonList(
@@ -174,6 +190,7 @@ fun BrowseScreen(
                         )
                     } else {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(bottom = 24.dp)
                         ) {
@@ -203,34 +220,6 @@ fun BrowseScreen(
                 }
             }
         }
-    }
-}
-
-/**
- * Prefetch each category's fandom index for card stats. Bounded so we stay polite
- * to AO3. Invokes [onLoaded] as each category lands so cards fill in progressively.
- */
-private suspend fun prefetchFandomLists(
-    repository: AO3BrowseRepository,
-    categories: List<AO3MediaCategory>,
-    onLoaded: (String, List<AO3Fandom>) -> Unit
-) {
-    if (categories.isEmpty()) return
-    val gate = Semaphore(permits = 2)
-    val emitLock = Mutex()
-    coroutineScope {
-        categories.map { category ->
-            async {
-                gate.withPermit {
-                    when (val result = repository.fandoms(category)) {
-                        is AO3Result.Success -> {
-                            emitLock.withLock { onLoaded(category.name, result.value) }
-                        }
-                        is AO3Result.Failure -> Unit
-                    }
-                }
-            }
-        }.awaitAll()
     }
 }
 

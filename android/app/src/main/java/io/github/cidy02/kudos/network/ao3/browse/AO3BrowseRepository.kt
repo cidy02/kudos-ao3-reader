@@ -18,6 +18,8 @@ import io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Read-only AO3 Browse data layer. Fetches the media index and per-category fandom
@@ -38,6 +40,21 @@ class AO3BrowseRepository(
     private val demoActive: () -> Boolean = { DemoNetwork.isActive }
 ) {
     val exactFamilyCounts = io.github.cidy02.kudos.browse.FandomFamilyExactCountCache()
+
+    private val cacheWrites = Mutex()
+
+    /**
+     * A pull to refresh is the reader asking AO3 again (iOS `AO3Client.invalidateCachedResponses`):
+     * lifts a maintenance hold for one probe, which starts a new hold if AO3 is still down.
+     * Android keeps no HTTP cache for Browse, so there are no stored answers to drop; the fandom
+     * catalog's own week-long freshness is bypassed by the caller (`fandoms(bypassCache = true)`).
+     */
+    fun invalidateCachedResponses() {
+        client.invalidateCachedResponses()
+    }
+
+    /** The account fandom and tag works are read as, or null when read anonymously. */
+    fun readingAccount(): String? = searchRepository.readingAccount()
 
     suspend fun categories(): AO3Result<List<AO3MediaCategory>> {
         return when (val result = client.get(AO3BrowseUrls.mediaIndexUrl())) {
@@ -70,7 +87,12 @@ class AO3BrowseRepository(
             }.also { parsed ->
                 if (cache != null && !demo && parsed is AO3Result.Success) {
                     val newEntry = FandomCatalogCache.Entry(parsed.value, clock.nowMillis())
-                    cache.save((cached ?: emptyMap()) + (category.name to newEntry))
+                    // Browse reads two categories at once, and a pull adds its own. Each saved the
+                    // file as it had read it before its request, so the later save dropped the
+                    // other's list and the next open read that category from AO3 again.
+                    cacheWrites.withLock {
+                        cache.save(cache.load() + (category.name to newEntry))
+                    }
                 }
             }
         }
