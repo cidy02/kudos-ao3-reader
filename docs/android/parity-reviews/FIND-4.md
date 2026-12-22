@@ -226,4 +226,8 @@ read from code, not observed on a phone. Device check: with a works page open an
 the cookie expire, have Android kill the app in the background, reopen it: the page should show
 "Your AO3 session expired. Please log in again." with Try Again, never an anonymous listing.
 
-CI: see the final line below.
+CI (round 2): Android run 50960482021 on 4fddc9f9 (the last code commit): "Build and unit tests"
+(`./gradlew build --continue`, unit tests, lint, release build) passed, BUILD SUCCESSFUL in 32m with
+no failed test, the flaky list included; "Kokoro v1.0 variant (build and unit tests)" passed. No
+rerun needed. Run 50960342281 on 72efc5d9 was cancelled by the next push. Note commits are docs only
+and start no Android run.
