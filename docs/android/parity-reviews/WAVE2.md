@@ -258,3 +258,12 @@ Combined run 50725573789 on 0833333e: lint 0 errors, release built, 5,390 tests 
 switch already on in one job and passed in the other: it depends on state an earlier test in the
 same JVM left behind. It is added to the flaky list and to a second TEST-FLAKES round (row A-047).
 Failed jobs were rerun.
+
+## Eighth batch: TEST-FLAKES-2, FIND-3, DATA-12, FIND-4
+
+Cut from 5d550d20, each adversarially reviewed (`<ID>-REVIEW.md`): TEST-FLAKES-2 and FIND-3 LAND
+on round 1; DATA-12 FIX then LAND; FIND-4 FIX, FIX, then LAND. No textual conflicts.
+
+Combined run 50966284033 on c602bdde: **both jobs passed with no test failures**, lint 0 errors,
+release built. This is the first combined wave 2 run with no failing test, after the second
+test-fixing round.
