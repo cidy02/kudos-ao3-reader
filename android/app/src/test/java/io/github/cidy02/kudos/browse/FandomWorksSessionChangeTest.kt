@@ -146,6 +146,36 @@ class FandomWorksSessionChangeTest {
         assertEquals(Action.None, decide(pageAccount = "reader", accountNow = null, authNow = stillSignedIn))
     }
 
+    @Test fun anExpiryWhileTheSavedSessionIsCheckedWaitsForTheAuthState() {
+        // FIND-4 review round 2, P2-1: at launch the state reads Restoring with the saved session
+        // already back, so pages are read as the account. When AO3 refuses that cookie the session
+        // is cleared while the state still reads Restoring. Was ClearAndReload / AskAgain: read
+        // anonymously, and then None under Expired, so the expiry never showed.
+        val restoring = AO3AuthState.Restoring
+        assertEquals(Action.None, decide(pageAccount = "reader", accountNow = null, authNow = restoring))
+        assertEquals(
+            Action.None,
+            decide(hasPage = false, readInFlight = true, inFlightKnown = true, inFlightAccount = "reader",
+                accountNow = null, authNow = restoring)
+        )
+        assertEquals(
+            Action.None,
+            decide(pageAccount = "reader", readInFlight = true, inFlightKnown = true, inFlightAccount = "reader",
+                accountNow = null, authNow = restoring)
+        )
+        // Restoring with nothing read as an account still loads, signed out as before.
+        assertEquals(
+            Action.AskAgain,
+            decide(hasPage = false, readInFlight = true, firstRun = true, accountNow = null, authNow = restoring)
+        )
+        // Restoring with the saved session back reads as it.
+        assertEquals(
+            Action.AskAgain,
+            decide(hasPage = false, readInFlight = true, firstRun = true, accountNow = "reader", authNow = restoring)
+        )
+        assertEquals(Action.None, decide(pageAccount = "reader", accountNow = "reader", authNow = restoring))
+    }
+
     @Test fun aRealSignOutStillClearsAndReadsAgain() {
         val signedOut = AO3AuthState.SignedOut
         assertEquals(Action.ClearAndReload, decide(pageAccount = "reader", accountNow = null, authNow = signedOut))

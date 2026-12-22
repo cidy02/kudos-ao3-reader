@@ -372,7 +372,8 @@ fun FandomWorksScreen(
             FandomWorksState.Loading -> SubjectSkeletonList("Loading fandom works")
             is FandomWorksState.Error -> BrowseErrorBlock(
                 message = current.message,
-                onRetry = { load(current.page) },
+                // iOS `load(page:)` reads with `loadedFilters`: never a sheet edit nobody applied.
+                onRetry = { load(current.page, loadedFilters) },
                 title = "Couldn't load works",
                 // iOS `FandomWorksView` `.failed`: "Try Again".
                 retryLabel = "Try Again",

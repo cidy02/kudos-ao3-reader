@@ -187,6 +187,41 @@ class FandomWorksSessionExpiryTest {
         assertEquals(2, session.reads)
     }
 
+    // FIND-4 review round 2, P2-1: at launch the state reads Restoring with the saved session
+    // already back, and the page is read as it. AO3 refusing that cookie clears the session while
+    // the state still reads Restoring. Both tests read page 1 anonymously on the round 1 code and
+    // then never showed the expiry.
+    @Test fun anExpiryOfTheSavedSessionWithAPageOnScreenShowsTheSignInErrorWithoutReading() {
+        session.auth.value = AO3AuthState.Restoring
+        show()
+        // The launch check of the saved cookie is refused: generation moved, session gone, the
+        // state still Restoring while the cookies are cleared.
+        compose.runOnIdle { session.dropSession() }
+        compose.waitForIdle()
+        assertEquals(0, anonymousReads)
+        compose.runOnIdle { session.auth.value = AO3AuthState.Expired() }
+        assertSignInErrorShown()
+        compose.waitForIdle()
+        assertEquals(0, anonymousReads)
+        assertEquals(1, session.reads)
+    }
+
+    @Test fun anExpiryOfTheSavedSessionBeforeTheFirstPageShowsTheSignInErrorWithoutReading() {
+        session.auth.value = AO3AuthState.Restoring
+        session.refuseNext = true
+        val window = CompletableDeferred<Unit>()
+        session.window = window
+        show(waitForPage = false)
+        compose.waitUntil(5_000) { session.reads == 1 }
+        compose.waitForIdle()
+        assertEquals(0, anonymousReads)
+        compose.runOnIdle { window.complete(Unit) }
+        assertSignInErrorShown()
+        compose.waitForIdle()
+        assertEquals(0, anonymousReads)
+        assertEquals(1, session.reads)
+    }
+
     @Test fun signingInAgainAfterAnExpiryReadsThePageInTheSession() {
         show()
         compose.runOnIdle {

@@ -73,9 +73,15 @@ internal object FandomWorksSessionChange {
         // cookies). Until the state catches up, nothing read as the account may be cleared or
         // asked again: an expiry seen here as a sign-out would be read again anonymously. The
         // state's own change runs this again.
-        if (authNow is AO3AuthState.SignedIn && authNow.username != accountNow && readAsAccount) {
-            return Action.None
-        }
+        //
+        // At launch the state reads Restoring while the saved session is already back and pages
+        // are read as it. If AO3 refuses that cookie, the session is cleared while the state still
+        // reads Restoring (FIND-4 review round 2, P2-1). Restoring with nobody signed in and
+        // something read as the account exists only inside that window: the removal-pending and
+        // no-saved-session branches never had a session to read as.
+        val midChange = (authNow is AO3AuthState.SignedIn && authNow.username != accountNow) ||
+            (authNow is AO3AuthState.Restoring && accountNow == null)
+        if (midChange && readAsAccount) return Action.None
 
         // AO3 refused the cookie. Never read the page again anonymously by itself.
         if (authNow is AO3AuthState.Expired && accountNow == null && readAsAccount) {
