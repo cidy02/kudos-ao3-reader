@@ -139,4 +139,14 @@ All content is invented; nothing contacts AO3.
 
 ## CI
 
-Final run: (filled in below after the gate)
+- Run 51142955361 (9aa8b563): the two view-model tests in `SearchLocalMatchesPrivacyFind5Test`
+  failed: the test reset `Dispatchers.Main` inside `runTest`, and the view model's sharing resumed
+  on the missing Main when its collector left. In the Kokoro job that leaked exception also failed
+  `AO3ResultsParityComposeTest` ("uncaught exceptions before the test started"); the main job
+  passed it. Fixed in 274b57d7 (Main set and reset around `runTest`), plus
+  `WritingWorkActionsScreenTest` (flaky list) in the Kokoro job.
+- **Final run 51149897340 (274b57d7): success, both jobs** ("Build and unit tests" and the Kokoro
+  v1.0 variant), with no test failing, flaky ones included. The first attempt of the main job
+  failed 104 Robolectric classes on "Failed to fetch maven artifact
+  org.robolectric:android-all-instrumented" (infrastructure); one rerun of the failed job passed.
+  The later commits on the branch touch only this note.
