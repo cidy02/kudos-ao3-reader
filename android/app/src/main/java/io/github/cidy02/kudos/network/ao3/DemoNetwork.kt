@@ -477,9 +477,11 @@ internal class DemoNetworkInterceptor(
         }
         if (chain.request().method == "GET" && path.trimEnd('/') in setOf(
                 "/autocomplete/fandom", "/autocomplete/relationship", "/autocomplete/character", "/autocomplete/freeform",
+                "/autocomplete/character_in_fandom", "/autocomplete/relationship_in_fandom",
                 "/autocomplete/open_collection_names")) {
             val term = url.queryParameter("term").orEmpty().trim().lowercase(Locale.ROOT)
-            val names = if (term == "demo") when (path.trimEnd('/').substringAfterLast('/')) {
+            // The fandom-scoped routes (FIND-3) answer as their unscoped kinds do.
+            val names = if (term == "demo") when (path.trimEnd('/').substringAfterLast('/').removeSuffix("_in_fandom")) {
                 "fandom" -> listOf("Demo Fandom", "Demo Fandom & 星", "Demo Fandom - Alternate Universe")
                 "relationship" -> listOf("Demo A/Demo B", "Demo A & Demo B", "Demo B/Demo C")
                 "character" -> listOf("Demo A", "Demo B", "Demo C")

@@ -34,10 +34,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +72,6 @@ import io.github.cidy02.kudos.works.WorkSearchIndex
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,8 +104,6 @@ internal fun FilterTagRow(
     if (picking) {
         val tokens = LocalKudosTokens.current
         var query by remember { mutableStateOf("") }
-        var remote by remember { mutableStateOf<List<String>>(emptyList()) }
-        var searching by remember { mutableStateOf(false) }
         var popular by remember { mutableStateOf<List<String>>(emptyList()) }
         var loadingPopular by remember { mutableStateOf(false) }
         val fandom = fandomContext.firstOrNull()?.takeIf { it.isNotBlank() && kind != "fandom" }
@@ -121,29 +120,37 @@ internal fun FilterTagRow(
         }
         val showingPopular = query.isBlank() && fandom != null && repository != null
         val currentToken = currentTagToken(query)
-        LaunchedEffect(currentToken, kind, repository) {
-            remote = emptyList()
-            searching = false
-            val term = currentToken
-            if (repository != null && term.isNotEmpty()) {
-                searching = true
-                try {
-                    delay(300)
-                    val result = repository.autocomplete(kind, term, minimumTermLength = 1)
-                    currentCoroutineContext().ensureActive()
-                    if (result is AO3Result.Success) remote = result.value
-                } finally {
-                    if (currentCoroutineContext().isActive) searching = false
+        // iOS TagPickerAutocompleteController (T-665): 2 trimmed characters, 300 ms, Characters
+        // and Relationships scoped to the chosen fandoms, superseded requests cancelled.
+        val autocompleteScope = rememberCoroutineScope()
+        val autocomplete = remember(repository, autocompleteScope) {
+            repository?.let { repo ->
+                FilterTagAutocompleteController(autocompleteScope) { tagKind, term, fandoms ->
+                    (repo.autocomplete(tagKind, term, fandoms = fandoms) as? AO3Result.Success)?.value
                 }
             }
         }
+        LaunchedEffect(autocomplete, currentToken, kind, fandomContext) {
+            autocomplete?.update(currentToken, kind, fandomContext)
+        }
+        DisposableEffect(autocomplete) { onDispose { autocomplete?.cancel() } }
+        val searching = autocomplete?.isSearching == true
+        // While a newer term is asked, the last answer is not drawn (as iOS shows only "Searching…").
+        val remote = if (searching) emptyList() else autocomplete?.results.orEmpty()
+        val activeTerm = FilterTagAutocompleteController.eligibleTerm(currentToken)
         val needle = WorkSearchIndex.normalize(currentToken)
-        // Arbitrary comma-separated entry and library suggestions remain Android extras.
+        // Arbitrary comma-separated entry and library suggestions remain Android extras; their
+        // rows take AO3's spelling when AO3 has answered the name (FIND-3).
         val typed = AO3SearchFilters.commaSeparatedValues(query)
-        val suggestions = if (showingPopular) popular else if (query.isBlank()) emptyList() else typed + candidates.filter {
-            needle.isNotEmpty() && WorkSearchIndex.normalize(it).contains(needle)
-        } + remote
-        val matches = suggestions.distinct().filter { it !in selected }
+        val matches = if (showingPopular) popular.distinct().filter { it !in selected }
+            else if (query.isBlank()) emptyList()
+            else filterTagPickerRows(
+                typed = typed,
+                library = candidates.filter { needle.isNotEmpty() && WorkSearchIndex.normalize(it).contains(needle) },
+                remote = remote,
+                ao3Spellings = autocomplete?.seenNames.orEmpty() + popular,
+                selected = selected
+            )
         ModalBottomSheet(
             onDismissRequest = { picking = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -172,7 +179,8 @@ internal fun FilterTagRow(
                         }
                     }
                     item {
-                        SubjectFieldLabel(if (showingPopular) "Popular in $fandom" else "Results")
+                        SubjectFieldLabel(if (showingPopular) "Popular in $fandom"
+                            else filterTagResultsHeader(activeTerm.orEmpty()))
                     }
                     val waiting = searching || (loadingPopular && showingPopular)
                     if (waiting || matches.isEmpty()) item {
