@@ -151,4 +151,10 @@ Not ported: `resettingTheLogMidSittingStartsAFreshChapterBaseline`, because Andr
 
 ## CI
 
-Pending (filled in by the final commit).
+Final Android run on `0a4d7b59` (the last code commit): run 51145278064, **success** on attempt 2
+(both jobs green). Attempt 1: "Build and unit tests" passed; the Kokoro variant failed only on
+`CoverArtBackupTest.aCoverEditLeavesTheWorkClockAloneMarksSyncDirtyAndHealsAFarFutureStamp` ("Sync
+was not marked dirty within 5 s"), a test on the LESSONS.md flaky list in an area this package does
+not touch (5515 tests, 1 failed, 10 skipped); the rerun passed. The run on `9e4f70bc` before it did
+not compile (a Swift-style parameter label), fixed in `0a4d7b59`. This note was committed after the
+run (docs only, which starts no Android run).
