@@ -1,0 +1,23 @@
+<!-- The themed-icon layer (Android 13+, SHELL-10): the silhouette of the same iOS layers, with the
+     heart cut out of the book. The system tints it, so only its shape counts. The layer transforms of
+     ic_launcher_foreground are applied to the points here, because one path has to hold the book and
+     its heart for the cut-out (even-odd fill): book scale 0.85; heart scale 0.75 and down 68.25;
+     bookmark scale 0.85 and moved (-277.8956, 472.1031). No shadow or spine stripe. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1536"
+    android:viewportHeight="1536">
+    <group
+        android:name="icon"
+        android:translateX="256"
+        android:translateY="256">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M335.2,195.8H688.8A71.4,71.4 0,0 1,760.2,267.2V756.8A71.4,71.4 0,0 1,688.8,828.2H335.2A71.4,71.4 0,0 1,263.8,756.8V267.2A71.4,71.4 0,0 1,335.2,195.8Z M512,620.75C500,610.25 401,532.25 395,476.75C390.5,434 423.5,403.25 463.25,403.25C486.5,403.25 503.75,413 512,430.25C520.25,413 537.5,403.25 560.75,403.25C600.5,403.25 633.5,434 629,476.75C623,532.25 524,610.25 512,620.75Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M356.5,652.6L410.9,652.6C417.7,652.6 422.8,657.7 422.8,664.5L422.8,900.8L383.7,869.35L344.6,900.8L344.6,664.5C344.6,657.7 349.7,652.6 356.5,652.6Z" />
+    </group>
+</vector>

@@ -115,12 +115,17 @@ fun KudosApp(
     sessionTheme: KudosThemeMode? = null,
     skipOnboarding: Boolean = false,
     debugRoute: String? = null,
-    debugRouteRequest: Int = 0
+    debugRouteRequest: Int = 0,
+    // SHELL-10: told once the first real page is composed, so the launch screen can go (LaunchSplashHold).
+    onFirstPageReady: () -> Unit = {}
 ) {
     // The catalog has to open before onboarding, or the adb extra never lands
     // on a screen. Release builds compile a stub that always returns false.
     if (BuildConfig.DEBUG) {
-        if (DebugDestination(debugRoute)) return
+        if (DebugDestination(debugRoute)) {
+            androidx.compose.runtime.SideEffect(onFirstPageReady)
+            return
+        }
     }
     val settings by container.settingsRepository.settings
         .collectAsState(initial = KudosSettings())
@@ -220,6 +225,7 @@ fun KudosApp(
     KudosTheme(themeMode = themeMode, accentColorHex = settings.app.chosenAccentColorHex) {
         if (preview != null && !previewClosed) {
             FirstRunDemoDestination(preview) { previewClosed = true }
+            androidx.compose.runtime.SideEffect(onFirstPageReady)
             return@KudosTheme
         }
         pendingBackups.firstOrNull()?.let { uri ->
@@ -326,7 +332,10 @@ fun KudosApp(
             kotlinx.coroutines.withTimeoutOrNull(2_000) { container.authRepository.awaitSavedSession() }
             value = true
         }
-        when (if (savedSessionRead) effectiveCompletedOnboarding else null) {
+        val firstPage = if (savedSessionRead) effectiveCompletedOnboarding else null
+        // Until then the empty box below would show the bare window; the launch screen stays instead.
+        if (firstPage != null) androidx.compose.runtime.SideEffect(onFirstPageReady)
+        when (firstPage) {
             null -> Box(Modifier.fillMaxSize())
             false -> WelcomeScreen(
                 onContinue = {

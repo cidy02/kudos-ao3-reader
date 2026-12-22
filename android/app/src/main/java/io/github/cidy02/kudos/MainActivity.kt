@@ -3,14 +3,17 @@ package io.github.cidy02.kudos
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import io.github.cidy02.kudos.app.DemoLibrary
 import io.github.cidy02.kudos.app.KudosApp
+import io.github.cidy02.kudos.app.LaunchSplashHold
 import io.github.cidy02.kudos.app.MatureContentSnapshotCover
 import io.github.cidy02.kudos.network.ao3.DemoNetwork
 import io.github.cidy02.kudos.ui.subject.DebugRoutes
@@ -40,6 +43,10 @@ class MainActivity : FragmentActivity() {
             DemoNetwork.markNotDemo()
         }
         io.github.cidy02.kudos.reader.readium.ReaderFragmentRestore.before(this)
+        // SHELL-10: the launch screen (Theme.Kudos.Starting), then Theme.Kudos, before super.onCreate.
+        // It stays until KudosApp has a first page to draw (LaunchSplashHold).
+        val splashHold = LaunchSplashHold(SystemClock.uptimeMillis())
+        installSplashScreen().setKeepOnScreenCondition { splashHold.keepsSplash(SystemClock.uptimeMillis()) }
         super.onCreate(savedInstanceState)
         io.github.cidy02.kudos.reader.readium.ReaderFragmentRestore.after(this, savedInstanceState)
         enableEdgeToEdge()
@@ -113,7 +120,8 @@ class MainActivity : FragmentActivity() {
                 sessionTheme = sessionTheme,
                 skipOnboarding = skipOnboarding,
                 debugRoute = debugRoute.value,
-                debugRouteRequest = debugRouteRequest.value
+                debugRouteRequest = debugRouteRequest.value,
+                onFirstPageReady = splashHold::release
             )
         }
     }

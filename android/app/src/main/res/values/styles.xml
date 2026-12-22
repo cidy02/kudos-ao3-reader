@@ -4,4 +4,16 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+
+    <!-- MainActivity's launch theme (SHELL-10, core SplashScreen). iOS's generated launch screen is
+         the plain system background; Android always shows the app icon on it, so it shows the
+         launcher icon's foreground without an icon background, as the library advises for API < 31.
+         MainActivity.installSplashScreen() switches to Theme.Kudos before the first frame. -->
+    <style name="Theme.Kudos.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/kudos_launch_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.Kudos</item>
+        <item name="android:statusBarColor">@color/kudos_launch_background</item>
+        <item name="android:windowLightStatusBar">@bool/kudos_launch_light_bars</item>
+    </style>
 </resources>

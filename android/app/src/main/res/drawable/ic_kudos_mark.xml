@@ -1,15 +1,70 @@
+<!-- iOS's AppIconArt (Welcome, About): the launcher icon's layers on its white ground, in iOS's
+     1024-point icon space (SHELL-10). The same layers as ic_launcher_foreground; keep the two in
+     step (LauncherIconArtTest). Also the undo-copies root icon in the system file picker. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <!-- Kudos.icon fill: solid white. -->
     <path
-        android:fillColor="#990000"
-        android:pathData="M16,12h76c4.42,0 8,3.58 8,8v68c0,4.42 -3.58,8 -8,8H16c-4.42,0 -8,-3.58 -8,-8V20c0,-4.42 3.58,-8 8,-8z" />
+        android:fillColor="@color/ic_launcher_background"
+        android:pathData="M0,0H1024V1024H0Z" />
+    <!-- Soft contact shadow under the mark (Design/IconComposer/AppIconArt-composite.svg). -->
     <path
-        android:fillColor="#FFFBF5"
-        android:pathData="M31,24h36c5.52,0 10,4.48 10,10v50c0,1.7 -1.93,2.68 -3.3,1.68L54,71.2 34.3,85.68C32.93,86.68 31,85.7 31,84V24z" />
-    <path
-        android:fillColor="#990000"
-        android:pathData="M54,36c-3.4,-5.2 -12,-3.2 -12,4.2 0,6.8 8.1,11.2 12,15.1 3.9,-3.9 12,-8.3 12,-15.1 0,-7.4 -8.6,-9.4 -12,-4.2z" />
+        android:fillColor="#000000"
+        android:fillAlpha="0.08"
+        android:pathData="M292,900a220,36 0,1 0,440 0a220,36 0,1 0,-440 0z" />
+    <!-- Kudos.icon layer "kudos_bookmark_black 2": scale 0.85, translation (-277.8956, 472.1031). -->
+    <group
+        android:name="bookmark"
+        android:pivotX="512"
+        android:pivotY="512"
+        android:scaleX="0.85"
+        android:scaleY="0.85"
+        android:translateX="-277.8956301208592"
+        android:translateY="472.1030828500418">
+        <path
+            android:fillColor="#080808"
+            android:pathData="M656 122H720c8 0 14 6 14 14v278l-46-37-46 37V136c0-8 6-14 14-14z" />
+    </group>
+    <!-- Kudos.icon layer "kudos_book_red 2": scale 0.85; the rects of its SVG as paths. -->
+    <group
+        android:name="book"
+        android:pivotX="512"
+        android:pivotY="512"
+        android:scaleX="0.85"
+        android:scaleY="0.85">
+        <path
+            android:fillColor="#A40303"
+            android:pathData="M304,140H720A84,84 0,0 1,804,224V800A84,84 0,0 1,720,884H304A84,84 0,0 1,220,800V224A84,84 0,0 1,304,140Z" />
+        <path
+            android:fillColor="#5C0000"
+            android:fillAlpha="0.24"
+            android:pathData="M260,182H260A14,14 0,0 1,274,196V828A14,14 0,0 1,260,842H260A14,14 0,0 1,246,828V196A14,14 0,0 1,260,182Z" />
+    </group>
+    <!-- Kudos.icon layer "05_optional_white_heart_insert": scale 0.75, translation (0, 68.25). -->
+    <group
+        android:name="heart"
+        android:pivotX="512"
+        android:pivotY="512"
+        android:scaleX="0.75"
+        android:scaleY="0.75"
+        android:translateY="68.25">
+        <path android:pathData="M512 566 C496 552 364 448 356 374 C350 317 394 276 447 276 C478 276 501 289 512 312 C523 289 546 276 577 276 C630 276 674 317 668 374 C660 448 528 552 512 566 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="392"
+                    android:startY="290"
+                    android:endX="632"
+                    android:endY="558">
+                    <item android:offset="0" android:color="#FFFFFFFF" />
+                    <item android:offset="0.62" android:color="#FFFFFDF9" />
+                    <item android:offset="1" android:color="#FFEFE8DD" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
 </vector>

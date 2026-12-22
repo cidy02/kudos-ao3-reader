@@ -21,14 +21,15 @@
         tools:targetApi="33"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
-        android:icon="@drawable/ic_kudos_mark"
+        android:icon="@mipmap/ic_launcher"
         android:label="Kudos"
-        android:roundIcon="@drawable/ic_kudos_mark"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Kudos">
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:theme="@style/Theme.Kudos.Starting"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|smallestScreenSize|density|uiMode|fontScale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

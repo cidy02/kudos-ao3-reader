@@ -2,6 +2,7 @@ package io.github.cidy02.kudos.account
 
 import android.content.Context
 import androidx.annotation.RawRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,10 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
@@ -31,8 +32,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -153,11 +157,14 @@ private fun AboutMainPage(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Book,
+                    // iOS AboutView.identity: AppIconArt at 60 pt, corner 13.5, a soft shadow (SHELL-10).
+                    Image(
+                        painter = painterResource(R.drawable.ic_kudos_mark),
                         contentDescription = null,
-                        tint = tokens.accentInk,
-                        modifier = Modifier.size(42.dp)
+                        modifier = Modifier
+                            .size(60.dp)
+                            .shadow(6.dp, RoundedCornerShape(13.5.dp))
+                            .clip(RoundedCornerShape(13.5.dp))
                     )
                     Text("Kudos", color = tokens.primaryInk, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text(

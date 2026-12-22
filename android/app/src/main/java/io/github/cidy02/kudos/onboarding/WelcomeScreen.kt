@@ -153,7 +153,7 @@ private fun WelcomeHeader() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // TODO(SHELL-10): the launcher art replaces this mark once the adaptive icon lands.
+        // iOS WelcomeView: AppIconArt, the launcher icon's art on its white ground (SHELL-10).
         Image(
             painter = painterResource(R.drawable.ic_kudos_mark),
             contentDescription = null,
