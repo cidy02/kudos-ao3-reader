@@ -43,13 +43,17 @@ class SearchViewModel(
     private val savedSearchRepository: SavedSearchRepository? = null,
     private val workRepository: WorkRepository? = null,
     /**
-     * Which saved works Hide mode is leaving out of lists right now. Search listed them
-     * anyway, with their title and summary, and listed a fandom that only one of them
-     * carries (audit A19-3; iOS `PrivacyGate.isHidden`, as Home applies it).
+     * Which saved works Hide Mature covers right now, in Hide or in Blur. A covered work is not
+     * matched at all, by any field, and names no library fandom: Blur's placeholder row still
+     * told that a covered title, summary or tag matched, so typing spelled one out letter by
+     * letter (audit A19-3; iOS `SearchView.canExposeLocalMatch` and
+     * `PrivacyGate.worksExposingMetadata`, T-634).
      */
-    hiddenWorks: Flow<(SavedWork) -> Boolean> = flowOf({ false }),
+    concealedWorks: Flow<(SavedWork) -> Boolean> = flowOf({ false }),
     private val kudosStore: KudosStringStore = MemoryKudosStringStore(),
-    private val sessionGeneration: () -> Int = { 0 }
+    private val sessionGeneration: () -> Int = { 0 },
+    /** The saved works to match, when not [workRepository]'s (a test's own list). */
+    savedWorksSource: Flow<List<SavedWork>>? = null
 ) : ViewModel() {
 
     private val _filters = MutableStateFlow(AO3SearchFilters())
@@ -89,7 +93,7 @@ class SearchViewModel(
     private val filterHistory = ArrayDeque<FilterHistoryEntry>()
 
     private val savedWorks: Flow<List<SavedWork>> =
-        workRepository?.observeSavedWorks() ?: flowOf(emptyList())
+        savedWorksSource ?: workRepository?.observeSavedWorks() ?: flowOf(emptyList())
 
     /**
      * Live on-device matches. An empty query clears at once so the idle screen
@@ -103,7 +107,7 @@ class SearchViewModel(
                 emit(query)
             }
         },
-        combine(savedWorks, hiddenWorks) { works, isHidden -> works.filterNot(isHidden) },
+        combine(savedWorks, concealedWorks) { works, isConcealed -> works.filterNot(isConcealed) },
         userTags,
         collections,
         catalog
@@ -436,12 +440,12 @@ class SearchViewModel(
             repository: AO3SearchRepository,
             savedSearchRepository: SavedSearchRepository? = null,
             workRepository: WorkRepository? = null,
-            hiddenWorks: Flow<(SavedWork) -> Boolean> = flowOf({ false }),
+            concealedWorks: Flow<(SavedWork) -> Boolean> = flowOf({ false }),
             kudosStore: KudosStringStore = MemoryKudosStringStore(),
             sessionGeneration: () -> Int = { 0 }
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                SearchViewModel(repository, savedSearchRepository, workRepository, hiddenWorks, kudosStore, sessionGeneration)
+                SearchViewModel(repository, savedSearchRepository, workRepository, concealedWorks, kudosStore, sessionGeneration)
             }
         }
     }

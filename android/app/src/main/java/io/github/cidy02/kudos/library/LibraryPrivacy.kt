@@ -46,6 +46,26 @@ object LibraryPrivacy {
     fun withoutHidden(works: List<SavedWork>, privacy: PrivacySettings, reveal: PrivacyRevealState): List<SavedWork> =
         works.filter { visibility(it, privacy, reveal) != LibraryPrivacyVisibility.Hidden }
 
+    /**
+     * Whether Hide Mature covers [work] right now, in either mode, until it is revealed: Hide
+     * leaves it out and Blur lets nothing name it. iOS `PrivacyGate.isConcealed(_:enabled:)`.
+     */
+    fun isConcealed(work: SavedWork, privacy: PrivacySettings, reveal: PrivacyRevealState): Boolean =
+        visibility(work, privacy, reveal) != LibraryPrivacyVisibility.Visible
+
+    /**
+     * The works whose details a summary may use right now: a match list, a fandom's favourite
+     * mark or download count, Jump Back In, a filter's suggestions. In Blur as well as Hide a
+     * covered work gives none of them until it is revealed, even though Blur still draws its
+     * placeholder card where it has one (iOS `PrivacyGate.worksExposingMetadata`, T-630, T-634).
+     */
+    fun worksExposingMetadata(
+        works: List<SavedWork>,
+        privacy: PrivacySettings,
+        reveal: PrivacyRevealState
+    ): List<SavedWork> =
+        if (!privacy.hideMatureContent) works else works.filterNot { isConcealed(it, privacy, reveal) }
+
     /** The setting as a screen should assume it before it has been read: nothing mature shown. */
     val UNREAD_SETTING = PrivacySettings(hideMatureContent = true, matureContentMode = MatureContentMode.Hide)
 

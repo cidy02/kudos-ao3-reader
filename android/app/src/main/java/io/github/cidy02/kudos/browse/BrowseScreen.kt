@@ -41,10 +41,25 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class BrowseDerived(
+internal data class BrowseDerived(
     val stats: Map<String, CategoryStats> = emptyMap(),
-    val jumpBackIn: List<JumpBackIn.Pick> = emptyList()
-)
+    val jumpBackIn: List<JumpBackIn.Pick> = emptyList(),
+    /** The library works it was derived from, by id. */
+    val fromWorkIds: Set<String> = emptySet()
+) {
+    /**
+     * What may be drawn while [current] is the Library Browse may read now. A pass made from a
+     * work that is covered now (a relock, Hide Mature turned on) waits for the next pass: until
+     * then no figure or fandom from the Library is drawn, as iOS withholds them on the first
+     * frame after a relock (`CategoryStats.withoutLibraryMetadata`, T-630). AO3's own counts stay.
+     */
+    fun drawable(current: io.github.cidy02.kudos.library.LibraryMetadataWorks): BrowseDerived =
+        if (current.exposedIds.containsAll(fromWorkIds)) this
+        else copy(
+            stats = stats.mapValues { (_, value) -> value.copy(savedCount = 0, recentFandoms = emptyList()) },
+            jumpBackIn = emptyList()
+        )
+}
 
 @Composable
 fun BrowseScreen(
@@ -66,8 +81,10 @@ fun BrowseScreen(
         workRepository?.observeLibraryWorks() ?: flowOf(emptyList())
     }
     val allLibrary by libraryFlow.collectAsState(initial = emptyList())
-    // Browse reads the Library to mark fandoms. Not a work Hide Mature hides (audit A38).
-    val library = io.github.cidy02.kudos.library.rememberShownWorks(allLibrary, settingsRepository, privacyGate)
+    // Browse reads the Library to mark fandoms: only works Hide Mature leaves uncovered, in Blur
+    // as in Hide (iOS `MediaBrowserView.library`, T-630; audit A38 dropped Hide only).
+    val libraryMetadata = io.github.cidy02.kudos.library.rememberLibraryMetadata(allLibrary, settingsRepository, privacyGate)
+    val library = libraryMetadata.works
     // Read as state below. The flow is started once, and a plain value captured then was the
     // Library as it stood on the first frame, empty: no category ever counted a download or
     // marked a fandom read, and Jump Back In knew only visits.
@@ -96,6 +113,7 @@ fun BrowseScreen(
             }
             val snapshots = tick.library.map { it.toBrowseSnapshot() }
             val visits = tick.watermarks.map { JumpBackIn.Visit(it.fandomName, it.lastVisitedAt) }
+            val fromIds = tick.library.mapTo(HashSet()) { it.id }
             derived = withContext(Dispatchers.Default) {
                 val inputs = tick.categories.map { category ->
                     val list = tick.lists[category.name]
@@ -107,11 +125,14 @@ fun BrowseScreen(
                 }
                 BrowseDerived(
                     stats = CategoryStatsCalculator.computeStats(inputs, snapshots),
-                    jumpBackIn = CategoryStatsCalculator.rankJumpBackIn(inputs, snapshots, visits)
+                    jumpBackIn = CategoryStatsCalculator.rankJumpBackIn(inputs, snapshots, visits),
+                    fromWorkIds = fromIds
                 )
             }
         }
     }
+
+    val shown = remember(derived, libraryMetadata) { derived.drawable(libraryMetadata) }
 
     suspend fun loadNow() {
         if (state !is BrowseCategoriesState.Loaded) {
@@ -173,7 +194,7 @@ fun BrowseScreen(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
-                    JumpBackInSection(derived.jumpBackIn, categories, ::openFandom)
+                    JumpBackInSection(shown.jumpBackIn, categories, ::openFandom)
                     BrowseErrorBlock(
                         message = current.message,
                         onRetry = ::load,
@@ -199,12 +220,12 @@ fun BrowseScreen(
                             // empty never gained the carousel. Spacing lives on
                             // the children so an empty slot adds no gap.
                             item(key = "jump-back-in") {
-                                JumpBackInSlot(derived.jumpBackIn, current.categories, ::openFandom)
+                                JumpBackInSlot(shown.jumpBackIn, current.categories, ::openFandom)
                             }
                             items(current.categories, key = { it.name }) { category ->
                                 CategoryPanel(
                                     category = category,
-                                    stats = derived.stats[category.name] ?: CategoryStats(),
+                                    stats = shown.stats[category.name] ?: CategoryStats(),
                                     onOpen = { onOpenCategory(category) },
                                     onOpenFandom = ::openFandom,
                                     modifier = Modifier.padding(bottom = 12.dp)

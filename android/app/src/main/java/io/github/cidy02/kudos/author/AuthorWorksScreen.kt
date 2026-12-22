@@ -69,11 +69,11 @@ fun AuthorWorksScreen(
     // response land after the second (newer) one and overwrite it.
     var loadGeneration by navigationEntryState("author:$authorName:loadGeneration") { 0 }
     val scope = rememberCoroutineScope()
-    // The badge on a result you already have, and the filter's tag suggestions, are drawn from
-    // the Library: not from a work Hide Mature hides (audit A38; iOS leaves it out of the pairing).
+    // The badge on a result you already have is drawn from the Library: only from a work Hide
+    // Mature leaves uncovered, in Blur as in Hide (audit A38; iOS `worksExposingMetadata`, T-630).
     val allSavedWorks by workRepository.observeSavedWorks().collectAsState(initial = emptyList())
-    val savedWorks = io.github.cidy02.kudos.library.rememberShownWorks(allSavedWorks, settingsRepository, privacyGate)
-    val savedByUrl = remember(savedWorks) { BrowseLocalIndicators.index(savedWorks) }
+    val libraryMetadata = io.github.cidy02.kudos.library.rememberLibraryMetadata(allSavedWorks, settingsRepository, privacyGate)
+    val savedByUrl = remember(libraryMetadata) { BrowseLocalIndicators.index(libraryMetadata.works) }
     val selection = rememberRemoteWorkSelection()
 
     fun load(page: Int = 1) {
@@ -153,7 +153,11 @@ fun AuthorWorksScreen(
                                 return@items
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                LocalIndicatorRow(BrowseLocalIndicators.forWork(work, savedByUrl))
+                                LocalIndicatorRow(
+                                    BrowseLocalIndicators.forWork(
+                                        work, savedByUrl, libraryMetadata.privacy, libraryMetadata.reveal
+                                    )
+                                )
                                 SensitiveWorkRow(work = work, onOpenWork = onOpenWork)
                             }
                         }
