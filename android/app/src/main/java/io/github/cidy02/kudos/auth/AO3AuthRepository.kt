@@ -172,10 +172,7 @@ class AO3AuthRepository(
                 AO3SessionValidation.Expired -> {
                     sessionMutex.withLock {
                         if (sessionGeneration != expectedGeneration) return
-                        clearSessionLocked()
-                        mutableState.value = AO3AuthState.Expired()
-                        mutableNoticeMessage.value = "Your AO3 session expired. Please log in again."
-                        mutableSessionHealth.value = AO3SessionHealth.Expired
+                        expireSessionLocked()
                     }
                 }
             }
@@ -240,10 +237,7 @@ class AO3AuthRepository(
                 AO3SessionValidation.Expired -> {
                     sessionMutex.withLock {
                         if (sessionGeneration != expectedGeneration) return
-                        clearSessionLocked()
-                        mutableState.value = AO3AuthState.Expired()
-                        mutableNoticeMessage.value = "Your AO3 session expired. Please log in again."
-                        mutableSessionHealth.value = AO3SessionHealth.Expired
+                        expireSessionLocked()
                     }
                 }
             }
@@ -343,23 +337,21 @@ class AO3AuthRepository(
     suspend fun sessionDidExpire(expectedGeneration: Int? = null) {
         sessionMutex.withLock {
             if (expectedGeneration != null && expectedGeneration != sessionGeneration) return
-            clearSessionLocked()
-            mutableState.value = AO3AuthState.Expired()
-            mutableNoticeMessage.value = "Your AO3 session expired. Please log in again."
-            mutableSessionHealth.value = AO3SessionHealth.Expired
+            expireSessionLocked()
         }
     }
 
     suspend fun logout() {
         sessionMutex.withLock {
-            val deleted = clearSessionLocked()
-            mutableState.value = AO3AuthState.SignedOut
-            mutableSessionHealth.value = AO3SessionHealth.Unknown
-            mutableNoticeMessage.value = if (!deleted) {
-                "Signed out here, but this device couldn't fully remove the saved AO3 session. " +
-                    "It won't be restored automatically — we'll keep retrying."
-            } else {
-                "Logged out of AO3."
+            clearSessionLocked { deleted ->
+                mutableState.value = AO3AuthState.SignedOut
+                mutableSessionHealth.value = AO3SessionHealth.Unknown
+                mutableNoticeMessage.value = if (!deleted) {
+                    "Signed out here, but this device couldn't fully remove the saved AO3 session. " +
+                        "It won't be restored automatically — we'll keep retrying."
+                } else {
+                    "Logged out of AO3."
+                }
             }
         }
     }
@@ -394,25 +386,41 @@ class AO3AuthRepository(
         }
     }
 
+    /** Must be called while [sessionMutex] is held: clears the session and says it expired. */
+    private suspend fun expireSessionLocked() {
+        clearSessionLocked {
+            mutableState.value = AO3AuthState.Expired()
+            mutableNoticeMessage.value = "Your AO3 session expired. Please log in again."
+            mutableSessionHealth.value = AO3SessionHealth.Expired
+        }
+    }
+
     /**
      * Must be called while [sessionMutex] is held. Advances generation so every
      * in-flight continuation becomes stale, then clears memory + durable store
-     * + cookies. Honours delete failure by marking removal pending.
+     * + cookies. Honours delete failure by marking removal pending. [settle] then sets the
+     * state that says why (expired or signed out).
+     *
+     * The whole clear, [settle] included, runs to the end even if the caller is cancelled
+     * (FIND-4 review round 2, P3): stopped half-way it left the state saying signed in with no
+     * session, A's cookies still in the WebView, and the removal marker unset.
      */
-    private suspend fun clearSessionLocked(): Boolean {
-        currentSession?.username?.takeIf { it.isNotBlank() }?.let {
-            io.github.cidy02.kudos.network.ao3.comments.CommentSubmissionStore.shared.clear(it)
+    private suspend fun clearSessionLocked(settle: (deleted: Boolean) -> Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            currentSession?.username?.takeIf { it.isNotBlank() }?.let {
+                io.github.cidy02.kudos.network.ao3.comments.CommentSubmissionStore.shared.clear(it)
+            }
+            advanceSessionGenerationLocked()
+            currentSession = null
+            val deleted = sessionStore.delete()
+            if (deleted) {
+                sessionStore.clearRemovalPending()
+            } else {
+                sessionStore.markRemovalPending()
+            }
+            cookieStore.clear()
+            settle(deleted)
         }
-        advanceSessionGenerationLocked()
-        currentSession = null
-        val deleted = sessionStore.delete()
-        if (deleted) {
-            sessionStore.clearRemovalPending()
-        } else {
-            sessionStore.markRemovalPending()
-        }
-        cookieStore.clear()
-        return deleted
     }
 
     private fun advanceSessionGenerationLocked(): Int {
