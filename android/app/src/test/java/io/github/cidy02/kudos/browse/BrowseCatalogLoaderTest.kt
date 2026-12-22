@@ -278,6 +278,36 @@ class BrowseCatalogLoaderTest {
         assertEquals(2, most)
     }
 
+    /**
+     * Review round 1, P3-1: the limit is the loader's, not each pass's. A pull's [refresh] that
+     * starts while the first open's [loadMissing] is still reading waits for the same two
+     * permits (four pages at once with a gate per pass).
+     */
+    @Test fun twoPassesAtOnceStillReadAtMostTwoCategoryPages() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var running = 0
+        var most = 0
+        val client = LoaderFakeClient {
+            running++
+            most = maxOf(most, running)
+            gate.await()
+            running--
+            page(loaderFixture("ao3/browse/fandom_list.html"))
+        }
+        val loader = BrowseCatalogLoader(repository(client, cache = null))
+        val firstOpen = async { loader.loadMissing((1..3).map { category("Open$it") }) { _, _ -> } }
+        runCurrent()
+        val pull = async { loader.refresh((1..3).map { category("Pull$it") }) { _, _ -> } }
+        runCurrent()
+        assertEquals(2, most)
+        assertEquals(2, client.requestedUrls.size)
+        gate.complete(Unit)
+        firstOpen.await()
+        pull.await()
+        assertEquals(6, client.requestedUrls.size)
+        assertEquals(2, most)
+    }
+
     @Test fun aCategoryWithNoFandomIndexIsNeverAsked() = runTest {
         val client = LoaderFakeClient { page("") }
         BrowseCatalogLoader(repository(client, cache = null))

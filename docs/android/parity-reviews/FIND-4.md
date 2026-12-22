@@ -8,13 +8,13 @@ authenticated refusal is never retried anonymously") and iOS `AGENTS.md` rule 10
 
 | Area | Android before | Android now | iOS followed |
 | --- | --- | --- | --- |
-| Fandom and tag works reads | always anonymous (`AO3SearchRepository.searchTagWorks` used `client.get`), so restricted works never showed when signed in | read in the reader's session when signed in, through the same `fetch` Search uses; signed out stays anonymous; a signed-in refusal (expired session) is shown, never read again anonymously | `NativeBrowseView.swift` `FandomWorksView.load` / `TagWorksView.load` pass `auth.authenticatedRequest()` to `AO3Client.fandomWorksPage` / `worksPage(at:filters:page:request:)` |
+| Fandom and tag works reads | always anonymous (`AO3SearchRepository.searchTagWorks` used `client.get`), so restricted works never showed when signed in | read in the reader's session when signed in, through the same `fetch` Search uses; signed out stays anonymous; a signed-in refusal (expired session) is shown with Try Again, never read again anonymously (repository and screen; the screen part fixed in review round 1) | `NativeBrowseView.swift` `FandomWorksView.load` / `TagWorksView.load` pass `auth.authenticatedRequest()` to `AO3Client.fandomWorksPage` / `worksPage(at:filters:page:request:)` |
 | Family union | ids resolved anonymously, union search already authenticated | unchanged (matches iOS) | `AO3Client.fandomFilterID(for:)` uses plain `getHTML`; the union `search` passes the request |
 | Browse root pull | `loadNow()`: media index again, then every category through the 7-day catalog, so a pull usually showed the same cached lists; no hold lift; a failed read replaced the cards with the error | `BrowseCatalogLoader.refreshRoot`: lifts the maintenance hold (`invalidateCachedResponses`), reads the media index again, then reads the visible categories (or the first four when none is visible) past the catalog's freshness; a failed media-index read keeps the categories on screen, a failed category keeps its list | `MediaBrowserView.swift` `.refreshable { invalidateCachedResponses(); refresh() }`, `refresh()`; `FandomCatalog.swift` `refresh(_:)`, `fetch(_:onlyStale:)` |
-| In-flight categories | the first-open prefetch and a pull could ask for the same category at once | one read per category at a time; at most 2 category pages at once (Android's existing width) | `FandomCatalog.inFlight` |
+| In-flight categories | the first-open prefetch and a pull could ask for the same category at once | one read per category at a time; at most 2 category pages at once per loader, across passes (Android's existing width; one gate per loader since review round 1) | `FandomCatalog.inFlight` |
 | Fandom list (category) pull | bypassed the catalog already | also lifts the maintenance hold | `FandomListView.swift` `.refreshable` |
 | Fandom/tag works pull | reloaded the page on screen | also lifts the maintenance hold | `NativeBrowseView.swift` `.refreshable` |
-| Session changes on a works page | none (page kept; it was anonymous) | `FandomWorksSessionChange`: a page read as one account is cleared and page 1 read again when another account or nobody is signed in; a page read signed out stays shown while it is read again after a sign-in; a session refresh for the same account reads nothing; a read the session fenced (`getAuthenticated` throws when the generation moves) is asked again instead of leaving the page loading | none on iOS (see possible iOS bugs) |
+| Session changes on a works page | none (page kept; it was anonymous) | `FandomWorksSessionChange`: a page read as one account is cleared and page 1 read again when another account or nobody is signed in; a page read signed out stays shown while it is read again after a sign-in; a session refresh for the same account reads nothing; a read the session fenced (`getAuthenticated` throws when the generation moves) is asked again instead of leaving the page loading; an expired session (`AO3AuthState.Expired`) clears a page read as the account and shows "Your AO3 session expired. Please log in again." with Try Again, reading nothing; while the generation has moved but the auth state has not caught up, nothing read as the account is cleared or asked again | none on iOS (see possible iOS bugs) |
 | Catalog file writes | each category read saved the file as it had read it before its request, so two reads at once lost one list | writes are serialised and merge with the file as it is | iOS keeps entries in memory on the main actor |
 
 "Drop cached responses": iOS empties its `URLCache`. Android has no HTTP cache for Browse
@@ -114,7 +114,12 @@ All fakes answer locally; nothing contacts AO3.
 - Sign out (Settings) with a tag page in the back stack, go back: skeleton, then the anonymous page.
 - Sign in with a fandom page in the back stack: the page stays and refreshes.
 - Pull the Browse root: counts on visible cards update even within the week; offline, the cards stay.
-- During AO3 maintenance, a pull on Browse asks once and shows the maintenance message again.
+- During AO3 maintenance, with no categories on screen (the error screen), a pull on Browse asks
+  once and shows the maintenance message again. With category cards on screen, a pull during
+  maintenance asks once and changes nothing on screen, with no message: iOS only logs there too.
+- Signed in on a tag page, let the AO3 session expire (or revoke it on AO3 from another device),
+  then tap Next: "Your AO3 session expired. Please log in again." with Try Again, and no page.
+  Sign in again: the page loads in the session.
 
 ## CI
 

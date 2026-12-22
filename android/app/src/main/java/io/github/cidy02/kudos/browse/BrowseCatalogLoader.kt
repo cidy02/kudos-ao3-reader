@@ -24,13 +24,17 @@ import kotlinx.coroutines.sync.withPermit
  *   A failure never blanks what is already on screen.
  *
  * A category already being read is never asked for twice at once, and at most [width]
- * category pages are read at the same time.
+ * category pages are read at the same time by this loader, across every pass: a pull while the
+ * first open's [loadMissing] is still reading shares the same permits (FIND-4 review P3-1).
  */
 internal class BrowseCatalogLoader(
     private val repository: AO3BrowseRepository,
     private val width: Int = 2
 ) {
     private val inFlight = mutableSetOf<String>()
+
+    /** One gate for the loader, not per pass. */
+    private val gate = Semaphore(permits = width)
 
     /** Missing or stale categories only (iOS `loadMissing(for:)`). */
     suspend fun loadMissing(
@@ -95,7 +99,6 @@ internal class BrowseCatalogLoader(
         // The names this pass still holds. Freed as each read ends, so the clean-up below never
         // frees a name that a later pass has claimed since.
         val held = pending.mapTo(mutableSetOf()) { it.name }
-        val gate = Semaphore(permits = width)
         val emitLock = Mutex()
         try {
             coroutineScope {
