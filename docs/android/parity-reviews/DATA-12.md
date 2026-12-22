@@ -204,3 +204,61 @@ Android workflow run 50876718608 on `6571c16d` (the last commit that touches `an
 - Attempt 2 (failed job rerun once): both jobs passed, BUILD SUCCESSFUL.
 
 Gate: green. This note is the only later change (docs only, which does not start the workflow).
+
+## Review round 1
+
+The independent adversarial review of `eec510a5` gave FIX (one P2, five P3). What was done for
+each finding:
+
+- **P2-1. Opening Sync Folder while a backup runs cancelled the run.** Fixed. The Backup page's
+  Sync Folder row is now disabled while an export, prepare or import runs (`enabled = !busy`, the
+  same flag that disables Export Backup… and Import Backup…), so the page cannot be left by that
+  row mid-run. New test `backup/BackupSyncFolderRowBusyTest`: a test provider holds the picked
+  file's read open, so the page is busy; the row is then disabled and a tap opens nothing; once the
+  read fails the "Couldn't Read Backup" alert shows and the row opens the page again. The deeper
+  cause, the work living in the page's `rememberCoroutineScope` (LESSONS.md, WRITE-8), is older
+  than this package and is left as it was; Back still cancels a run, as before this package.
+- **P3-1. The Android-only notes were removed although owner question 9 keeps them.** Fixed. Both
+  blocks are back below iOS's footer exactly as they were before this package, including the
+  "Merge adds works that are not already here. Replace Library makes this device match the file."
+  line and the second block ("AO3 passwords are never stored.", the CSRF line and the ZIP-path
+  line). The earlier "What changed" text above ("Android's two lines of version and trust notes
+  stay"; the Merge/Replace line "was dropped") no longer holds: nothing of the two blocks is
+  dropped. The pairing section stays off the Backup page (it is on Sync Folder, as on iOS, which
+  is this package's audit scope); that half of owner question 9 is now answered by the board row,
+  not by the owner, and the owner documents were not edited by this lane (only `android/` and this
+  note may change). The owner should know the pairing section moved.
+- **P3-2. No test of the new route or of the 1.5 s gate.** Route: fixed, `NavigationRoutesTest`
+  now asserts `Routes.SyncFolder`'s subject header, hidden tab bar, Account sheet route
+  (`AccountSheetRoute.SyncFolder`, `belongsOnAccountSheet`) and title. The 1.5 s gate test is
+  left: the gate lives in the private `ImportBackupDialog` inside a `ModalBottomSheet`, and a
+  clock-driven sheet test is the kind that has been flaky in this suite. The gate's code is
+  unchanged by this package. A follow-up can move the arming into a small state holder and test it
+  with a virtual clock.
+- **P3-3. The date check in `ImportBackupChoicesTest` depended on the JVM's zone and locale.**
+  Fixed. The test pins UTC and `Locale.US` before each test and restores both after; the wrong
+  comment is replaced.
+- **P3-4. The heading could show the old folder's name just after Change Folder.** Fixed. The
+  folder-name read clears the old name as soon as the folder changes, so the address's last
+  segment stands in until the provider answers, as on first connect.
+- **P3-5. Parity and accessibility gaps.**
+  - Restore sheet header: fixed. Cancel is the leading item in both steps, and the title is
+    centred in both, as iOS's inline title. In the choose step an invisible, disabled copy of the
+    Cancel button on the right keeps the title centred; it is hidden from TalkBack.
+  - Merge and Replace rows: fixed. Their card is a `selectableGroup()`, so TalkBack reads them as
+    one radio group.
+  - Copy Key: fixed. Below Android 13 (which shows no clipboard confirmation) the Devices status
+    line says "Copied this device's key."; when the key is unavailable it says "This device's key
+    is unavailable." on every version. The pairing sheet's own "Copy My Key" button is unchanged
+    (it was not part of the finding).
+
+Not verified here: TalkBack's reading of the group and the hidden placeholder, and the header's
+look at the largest text size, need a phone. No local build (no Android SDK); CI below is the gate.
+
+### CI for round 1
+
+Android workflow run 50953967914 on `57f91614` (the last commit that touches `android/`; the run on
+`148e9743` was superseded and cancelled by the workflow's concurrency group): both jobs, "Build and
+unit tests" and "Kokoro v1.0 variant (build and unit tests)", passed on the first attempt, BUILD
+SUCCESSFUL, no test failures (Gradle prints no count on a green run). Gate: green. This note is the
+only later change (docs only, which does not start the workflow).
