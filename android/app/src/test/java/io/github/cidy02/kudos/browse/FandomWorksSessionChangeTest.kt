@@ -1,5 +1,6 @@
 package io.github.cidy02.kudos.browse
 
+import io.github.cidy02.kudos.auth.AO3AuthState
 import io.github.cidy02.kudos.browse.FandomWorksSessionChange.Action
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -19,10 +20,15 @@ class FandomWorksSessionChangeTest {
         inFlightAccount: String? = null,
         inFlightKnown: Boolean = false,
         accountNow: String? = null,
-        firstRun: Boolean = false
+        firstRun: Boolean = false,
+        authNow: AO3AuthState? = null,
+        showsSignInError: Boolean = false
     ) = FandomWorksSessionChange.decide(
-        hasPage, pageAccount, readInFlight, inFlightAccount, inFlightKnown, accountNow, firstRun
+        hasPage, pageAccount, readInFlight, inFlightAccount, inFlightKnown, accountNow, firstRun,
+        authNow, showsSignInError
     )
+
+    private val expired = AO3AuthState.Expired()
 
     @Test fun showingAPageAgainReadsNothing() {
         assertEquals(Action.None, decide(pageAccount = "reader", accountNow = "reader", firstRun = true))
@@ -86,5 +92,97 @@ class FandomWorksSessionChangeTest {
     @Test fun noPageAndNothingInFlightReadsNothing() {
         // The error screen waits for Try Again.
         assertEquals(Action.None, decide(hasPage = false, accountNow = "reader"))
+    }
+
+    // Review round 1, P1-1: AO3 refusing the cookie (`sessionDidExpire`) is not a sign-out. A
+    // signed-in read is never read again anonymously by itself (AO3_NETWORKING_POLICY; DECISIONS
+    // 2026-10-15, A59 #1). iOS `FandomWorksView.load` shows `.failed(errorDescription)` with Try
+    // Again and does not react to the session change. Each case below read anonymously before.
+
+    @Test fun anExpiredSessionWithAPageOnScreenShowsTheSignInErrorAndReadsNothing() {
+        // Was ClearAndReload: page 1 read anonymously, the refusal never shown.
+        assertEquals(Action.ShowSignInError, decide(pageAccount = "reader", accountNow = null, authNow = expired))
+        // The page was paging or refreshing when AO3 refused it.
+        assertEquals(
+            Action.ShowSignInError,
+            decide(pageAccount = "reader", readInFlight = true, inFlightKnown = true, inFlightAccount = "reader",
+                accountNow = null, authNow = expired)
+        )
+        // Also when the page is shown again after expiring elsewhere in the app.
+        assertEquals(
+            Action.ShowSignInError,
+            decide(pageAccount = "reader", accountNow = null, firstRun = true, authNow = expired)
+        )
+    }
+
+    @Test fun anExpiredSessionBeforeTheFirstPageShowsTheSignInErrorAndReadsNothing() {
+        // The first load, read as the account, is still in flight (or was fenced) when the state
+        // turns Expired. Was AskAgain: the same page read anonymously.
+        assertEquals(
+            Action.ShowSignInError,
+            decide(hasPage = false, readInFlight = true, inFlightKnown = true, inFlightAccount = "reader",
+                accountNow = null, authNow = expired)
+        )
+        // The refusal already on screen stays there until Try Again.
+        assertEquals(Action.None, decide(hasPage = false, accountNow = null, authNow = expired, showsSignInError = true))
+    }
+
+    @Test fun aSessionChangeWithAReadInFlightWaitsForTheAuthState() {
+        // `clearSessionLocked` moves the generation and drops the session, then suspends (disk,
+        // WebView cookies) before the state says Expired or SignedOut. In that window nothing
+        // read as the account is asked again or cleared. Was AskAgain / ClearAndReload: read
+        // anonymously.
+        val stillSignedIn = AO3AuthState.SignedIn("reader")
+        assertEquals(
+            Action.None,
+            decide(hasPage = false, readInFlight = true, inFlightKnown = true, inFlightAccount = "reader",
+                accountNow = null, authNow = stillSignedIn)
+        )
+        assertEquals(
+            Action.None,
+            decide(pageAccount = "reader", readInFlight = true, inFlightKnown = true, inFlightAccount = "reader",
+                accountNow = null, authNow = stillSignedIn)
+        )
+        assertEquals(Action.None, decide(pageAccount = "reader", accountNow = null, authNow = stillSignedIn))
+    }
+
+    @Test fun aRealSignOutStillClearsAndReadsAgain() {
+        val signedOut = AO3AuthState.SignedOut
+        assertEquals(Action.ClearAndReload, decide(pageAccount = "reader", accountNow = null, authNow = signedOut))
+        // A read fenced by the sign-out is asked again, now signed out.
+        assertEquals(
+            Action.AskAgain,
+            decide(hasPage = false, readInFlight = true, inFlightKnown = true, inFlightAccount = "reader",
+                accountNow = null, authNow = signedOut)
+        )
+    }
+
+    @Test fun anAccountSwitchStillClearsAndReadsAgain() {
+        assertEquals(
+            Action.ClearAndReload,
+            decide(pageAccount = "first", accountNow = "second", authNow = AO3AuthState.SignedIn("second"))
+        )
+    }
+
+    @Test fun signingInAgainAfterAnExpiryReadsThePage() {
+        assertEquals(
+            Action.AskAgain,
+            decide(hasPage = false, accountNow = "reader", authNow = AO3AuthState.SignedIn("reader"), showsSignInError = true)
+        )
+        // Any other error screen waits for Try Again.
+        assertEquals(
+            Action.None,
+            decide(hasPage = false, accountNow = "reader", authNow = AO3AuthState.SignedIn("reader"))
+        )
+    }
+
+    @Test fun anExpiryLeavesASignedOutPageAlone() {
+        // Nothing on screen was read as the account.
+        assertEquals(Action.None, decide(pageAccount = null, accountNow = null, authNow = expired))
+        assertEquals(
+            Action.None,
+            decide(hasPage = false, readInFlight = true, inFlightKnown = true, inFlightAccount = null,
+                accountNow = null, authNow = expired)
+        )
     }
 }

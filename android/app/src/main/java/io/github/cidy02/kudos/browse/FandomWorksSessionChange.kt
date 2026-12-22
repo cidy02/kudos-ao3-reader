@@ -1,16 +1,22 @@
 package io.github.cidy02.kudos.browse
 
+import io.github.cidy02.kudos.auth.AO3AuthState
+
 /**
  * What a fandom or tag works page does when it is shown and when the AO3 session changes (FIND-4).
  *
  * Signed in, these pages are read in the reader's session, as iOS `FandomWorksView` and
- * `TagWorksView` do, so they can hold restricted works. Two rules meet here:
+ * `TagWorksView` do, so they can hold restricted works. Three rules meet here:
  *
  * - AGENTS rule 10: load once; read AO3 again only on a pull, after a write, a sign-in or
  *   sign-out, or past a freshness window, and never blank a page already on screen while
  *   reloading. Showing the page again is never a reason.
  * - A page read as one account must not stay on screen under another account, or signed out.
  *   That page is cleared first, then read again from page 1.
+ * - A signed-in read is never retried publicly (AO3_NETWORKING_POLICY; Android DECISIONS
+ *   2026-10-15, A59 #1). When AO3 refuses the session (`sessionDidExpire`, auth state
+ *   [AO3AuthState.Expired]), a page read as the account is cleared and the sign-in-again error
+ *   is shown with Try Again; nothing is read until the reader taps it or signs in again.
  *
  * A page read signed out stays on screen while it is read again after a sign-in: it holds
  * nothing of any account's.
@@ -27,7 +33,13 @@ internal object FandomWorksSessionChange {
         ReloadKeepingPage,
 
         /** Clear the page on screen (another account's) and read page 1 in the new session. */
-        ClearAndReload
+        ClearAndReload,
+
+        /**
+         * The session expired: clear what was read as the account, drop any read in flight and
+         * show the sign-in-again error with Try Again. Read nothing.
+         */
+        ShowSignInError
     }
 
     /**
@@ -38,6 +50,9 @@ internal object FandomWorksSessionChange {
      * @param inFlightKnown this screen started the read in flight since it was last shown.
      * @param accountNow the account reads go out as now; null when signed out.
      * @param firstRun the screen has just been shown (first composition of this entry).
+     * @param authNow the auth state now; null when the screen is given none (then an account
+     *   leaving is taken as a sign-out, as before).
+     * @param showsSignInError the screen shows the sign-in-again error and no page.
      */
     fun decide(
         hasPage: Boolean,
@@ -46,8 +61,27 @@ internal object FandomWorksSessionChange {
         inFlightAccount: String?,
         inFlightKnown: Boolean,
         accountNow: String?,
-        firstRun: Boolean
+        firstRun: Boolean,
+        authNow: AO3AuthState? = null,
+        showsSignInError: Boolean = false
     ): Action {
+        val readAsAccount = (hasPage && pageAccount != null) ||
+            (readInFlight && inFlightKnown && inFlightAccount != null)
+
+        // Mid-change: `clearSessionLocked` moves the generation and drops the session before the
+        // auth state says why (expired or signed out), and it suspends in between (disk, WebView
+        // cookies). Until the state catches up, nothing read as the account may be cleared or
+        // asked again: an expiry seen here as a sign-out would be read again anonymously. The
+        // state's own change runs this again.
+        if (authNow is AO3AuthState.SignedIn && authNow.username != accountNow && readAsAccount) {
+            return Action.None
+        }
+
+        // AO3 refused the cookie. Never read the page again anonymously by itself.
+        if (authNow is AO3AuthState.Expired && accountNow == null && readAsAccount) {
+            return Action.ShowSignInError
+        }
+
         if (hasPage && pageAccount != null && pageAccount != accountNow) return Action.ClearAndReload
         if (readInFlight) {
             // Shown again with a read that the screen left behind (its scope went with it), or the
@@ -58,6 +92,8 @@ internal object FandomWorksSessionChange {
             return if (inFlightAccount != null || accountNow != null) Action.AskAgain else Action.None
         }
         if (hasPage && pageAccount != accountNow) return Action.ReloadKeepingPage
+        // The sign-in-again error, and now someone is signed in: read the page in that session.
+        if (!hasPage && showsSignInError && accountNow != null) return Action.AskAgain
         return Action.None
     }
 }

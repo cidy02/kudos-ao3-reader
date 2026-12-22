@@ -194,7 +194,7 @@ fun FandomWorksScreen(
                     fetched.value, sessionGeneration = pageSession, account = pageAccount
                 )
                 is AO3Result.Failure -> previous?.copy(loading = false, error = fetched.error, failedPage = page)
-                    ?: FandomWorksState.Error(fetched.error.displayMessage(), page)
+                    ?: FandomWorksState.Error.of(fetched.error, page, account = repository.readingAccount())
             }
             if (generation == loadGeneration) {
                 state = result
@@ -245,6 +245,7 @@ fun FandomWorksScreen(
         shownBefore = true
         val current = state
         val loadedNow = current as? FandomWorksState.Loaded
+        val errorNow = current as? FandomWorksState.Error
         val action = FandomWorksSessionChange.decide(
             hasPage = loadedNow != null,
             pageAccount = loadedNow?.account,
@@ -252,12 +253,30 @@ fun FandomWorksScreen(
             inFlightAccount = requestedAccount.takeIf { requestedPage != null },
             inFlightKnown = requestedPage != null,
             accountNow = repository.readingAccount(),
-            firstRun = firstRun
+            firstRun = firstRun,
+            authNow = authNow,
+            // Shown signed out (the session had gone), so a sign-in since is a reason to read.
+            showsSignInError = errorNow?.signInError == true && errorNow.account == null
         )
         when (action) {
             FandomWorksSessionChange.Action.None -> Unit
             FandomWorksSessionChange.Action.AskAgain ->
-                load(requestedPage ?: loadedNow?.page?.currentPage ?: 1, loadedFilters)
+                load(requestedPage ?: errorNow?.page ?: loadedNow?.page?.currentPage ?: 1, loadedFilters)
+            FandomWorksSessionChange.Action.ShowSignInError -> {
+                // AO3 refused the session: the page read as the account leaves the screen, the
+                // answer of any read in flight is dropped, and nothing is read anonymously until
+                // the reader taps Try Again or signs in again (FIND-4 review P1-1).
+                val page = requestedPage ?: loadedNow?.failedPage ?: loadedNow?.page?.currentPage ?: 1
+                ++loadGeneration
+                requestedPage = null
+                rankTop.leaveRanking()
+                state = FandomWorksState.Error(
+                    (authNow as? io.github.cidy02.kudos.auth.AO3AuthState.Expired)?.message
+                        ?: FandomWorksState.Error.SIGN_IN_AGAIN,
+                    page,
+                    signInError = true
+                )
+            }
             FandomWorksSessionChange.Action.ReloadKeepingPage ->
                 load(loadedNow?.page?.currentPage ?: 1, loadedFilters)
             FandomWorksSessionChange.Action.ClearAndReload -> {
@@ -355,6 +374,8 @@ fun FandomWorksScreen(
                 message = current.message,
                 onRetry = { load(current.page) },
                 title = "Couldn't load works",
+                // iOS `FandomWorksView` `.failed`: "Try Again".
+                retryLabel = "Try Again",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
             )
             is FandomWorksState.Loaded -> {
@@ -434,6 +455,7 @@ fun FandomWorksScreen(
                                             message = error.displayMessage(),
                                             onRetry = retry,
                                             title = "Couldn't load works",
+                                            retryLabel = "Try Again",
                                             modifier = Modifier.padding(horizontal = 16.dp)
                                         )
                                     }
@@ -480,5 +502,23 @@ private sealed interface FandomWorksState {
         /** The account the page was read as; null when read signed out. */
         val account: String? = null
     ) : FandomWorksState
-    data class Error(val message: String, val page: Int) : FandomWorksState
+    /**
+     * [signInError]: AO3 asked for a sign-in; when that was shown signed out ([account] null), a
+     * later sign-in reads [page] again.
+     */
+    data class Error(
+        val message: String,
+        val page: Int,
+        val signInError: Boolean = false,
+        val account: String? = null
+    ) : FandomWorksState {
+        companion object {
+            /** iOS `AO3Error.authenticationRequired.errorDescription`. */
+            const val SIGN_IN_AGAIN = "Your AO3 session expired. Please log in again."
+
+            fun of(error: AO3Error, page: Int, account: String?): Error =
+                if (error == AO3Error.AuthenticationRequired) Error(SIGN_IN_AGAIN, page, signInError = true, account = account)
+                else Error(error.displayMessage(), page, account = account)
+        }
+    }
 }
