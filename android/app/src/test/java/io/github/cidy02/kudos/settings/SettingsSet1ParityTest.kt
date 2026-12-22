@@ -281,7 +281,14 @@ class SettingsSet1ParityTest {
             SettingsDownloadsPage(repository, it, scanner, whenChecked, { queues++ }, { sweeps++ })
         }
         val total = LocalStorageFootprint.formatted(measured.totalBytes)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(total).fetchSemanticsNodes().isNotEmpty() }
+        try {
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(total).fetchSemanticsNodes().isNotEmpty() }
+        } catch (timeout: ComposeTimeoutException) {
+            // TEST-FLAKES round 2: not fixed yet; say whether the page was still measuring or showed
+            // another total, so the next failure tells which.
+            throw AssertionError("$total not shown. On screen:\n" +
+                compose.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE), timeout)
+        }
         assertOrder("Kudos on this device", "Downloads", "Download on subscribe", "Keep works you read",
             "Preserve series", "Library", "Show zero counts", "Confirm before deleting", "AO3", "Check Availability")
         val segments = settingsStorageSegments(measured)

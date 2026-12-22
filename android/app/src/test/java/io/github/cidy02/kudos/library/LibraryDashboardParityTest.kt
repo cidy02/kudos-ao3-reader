@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -58,10 +59,12 @@ import java.time.Instant
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -130,7 +133,13 @@ class LibraryDashboardParityTest {
     }
 
     @After fun tearDown() {
+        // TEST-FLAKES round 2: DataStore 1.2 updates the value it serves (so the page shows it)
+        // before it renames its temp file into place; deleting the directory in that window
+        // failed the test ("Unable to rename … settings.preferences_pb.tmp"). The store's scope is
+        // cancelled and waited for first.
+        compose.waitForIdle()
         settingsScope.cancel()
+        runBlocking { withTimeoutOrNull(5_000) { settingsScope.coroutineContext[Job]?.join() } }
         database.close()
         directory.toFile().deleteRecursively()
     }
@@ -337,15 +346,31 @@ class LibraryDashboardParityTest {
         compose.onNodeWithContentDescription("Show Imported on the Library page").performClick()
         val removeImported = hasContentDescription("Remove Imported from the Library page") and hasAnyAncestor(isDialog())
         compose.waitUntil(15_000) { compose.onAllNodes(removeImported).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasContentDescription("List") and hasAnyAncestor(hasContentDescription("Imported layout")))
-            .performClick()
+        val importedList = hasContentDescription("List") and hasAnyAncestor(hasContentDescription("Imported layout"))
+        compose.onNode(importedList).performClick()
+        // TEST-FLAKES round 2: each edit is stored by a coroutine; the editor shows List chosen
+        // once the stored arrangement has it, so Done does not close over a half-stored edit.
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(importedList and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         reach(hasText("Always in the Library header"), inEditor = true)
         compose.onNodeWithText("Always in the Library header").assertIsDisplayed()
         compose.onNodeWithText("3").assertIsDisplayed()
         compose.onNodeWithContentDescription("Done").performClick()
         waitFor("Collections")
         reach(hasContentDescription("See All Imported"))
+        // Scrolling to the shelf's header stops as soon as the header is on screen, which left the
+        // header at the bottom edge and its rows below it whenever the page was scrolled down
+        // before (where the edits left it varied). The row is scrolled to on its own, and must be
+        // a row of the Imported shelf: below that shelf's header.
+        reach(hasText("Local Edition"))
         compose.onNodeWithText("Local Edition").assertIsDisplayed()
+        val importedHeader = compose.onNodeWithContentDescription("See All Imported").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Local Edition is listed under the Imported header",
+            compose.onNodeWithText("Local Edition").fetchSemanticsNode().boundsInRoot.top >= importedHeader.top
+        )
         val saved = runBlocking { settings.settings.first().app.libraryPageArrangement }
         assertEquals(listOf("collections", "downloaded", "imported"), saved?.sections?.map { it.id })
         assertEquals("list", saved?.styleOf(LibraryShelf.Imported.id))

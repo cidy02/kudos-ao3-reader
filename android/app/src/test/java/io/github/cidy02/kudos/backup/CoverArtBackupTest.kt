@@ -14,6 +14,8 @@ import io.github.cidy02.kudos.data.local.entity.toEntity
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.FontFileStore
 import io.github.cidy02.kudos.files.WorkFileStore
+import io.github.cidy02.kudos.testing.IdlingRoomExecutor
+import io.github.cidy02.kudos.testing.onExecutor
 import io.github.cidy02.kudos.works.WorkMetadataMerger
 import io.github.cidy02.kudos.works.WorkRepository
 import java.io.ByteArrayInputStream
@@ -25,6 +27,7 @@ import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -72,10 +75,12 @@ class CoverArtBackupTest {
         val fontFileStore: FontFileStore,
         val persistenceGate: PersistenceGate,
         val scope: CoroutineScope,
-        private val root: File
+        private val root: File,
+        private val roomExecutor: IdlingRoomExecutor
     ) : AutoCloseable {
         override fun close() {
             db.close()
+            roomExecutor.shutdown()
             scope.cancel()
             root.deleteRecursively()
         }
@@ -88,8 +93,13 @@ class CoverArtBackupTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val root = Files.createTempDirectory(prefix).toFile()
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        // TEST-FLAKES round 2: the device's own Room threads. Room's default is one four-thread
+        // pool for the whole test JVM, and the invalidation refresh that tells
+        // DatabaseChangeTracker about an edit runs there behind earlier classes' work.
+        val roomExecutor = IdlingRoomExecutor()
         val db = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java)
             .allowMainThreadQueries()
+            .onExecutor(roomExecutor)
             .build()
         val settings = SettingsRepository(
             PreferenceDataStoreFactory.create(
@@ -114,7 +124,7 @@ class CoverArtBackupTest {
             clock = clock,
             appVersion = "test"
         )
-        return TestDevice(db, workRepo, backupRepo, settings, workFileStore, fontFileStore, persistenceGate, scope, root)
+        return TestDevice(db, workRepo, backupRepo, settings, workFileStore, fontFileStore, persistenceGate, scope, root, roomExecutor)
     }
 
     private fun manifestBytesFromZip(zipBytes: ByteArray): ByteArray {
@@ -715,10 +725,21 @@ class CoverArtBackupTest {
                 afterFirst.lastModifiedAt
             )
             val first = checkNotNull(afterFirst.coverArtPreferenceChangedAt)
-            withContext(Dispatchers.IO) {
-                withTimeout(5_000) {
-                    device.settingsRepo.settings.first { it.sync.hasPendingChanges }
+            try {
+                withContext(Dispatchers.IO) {
+                    withTimeout(5_000) {
+                        device.settingsRepo.settings.first { it.sync.hasPendingChanges }
+                    }
                 }
+            } catch (timeout: TimeoutCancellationException) {
+                // Which step did not happen: Room's refresh (the edit is still in the change log)
+                // or the tracker's write to the settings.
+                val unread = runCatching {
+                    device.db.openHelper.writableDatabase
+                        .query("SELECT COUNT(*) FROM room_table_modification_log WHERE invalidated = 1")
+                        .use { it.moveToFirst(); it.getInt(0) }
+                }.getOrElse { "unknown (${it.javaClass.simpleName})" }
+                throw AssertionError("Sync was not marked dirty within 5 s; tables still waiting for Room's refresh: $unread", timeout)
             }
             assertTrue(device.settingsRepo.snapshot().sync.hasPendingChanges)
 
