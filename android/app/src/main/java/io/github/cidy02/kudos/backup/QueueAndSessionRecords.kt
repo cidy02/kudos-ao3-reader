@@ -108,8 +108,8 @@ internal object BackupQueueSourceSerializer : KSerializer<BackupQueueSource> {
 
 /**
  * The JSON rules of iOS `ChapterTiming` (Insights D7) that a restore needs: what a transported
- * string must look like to be kept, and the union of reached chapters. Android does not record
- * chapter timing yet; it keeps and re-exports what iOS wrote.
+ * string must look like to be kept, and the union of reached chapters. The recording rules are
+ * [io.github.cidy02.kudos.reader.ReadingChapterTiming] (READ-12).
  */
 internal object ChapterTiming {
     const val MAXIMUM_SPINE_INDEX = 100_000

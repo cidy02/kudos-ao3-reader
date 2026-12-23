@@ -629,6 +629,7 @@ private fun ReaderReading(
 
             LaunchedEffect(publication) {
                 viewModel.setSpineCount(publication.readingOrder.size)
+                viewModel.setReadingLogSections(sections)
                 positions = publication.positionsByReadingOrder()
             }
 

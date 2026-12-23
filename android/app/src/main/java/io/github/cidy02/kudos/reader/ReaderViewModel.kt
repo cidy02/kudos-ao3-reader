@@ -194,6 +194,8 @@ class ReaderViewModel(
         }
     }
 
+    private var readingLogSections: List<ReaderSection> = emptyList()
+
     fun setSpineCount(count: Int) {
         spineCountForEof = count
     }
@@ -215,13 +217,34 @@ class ReaderViewModel(
         openingGate.observeSettledLocator(progress.locatorJson)
         if (!openingGate.allowsPersistence) return
         repository.noteLocation(workId, progress)
+        // D7: the chapter this place is in, for the reading log's time per chapter (iOS
+        // `noteActivity(for:chapter:)` on each locator change).
+        val chapter = readingLogChapter(progress.spineIndex)
         if (previousLocator != null &&
             !progress.locatorJson.isNullOrBlank() &&
             progress.locatorJson != previousLocator
         ) {
-            noteReadingActivity()
+            noteReadingActivity(chapter)
+        } else if (chapter != null) {
+            // The first settled place marks no activity on Android; it only tells the log where
+            // the reader is.
+            enqueueSessionLifecycle { readingLogService.locateChapter(workId, chapter) }
         }
     }
+
+    /**
+     * The book's sections, aligned with its spine, so the reading log knows which AO3 story
+     * chapter a place is in (iOS `readingLogChapter(for:)` over `book.sections`). Empty until the
+     * publication opens; with none, places carry no chapter and the sitting records no timing.
+     */
+    fun setReadingLogSections(sections: List<ReaderSection>) {
+        readingLogSections = sections
+    }
+
+    private fun readingLogChapter(spineIndex: Int): ReadingLogService.ChapterPosition? =
+        readingLogSections.getOrNull(spineIndex)?.let {
+            ReadingLogService.ChapterPosition(spineIndex = it.spineIndex, storyChapter = it.storyChapterIndex)
+        }
 
     fun setScrubbing(scrubbing: Boolean) {
         isScrubbing = scrubbing
@@ -514,8 +537,8 @@ class ReaderViewModel(
         super.onCleared()
     }
 
-    fun noteReadingActivity() {
-        enqueueSessionLifecycle { readingLogService.noteActivity(workId) }
+    fun noteReadingActivity(chapter: ReadingLogService.ChapterPosition? = null) {
+        enqueueSessionLifecycle { readingLogService.noteActivity(workId, chapter) }
     }
 
     fun setListeningMode(rate: Double) {
