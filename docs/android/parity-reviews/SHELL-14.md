@@ -97,4 +97,8 @@ current-month sittings.
 
 ## CI
 
-Final run: see the end of this note.
+Run 51412697629 on 15fafe5b (the code commit; later commits change only this note, so they start no run):
+- Build and unit tests (`./gradlew build`, compile, unit tests, lint): passed on the first attempt, BUILD SUCCESSFUL,
+  with no test failures, flaky ones included. The log doesn't print per-test lines or test counts.
+- Kokoro v1.0 variant: the first attempt failed before compiling, because the Gradle plugin portal didn't resolve
+  `org.jetbrains.kotlin.plugin.compose` (infrastructure, LESSONS.md). The rerun passed.
