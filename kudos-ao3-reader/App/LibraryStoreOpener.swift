@@ -4,9 +4,6 @@ import OSLog
 import SQLite3
 import SwiftData
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 /// What `MyApp` does with the on-disk library. `.newerVersion` is a store this
 /// build will not open: one a newer Kudos wrote, or a file that cannot be
@@ -364,15 +361,13 @@ enum LibraryStoreOpener {
 }
 
 /// Blocking launch screen for a library this build will not open. No delete,
-/// no retry, no other control: the only action leaves the app without writing.
+/// no retry, and no control. The library is left as it was.
 struct LibraryNewerVersionScreen: View {
     static let title = "This library was written by a newer version of Kudos"
     static let explanation = """
-    Kudos will not open this library and will not change it. \
-    Quit, then open the version that wrote it.
+    Kudos will not open this library. Nothing was changed. \
+    Open the newer version of Kudos that wrote this library.
     """
-    static let quitButtonTitle = "Quit Kudos"
-    static let quitHint = "Quits Kudos and does not change the library"
 
     @State private var theme = ThemeManager()
 
@@ -387,9 +382,6 @@ struct LibraryNewerVersionScreen: View {
                     .font(.body)
                     .foregroundStyle(.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(Self.quitButtonTitle, action: Self.quit)
-                    .buttonStyle(.accentProminent)
-                    .accessibilityHint(Self.quitHint)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(24)
@@ -399,15 +391,5 @@ struct LibraryNewerVersionScreen: View {
         .preferredColorScheme(theme.appTheme.colorScheme)
         .appScreenSurface(.content)
         .environment(theme)
-    }
-
-    /// iOS has no supported quit API. `exit` is the one way off this screen,
-    /// and it does not open the store. macOS uses the normal terminate.
-    static func quit() {
-        #if os(macOS)
-        NSApplication.shared.terminate(nil)
-        #else
-        exit(0)
-        #endif
     }
 }
