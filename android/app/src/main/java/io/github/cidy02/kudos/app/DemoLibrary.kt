@@ -12,6 +12,7 @@ import io.github.cidy02.kudos.backup.toLowerHex
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.data.local.KudosDatabase
 import io.github.cidy02.kudos.data.local.entity.QueueTagCrossRef
+import io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity
 import io.github.cidy02.kudos.data.local.entity.TagEntity
 import io.github.cidy02.kudos.data.local.entity.WorkEntity
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
@@ -22,6 +23,10 @@ import io.github.cidy02.kudos.works.WorkTags
 import io.github.cidy02.kudos.works.converters.EpubBuilder
 import java.io.ByteArrayOutputStream
 import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -253,13 +258,16 @@ object DemoLibrary {
         fileStore: WorkFileStore? = null,
         context: Context? = null,
         settingsRepository: SettingsRepository? = null,
-        clock: () -> Instant = { Instant.now() }
+        clock: () -> Instant = { Instant.now() },
+        zone: ZoneId = ZoneId.systemDefault()
     ) {
         seedMutex.withLock {
             // Watermarks must precede metadata enrichment's first-visit baseline.
             if (context != null) seedPreferences(context, settingsRepository)
             database.withTransaction {
                 seedContents(database, workRepository, readingQueueRepository, fileStore, clock)
+                // iOS seeds history last, on a fresh and on an installed demo alike.
+                seedReadingHistory(database, workRepository, clock, zone)
             }
             if (context != null) seedPrivacyData(
                 database, context.filesDir.toPath(), context.cacheDir.toPath(),
@@ -734,4 +742,153 @@ object DemoLibrary {
             output.toByteArray()
         }
     }
+
+    /**
+     * SHELL-14, iOS `DemoLibrary.seedReadingHistory`: plausible sittings across the last three
+     * months and this one, so Reading Statistics and the history timeline have data to draw.
+     *
+     * Seeds only into a store with no sittings at all (iOS's guard), so it runs once and never
+     * adds to real reading. Like iOS it records none of the READ-12 fields: no metadata
+     * snapshot, no chapter timing, rulesVersion 0, no device id, so a backup writes the same
+     * keys iOS writes for these rows. Unlike iOS, a sitting attaches only to a work whose title
+     * and author are both a demo sample's, so a user's own work of the same title gets none.
+     */
+    internal suspend fun seedReadingHistory(
+        database: KudosDatabase,
+        workRepository: WorkRepository,
+        clock: () -> Instant = { Instant.now() },
+        zone: ZoneId = ZoneId.systemDefault()
+    ) {
+        val dao = database.readingLogDao()
+        if (dao.getAllSessions().isNotEmpty()) return
+        val rows = database.workDao().getAll()
+        if (rows.isEmpty()) return
+        val worksByTitle = mutableMapOf<String, SavedWork>()
+        for (sample in SAMPLES) {
+            if (sample.title in worksByTitle) continue
+            val row = rows.firstOrNull { it.title == sample.title && it.author == sample.author } ?: continue
+            worksByTitle[sample.title] = workRepository.getWork(row.id) ?: continue
+        }
+        // Whole milliseconds, as a backup writes dates, so a round trip gives back the same row.
+        val now = clock().truncatedTo(ChronoUnit.MILLIS)
+        for (spec in HISTORY_SPECS) {
+            val work = worksByTitle[spec.title] ?: continue
+            val startedAt = sessionDate(spec, now, zone)
+            val duration = spec.duration * 60.0
+            val endedAt = startedAt.plusSeconds(spec.duration * 60L)
+            dao.upsertSession(
+                ReadingSessionEntity(
+                    id = UUID.randomUUID().toString(),
+                    workID = work.id,
+                    ao3WorkID = work.ao3WorkID,
+                    sourceURL = work.sourceUrl,
+                    workTitle = work.title,
+                    startedAt = startedAt,
+                    endedAt = endedAt,
+                    durationSeconds = duration,
+                    lastSpineIndex = spec.spine,
+                    chapterTitle = spec.chapter,
+                    endingProgress = spec.progress.coerceIn(0.0, 1.0),
+                    wordCount = work.wordCount,
+                    chapterCountAtVisit = work.postedChapterCount,
+                    didFinish = spec.finished,
+                    lastModifiedAt = endedAt
+                )
+            )
+        }
+    }
+
+    /** iOS `sessionDate(for:now:calendar:)`, with [zone] as `Calendar.current`'s time zone. */
+    internal fun sessionDate(spec: DemoSessionSpec, now: Instant, zone: ZoneId): Instant {
+        val today = now.atZone(zone)
+        if (spec.monthOffset == 0) {
+            val currentDay = today.dayOfMonth
+            val slotDays = when {
+                currentDay <= 1 -> listOf(1, 1, 1, 1)
+                currentDay == 2 -> listOf(1, 1, 2, 2)
+                currentDay == 3 -> listOf(1, 2, 3, 3)
+                currentDay == 4 -> listOf(1, 2, 3, 4)
+                else -> listOf(
+                    maxOf(1, currentDay / 5),
+                    maxOf(2, (currentDay * 2) / 5),
+                    maxOf(3, (currentDay * 4) / 5),
+                    currentDay
+                )
+            }
+            val targetDay = slotDays[minOf(slotDays.size - 1, maxOf(0, spec.day - 1))]
+            if (targetDay == currentDay) {
+                // Today: hours before now, so a sitting never ends in the future.
+                val offsetSeconds = ((4 - spec.day) * 1.5 + 0.5) * 3_600
+                return now.minusSeconds(spec.duration * 60L + offsetSeconds.toLong())
+            }
+            return atTime(today.toLocalDate().withDayOfMonth(targetDay), spec, zone)
+        }
+        val month = YearMonth.from(today.plusMonths(spec.monthOffset.toLong()))
+        val targetDay = minOf(month.lengthOfMonth(), maxOf(1, spec.day))
+        return atTime(month.atDay(targetDay), spec, zone)
+    }
+
+    private fun atTime(day: LocalDate, spec: DemoSessionSpec, zone: ZoneId): Instant =
+        day.atTime(spec.hour, spec.minute).atZone(zone).toInstant()
+
+    internal data class DemoSessionSpec(
+        val title: String,
+        val monthOffset: Int,
+        val day: Int,
+        val hour: Int,
+        val minute: Int,
+        val duration: Int,
+        val progress: Double,
+        val spine: Int = 1,
+        val chapter: String = "",
+        val finished: Boolean = false
+    )
+
+    /** iOS `historySpecs`, in the same order and with the same values. */
+    internal val HISTORY_SPECS: List<DemoSessionSpec> = listOf(
+        // Month -3 (3 months ago)
+        DemoSessionSpec("What the River Keeps", -3, 2, 19, 30, 75, 0.18, 5, "Chapter 5: The Water Gate"),
+        DemoSessionSpec("Winter Garden", -3, 5, 21, 15, 30, 0.30, 2, "Chapter 2: Frost"),
+        DemoSessionSpec("What the River Keeps", -3, 8, 20, 15, 80, 0.36, 11, "Chapter 11: Rue Plumet"),
+        DemoSessionSpec("Winter Garden", -3, 11, 20, 45, 35, 0.65, 4, "Chapter 4: Thaw"),
+        DemoSessionSpec("The Long Way Down", -3, 12, 22, 30, 46, 0.12, 2, "Chapter 2: Neon Haze"),
+        DemoSessionSpec("Winter Garden", -3, 15, 22, 0, 40, 1.0, 6, "Chapter 6: Spring Bloom", finished = true),
+        DemoSessionSpec("What the River Keeps", -3, 17, 21, 0, 90, 0.54, 16, "Chapter 16: The Barricade"),
+        DemoSessionSpec("Burn my heart, heed my eyes", -3, 19, 18, 45, 19, 1.0, finished = true),
+        DemoSessionSpec("The Long Way Down", -3, 22, 20, 0, 51, 0.24, 4, "Chapter 4: Chrome Dreams"),
+        DemoSessionSpec("Stars Over Tatooine", -3, 26, 21, 30, 25, 1.0, finished = true),
+
+        // Month -2 (2 months ago)
+        DemoSessionSpec("What the River Keeps", -2, 3, 20, 0, 70, 0.72, 22, "Chapter 22: In the Shadows"),
+        DemoSessionSpec("Sodium Lights", -2, 6, 22, 0, 45, 0.15),
+        DemoSessionSpec("Ashfall", -2, 8, 19, 0, 40, 0.22, 2, "Chapter 2: Smoke"),
+        DemoSessionSpec("Lighthouse Hours", -2, 10, 18, 15, 31, 0.45, 2, "Chapter 2: The Fog"),
+        DemoSessionSpec("What the River Keeps", -2, 13, 21, 30, 75, 0.88, 26, "Chapter 26: Dawn"),
+        DemoSessionSpec("Lighthouse Hours", -2, 15, 19, 45, 38, 1.0, 5, "Chapter 5: Morning Light", finished = true),
+        DemoSessionSpec("Sodium Lights", -2, 17, 20, 30, 40, 0.28),
+        DemoSessionSpec("Ashfall", -2, 20, 21, 0, 45, 0.44, 4, "Chapter 4: The Citadel"),
+        DemoSessionSpec("Static on Channel Nine", -2, 22, 22, 15, 35, 0.35, 1, "Chapter 1: White Noise"),
+        DemoSessionSpec("What the River Keeps", -2, 24, 19, 0, 60, 1.0, 30, "Chapter 30: What the River Keeps", finished = true),
+        DemoSessionSpec("Static on Channel Nine", -2, 27, 20, 45, 36, 0.70, 2, "Chapter 2: Frequency"),
+
+        // Month -1 (previous month)
+        DemoSessionSpec("Paper Cranes", -1, 2, 17, 30, 11, 1.0, finished = true),
+        DemoSessionSpec("Every Door in Hades", -1, 4, 21, 0, 43, 0.18, 4, "Chapter 4: Tartarus"),
+        DemoSessionSpec("Winter Garden", -1, 7, 18, 30, 25, 0.35, 2, "Chapter 2: Frost"),
+        DemoSessionSpec("Every Door in Hades", -1, 9, 20, 0, 46, 0.38, 8, "Chapter 8: Asphodel"),
+        DemoSessionSpec("Sodium Lights", -1, 11, 21, 15, 35, 0.36),
+        DemoSessionSpec("Ashfall", -1, 14, 22, 30, 41, 0.63, 6, "Chapter 6: Ember"),
+        DemoSessionSpec("Night Market", -1, 16, 19, 15, 26, 0.60, 2, "Chapter 2: Lanterns"),
+        DemoSessionSpec("Winter Garden", -1, 18, 21, 0, 30, 0.55, 3, "Chapter 3: Sun on Snow"),
+        DemoSessionSpec("The Long Way Down", -1, 21, 20, 30, 48, 0.35, 7, "Chapter 7: Night City Skyline"),
+        DemoSessionSpec("Every Door in Hades", -1, 23, 22, 0, 41, 0.55, 12, "Chapter 12: Elysium"),
+        DemoSessionSpec("Night Market", -1, 25, 21, 45, 22, 1.0, 3, "Chapter 3: Midnight", finished = true),
+        DemoSessionSpec("Happy Birthday Diya!!", -1, 28, 16, 30, 14, 1.0, finished = true),
+
+        // Month 0 (current month)
+        DemoSessionSpec("Winter Garden", 0, 1, 19, 0, 25, 0.71, 4, "Chapter 4: Thaw"),
+        DemoSessionSpec("Sodium Lights", 0, 2, 20, 30, 30, 0.42),
+        DemoSessionSpec("Paper Cranes", 0, 3, 14, 15, 10, 1.0, finished = true),
+        DemoSessionSpec("Unanswered Is Not Unread", 0, 4, 21, 45, 14, 0.20, 1, "Chapter 1: Letters")
+    )
 }
