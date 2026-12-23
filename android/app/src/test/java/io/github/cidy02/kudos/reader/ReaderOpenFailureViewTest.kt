@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Looper
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -181,7 +182,7 @@ class ReaderOpenFailureViewTest {
         assertEquals(1, opens.get())
 
         compose.onNodeWithTag(ReaderOpenFailureTags.REBUILD).performClick()
-        compose.waitUntil(10_000) { opens.get() == 2 }
+        awaitCondition { opens.get() == 2 }
         awaitText(ReaderOpenFailureCopy.HEADING)
 
         val epub = fileStore.workEpubPath(workId).toFile()
@@ -213,7 +214,7 @@ class ReaderOpenFailureViewTest {
         assertFalse(fileStore.workEpubPath(workId).toFile().exists())
 
         compose.onNodeWithTag(ReaderOpenFailureTags.REBUILD).performClick()
-        compose.waitUntil(10_000) { opens.get() == 1 }
+        awaitCondition { opens.get() == 1 }
         assertTrue(fileStore.workEpubPath(workId).toFile().isFile)
     }
 
@@ -253,6 +254,18 @@ class ReaderOpenFailureViewTest {
 
     private fun writeOriginal(extension: String, bytes: ByteArray) = runBlocking {
         assertTrue(fileStore.writeOriginal(workId, extension, bytes) is FileWriteResult.Success)
+    }
+
+    /**
+     * A condition on work outside Compose (the rebuild runs on IO and resumes on the main
+     * looper). Reading the tree each round lets Robolectric run that looper, as
+     * `ReaderScreenLaunchTest.awaitCondition` does; a bare `waitUntil` never would.
+     */
+    private fun awaitCondition(condition: () -> Boolean) {
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(isRoot()).fetchSemanticsNodes()
+            condition()
+        }
     }
 
     private fun awaitText(text: String) {
