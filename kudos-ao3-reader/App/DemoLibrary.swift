@@ -1179,15 +1179,13 @@ enum DebugLaunchRoute {
         // A well-formed XHTML book; `sample.epub` is bare XML and renders unstyled.
         // The directory and the shot route come from this defaults object, so a test
         // can point them at a private suite instead of UserDefaults.standard.
-        let shared = defaults.string(forKey: "KudosFixtureDir")
-            .map { URL(fileURLWithPath: $0).appendingPathComponent("demo_work.epub") }
-            .flatMap { try? Data(contentsOf: $0) }
+        let shared = sharedFixtureEPUB(defaults: defaults)
         let route = defaults.string(forKey: "KudosDebugRoute")
         for work in works {
             let url = work.fileURL
             // Title is not ownership. A real download that shares a sample title,
             // or any other book in the library passed in by a debug route, stays.
-            guard isDemoOwnedEPUB(at: url) else { continue }
+            guard isDemoOwnedEPUB(at: url, shared: shared) else { continue }
             guard let payload = chapterEndNoteEPUB(for: work, route: route)
                 ?? chapteredEPUB(for: work) ?? shared ?? twoChapterDemoEPUB(for: work) else {
                 continue

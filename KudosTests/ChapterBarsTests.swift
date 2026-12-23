@@ -694,6 +694,78 @@ struct ChapterBarsTests {
         #expect(DebugLaunchRoute.demoOwnedWorks([real, placeholder]).map(\.title) == ["Ashfall"])
     }
 
+    /// Deletes the `shared` byte match or `urn:uuid:kudos-demo-work` OPF check in
+    /// `isDemoOwnedEPUB` and a simulator previously seeded with `-KudosFixtureDir`
+    /// keeps the flat 2-chapter `demo_work.epub` and blocks `shot:readerchapterendnote`.
+    @Test func installUpgradesPreviouslySeededDemoWorkEPUBAndEndNoteShot() throws {
+        let suite = "rd-feel1-upgrade-demo-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let fixtureDir = FileManager.default.temporaryDirectory
+            .appending(path: "fix-upgrade-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: fixtureDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixtureDir) }
+
+        let customFixture = Data("PK\u{3}\u{4}custom-fixture-demo-work".utf8)
+        try customFixture.write(to: fixtureDir.appendingPathComponent("demo_work.epub"))
+        defaults.set(fixtureDir.path, forKey: "KudosFixtureDir")
+
+        let seededWithCustom = SavedWork(title: "Winter Garden", author: "frostbitten")
+        seededWithCustom.chapters = "4/6"
+        let river = SavedWork(title: "What the River Keeps", author: "saltmarsh")
+        river.chapters = "2/2"
+        let seededWithoutDir = SavedWork(title: "Ashfall", author: "TempusFugit")
+        seededWithoutDir.chapters = "4/6"
+        let real = SavedWork(title: "Real Book", author: "real")
+        real.chapters = "4/6"
+
+        let works = [seededWithCustom, river, seededWithoutDir, real]
+        for work in works {
+            try FileManager.default.createDirectory(
+                at: work.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+        }
+        defer { for work in works { try? FileManager.default.removeItem(at: work.fileURL) } }
+
+        let bundledDemoWork = try EPUBBuilder.archive(
+            metadata: .init(title: "Sodium Lights", author: "nine_of_wands", identifier: "urn:uuid:kudos-demo-work"),
+            chapters: [
+                .init(title: "Chapter 1", bodyXHTML: "<p>One.</p>"),
+                .init(title: "Chapter 2", bodyXHTML: "<p>Two.</p>")
+            ]
+        )
+        let downloaded = Data("PK\u{3}\u{4}real-downloaded-epub".utf8) + Data(repeating: 0xCD, count: 300)
+
+        try customFixture.write(to: seededWithCustom.fileURL)
+        try customFixture.write(to: river.fileURL)
+        try bundledDemoWork.write(to: seededWithoutDir.fileURL)
+        try downloaded.write(to: real.fileURL)
+
+        #expect(
+            DebugLaunchRoute.demoOwnedWorks(works, defaults: defaults).map(\.title)
+                == ["Winter Garden", "What the River Keeps", "Ashfall"]
+        )
+
+        defaults.set("shot:readerchapterendnote", forKey: "KudosDebugRoute")
+        DebugLaunchRoute.installFixtureEPUBs(in: [seededWithCustom, river, real], defaults: defaults)
+        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: seededWithCustom.fileURL).words == [
+            402, 1_102, 202, 702
+        ])
+        let riverData = try Data(contentsOf: river.fileURL)
+        #expect(riverData.range(of: Data("chapter-end-note-shot".utf8)) != nil)
+        #expect(try Data(contentsOf: real.fileURL) == downloaded)
+
+        // Even without -KudosFixtureDir, a file carrying urn:uuid:kudos-demo-work upgrades.
+        defaults.removeObject(forKey: "KudosFixtureDir")
+        defaults.removeObject(forKey: "KudosDebugRoute")
+        DebugLaunchRoute.installFixtureEPUBs(in: [seededWithoutDir, real], defaults: defaults)
+        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: seededWithoutDir.fileURL).words == [
+            402, 1_102, 202, 702
+        ])
+        #expect(try Data(contentsOf: real.fileURL) == downloaded)
+    }
+
     /// Hosts the real Work Detail card in `SweepWindow` (which enables simulator
     /// accessibility automation and locks the window frame to the requested size)
     /// and returns the Resume button's frame. The spoken label stays "Resume Chapter N"
