@@ -76,7 +76,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -87,6 +90,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.cidy02.kudos.BuildConfig
+import io.github.cidy02.kudos.backup.FolderSyncSnapshot
 import io.github.cidy02.kudos.app.PrivacyRevealState
 import io.github.cidy02.kudos.auth.AO3AuthRepository
 import io.github.cidy02.kudos.auth.AO3AuthState
@@ -352,14 +357,12 @@ fun AccountScreen(
 
                     item(key = "account-ao3-group") {
                         AccountAO3Section(
-                            unreadCount = unreadCount,
                             palette = accountPalette,
                             showStartWriting = showsStartWritingRow(
                                 isSignedIn = signedIn,
                                 showsWritingTab = showsWritingTab
                             ),
                             onStartWriting = onStartWriting,
-                            onOpenInbox = onOpenInbox,
                             onOpenPreferences = { onOpenWeb("native:preferences") },
                             onOpenDashboard = onOpenDashboard,
                             onOpenMoreOnAO3 = { onOpenWeb("native:more-on-ao3") },
@@ -372,6 +375,8 @@ fun AccountScreen(
                     AccountKudosSection(
                         palette = accountPalette,
                         onOpenLocalDrafts = onOpenLocalDrafts?.takeIf { richTextEnabled },
+                        backupDetail = settingsState?.let { AccountSheetCopy.backupSyncDetail(FolderSyncSnapshot.of(it.sync)) },
+                        aboutDetail = BuildConfig.VERSION_NAME,
                         onOpenSettings = onOpenSettings,
                         onOpenBackup = onOpenBackup,
                         onOpenAbout = onOpenAbout
@@ -952,11 +957,24 @@ private fun AccountInboxPreviewRow(
 ) {
     val tokens = LocalKudosTokens.current
     val initial = item.commenterName.trim().firstOrNull()?.uppercase() ?: "?"
-    val targetTitle = item.workTitle.takeIf { it.isNotBlank() } ?: item.subjectTitle
+    val targetTitle = AccountInboxPreviewCopy.visibleSubject(item)
+    // iOS `AO3InboxTimeLabel.display`, as the full Inbox shows it; TalkBack keeps AO3's own words.
+    val timeDisplay = remember(item.postedAgo) { inboxTimeLabel(item.postedAgo) }
+    val spokenTime = item.postedAgo.trim().takeIf { it.isNotEmpty() }
+    val label = AccountInboxPreviewCopy.accessibilityLabel(item, spokenTime)
+    val open = onClick
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("Account Inbox Preview ${item.id}")
             .clickable(onClick = onClick)
+            // iOS `.accessibilityElement(children: .ignore)` with `previewAccessibilityLabel`:
+            // one element that says who, on what, what and when.
+            .clearAndSetSemantics {
+                contentDescription = label
+                role = Role.Button
+                this.onClick(label = "Open the comment thread") { open(); true }
+            }
             .padding(horizontal = 14.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top
@@ -1009,9 +1027,9 @@ private fun AccountInboxPreviewRow(
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                if (item.postedAgo.isNotBlank()) {
+                if (timeDisplay.isNotBlank()) {
                     Text(
-                        text = item.postedAgo,
+                        text = timeDisplay,
                         color = tokens.tertiaryInk,
                         fontSize = 11.sp,
                         maxLines = 1
@@ -1019,33 +1037,35 @@ private fun AccountInboxPreviewRow(
                 }
             }
             Text(
-                text = if (item.isUnavailable) "A comment here is unavailable" else item.excerpt,
-                color = if (item.isUnavailable) tokens.tertiaryInk else tokens.secondaryInk,
+                text = if (item.isUnavailable) AccountInboxPreviewCopy.UNAVAILABLE else item.excerpt,
+                color = if (item.isUnavailable) tokens.tertiaryInk else tokens.primaryInk,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
                 fontStyle = if (item.isUnavailable) FontStyle.Italic else FontStyle.Normal,
-                maxLines = if (isAccessibilityFontScale()) 4 else 2,
+                // iOS: one line, three at the accessibility sizes.
+                maxLines = if (isAccessibilityFontScale()) 3 else 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
-/** iOS `accountAO3Section`: Start Writing (when Writing tab is hidden), Inbox, AO3 Preferences, My Dashboard, More on AO3, Open AO3. */
+/**
+ * iOS `accountAO3Section`: Start Writing (when the Writing tab is hidden), AO3 Preferences,
+ * My Dashboard, More on AO3, Open AO3 in Kudos. The Inbox is its own card above it, as on iOS.
+ */
 @Composable
 internal fun AccountAO3Section(
-    unreadCount: Int?,
     palette: SubjectPalette,
     showStartWriting: Boolean = false,
     onStartWriting: () -> Unit = {},
-    onOpenInbox: () -> Unit,
     onOpenPreferences: () -> Unit,
     onOpenDashboard: () -> Unit,
     onOpenMoreOnAO3: () -> Unit,
     onOpenAO3: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionRuleHeader(title = "AO3", gutter = 0.dp)
+        SectionRuleHeader(title = AccountSheetCopy.ON_AO3_SECTION_TITLE, gutter = 0.dp)
         Column(Modifier.fillMaxWidth().subjectPanel()) {
             if (showStartWriting) {
                 AccountPanelNavRow(
@@ -1056,14 +1076,6 @@ internal fun AccountAO3Section(
                 )
                 SubjectRowSeparator()
             }
-            AccountPanelNavRow(
-                title = "Inbox",
-                icon = Icons.Outlined.Inbox,
-                palette = palette,
-                badgeCount = unreadCount,
-                onClick = onOpenInbox
-            )
-            SubjectRowSeparator()
             AccountPanelNavRow(
                 title = "AO3 Preferences",
                 icon = Icons.Outlined.Tune,
@@ -1086,7 +1098,7 @@ internal fun AccountAO3Section(
             )
             SubjectRowSeparator()
             AccountPanelNavRow(
-                title = "Open AO3",
+                title = AccountSheetCopy.OPEN_AO3_TITLE,
                 icon = Icons.Outlined.Public,
                 palette = palette,
                 onClick = onOpenAO3
@@ -1095,21 +1107,28 @@ internal fun AccountAO3Section(
     }
 }
 
-/** iOS `accountKudosSection`: Drafts on This Device (Rich Text beta on), Settings, Backup & Sync, About. */
+/**
+ * iOS `accountKudosSection`: Drafts on This Device (Rich Text beta on), Settings, Backup & Sync
+ * (with the Sync Folder's state), About Kudos (with the version).
+ */
 @Composable
 internal fun AccountKudosSection(
     palette: SubjectPalette,
     onOpenLocalDrafts: (() -> Unit)? = null,
+    /** iOS `AccountSheetCopy.backupSyncDetail`; null shows none. */
+    backupDetail: String? = null,
+    /** iOS `Changelog.currentVersion`. */
+    aboutDetail: String? = null,
     onOpenSettings: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenAbout: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionRuleHeader(title = "Kudos", gutter = 0.dp)
+        SectionRuleHeader(title = AccountSheetCopy.KUDOS_SECTION_TITLE, gutter = 0.dp)
         Column(Modifier.fillMaxWidth().subjectPanel()) {
             if (onOpenLocalDrafts != null) {
                 AccountPanelNavRow(
-                    title = "Drafts on This Device",
+                    title = AccountSheetCopy.LOCAL_DRAFTS_TITLE,
                     icon = Icons.Outlined.Drafts,
                     palette = palette,
                     testTag = "account.localDrafts",
@@ -1128,13 +1147,15 @@ internal fun AccountKudosSection(
                 title = "Backup & Sync",
                 icon = Icons.Outlined.Sync,
                 palette = palette,
+                detail = backupDetail,
                 onClick = onOpenBackup
             )
             SubjectRowSeparator()
             AccountPanelNavRow(
-                title = "About",
+                title = AccountSheetCopy.ABOUT_KUDOS_TITLE,
                 icon = Icons.Outlined.Info,
                 palette = palette,
+                detail = aboutDetail?.takeIf { it.isNotBlank() },
                 onClick = onOpenAbout
             )
         }
@@ -1178,6 +1199,8 @@ private fun AccountPanelNavRow(
     icon: ImageVector,
     palette: SubjectPalette,
     badgeCount: Int? = null,
+    /** iOS `AccountSheetRow.detail`: the trailing value before the chevron. */
+    detail: String? = null,
     testTag: String? = null,
     onClick: () -> Unit
 ) {
@@ -1206,6 +1229,8 @@ private fun AccountPanelNavRow(
             modifier = Modifier.weight(1f)
         )
         if (badgeCount != null && badgeCount > 0) {
+            // iOS `badgeAccessibilityText`: TalkBack says "3 unread", not a bare number.
+            val spoken = AccountSheetCopy.inboxUnreadAccessibilityValue(badgeCount)
             Text(
                 text = badgeCount.compactCount(),
                 color = SubjectPalette.label(tokens.accent),
@@ -1215,6 +1240,15 @@ private fun AccountPanelNavRow(
                 modifier = Modifier
                     .background(tokens.accent, CircleShape)
                     .padding(horizontal = 7.dp, vertical = 2.dp)
+                    .then(if (spoken != null) Modifier.semantics { contentDescription = spoken } else Modifier)
+            )
+        } else if (detail != null) {
+            Text(
+                text = detail,
+                color = tokens.secondaryInk,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                maxLines = 1
             )
         }
         Icon(

@@ -391,9 +391,11 @@ fun AccountInboxPane(
                                     ?: onOpenWeb(commentThreadUrl(item.id))
                             },
                             onReply = reply,
-                            onOpenChapter = item.workId?.let { workId ->
-                                item.chapterPosition?.let { position -> { onOpenChapterComments(workId, item.id, position) } }
-                            },
+                            onOpenChapter = inboxChapterCommentsAction(
+                                item = item,
+                                onOpenChapterComments = onOpenChapterComments,
+                                onOpenWeb = onOpenWeb
+                            ),
                             onToggleSelection = { viewModel.toggleSelection(item) },
                             onMarkRead = {
                                 viewModel.startItemAction(AO3InboxBulkAction.MarkRead, item)
@@ -405,7 +407,8 @@ fun AccountInboxPane(
                         )
                         }
                     }
-                    if (onSeeAll != null) item {
+                    // iOS: only under comments (`onSeeAll`, `!model.items.isEmpty`).
+                    if (onSeeAll != null && state.items.isNotEmpty()) item {
                         AccountInboxSeeAllRow(unreadCount = state.unreadCount, onClick = onSeeAll)
                     }
                     item { Spacer(Modifier.height(12.dp)) }
@@ -516,6 +519,25 @@ private fun inboxSegmentShape(isFirst: Boolean, isLast: Boolean) = RoundedCorner
     bottomEnd = if (isLast) SubjectMetrics.panelRadius else 0.dp,
     bottomStart = if (isLast) SubjectMetrics.panelRadius else 0.dp
 )
+
+/**
+ * iOS `AccountInboxItemRow`'s "Chapter Comments" (menu) and "Open Chapter Comments" (TalkBack):
+ * offered whenever the subject names a chapter. iOS's `openInboxItem(_, focus: .chapter)` opens
+ * the chapter's comments when the Inbox named the work, else the comment's page on AO3.
+ */
+internal fun inboxChapterCommentsAction(
+    item: AO3InboxItem,
+    onOpenChapterComments: (workId: Long, commentId: Long, chapterPosition: Int) -> Unit,
+    onOpenWeb: (String) -> Unit
+): (() -> Unit)? {
+    val position = item.chapterPosition ?: return null
+    val workId = item.workId
+    return if (workId != null) {
+        { onOpenChapterComments(workId, item.id, position) }
+    } else {
+        { onOpenWeb(commentThreadUrl(item.id)) }
+    }
+}
 
 /** iOS `AccountInboxSeeAllRow`: "See All Comments", then "N unread" when there are any. */
 @Composable
