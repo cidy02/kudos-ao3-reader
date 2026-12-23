@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 /// Generated books for the demo library's multi-chapter works (`installFixtureEPUBs`).
@@ -88,4 +89,6 @@ extension DebugLaunchRoute {
         }
         return try MiniZip.archiveData(entries)
     }
+
 }
+#endif
