@@ -79,6 +79,9 @@ note and merge hunks (before 2026-12-20); **adv** means an independent adversari
 | A-049 | FIND-4 signed-in Browse reads | `claude/android-parity-find-4` | green (50960482021) | adv r1 FIX (P1) → r2 FIX (P2) → r3 LAND | 2 | ✅ |
 | A-050 | DATA-12 Backup, Sync Folder, Devices | `claude/android-parity-data-12` | green (50953967914) | adv r1 FIX (P2) → r2 LAND | 2 | ✅ |
 | A-045 | WORK-14 own-profile extras | `claude/android-parity-work-14` | green (50707802399) | adv r1 FIX (2 P2) → r2 LAND | 2 | ✅ |
+| A-051 | SHELL-10 launcher icon, launch screen, in-app mark | `claude/android-parity-shell-10` | green (51149972811) | adv r1 LAND (4 P3) | 2 | ✅ |
+| A-052 | READ-12 sitting snapshot and chapter timing | `claude/android-parity-read-12` | green (51145278064) | adv r1 LAND (3 P3) | 2 | ✅ |
+| A-053 | FIND-5 Privacy Blur in Search and Browse | `claude/android-parity-find-5` | green (51149897340) | adv r1 LAND (4 P3) | 2 | ✅ |
 
 Kokoro (KOKORO-G2P, KOKORO-ENGINE, KOKORO-JOIN) lives on `claude/android-parity-kokoro`, outside
 the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
@@ -107,6 +110,10 @@ the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
 | A-F13 | FIND-3 | Author and account Works filters pass no autocomplete repository (header says Matching but asks nothing); typed-tag casing before AO3 answers; tests for sheet-close cancellation and non-ASCII. |
 | A-F14 | DATA-12 | Disabled Sync Folder row doesn't look disabled; Copy Key status line stale and not a live region; no test of the Replace 1.5 s gate; Sync Details lacks the three remote-file counts. |
 | A-F15 | FIND-4 | Group-of-fandoms exact total cached from a signed-in search shows after sign-out (same on iOS); Search's pull doesn't lift the maintenance hold and keeps a previous account's page after sign-out; a session clear that throws (unwritable storage) still stops half-way, leaving Restoring for good (r3 P3). |
+| A-F16 | SHELL-10 | Splash cap starts in onCreate while KudosApp's 2 s session wait starts at first composition (measure from one point); launch theme leaves the navigation bar transparent with light icons on API 26–30 (phone check); no test of the onFirstPageReady wiring; one Light frame before settings load. |
+| A-F17 | READ-12 | Unmatched place address logged as spine 0 (iOS logs no chapter; match by hrefKey); pace history parsed on the main thread at pause/close; test gaps (own row excluded from pace, Read Aloud switch, unmatched address). Older: no log-reset handling while a sitting is open; close() not cancellation-safe. |
+| A-F18 | FIND-5 | Search keeps a covered work's id selected after a relock (iOS clears it); no screen-level wiring tests for Search and Browse privacy. |
+| A-F19 | FIND-5 | App-wide audit: iOS treats an AO3 work with a blank rating as covered, Android's Library doesn't (AO3 listings already blur it, so one work can be named and blurred on the same screen); revealing an AO3 listing doesn't reveal the saved copy on Android. Owner's call on the rule. |
 | A-F08 | Docs | `docs/KUDOSBACKUP_FORMAT.md` and `docs/SYNC_OPERATION_MATRIX.md` rows 37, 42–46 are out of date (shared docs). |
 
 ## Owner questions open

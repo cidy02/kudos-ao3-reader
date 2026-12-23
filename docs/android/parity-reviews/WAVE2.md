@@ -267,3 +267,9 @@ on round 1; DATA-12 FIX then LAND; FIND-4 FIX, FIX, then LAND. No textual confli
 Combined run 50966284033 on c602bdde: **both jobs passed with no test failures**, lint 0 errors,
 release built. This is the first combined wave 2 run with no failing test, after the second
 test-fixing round.
+
+## Ninth batch: SHELL-10, READ-12, FIND-5
+
+Cut from 2cbb1c51, each adversarially reviewed (`<ID>-REVIEW.md`): all three LAND on round 1, with
+P3s only. Their P3s are rows A-F16 to A-F19 in `docs/android/TASKS_ANDROID.md`; A-F19 is the
+app-wide blank-rating audit that FIND-5's decision 1 asked for. No textual conflicts in the merge.

@@ -2,6 +2,13 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-23: third batch under the review process (Claude, under the owner's grant of 2026-12-13)
+
+- SHELL-10, READ-12 and FIND-5 joined wave 2 after independent adversarial reviews, all LAND on round 1.
+- SHELL-10 adds `androidx.core:core-splashscreen:1.2.0` (Apache-2.0). The launch screen stays up until the first page is drawn, at most 2.5 s; this is Android-only (iOS has no equivalent hold). Its other decisions are in `docs/android/parity-reviews/SHELL-10.md`.
+- READ-12 records sitting snapshots and chapter timing with no schema change. A sitting that switches to Read Aloud stays one row (iOS splits it); an unmatched place counts as spine 0 for now (follow-up A-F17).
+- FIND-5 keeps an AO3 work with a blank rating uncovered in Search and Browse, matching Android's Library rather than iOS. Whether Android should adopt iOS's "undetermined rating is covered" rule everywhere is the app-wide audit row A-F19, for the owner.
+
 ## 2026-12-22: second batch under the review process (Claude, under the owner's grant of 2026-12-13)
 
 - **TEST-FLAKES round 2, FIND-3, DATA-12 join wave 2; FIND-4 is in its third review.** TEST-FLAKES-2 and FIND-3 landed on their first review; DATA-12 needed one fix round (the Sync Folder row could cancel a running export or import, and the Android-only Backup notes had been removed); FIND-4 needed two (an expired session silently re-read the works page anonymously, first while signed in and then at app launch).
