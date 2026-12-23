@@ -158,7 +158,7 @@ struct WorkDetailSkeleton: View {
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
-        content()
+        return content()
             .background { shape.fill(cardFill) }
             .overlay { shape.strokeBorder(cardHairline, lineWidth: 0.5) }
     }
