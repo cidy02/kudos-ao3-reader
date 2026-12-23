@@ -763,8 +763,7 @@ struct ChapterBarsTests {
             let raw = axBlock(object, Selector(("accessibilityFrameBlock"))) {
                 $0.accessibilityFrameBlock?()
             } ?? object.accessibilityFrame
-            let space = window.screen?.coordinateSpace ?? window.windowScene?.screen.coordinateSpace
-            let frame = space.map { window.convert(raw, from: $0) } ?? raw
+            let frame = window.convert(raw, from: window.screen.coordinateSpace)
             if frame.height > 1 { frames.append(frame) }
         }
         guard !object.isAccessibilityElement else { return }
