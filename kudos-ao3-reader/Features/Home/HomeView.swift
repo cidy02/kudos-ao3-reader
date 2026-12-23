@@ -382,8 +382,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     } else if let work = DebugLaunchRoute.homeWork(in: works) {
                         DebugLaunchRoute.installFixtureEPUBs(in: works)
                         if DebugLaunchRoute.wantsSheet("readerend") {
-                            work.lastSpineIndex = 1
-                            work.readiumLocator = #"{"href":"ch2.xhtml","locations":{"progression":1.0,"totalProgression":1.0}}"#
+                            work.lastSpineIndex = DebugLaunchRoute.readerEndSeed(for: work).spineIndex
+                            work.readiumLocator = DebugLaunchRoute.readerEndSeed(for: work).locator
                             work.isFinished = true
                         }
                         path.append(DebugLaunchRoute.opensReader ? .reader(work) : LocalWorkDestination.detail(work))

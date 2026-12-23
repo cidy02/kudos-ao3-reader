@@ -90,5 +90,21 @@ extension DebugLaunchRoute {
         return try MiniZip.archiveData(entries)
     }
 
+    /// `shot:readerend` opens on the last page of the book this work actually has.
+    /// A generated book has one chapter per posted chapter, so a hardcoded `ch2.xhtml`
+    /// lands on chapter 2 of a 30-chapter work. A two-chapter book still ends on `ch2`.
+    struct ReaderEndSeed: Equatable {
+        var spineIndex: Int
+        var locator: String
+    }
+
+    static func readerEndSeed(for work: SavedWork) -> ReaderEndSeed {
+        let chapter = max(work.postedChapterCount, 1)
+        let href = "ch\(chapter).xhtml"
+        return ReaderEndSeed(
+            spineIndex: chapter - 1,
+            locator: #"{"href":"\#(href)","locations":{"progression":1.0,"totalProgression":1.0}}"#
+        )
+    }
 }
 #endif

@@ -495,6 +495,22 @@ struct ChapterBarsTests {
         #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: winter.fileURL).words == [402, 1_102, 202, 702])
     }
 
+    /// Deletes `readerEndSeed(for:)`'s last-chapter math and `shot:readerend` opens
+    /// chapter 2 of the 30-chapter book for "What the River Keeps".
+    @Test func readerEndSeedUsesTheLastChapterOfTheGeneratedBook() {
+        let river = SavedWork(title: "What the River Keeps", author: "undertow")
+        river.chapters = "30/30"
+        let seed = DebugLaunchRoute.readerEndSeed(for: river)
+        #expect(seed.spineIndex == 29)
+        #expect(seed.locator == #"{"href":"ch30.xhtml","locations":{"progression":1.0,"totalProgression":1.0}}"#)
+
+        let two = SavedWork(title: "Sodium Lights", author: "nine_of_wands")
+        two.chapters = "2/2"
+        let short = DebugLaunchRoute.readerEndSeed(for: two)
+        #expect(short.spineIndex == 1)
+        #expect(short.locator.contains("ch2.xhtml"))
+    }
+
     private func restore(_ defaults: UserDefaults, _ key: String, _ value: Any?) {
         if let value {
             defaults.set(value, forKey: key)
