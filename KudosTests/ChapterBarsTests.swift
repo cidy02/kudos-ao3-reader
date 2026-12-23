@@ -220,6 +220,24 @@ struct ChapterBarsTests {
         #expect(model.postedLabel == "12 of 20 posted")
         #expect(model.postedShortLabel == "12 of 20")
         #expect(model.detailPrimaryTitle(fallback: "Read") == "Resume Chapter 7")
+        #expect(model.detailPrimaryTitle(fallback: "Read", short: true) == "Resume Ch 7")
+    }
+
+    /// The demo's shared two-chapter book never matched a 4/6 work, so its bars fell back to one
+    /// height. A generated book measures one uneven chapter per posted chapter.
+    @Test func demoBookForAMultiChapterWorkMeasuresOneUnevenChapterPerPostedChapter() throws {
+        let work = SavedWork(title: "Winter Garden", author: "frostbitten")
+        work.chapters = "4/6"
+        let data = try #require(DebugLaunchRoute.chapteredEPUB(for: work))
+        let url = FileManager.default.temporaryDirectory.appending(path: "demo-\(UUID().uuidString).epub")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let lengths = try EPUBDocument.storyChapterLengths(ofEPUBAt: url)
+        // Each chapter's words plus its two-word "Chapter N" heading.
+        #expect(lengths.words == [402, 1_102, 202, 702])
+        #expect(lengths.positions.count == 4)
+        work.chapters = "2/3"
+        #expect(DebugLaunchRoute.chapteredEPUB(for: work) == nil)
     }
 
     @Test func unknownTotalDrawsPostedBarsAndThreeFadingDotsWithoutDashedBars() {

@@ -1781,8 +1781,8 @@ private struct HomeQueueRow: View {
         let queueFills: [Double]
 
         var isResume: Bool {
-            guard let upNextWork else { return false }
-            return (upNextWork.readingProgress ?? 0) > 0 || upNextWork.readingState == .inProgress
+            // Not `readingProgress`: it guesses 1/N from AO3's chapter count for a work never opened.
+            upNextWork?.hasStartedReading ?? false
         }
 
         var actionTitle: String {

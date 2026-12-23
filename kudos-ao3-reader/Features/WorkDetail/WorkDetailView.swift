@@ -1045,25 +1045,11 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         return remote?.tags ?? []
     }
 
-    var displayStatus: String? {
-        // A local work's completion flag is only meaningful for AO3-sourced imports
-        // (a plain EPUB import has no status), so don't assert WIP for those.
-        if let work = localWork,
-           work.ao3WorkID != nil || WorkTags.ao3WorkID(from: work.sourceURL) != nil {
-            return work.isComplete ? "Complete" : "Work in Progress"
-        }
-        if let complete = remote?.isComplete { return complete ? "Complete" : "Work in Progress" }
-        return nil
-    }
-
-    /// Same rule as `displayStatus`, typed as `WorkCompletionStatus` instead
-    /// of a pre-formatted string — for `WorkTopStatsRow`, which needs the
-    /// real enum to color/symbol-code the completion chip.
+    /// The completion chip. A saved copy uses `SavedWork.completionStatus`, the rule Home and
+    /// Library draw, so a complete import with no AO3 id shows the check here too; the remote
+    /// flag answers only when the copy can't say.
     var displayCompletionStatus: WorkCompletionStatus {
-        if let work = localWork,
-           work.ao3WorkID != nil || WorkTags.ao3WorkID(from: work.sourceURL) != nil {
-            return WorkCompletionStatus(isComplete: work.isComplete)
-        }
+        if let status = localWork?.completionStatus, status != .unknown { return status }
         if let complete = remote?.isComplete { return WorkCompletionStatus(isComplete: complete) }
         return .unknown
     }

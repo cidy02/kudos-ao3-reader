@@ -158,10 +158,11 @@ struct ResumeCardModel {
     }
 
     /// "Read" (the caller's title) until there is a position to resume; "Resume" for a 1/1 work.
-    func detailPrimaryTitle(fallback: String) -> String {
+    /// `short` is the "Ch N" form of the card's own heading, for a pill too narrow for one line.
+    func detailPrimaryTitle(fallback: String, short: Bool = false) -> String {
         guard progress != nil else { return fallback }
         if isOneChapter { return "Resume" }
-        return "Resume Chapter \(chapterNumber)"
+        return short ? "Resume Ch \(chapterNumber)" : "Resume Chapter \(chapterNumber)"
     }
     var postedChapters: Int { SavedWork.postedChapterCount(from: chapters) }
     var totalChapters: Int? {
@@ -356,7 +357,7 @@ struct HomeResumeHero: View {
             model: ResumeCardModel(work: work),
             localWork: work,
             variant: variant,
-            primaryLabel: variant == .next ? "Start" : "Resume",
+            primaryLabel: variant == .next && !work.hasStartedReading ? "Start" : "Resume",
             isBusy: false,
             isInteractive: interactive,
             showsContent: showsContent,
@@ -1132,11 +1133,17 @@ extension WorkResumeCard {
         } else {
             // One line, never broken inside the word: when a pane is too narrow the
             // layout above is what gives, not the label (T-562c N8).
-            // Work Detail's "Resume Chapter 123" is long and keeps wrapping to the card.
+            // Work Detail's "Resume Chapter 123" is long: beside three circle buttons it wrapped,
+            // so it falls back to "Resume Ch 123", and wraps only if even that won't fit.
             HStack(spacing: 8) {
                 primaryIcon
                 if variant == .detail {
-                    title
+                    ViewThatFits(in: .horizontal) {
+                        title
+                        Text(shown.detailPrimaryTitle(fallback: primaryLabel, short: true))
+                        title
+                    }
+                    .accessibilityLabel(title) // VoiceOver says "Chapter", not "C H"
                 } else {
                     title.lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 }
