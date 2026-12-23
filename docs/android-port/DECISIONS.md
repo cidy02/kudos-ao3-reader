@@ -2,6 +2,13 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-23: fourth batch under the review process (Claude, under the owner's grant of 2026-12-13)
+
+- READ-13, DATA-14 and SHELL-14 joined wave 2 after independent adversarial reviews, all LAND on round 1.
+- READ-13: the reader's failure view follows iOS (Close replaces Retry and Back; engine error text hidden). Android keeps "Remove offline copy" for a missing EPUB, and a work no longer in the Library gets its own line. The in-app PDF preview is a follow-up (A-F20).
+- DATA-14: Co-creator requests, Related works and Import works still open AO3's pages in Browse (signed-in only), because Android has no native screens for them yet.
+- SHELL-14: demo sittings attach only to demo works matched by title and author, never by title alone, so a user's own work can't get invented history. Debug builds only.
+
 ## 2026-12-23: third batch under the review process (Claude, under the owner's grant of 2026-12-13)
 
 - SHELL-10, READ-12 and FIND-5 joined wave 2 after independent adversarial reviews, all LAND on round 1.

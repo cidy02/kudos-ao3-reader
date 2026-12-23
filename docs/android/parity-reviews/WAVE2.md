@@ -276,3 +276,8 @@ app-wide blank-rating audit that FIND-5's decision 1 asked for. No textual confl
 
 Combined run 51228406626 on 803bd092: **both jobs passed with no test failures**, lint 0 errors,
 release built. Second fully green combined run in a row.
+
+## Tenth batch: READ-13, DATA-14, SHELL-14
+
+Cut from 73d5cd02, each adversarially reviewed (`<ID>-REVIEW.md`): all three LAND on round 1, with
+P3s only, now rows A-F20 to A-F22. No textual conflicts in the merge.

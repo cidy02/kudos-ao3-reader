@@ -82,9 +82,9 @@ note and merge hunks (before 2026-12-20); **adv** means an independent adversari
 | A-051 | SHELL-10 launcher icon, launch screen, in-app mark | `claude/android-parity-shell-10` | green (51149972811) | adv r1 LAND (4 P3) | 2 | ✅ |
 | A-052 | READ-12 sitting snapshot and chapter timing | `claude/android-parity-read-12` | green (51145278064) | adv r1 LAND (3 P3) | 2 | ✅ |
 | A-053 | FIND-5 Privacy Blur in Search and Browse | `claude/android-parity-find-5` | green (51149897340) | adv r1 LAND (4 P3) | 2 | ✅ |
-| A-054 | READ-13 Reader failure state | `claude/android-parity-read-13` | — | — | 2 | ⏳ |
-| A-055 | DATA-14 Account hub and More on AO3 copy | `claude/android-parity-data-14` | — | — | 2 | ⏳ |
-| A-056 | SHELL-14 Demo library reading history | `claude/android-parity-shell-14` | — | — | 2 | ⏳ |
+| A-054 | READ-13 Reader failure state | `claude/android-parity-read-13` | green (51419950744) | adv r1 LAND (6 P3) | 2 | ✅ |
+| A-055 | DATA-14 Account hub and More on AO3 copy | `claude/android-parity-data-14` | green (51413534506) | adv r1 LAND (3 P3) | 2 | ✅ |
+| A-056 | SHELL-14 Demo library reading history | `claude/android-parity-shell-14` | green (51412697629) | adv r1 LAND (3 P3) | 2 | ✅ |
 
 Kokoro (KOKORO-G2P, KOKORO-ENGINE, KOKORO-JOIN) lives on `claude/android-parity-kokoro`, outside
 the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
@@ -117,6 +117,9 @@ the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
 | A-F17 | READ-12 | Unmatched place address logged as spine 0 (iOS logs no chapter; match by hrefKey); pace history parsed on the main thread at pause/close; test gaps (own row excluded from pace, Read Aloud switch, unmatched address). Older: no log-reset handling while a sitting is open; close() not cancellation-safe. |
 | A-F18 | FIND-5 | Search keeps a covered work's id selected after a relock (iOS clears it); no screen-level wiring tests for Search and Browse privacy. |
 | A-F19 | FIND-5 | App-wide audit: iOS treats an AO3 work with a blank rating as covered, Android's Library doesn't (AO3 listings already blur it, so one work can be named and blurred on the same screen); revealing an AO3 listing doesn't reveal the saved copy on Android. Owner's call on the rule. |
+| A-F20 | READ-13 | Never-downloaded work (reachable from the end card's Up next) gets the generic failure copy with no download hint; Rebuild re-enables before the reload starts, so a double tap can rebuild twice; Remove offline copy stays live during a rebuild; reader close after a rebuild can list the open book as a held copy (older race); in-app PDF preview not built; tests miss the openGeneration no-frame case. |
+| A-F21 | DATA-14 | Backup & Sync detail squeezes the title at 200% text (iOS stacks it); preview row's TalkBack action label probably lost; inbox time spoken in UTC; backup date pattern not locale-ordered; native Co-creator requests and Import works screens not ported; signed-out card copy differs; no test of the unread badge label. |
+| A-F22 | SHELL-14 | Changed affinity test no longer covers a demo with no sittings; demo works in Recently Deleted get no sittings (iOS seeds them); edge-day test doesn't pin slot days. |
 | A-F08 | Docs | `docs/KUDOSBACKUP_FORMAT.md` and `docs/SYNC_OPERATION_MATRIX.md` rows 37, 42–46 are out of date (shared docs). |
 
 ## Owner questions open
