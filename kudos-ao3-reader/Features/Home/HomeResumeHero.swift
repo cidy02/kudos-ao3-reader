@@ -61,7 +61,9 @@ struct ResumeCardModel {
         words = work.wordCount > 0 ? work.wordCount : nil
         kudos = work.kudos > 0 ? work.kudos : nil
         chapters = work.chapters
-        progress = work.readingProgress.map { min(max($0, 0), 1) }
+        // Not `readingProgress` alone: it guesses 1/N for a work never opened, so an
+        // Up next card said "Start" beside a filled Chapter 1 and "33 percent read".
+        progress = work.hasStartedReading ? work.readingProgress.map { min(max($0, 0), 1) } : nil
         chapterProgress = WorkReadingPosition.chapterProgress(from: work.readiumLocator)
         chapterName = WorkReadingPosition.title(from: work.readiumLocator)
         published = work.datePublished

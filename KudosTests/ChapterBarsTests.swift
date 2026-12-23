@@ -547,6 +547,25 @@ struct ChapterBarsTests {
         #expect(QueueUpNextAction.title(for: work) == "Resume")
     }
 
+    /// Deletes the `hasStartedReading` guard in `ResumeCardModel.init(work:)` and the Up next
+    /// card draws a filled Chapter 1, "Chapter 1", and "33 percent read" beside "Start".
+    @Test @MainActor func unopenedMultiChapterCardDrawsNoProgress() {
+        let work = SavedWork(title: "Night Market", author: "lanternlight")
+        work.chapters = "2/3"
+        #expect(work.readingProgress != nil)
+        let model = ResumeCardModel(work: work)
+        #expect(model.progress == nil)
+        #expect(model.displayedChapterName == "Not started")
+        #expect(model.workPercent == 0)
+        #expect(model.chapterBarLayout(lengths: nil).bars.map(\.role) == [
+            .postedUnread, .postedUnread, .notPosted
+        ])
+        work.lastReadDate = Date()
+        let opened = ResumeCardModel(work: work)
+        #expect(opened.progress != nil)
+        #expect(opened.displayedChapterName != "Not started")
+    }
+
     private func restore(_ defaults: UserDefaults, _ key: String, _ value: Any?) {
         if let value {
             defaults.set(value, forKey: key)
