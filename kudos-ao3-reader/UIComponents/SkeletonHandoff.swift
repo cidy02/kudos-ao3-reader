@@ -424,10 +424,6 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             .padding(.bottom, 4)
             .opacity(visual.waitingLineOpacity)
             .accessibilityHidden(true)
-            .animation(
-                .easeOut(duration: SkeletonHandoffTiming.fadeDuration(reduceMotion: reduceMotion)),
-                value: visual.waitingLineOpacity
-            )
     }
 
     private func pulseClock(frozen: Bool) -> SkeletonPulseClock {
