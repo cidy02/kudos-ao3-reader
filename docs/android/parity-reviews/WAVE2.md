@@ -273,3 +273,6 @@ test-fixing round.
 Cut from 2cbb1c51, each adversarially reviewed (`<ID>-REVIEW.md`): all three LAND on round 1, with
 P3s only. Their P3s are rows A-F16 to A-F19 in `docs/android/TASKS_ANDROID.md`; A-F19 is the
 app-wide blank-rating audit that FIND-5's decision 1 asked for. No textual conflicts in the merge.
+
+Combined run 51228406626 on 803bd092: **both jobs passed with no test failures**, lint 0 errors,
+release built. Second fully green combined run in a row.
