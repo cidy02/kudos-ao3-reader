@@ -931,7 +931,7 @@ struct LibrarySectionListView: View {
 
     private func gridCardFooter(for work: SavedWork) -> String? {
         guard kind == .favorites else { return nil }
-        if !work.isFinished, (work.readingProgress ?? 0) > 0 { return nil }
+        if !work.isFinished, (work.startedReadingProgress ?? 0) > 0 { return nil }
         let finishes = finishingSessions.filter { $0.workID == work.id }
         return LibraryFavouriteCardCopy.footer(
             finishCount: finishes.count,

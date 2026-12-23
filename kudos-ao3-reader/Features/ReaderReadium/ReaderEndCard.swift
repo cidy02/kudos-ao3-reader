@@ -48,6 +48,13 @@ struct ReaderEndCard: View {
         )
     }
 
+    /// Button title and VoiceOver label for macOS's Up next badge: "Start" before
+    /// the work is opened and "Resume" once reading has started.
+    static func upNextButtonCopy(for nextWork: SavedWork) -> (title: String, accessibilityLabel: String) {
+        let title = QueueUpNextAction.title(for: nextWork)
+        return (title, "\(title) reading \(nextWork.title)")
+    }
+
     #if os(iOS)
     var chapter: Chapter?
     var onNextChapter: (Int) -> Void = { _ in }
@@ -451,17 +458,18 @@ struct ReaderEndCard: View {
     @ViewBuilder
     private func startNextWorkButton(for nextWork: SavedWork) -> some View {
         if let onStartNextWork {
+            let copy = Self.upNextButtonCopy(for: nextWork)
             Button(action: { onStartNextWork(nextWork) }) {
-                startBadge
+                startBadge(title: copy.title)
             }
             .buttonStyle(.plain)
             .minimumHitTarget()
-            .accessibilityLabel("Start reading \(nextWork.title)")
+            .accessibilityLabel(copy.accessibilityLabel)
         }
     }
 
-    private var startBadge: some View {
-        Text("Start")
+    private func startBadge(title: String) -> some View {
+        Text(title)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.accentInk)
             .padding(.horizontal, 14)

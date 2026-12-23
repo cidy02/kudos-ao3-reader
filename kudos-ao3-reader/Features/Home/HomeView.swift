@@ -1463,7 +1463,7 @@ private struct HomeProfileAvatar: View {
     }
 }
 
-private struct HomeNewChapterRow: View {
+struct HomeNewChapterRow: View {
     var work: SavedWork?
     var remote: AO3WorkSummary?
     var isSelecting: Bool = false
@@ -1601,15 +1601,7 @@ private struct HomeNewChapterRow: View {
 
     private var chapterBarLayout: ChapterBarLayout {
         if let work {
-            return ChapterBarModel.layout(
-                chapters: work.chapters,
-                progress: work.readingProgress,
-                isFinished: work.isFinished,
-                weights: chapterLengths?.positions,
-                heights: chapterLengths?.words,
-                newChapterCount: newCount,
-                scale: .row
-            )
+            return Self.chapterBarLayout(for: work, chapterLengths: chapterLengths, newCount: newCount)
         }
         if let remote = displayedRemote {
             return ChapterBarModel.layout(
@@ -1621,6 +1613,22 @@ private struct HomeNewChapterRow: View {
             )
         }
         return ChapterBarLayout()
+    }
+
+    static func chapterBarLayout(
+        for work: SavedWork,
+        chapterLengths: ChapterLengths? = nil,
+        newCount: Int = 0
+    ) -> ChapterBarLayout {
+        ChapterBarModel.layout(
+            chapters: work.chapters,
+            progress: work.startedReadingProgress,
+            isFinished: work.isFinished,
+            weights: chapterLengths?.positions,
+            heights: chapterLengths?.words,
+            newChapterCount: newCount,
+            scale: .row
+        )
     }
 
     var body: some View {

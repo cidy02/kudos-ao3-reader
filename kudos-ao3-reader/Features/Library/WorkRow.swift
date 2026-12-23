@@ -179,24 +179,11 @@ struct WorkRow: View {
     }
 
     private var chapterBarLayout: ChapterBarLayout {
-        ChapterBarModel.layout(
-            chapters: work.chapters,
-            progress: work.readingProgress,
-            isFinished: work.isFinished,
-            weights: chapterLengths?.positions,
-            heights: chapterLengths?.words,
-            newChapterCount: badgeCount,
-            scale: .row
-        )
+        Self.chapterBarLayout(for: work, chapterLengths: chapterLengths, badgeCount: badgeCount)
     }
 
     private var chapterProgressLabel: String? {
-        ChapterBarGeometry.progressLabel(
-            chapters: work.chapters,
-            progress: work.readingProgress,
-            isFinished: work.isFinished,
-            weights: chapterLengths?.positions
-        )
+        Self.chapterProgressLabel(for: work, chapterLengths: chapterLengths)
     }
 
     enum SelectionEdge: Equatable {
@@ -320,9 +307,7 @@ struct WorkRow: View {
     // MARK: - Standard
 
     private var standardProgress: Double? {
-        if work.isFinished { return 1 }
-        guard let progress = work.readingProgress, progress > 0 else { return nil }
-        return progress
+        Self.standardProgress(for: work)
     }
 
     @ViewBuilder
@@ -616,6 +601,42 @@ struct WorkRowExpandButton: View {
             $0.disablesAnimations = true
         }
         .accessibilityLabel(expanded ? "Show less" : "Show more")
+    }
+}
+
+extension WorkRow {
+    static func chapterBarLayout(
+        for work: SavedWork,
+        chapterLengths: ChapterLengths? = nil,
+        badgeCount: Int = 0
+    ) -> ChapterBarLayout {
+        ChapterBarModel.layout(
+            chapters: work.chapters,
+            progress: work.startedReadingProgress,
+            isFinished: work.isFinished,
+            weights: chapterLengths?.positions,
+            heights: chapterLengths?.words,
+            newChapterCount: badgeCount,
+            scale: .row
+        )
+    }
+
+    static func chapterProgressLabel(
+        for work: SavedWork,
+        chapterLengths: ChapterLengths? = nil
+    ) -> String? {
+        ChapterBarGeometry.progressLabel(
+            chapters: work.chapters,
+            progress: work.startedReadingProgress,
+            isFinished: work.isFinished,
+            weights: chapterLengths?.positions
+        )
+    }
+
+    static func standardProgress(for work: SavedWork) -> Double? {
+        if work.isFinished { return 1 }
+        guard let progress = work.startedReadingProgress, progress > 0 else { return nil }
+        return progress
     }
 }
 

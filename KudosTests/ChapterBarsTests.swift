@@ -595,6 +595,42 @@ struct ChapterBarsTests {
         #expect(opened.displayedChapterName != "Not started")
     }
 
+    /// Deletes `startedReadingProgress` on `WorkRow`, `WorkCoverCard`, or
+    /// `HomeNewChapterRow` and an unopened 2/3 work fills Chapter 1 / prints "Ch 1 · 33%".
+    /// Deletes `QueueUpNextAction.title(for:)` in `ReaderEndCard.upNextButtonCopy(for:)`
+    /// and macOS Up next still says "Start" for an in-progress work.
+    @Test @MainActor func unopenedMultiChapterRowsCoversAndReaderEndUpNextMatchStartedState() {
+        let work = SavedWork(title: "Three Chapters", author: "Author")
+        work.chapters = "2/3"
+        #expect(work.hasStartedReading == false)
+        #expect(work.readingProgress != nil)
+        #expect(work.startedReadingProgress == nil)
+
+        #expect(WorkRow.chapterBarLayout(for: work).bars.map(\.role) == [
+            .postedUnread, .postedUnread, .notPosted
+        ])
+        #expect(WorkRow.chapterProgressLabel(for: work) == nil)
+        #expect(WorkRow.standardProgress(for: work) == nil)
+        #expect(WorkCoverCard.resolvedProgress(for: work) == nil)
+        #expect(HomeNewChapterRow.chapterBarLayout(for: work, newCount: 1).bars.map(\.role) == [
+            .postedUnread, .newChapter, .notPosted
+        ])
+        let unopenedCopy = ReaderEndCard.upNextButtonCopy(for: work)
+        #expect(unopenedCopy.title == "Start")
+        #expect(unopenedCopy.accessibilityLabel == "Start reading Three Chapters")
+
+        work.lastReadDate = Date()
+        #expect(work.startedReadingProgress != nil)
+        #expect(WorkRow.chapterBarLayout(for: work).bars.first?.role != .postedUnread)
+        #expect(WorkRow.chapterProgressLabel(for: work) != nil)
+        #expect(WorkRow.standardProgress(for: work) != nil)
+        #expect(WorkCoverCard.resolvedProgress(for: work) != nil)
+        #expect(HomeNewChapterRow.chapterBarLayout(for: work).bars.first?.role != .postedUnread)
+        let startedCopy = ReaderEndCard.upNextButtonCopy(for: work)
+        #expect(startedCopy.title == "Resume")
+        #expect(startedCopy.accessibilityLabel == "Resume reading Three Chapters")
+    }
+
     #if os(iOS)
     /// Deletes the detail `ViewThatFits` in `primaryLabelContent` (or its `"Resume"`
     /// compact candidate) and the narrow Resume pill wraps "Resume Chapter N" again.

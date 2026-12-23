@@ -742,6 +742,13 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         return lastScrollFraction > 0 ? lastScrollFraction : nil
     }
 
+    /// Reading progress only after the user has opened the work. `readingProgress`
+    /// falls back to `(lastSpineIndex + 1) / total` for legacy multi-chapter works,
+    /// which otherwise paints Chapter 1 as read on an unopened work.
+    var startedReadingProgress: Double? {
+        hasStartedReading ? readingProgress : nil
+    }
+
     /// Short progress label for the Reading Now / Recently Opened cards: the legacy
     /// reader's chapter, else the Readium reader's overall percent.
     var readingProgressLabel: String? {

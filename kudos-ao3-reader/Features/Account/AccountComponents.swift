@@ -567,10 +567,10 @@ struct AccountWorksCompactGrid<Accessory: View>: View {
     @ViewBuilder
     private func compactCard(for entry: CanonicalWork) -> some View {
         if let work = entry.local, gate.isBlurred(entry, enabled: hideMature, mode: matureMode) {
-            SensitiveWorkCoverCard(work: work, progress: work.readingProgress, twin: entry.remote)
+            SensitiveWorkCoverCard(work: work, progress: work.startedReadingProgress, twin: entry.remote)
         } else if let work = entry.local, !gate.isHidden(entry, enabled: hideMature, mode: matureMode) {
             NavigationLink(value: WorkCardTap.destination(for: work)) {
-                SensitiveWorkCoverCard(work: work, progress: work.readingProgress, twin: entry.remote)
+                SensitiveWorkCoverCard(work: work, progress: work.startedReadingProgress, twin: entry.remote)
             }
             .buttonStyle(.cardPress)
             .localWorkContextMenu(work: work)
