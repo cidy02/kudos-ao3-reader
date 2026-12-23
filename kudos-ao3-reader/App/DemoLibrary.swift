@@ -78,6 +78,8 @@ enum DemoLibrary {
         guard !existing.contains(where: { $0.title == samples[0].title }) else {
             seedRecentlyDeleted(in: context)
             seedReadingHistory(in: context)
+            // A later launch, not only the first: an older seed left zero-filled files.
+            installDemoChapterBooks(in: existing)
             return
         }
 
@@ -162,6 +164,14 @@ enum DemoLibrary {
         try? context.save()
         seedRecentlyDeleted(in: context)
         seedReadingHistory(in: context)
+        installDemoChapterBooks(in: works)
+    }
+
+    /// Chapter bars read the file. Only the seeded titles are touched, so a real
+    /// library that happens to share this store is left alone.
+    private static func installDemoChapterBooks(in works: [SavedWork]) {
+        let titles = Set(samples.map(\.title))
+        DebugLaunchRoute.installFixtureEPUBs(in: works.filter { titles.contains($0.title) })
     }
 
     /// One work and one collection in Recently Deleted, so that screen has rows.
@@ -221,7 +231,8 @@ enum DemoLibrary {
         try? FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true
         )
-        try? Data(repeating: 0, count: 2_048).write(to: url)
+        let bytes = DebugLaunchRoute.chapteredEPUB(for: work) ?? Data(repeating: 0, count: 2_048)
+        try? bytes.write(to: url)
     }
 
     /// Sources on the first demo queue for the Queue-Sources shots. Each is stamped
@@ -1149,17 +1160,22 @@ enum DebugLaunchRoute {
         return HomeSectionKind(rawValue: String(value.dropFirst("homesection:".count)))
     }
 
-    /// With `-KudosFixtureDir`, demo works get the fixture EPUB in place of the
-    /// zero-filled placeholder, so the reader has a real book to open.
+    /// With `-KudosFixtureDir`, one- and two-chapter demo works get `demo_work.epub`
+    /// in place of the zero-filled placeholder. A generated multi-chapter book does
+    /// not need that directory: without it the bars on Home, Library and Queues
+    /// stayed one height. A missing fixture must not skip the generated book.
     static func installFixtureEPUBs(in works: [SavedWork]) {
-        guard let directory = DemoNetworkBlock.fixtureDirectory else { return }
         // A well-formed XHTML book; `sample.epub` is bare XML and renders unstyled.
-        let source = directory.appendingPathComponent("demo_work.epub")
-        guard let epub = try? Data(contentsOf: source) else { return }
+        let shared = DemoNetworkBlock.fixtureDirectory
+            .map { $0.appendingPathComponent("demo_work.epub") }
+            .flatMap { try? Data(contentsOf: $0) }
         for work in works {
             let url = work.fileURL
-            let payload = chapterEndNoteEPUB(for: work) ?? chapteredEPUB(for: work) ?? epub
-            // Demo works only ever hold a placeholder or this book.
+            guard let payload = chapterEndNoteEPUB(for: work) ?? chapteredEPUB(for: work) ?? shared else {
+                continue
+            }
+            // Demo works only ever hold a placeholder or this book. A missing file
+            // stays missing: off-device samples have no EPUB on purpose.
             guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   size != payload.count else { continue }
             try? payload.write(to: url)

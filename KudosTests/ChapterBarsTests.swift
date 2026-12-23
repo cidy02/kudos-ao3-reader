@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Kudos
 
@@ -407,4 +408,99 @@ struct ChapterBarsTests {
         let rowOpenFresh = ChapterBarGeometry.layout(planned: nil, posted: 5, newChapterCount: 1, scale: .row)
         #expect(rowOpenFresh.accessibilityLabel == "1 new chapter, 5 posted, total not set by the author")
     }
+
+    /// Deletes `chapteredEPUB` from `installFixtureEPUBs` (or its early return when
+    /// `-KudosFixtureDir` / `demo_work.epub` is missing) and a placeholder stays flat.
+    @Test func installFixtureEPUBsWritesGeneratedChaptersWhenTheFixtureBookIsMissing() throws {
+        let defaults = UserDefaults.standard
+        let oldFixture = defaults.object(forKey: "KudosFixtureDir")
+        let oldRoute = defaults.object(forKey: "KudosDebugRoute")
+        let empty = FileManager.default.temporaryDirectory
+            .appending(path: "fixture-\(UUID().uuidString)")
+        defer {
+            restore(defaults, "KudosFixtureDir", oldFixture)
+            restore(defaults, "KudosDebugRoute", oldRoute)
+            try? FileManager.default.removeItem(at: empty)
+        }
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        defaults.removeObject(forKey: "KudosDebugRoute")
+
+        let work = SavedWork(title: "Winter Garden", author: "frostbitten")
+        work.chapters = "4/6"
+        let url = work.fileURL
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        defaults.removeObject(forKey: "KudosFixtureDir")
+        try Data(repeating: 0, count: 2_048).write(to: url)
+        DebugLaunchRoute.installFixtureEPUBs(in: [work])
+        let missingDirectory = try EPUBDocument.storyChapterLengths(ofEPUBAt: url)
+        #expect(missingDirectory.words == [402, 1_102, 202, 702])
+
+        defaults.set(empty.path, forKey: "KudosFixtureDir")
+        try Data(repeating: 0, count: 2_048).write(to: url)
+        DebugLaunchRoute.installFixtureEPUBs(in: [work])
+        let missingBook = try EPUBDocument.storyChapterLengths(ofEPUBAt: url)
+        #expect(missingBook.words == [402, 1_102, 202, 702])
+
+        defaults.removeObject(forKey: "KudosFixtureDir")
+        let two = SavedWork(title: "Night Market", author: "lanternlight")
+        two.chapters = "2/3"
+        let twoURL = two.fileURL
+        try Data(repeating: 0, count: 2_048).write(to: twoURL)
+        defer { try? FileManager.default.removeItem(at: twoURL) }
+        DebugLaunchRoute.installFixtureEPUBs(in: [two])
+        #expect(try twoURL.resourceValues(forKeys: [.fileSizeKey]).fileSize == 2_048)
+    }
+
+    /// Deletes `installDemoChapterBooks` from a later `seedIfRequested` (or `chapteredEPUB`
+    /// from `writePlaceholder`) and Home, Library and Queues keep one-height bars.
+    @Test @MainActor func freshDemoLaunchMeasuresUnevenChaptersWithoutAFixtureDirectory() throws {
+        let defaults = UserDefaults.standard
+        let oldDemo = defaults.object(forKey: "KudosDemoLibrary")
+        let oldFixture = defaults.object(forKey: "KudosFixtureDir")
+        let oldRoute = defaults.object(forKey: "KudosDebugRoute")
+        defer {
+            restore(defaults, "KudosDemoLibrary", oldDemo)
+            restore(defaults, "KudosFixtureDir", oldFixture)
+            restore(defaults, "KudosDebugRoute", oldRoute)
+        }
+        defaults.set(true, forKey: "KudosDemoLibrary")
+        defaults.removeObject(forKey: "KudosFixtureDir")
+        defaults.removeObject(forKey: "KudosDebugRoute")
+
+        let schema = Schema([
+            SavedWork.self, ReadingQueue.self, SavedSearch.self, QueueSavedSearchLink.self,
+            WorkCollection.self, Tag.self, ReadingSession.self
+        ])
+        let container = try ModelContainer(
+            for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        defer {
+            let seeded = (try? context.fetch(FetchDescriptor<SavedWork>())) ?? []
+            for work in seeded { try? FileManager.default.removeItem(at: work.fileURL) }
+        }
+        DemoLibrary.seedIfRequested(in: context)
+        let works = try context.fetch(FetchDescriptor<SavedWork>())
+        let winter = try #require(works.first { $0.title == "Winter Garden" })
+        let sodium = try #require(works.first { $0.title == "Sodium Lights" })
+        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: winter.fileURL).words == [402, 1_102, 202, 702])
+        #expect(try sodium.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize == 2_048)
+
+        try Data(repeating: 0, count: 2_048).write(to: winter.fileURL)
+        DemoLibrary.seedIfRequested(in: context)
+        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: winter.fileURL).words == [402, 1_102, 202, 702])
+    }
+
+    private func restore(_ defaults: UserDefaults, _ key: String, _ value: Any?) {
+        if let value {
+            defaults.set(value, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
 }
