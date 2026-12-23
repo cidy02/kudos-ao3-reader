@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -43,6 +44,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -79,10 +83,11 @@ fun AccountMoreOnAO3Screen(
         item {
             // Below the status bar and the shell's floating back row, as the Settings hub does.
             Spacer(Modifier.height(WindowInsets.systemBars.asPaddingValues().calculateTopPadding() + 56.dp))
+            // iOS titles this screen "Open AO3" (`subjectScreenWash(title:)`) and has no subtitle;
+            // the AO3 section's footnote says where its pages open.
             SubjectHeaderBlock(
                 kicker = "AO3 Account",
-                title = "More on AO3",
-                subtitle = "Opens on AO3 in Browse",
+                title = MoreOnAO3.SCREEN_TITLE,
                 palette = palette,
                 gutter = SubjectMetrics.accountGutter
             )
@@ -100,14 +105,21 @@ fun AccountMoreOnAO3Screen(
                     ) {
                         section.rows.forEachIndexed { index, row ->
                             if (index > 0) SubjectRowSeparator()
+                            val url = MoreOnAO3.url(row.target, username)
                             SubjectFormRow(
                                 label = row.title,
+                                // A row that needs the account is dimmed and does nothing signed out,
+                                // as iOS's `.disabled(isDisabled).opacity(0.45)`.
+                                modifier = if (url == null) {
+                                    Modifier
+                                        .alpha(MoreOnAO3.DISABLED_ALPHA)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .semantics { disabled() }
+                                } else Modifier,
                                 // iOS's glyph in the accent before each row; Android's had none.
                                 leadingIcon = row.icon,
                                 showsDisclosure = true,
-                                // A page of the reader's own has no address when signed out:
-                                // the row does nothing, as on iOS.
-                                onClick = { MoreOnAO3.url(row.target, username)?.let(onOpenWeb) }
+                                onClick = url?.let { address -> { onOpenWeb(address) } }
                             )
                         }
                     }
@@ -132,14 +144,25 @@ fun AccountMoreOnAO3Screen(
  *
  * Each row used to hand the browser a bare path ("collections", "works/new"). The browser
  * keeps to AO3's own https addresses, refused it, and closed: **no row on this screen opened
- * anything.** The rows were also a different set from iOS's. Now every row has iOS's title
- * and a full address: a page of the reader's own (`/users/<name>/<suffix>`) or a site-wide
- * one, as `AccountExternalNavCard.Target` has it.
+ * anything.** Now every row has a full address: a page of the reader's own
+ * (`/users/<name>/<suffix>`) or a site-wide one, as `AccountExternalNavCard.Target` has it.
+ *
+ * DATA-14: sections, headings, row titles and order follow iOS's `body` and its four panels
+ * (`yourAccountPanel`, `archivePanel`, `postAndManagePanel`, `challengesPanel`). Three iOS rows
+ * open a native screen Android does not have yet ("Co-creator requests" and "Related works"
+ * open `WritingRequestsView`, "Import works" opens `ImportWorkView`); here they open the same
+ * request or import page on AO3 in Browse, and, as iOS's `nativeUserRow`, only when signed in.
  */
 internal object MoreOnAO3 {
     sealed interface Target {
         data class User(val suffix: String) : Target
         data class Site(val path: String) : Target
+
+        /**
+         * A site-wide page standing in for an iOS native screen that needs the account
+         * (`nativeUserRow`, disabled signed out). Has no address when nobody is signed in.
+         */
+        data class SignedInSite(val path: String) : Target
     }
 
     data class Row(val title: String, val target: Target, val icon: ImageVector)
@@ -147,63 +170,94 @@ internal object MoreOnAO3 {
 
     private fun user(title: String, suffix: String, icon: ImageVector) = Row(title, Target.User(suffix), icon)
     private fun site(title: String, path: String, icon: ImageVector) = Row(title, Target.Site(path), icon)
+    private fun signedInSite(title: String, path: String, icon: ImageVector) =
+        Row(title, Target.SignedInSite(path), icon)
+
+    /** iOS `AO3MoreOnAO3Route`: the routes that are easy to point at the wrong AO3 path. */
+    object Route {
+        const val IMPORT_WORK = "/works/new?import=true"
+        const val EDIT_WORKS_IN_BULK = "works/show_multiple"
+        const val COLLECTION_ITEMS = "collection_items"
+        const val INVITATIONS = "invitations"
+    }
+
+    /** iOS `AO3ArchivePage`, in `archivePanel`'s order. */
+    enum class ArchivePage(val path: String, val title: String, val icon: ImageVector) {
+        Faqs("/faq", "FAQ", Icons.Outlined.QuestionAnswer),
+        TermsOfService("/tos", "Terms of Service", Icons.Outlined.Description),
+        ContentPolicy("/content", "Content Policy", Icons.AutoMirrored.Outlined.Article),
+        Donate("/donate", "Donate to the OTW", Icons.Outlined.FavoriteBorder),
+        Support("/support", "Support and feedback", Icons.AutoMirrored.Outlined.HelpOutline),
+        ReportAbuse("/abuse_reports/new", "Report abuse", Icons.Outlined.ReportProblem),
+        PrivacyPolicy("/privacy", "Privacy policy", Icons.Outlined.PanTool)
+    }
+
+    const val CREATOR_TOOLS_FOOTNOTE =
+        "These open your AO3 pages in Browse. You can find works, series, bookmarks, history and inbox " +
+            "in the Reading, Writing and Activity sections of Account."
+    const val ARCHIVE_FOOTNOTE = "These open AO3 in the in-app browser."
+    const val SCREEN_TITLE = "Open AO3"
+    const val DISABLED_ALPHA = 0.45f
 
     val sections = listOf(
         Section(
-            "Post and manage",
-            listOf(
-                site("Post new work", "/works/new", Icons.Outlined.Edit),
-                site("Import work", "/works/new?import=true", Icons.Outlined.FileDownload),
-                user("Edit works in bulk", "works/show_multiple", Icons.Outlined.Checklist),
-                user("Manage collection items", "collection_items", Icons.Outlined.CollectionsBookmark),
-                user("Related works", "related_works", Icons.AutoMirrored.Outlined.CallSplit),
-                user("Drafts", "works/drafts", Icons.Outlined.Drafts)
-            ),
-            "These open your AO3 pages in Browse. You can find works, series, bookmarks, history and inbox " +
-                "in the Reading, Writing and Activity sections of Account."
-        ),
-        Section(
-            "Challenges",
-            listOf(
-                user("Sign-ups", "signups", Icons.Outlined.EditNote),
-                user("Assignments", "assignments", Icons.AutoMirrored.Outlined.Assignment),
-                user("Claims", "claims", Icons.Outlined.Flag),
-                user("Gifts given and received", "gifts", Icons.Outlined.CardGiftcard)
-            )
-        ),
-        Section(
             "Your account",
             listOf(
+                user("Gifts", "gifts", Icons.Outlined.CardGiftcard),
+                user("Claims", "claims", Icons.Outlined.Flag),
+                // iOS: native `WritingRequestsView`. Android: AO3's co-creator requests page.
+                user("Co-creator requests", "creatorships", Icons.Outlined.PersonAdd),
+                user("Invitations", Route.INVITATIONS, Icons.Outlined.Email),
+                // iOS: native `ImportWorkView` sheet. Android: AO3's import form, signed in only.
+                signedInSite("Import works", Route.IMPORT_WORK, Icons.Outlined.FileDownload),
                 user("Profile", "profile", Icons.Outlined.Badge),
-                user("Invitations", "invitations", Icons.Outlined.Email),
                 user("Skins and site styles", "skins", Icons.Outlined.Palette),
                 user("Pseuds", "pseuds", Icons.Outlined.People),
-                user("Co-Creator Requests", "creatorships", Icons.Outlined.PersonAdd),
                 user("Statistics", "stats", Icons.Outlined.BarChart)
             )
         ),
         Section(
-            "The archive",
+            "AO3",
+            ArchivePage.entries.map { site(it.title, it.path, it.icon) },
+            ARCHIVE_FOOTNOTE
+        ),
+        Section(
+            "Post and Manage",
             listOf(
-                site("Support and feedback", "/support", Icons.AutoMirrored.Outlined.HelpOutline),
-                site("Report abuse", "/abuse_reports/new", Icons.Outlined.ReportProblem),
-                site("Terms of Service", "/tos", Icons.Outlined.Description),
-                site("Content policy", "/content", Icons.AutoMirrored.Outlined.Article),
-                site("Privacy policy", "/privacy", Icons.Outlined.PanTool),
-                site("FAQs", "/faq", Icons.Outlined.QuestionAnswer),
-                site("Donate to the OTW", "/donate", Icons.Outlined.FavoriteBorder)
+                site("Post new work", "/works/new", Icons.Outlined.Edit),
+                user("Edit works in bulk", Route.EDIT_WORKS_IN_BULK, Icons.Outlined.Checklist),
+                user("Manage collection items", Route.COLLECTION_ITEMS, Icons.Outlined.CollectionsBookmark),
+                // iOS: native `WritingRequestsView`. Android: AO3's related works page.
+                user("Related works", "related_works", Icons.AutoMirrored.Outlined.CallSplit),
+                user("Drafts", "works/drafts", Icons.Outlined.Drafts)
             ),
-            "These public AO3 pages open in Browse. You don't need to sign in to view them."
+            CREATOR_TOOLS_FOOTNOTE
+        ),
+        Section(
+            "Challenges",
+            listOf(
+                user("Sign-Ups", "signups", Icons.Outlined.EditNote),
+                user("Assignments", "assignments", Icons.AutoMirrored.Outlined.Assignment)
+            )
         )
     )
 
-    /** The full address, or null for a page of the reader's own when nobody is signed in. */
-    fun url(target: Target, username: String?): String? = when (target) {
-        // As iOS's `siteWideURL` and `userURL`: one slash before a path, none after the account's root.
-        is Target.Site -> "https://archiveofourown.org/${target.path.removePrefix("/")}"
-        is Target.User -> username?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
-            val encoded = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-            "https://archiveofourown.org/users/$encoded" + target.suffix.takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty()
+    /** iOS `AccountExternalNavCard.Target.requiresAuth` and `nativeUserRow`'s signed-out state. */
+    fun requiresSignIn(target: Target): Boolean = target !is Target.Site
+
+    /** The full address, or null for a row that needs the account when nobody is signed in. */
+    fun url(target: Target, username: String?): String? {
+        val signedInName = username?.trim()?.takeIf { it.isNotEmpty() }
+        return when (target) {
+            // As iOS's `siteWideURL` and `userURL`: one slash before a path, none after the account's root.
+            is Target.Site -> siteUrl(target.path)
+            is Target.SignedInSite -> signedInName?.let { siteUrl(target.path) }
+            is Target.User -> signedInName?.let { name ->
+                val encoded = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+                "https://archiveofourown.org/users/$encoded" + target.suffix.takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty()
+            }
         }
     }
+
+    private fun siteUrl(path: String) = "https://archiveofourown.org/${path.removePrefix("/")}"
 }
