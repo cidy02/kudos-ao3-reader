@@ -34,6 +34,18 @@ struct SkeletonHandoffTests {
 
     // MARK: State machine (brief section 6, the cases this pilot owns)
 
+    @Test func openingAlreadyResolvedDoesNotGrowASkeletonLater() {
+        let opened = LoadingHandoffState.initialResolvedAt(phase: .loaded, now: start)
+        #expect(opened == start)
+        #expect(LoadingHandoffState.initialResolvedAt(phase: .empty, now: start) == start)
+        #expect(LoadingHandoffState.initialResolvedAt(phase: .failed, now: start) == start)
+        #expect(LoadingHandoffState.initialResolvedAt(phase: .loading, now: start) == nil)
+        // The view stores that instant. A clock tick seconds later still passes through.
+        let later = visual(phase: .loaded, resolved: 0, at: 10, waiting: false)
+        #expect(later.passesThrough)
+        #expect(!later.skeletonWasShown)
+    }
+
     @Test func dataAt50msNeverShowsASkeleton() {
         let early = visual(phase: .loading, resolved: nil, at: 0.040, waiting: false)
         #expect(!early.showsSkeleton)

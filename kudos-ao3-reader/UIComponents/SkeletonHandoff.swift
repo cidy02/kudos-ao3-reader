@@ -113,6 +113,13 @@ enum LoadingHandoffState {
         elapsed + boundarySlack >= mark
     }
 
+    /// A screen that opens already resolved records that instant. Leaving
+    /// `resolvedAt` nil makes a late clock tick treat "opened loaded" as a slow
+    /// load and flash the skeleton.
+    static func initialResolvedAt(phase: LoadingHandoffPhase, now: Date) -> Date? {
+        phase == .loading ? nil : now
+    }
+
     static func visual(_ input: LoadingHandoffInputs) -> LoadingHandoffVisual {
         if input.phase == .loading {
             return loadingVisual(input)
@@ -254,8 +261,8 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @State private var startedAt = Date()
-    @State private var now = Date()
+    @State private var startedAt: Date
+    @State private var now: Date
     @State private var resolvedAt: Date?
     @State private var focusWasOnLoading = false
     @State private var didArrive = false
@@ -282,6 +289,10 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
         self.content = content
         self.failure = failure
         self.empty = empty
+        let opened = Date()
+        _startedAt = State(initialValue: opened)
+        _now = State(initialValue: opened)
+        _resolvedAt = State(initialValue: LoadingHandoffState.initialResolvedAt(phase: phase, now: opened))
     }
 
     var body: some View {
