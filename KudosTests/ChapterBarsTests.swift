@@ -1,7 +1,16 @@
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
+import UIKit
 @testable import Kudos
+
+/// The Resume button as hosted. `width` and `height` are the button, not the card.
+private struct HostedResumeButton {
+    var frame: CGRect
+    var width: CGFloat { frame.width }
+    var height: CGFloat { frame.height }
+}
 
 /// T-477: bar widths (I-15), read / current / posted / unposted, and the
 /// chapter-length cache dropping a record when the file changes.
@@ -569,6 +578,53 @@ struct ChapterBarsTests {
         #expect(opened.displayedChapterName != "Not started")
     }
 
+    /// Deletes the detail `ViewThatFits` in `primaryLabelContent` and the narrow
+    /// Resume pill wraps "Resume Chapter N" again. The accessibility-size case
+    /// still has to reach that label inside the card.
+    @Test @MainActor func detailResumePillStaysOneLineAndReachable() throws {
+        let model = resumeCard(chapters: "20/40", progress: 0.4, chapterName: "Chapter 20")
+        let full = "Resume Chapter 20"
+        let short = "Resume Ch 20"
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading") == full)
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading", short: true) == short)
+
+        let traits = UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
+        let font = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traits)
+        func textWidth(_ text: String) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: font]).width
+        }
+        let fullWidth = textWidth(full)
+        let shortWidth = textWidth(short)
+        #expect(shortWidth + 8 < fullWidth)
+
+        let wideProbe = try hostedResumeButton(model, width: 640, height: 900, size: .xxxLarge, label: full)
+        let chrome = 640 - wideProbe.width
+        // Button padding and the play icon sit inside the measured button.
+        let interior: CGFloat = 76
+        let slot = shortWidth + (fullWidth - shortWidth) * 0.35
+        let narrowCard = slot + interior + chrome
+        let narrow = try hostedResumeButton(
+            model, width: narrowCard, height: 900, size: .xxxLarge, label: full
+        )
+        let wide = try hostedResumeButton(
+            model, width: 900, height: 900, size: .xxxLarge, label: full
+        )
+        // The full title does not fit this button on one line. ViewThatFits takes
+        // "Resume Ch 20" instead, so the button stays as short as the wide one.
+        #expect(abs(narrow.height - wide.height) < 2)
+        #expect(narrow.frame.minX >= -1)
+        #expect(narrow.frame.maxX <= narrowCard + 1)
+
+        let accessible = try hostedResumeButton(
+            model, width: 320, height: 2_400, size: .accessibility5, label: full
+        )
+        #expect(accessible.frame.minX >= -1)
+        #expect(accessible.frame.maxX <= 321)
+        #expect(accessible.frame.minY >= -1)
+        #expect(accessible.frame.maxY <= 2_401)
+        #expect(accessible.height > 20)
+    }
+
     /// Deletes `isDemoOwnedEPUB(at:)`'s guard in `installFixtureEPUBs` and a debug
     /// route replaces a downloaded EPUB — including one titled like a demo sample.
     @Test func installLeavesADownloadedEPUBAndRewritesOnlyDemoOwnedFiles() throws {
@@ -603,6 +659,123 @@ struct ChapterBarsTests {
             402, 1_102, 202, 702, 602, 902, 302, 1_302
         ])
         #expect(DebugLaunchRoute.demoOwnedWorks([real, placeholder]).map(\.title) == ["Ashfall"])
+    }
+
+    /// Hosts the real Work Detail card and returns the Resume button's frame in the
+    /// window. The spoken label stays "Resume Chapter N" even when the pill draws
+    /// "Resume Ch N", so the height is what shows a wrap.
+    @MainActor
+    private func hostedResumeButton(
+        _ model: ResumeCardModel,
+        width: CGFloat,
+        height: CGFloat,
+        size: DynamicTypeSize,
+        label: String
+    ) throws -> HostedResumeButton {
+        let suite = "rd-feel1-resume-pill-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let card = WorkResumeCard(
+            model: model,
+            localWork: nil,
+            variant: .detail,
+            primaryLabel: "Continue Reading",
+            isInteractive: true,
+            onPrimary: {},
+            onReadAloud: {}
+        )
+        .environment(AppRouter(writingStateStore: WritingTabStateStore(defaults: defaults)))
+        .environment(DownloadQueue())
+        .environment(ThemeManager())
+        .environment(\.dynamicTypeSize, size)
+        .frame(width: width, height: height, alignment: .top)
+
+        let host = UIHostingController(rootView: card)
+        host.traitOverrides.preferredContentSizeCategory = contentSizeCategory(size)
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let previousKey = scene?.windows.first { $0.isKeyWindow }
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
+        window.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previousKey?.makeKey()
+        }
+        host.view.layoutIfNeeded()
+        let until = Date().addingTimeInterval(0.05)
+        RunLoop.current.run(mode: .default, before: until)
+        host.view.layoutIfNeeded()
+
+        var frames: [CGRect] = []
+        var visited: Set<ObjectIdentifier> = []
+        collectResumeFrames(in: host.view, label: label, window: window, into: &frames, visited: &visited)
+        let frame = try #require(
+            frames.filter { $0.height > 1 }.max { $0.height < $1.height },
+            "No Resume button labeled \(label)"
+        )
+        return HostedResumeButton(frame: frame)
+    }
+
+    private func contentSizeCategory(_ size: DynamicTypeSize) -> UIContentSizeCategory {
+        return switch size {
+        case .xxxLarge: .extraExtraExtraLarge
+        case .accessibility5: .accessibilityExtraExtraExtraLarge
+        default: .large
+        }
+    }
+
+    @MainActor
+    private func collectResumeFrames(
+        in object: NSObject,
+        label: String,
+        window: UIWindow,
+        into frames: inout [CGRect],
+        visited: inout Set<ObjectIdentifier>
+    ) {
+        guard visited.insert(ObjectIdentifier(object)).inserted else { return }
+        let hides = axBlock(object, Selector(("accessibilityElementsHiddenBlock"))) {
+            $0.accessibilityElementsHiddenBlock?()
+        } ?? object.accessibilityElementsHidden
+        guard !hides else { return }
+        if let view = object as? UIView, view.isHidden || view.alpha == 0 { return }
+
+        let spoken = axBlock(object, Selector(("accessibilityLabelBlock"))) {
+            $0.accessibilityLabelBlock?()
+        } ?? object.accessibilityLabel
+        let traits = axBlock(object, Selector(("accessibilityTraitsBlock"))) {
+            $0.accessibilityTraitsBlock?()
+        } ?? object.accessibilityTraits
+        if let spoken, spoken == label || (traits.contains(.button) && spoken.contains(label)) {
+            let raw = axBlock(object, Selector(("accessibilityFrameBlock"))) {
+                $0.accessibilityFrameBlock?()
+            } ?? object.accessibilityFrame
+            let space = window.screen?.coordinateSpace ?? window.windowScene?.screen.coordinateSpace
+            let frame = space.map { window.convert(raw, from: $0) } ?? raw
+            if frame.height > 1 { frames.append(frame) }
+        }
+        guard !object.isAccessibilityElement else { return }
+
+        let elements = axBlock(object, Selector(("accessibilityElementsBlock"))) {
+            $0.accessibilityElementsBlock?()
+        } ?? object.accessibilityElements ?? []
+        var children = elements.compactMap { $0 as? NSObject }
+        if children.isEmpty {
+            let count = object.accessibilityElementCount()
+            if count > 0, count != NSNotFound {
+                children = (0 ..< count).compactMap { object.accessibilityElement(at: $0) as? NSObject }
+            }
+        }
+        if children.isEmpty, let view = object as? UIView {
+            children = view.subviews
+        }
+        for child in children {
+            collectResumeFrames(in: child, label: label, window: window, into: &frames, visited: &visited)
+        }
+    }
+
+    private func axBlock<B>(_ object: NSObject, _ getter: Selector, _ read: (NSObject) -> B?) -> B? {
+        object.responds(to: getter) ? read(object) : nil
     }
 
     private func restore(_ defaults: UserDefaults, _ key: String, _ value: Any?) {

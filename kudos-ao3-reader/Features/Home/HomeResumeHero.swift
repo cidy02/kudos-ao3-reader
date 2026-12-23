@@ -1142,9 +1142,15 @@ extension WorkResumeCard {
             HStack(spacing: 8) {
                 primaryIcon
                 if variant == .detail {
+                    // One line each, so ViewThatFits rejects a title wider than the
+                    // button. The third copy may wrap when even "Resume Ch N" will not.
+                    let oneLine = title.lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    let shortTitle = Text(shown.detailPrimaryTitle(fallback: primaryLabel, short: true))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     ViewThatFits(in: .horizontal) {
-                        title
-                        Text(shown.detailPrimaryTitle(fallback: primaryLabel, short: true))
+                        oneLine
+                        shortTitle
                         title
                     }
                     .accessibilityLabel(title) // VoiceOver says "Chapter", not "C H"
