@@ -24,6 +24,11 @@ data class SearchLocalMatches(
             tags.isEmpty() && collections.isEmpty()
 }
 
+/**
+ * [works] must already be without what Hide Mature covers ([SearchViewModel] drops it, as iOS
+ * `SearchView.computeLocalMatches` takes only `canExposeLocalMatch` works and library fandoms from
+ * `worksExposingMetadata`): a covered work matches by no field and names no fandom.
+ */
 fun computeSearchLocalMatches(
     query: String,
     works: List<SavedWork>,
@@ -67,6 +72,26 @@ fun computeSearchLocalMatches(
         tags = matchedTags,
         collections = matchedCollections
     )
+}
+
+/**
+ * These matches as they may be drawn now. The debounced pass ran under the privacy state of its
+ * moment; until the next one, a work covered since (a relock, Hide Mature turned on) must not
+ * stay listed, even as a placeholder, and a library fandom stays only while a work that is not
+ * covered still carries it. iOS `SearchView.localWorks` and `localChips` (T-624, T-634).
+ */
+fun SearchLocalMatches.exposableNow(
+    library: List<SavedWork>,
+    isConcealed: (SavedWork) -> Boolean
+): SearchLocalMatches {
+    val shownWorks = works.filterNot(isConcealed)
+    val shownFandoms = if (libraryFandoms.isEmpty()) emptyList() else {
+        val carried = HashSet<String>()
+        for (work in library) if (!isConcealed(work)) carried += work.workFandoms
+        libraryFandoms.filter { it in carried }
+    }
+    if (shownWorks.size == works.size && shownFandoms.size == libraryFandoms.size) return this
+    return copy(works = shownWorks, libraryFandoms = shownFandoms)
 }
 
 /**

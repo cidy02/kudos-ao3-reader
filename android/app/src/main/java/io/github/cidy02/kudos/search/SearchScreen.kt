@@ -167,13 +167,11 @@ fun SearchScreen(
     val viewModel: SearchViewModel = viewModel(
         factory = SearchViewModel.factory(
             repository, savedSearchRepository, workRepository,
-            hiddenWorks = combine(
+            concealedWorks = combine(
                 settingsRepository?.settings?.map { it.privacy } ?: flowOf(PrivacySettings()),
                 privacyGate.state
             ) { privacy, reveal ->
-                { work: SavedWork ->
-                    LibraryPrivacy.visibility(work, privacy, reveal) == LibraryPrivacyVisibility.Hidden
-                }
+                { work: SavedWork -> LibraryPrivacy.isConcealed(work, privacy, reveal) }
             },
             kudosStore = kudosStore,
             sessionGeneration = { sessionGeneration?.value ?: 0 }
@@ -190,7 +188,7 @@ fun SearchScreen(
     val previousKudos by viewModel.previousKudos.collectAsState()
     val state by viewModel.state.collectAsState()
     val savedSearches by viewModel.savedSearches.collectAsState()
-    val localMatches by viewModel.localMatches.collectAsState()
+    val computedLocalMatches by viewModel.localMatches.collectAsState()
     val isPaging by viewModel.isPaging.collectAsState()
 
     // The search on screen, through the app's process being killed: Search came back with its
@@ -264,10 +262,18 @@ fun SearchScreen(
     LaunchedEffect(workRepository) {
         userTagNames = workRepository?.allUserTags()?.map { it.normalizedName }.orEmpty()
     }
-    // Not from a work Hide Mature hides: its tags were offered in the filter (audit A38).
+    // Not from a work Hide Mature covers, in Blur as in Hide: its tags were offered in the filter
+    // (audit A38; iOS `worksExposingMetadata`, T-622/T-624).
     val localTagSuggestions = remember(savedWorks, userTagNames, privacy, reveal) {
-        collectLocalTagSuggestions(LibraryPrivacy.withoutHidden(savedWorks, privacy, reveal), userTagNames)
+        collectLocalTagSuggestions(LibraryPrivacy.worksExposingMetadata(savedWorks, privacy, reveal), userTagNames)
     }
+    // The debounced matches, rechecked against the gate on screen now: right after a relock the
+    // snapshot still holds what was matched while a work was revealed (iOS `SearchView.localWorks`
+    // and `localChips`, T-634).
+    val localMatches = remember(computedLocalMatches, savedWorks, privacy, reveal) {
+        computedLocalMatches.exposableNow(savedWorks) { LibraryPrivacy.isConcealed(it, privacy, reveal) }
+    }
+    val selectedLocalCount = localMatches.works.count { it.id in localSelection }
 
     fun leaveSelection() {
         remoteSelection.exit()
@@ -386,7 +392,7 @@ fun SearchScreen(
             },
             selectionTitle = when {
                 selectingRemote -> selectionTitle(remoteSelection.count)
-                selectingLocal -> selectionTitle(localSelection.size)
+                selectingLocal -> selectionTitle(selectedLocalCount)
                 else -> null
             },
             allSelected = when {
@@ -395,14 +401,14 @@ fun SearchScreen(
                     works.isNotEmpty() && remoteSelection.count == works.size
                 }
                 selectingLocal -> localMatches.works.isNotEmpty() &&
-                    localSelection.size == localMatches.works.size
+                    selectedLocalCount == localMatches.works.size
                 else -> false
             },
             onToggleSelectAll = {
                 if (selectingRemote && resultsState != null) {
                     remoteSelection.toggleSelectAll(visibleWorks.map { it.remote.id })
                 } else if (selectingLocal) {
-                    localSelection = if (localSelection.size == localMatches.works.size) {
+                    localSelection = if (selectedLocalCount == localMatches.works.size) {
                         emptySet()
                     } else {
                         localMatches.works.mapTo(linkedSetOf()) { it.id }

@@ -87,7 +87,8 @@ fun FandomListScreen(
     val libraryWorks by remember(workRepository) {
         workRepository?.observeLibraryWorks() ?: flowOf(emptyList())
     }.collectAsState(initial = emptyList())
-    // Not a work Hide Mature hides (audit A38).
+    // Only works Hide Mature leaves uncovered, in Blur as in Hide: a covered work marks no fandom
+    // favourite and adds to no download count (iOS `FandomListView.library`, T-630).
     val shownWorks = io.github.cidy02.kudos.library.rememberShownWorks(libraryWorks, settingsRepository, privacyGate)
     val library = remember(shownWorks) { FandomLibraryIndex.from(shownWorks) }
     val exactCounts by repository.exactFamilyCounts.totals.collectAsState()
@@ -143,16 +144,22 @@ fun FandomListScreen(
         }
     }
 
+    // Library-backed filters recheck the live index, so a relock drops a covered fandom before
+    // the filter pass above has run again (iOS `FandomListView.displayedFamilies`, T-630).
+    val displayed = remember(shown, options, library) {
+        if (options.favouritedOnly || options.downloadsOnly) FandomFamilyFilters.apply(shown, options, library)
+        else shown
+    }
     val isFiltered = query.trim().isNotEmpty() || options.hasActiveFilters
     val tally = FandomListTally.text(
         totalTags = FandomFamilyFilters.tagCount(families),
         families = if (groupsVariants) families.size else null,
-        shownTags = FandomFamilyFilters.tagCount(shown),
+        shownTags = FandomFamilyFilters.tagCount(displayed),
         isFiltered = isFiltered,
         sort = sort
     )
     val sections = if (sort == FandomFamilySort.Alphabetical) {
-        FandomFamily.letterSections(shown)
+        FandomFamily.letterSections(displayed)
     } else {
         emptyList()
     }
@@ -234,7 +241,7 @@ fun FandomListScreen(
                                 }
                             )
                         }
-                        if (shown.isEmpty() && isFiltered) {
+                        if (displayed.isEmpty() && isFiltered) {
                             item(key = "empty") {
                                 Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp)) {
                                     Text(
@@ -269,7 +276,7 @@ fun FandomListScreen(
                                 }
                             }
                         } else {
-                            items(shown, key = { it.id }) { family ->
+                            items(displayed, key = { it.id }) { family ->
                                 FandomFamilyRow(
                                     family = family,
                                     sort = sort,

@@ -117,7 +117,8 @@ fun FandomWorksScreen(
     // response land after the second (newer) one and overwrite it.
     var loadGeneration by navigationEntryState("tag:$fandomName:loadGeneration") { 0 }
     val scope = rememberCoroutineScope()
-    // The filter suggestions omit works that Hide Mature keeps out of the Library.
+    // The filter suggestions omit works Hide Mature covers, in Blur as in Hide: a covered work's
+    // tags would name it (iOS `worksExposingMetadata`, T-622/T-624).
     val allSavedWorks by workRepository.observeSavedWorks().collectAsState(initial = emptyList())
     val savedWorks = io.github.cidy02.kudos.library.rememberShownWorks(allSavedWorks, settingsRepository, privacyGate)
     var userTagNames by remember { mutableStateOf<List<String>>(emptyList()) }
