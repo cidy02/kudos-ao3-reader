@@ -357,7 +357,7 @@ struct HomeResumeHero: View {
             model: ResumeCardModel(work: work),
             localWork: work,
             variant: variant,
-            primaryLabel: variant == .next && !work.hasStartedReading ? "Start" : "Resume",
+            primaryLabel: variant == .next ? QueueUpNextAction.title(for: work) : "Resume",
             isBusy: false,
             isInteractive: interactive,
             showsContent: showsContent,

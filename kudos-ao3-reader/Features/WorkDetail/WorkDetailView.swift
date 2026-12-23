@@ -1049,9 +1049,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// Library draw, so a complete import with no AO3 id shows the check here too; the remote
     /// flag answers only when the copy can't say.
     var displayCompletionStatus: WorkCompletionStatus {
-        if let status = localWork?.completionStatus, status != .unknown { return status }
-        if let complete = remote?.isComplete { return WorkCompletionStatus(isComplete: complete) }
-        return .unknown
+        WorkDetailPresentation.completionChip(work: localWork, remoteIsComplete: remote?.isComplete)
     }
 
     // The fresher remote figure first — see `WorkDetailFigures`.

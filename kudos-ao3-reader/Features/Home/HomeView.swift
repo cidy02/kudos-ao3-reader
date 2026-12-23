@@ -1782,11 +1782,11 @@ private struct HomeQueueRow: View {
 
         var isResume: Bool {
             // Not `readingProgress`: it guesses 1/N from AO3's chapter count for a work never opened.
-            upNextWork?.hasStartedReading ?? false
+            QueueUpNextAction.continues(upNextWork)
         }
 
         var actionTitle: String {
-            isResume ? "Resume" : "Start"
+            QueueUpNextAction.title(for: upNextWork)
         }
     }
 

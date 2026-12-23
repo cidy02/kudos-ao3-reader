@@ -511,6 +511,42 @@ struct ChapterBarsTests {
         #expect(short.locator.contains("ch2.xhtml"))
     }
 
+    /// Deletes `WorkDetailPresentation.completionChip`'s use of `completionStatus` and a
+    /// complete import with no AO3 id shows "?" again.
+    @Test func completeImportWithoutAnAO3IDShowsTheCheck() {
+        let imported = SavedWork(title: "Local", author: "a", sourceURL: "file:///tmp/x.epub")
+        imported.isComplete = true
+        #expect(imported.ao3WorkID == nil)
+        #expect(WorkDetailPresentation.completionChip(work: imported, remoteIsComplete: nil) == .complete)
+
+        let unknown = SavedWork(title: "Undated", author: "a")
+        #expect(unknown.completionStatus == .unknown)
+        #expect(WorkDetailPresentation.completionChip(work: unknown, remoteIsComplete: nil) == .unknown)
+        #expect(WorkDetailPresentation.completionChip(work: unknown, remoteIsComplete: true) == .complete)
+        #expect(WorkDetailPresentation.completionChip(work: unknown, remoteIsComplete: false) == .inProgress)
+        #expect(WorkDetailPresentation.completionChip(work: nil, remoteIsComplete: nil) == .unknown)
+
+        let wip = SavedWork(title: "Serial", author: "a", sourceURL: "https://archiveofourown.org/works/42")
+        wip.ao3WorkID = 42
+        wip.isComplete = false
+        #expect(WorkDetailPresentation.completionChip(work: wip, remoteIsComplete: true) == .inProgress)
+    }
+
+    /// Deletes `QueueUpNextAction.continues` (Home's queue card and the Up next card) and
+    /// an unopened "2/3" work says "Resume", because `readingProgress` guesses 1/3.
+    @Test func unopenedMultiChapterQueueCardSaysStart() {
+        let work = SavedWork(title: "Night Market", author: "lanternlight")
+        work.chapters = "2/3"
+        #expect(work.hasStartedReading == false)
+        #expect(work.readingProgress != nil)
+        #expect(QueueUpNextAction.continues(work) == false)
+        #expect(QueueUpNextAction.title(for: work) == "Start")
+        #expect(QueueUpNextAction.title(for: nil) == "Start")
+        work.lastReadDate = Date()
+        #expect(QueueUpNextAction.continues(work))
+        #expect(QueueUpNextAction.title(for: work) == "Resume")
+    }
+
     private func restore(_ defaults: UserDefaults, _ key: String, _ value: Any?) {
         if let value {
             defaults.set(value, forKey: key)

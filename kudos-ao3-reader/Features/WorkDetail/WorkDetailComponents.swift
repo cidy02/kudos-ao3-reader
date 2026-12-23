@@ -98,6 +98,15 @@ enum WorkDetailPresentation {
         return continueReading ? ("Continue Reading", "book") : ("Read", "book")
     }
 
+    /// The completion chip. A saved copy uses `SavedWork.completionStatus` unless
+    /// that is unknown; the remote flag answers only then. A complete import with
+    /// no AO3 id is `.complete`, the same rule Home and Library draw.
+    static func completionChip(work: SavedWork?, remoteIsComplete: Bool?) -> WorkCompletionStatus {
+        if let status = work?.completionStatus, status != .unknown { return status }
+        if let remoteIsComplete { return WorkCompletionStatus(isComplete: remoteIsComplete) }
+        return .unknown
+    }
+
     /// The download tile and row: whether the EPUB is on this device
     /// (`WorkDownload`), not the keep flag. Nil means not local yet — Download.
     struct DownloadState: Equatable {
