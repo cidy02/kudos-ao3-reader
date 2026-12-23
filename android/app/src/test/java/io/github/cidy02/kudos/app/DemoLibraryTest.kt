@@ -10,7 +10,12 @@ import io.github.cidy02.kudos.core.model.PrivacySettings
 import io.github.cidy02.kudos.account.AccountListType
 import io.github.cidy02.kudos.account.visibleEntries
 import io.github.cidy02.kudos.account.SubscriptionWatermarks
+import io.github.cidy02.kudos.backup.BackupJson
 import io.github.cidy02.kudos.backup.KeyRevocationReason
+import io.github.cidy02.kudos.backup.toBackupReadingSession
+import io.github.cidy02.kudos.backup.toReadingSession
+import io.github.cidy02.kudos.backup.BackupReadingSession
+import io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity
 import io.github.cidy02.kudos.backup.KeyRevocationService
 import io.github.cidy02.kudos.backup.TombstoneSigning
 import io.github.cidy02.kudos.backup.TombstoneTrustStore
@@ -50,6 +55,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -139,13 +147,16 @@ class DemoLibraryTest {
             }
         }
         assertScopes()
-        assertTrue(database.readingLogDao().observeSessions().first().isEmpty())
+        // SHELL-14: the demo now seeds iOS's reading history; reseeding below must add none.
+        val sessions = database.readingLogDao().observeSessions().first()
+        assertEquals(DemoLibrary.HISTORY_SPECS.size, sessions.size)
         // Recreate an installed demo from before this brief and run its additive upgrade.
         val sodium = workRepository.observeLibraryWorks().first().first { it.title == "Sodium Lights" }
         workRepository.upsert(sodium.copy(workFreeforms = emptyList()))
         DemoLibrary.seed(database, workRepository, queueRepository, fileStore, clock = { fixedNow.plusSeconds(86_400) })
         assertScopes()
         assertEquals(count, database.workDao().getAll().size)
+        assertEquals(sessions, database.readingLogDao().observeSessions().first())
         assertEquals(sodium.lastReadDate, workRepository.getWork(sodium.id)!!.lastReadDate)
         assertEquals(listOf("Slow Burn"), workRepository.getWork(sodium.id)!!.workFreeforms)
     }
@@ -536,5 +547,158 @@ class DemoLibraryTest {
         // Lighthouse Hours is finished but held only by the Case fic pile queue (queue-only).
         assertTrue(state.finished.none { it.item.work.title == "Lighthouse Hours" })
         assertTrue(state.finished.any { it.item.work.title == "What the River Keeps" })
+    }
+
+    // SHELL-14, iOS DemoLibrary.seedReadingHistory: every sitting of iOS's historySpecs, once.
+    @Test
+    fun demoReadingHistorySeedsEveryIosSittingOnceWithIosValues() = runTest {
+        val utc = java.time.ZoneId.of("UTC")
+        DemoLibrary.seed(database, workRepository, queueRepository, fileStore, clock = { fixedNow }, zone = utc)
+        val sessions = database.readingLogDao().getAllSessions()
+        assertEquals(37, DemoLibrary.HISTORY_SPECS.size)
+        assertEquals(DemoLibrary.HISTORY_SPECS.size, sessions.size)
+        assertEquals(sessions.size, sessions.map { it.id }.toSet().size)
+        val works = database.workDao().getAll().associateBy { it.id }
+        for (session in sessions) {
+            val work = workRepository.getWork(session.workID)!!
+            assertEquals(work.title, session.workTitle)
+            assertEquals(work.ao3WorkID, session.ao3WorkID)
+            assertEquals(work.sourceUrl, session.sourceURL)
+            assertEquals(work.wordCount, session.wordCount)
+            assertEquals(work.postedChapterCount, session.chapterCountAtVisit)
+            assertTrue(session.workID in works)
+            assertFalse("${session.workTitle} ends after now", session.endedAt.isAfter(fixedNow))
+            assertEquals(session.startedAt.plusSeconds(session.durationSeconds.toLong()), session.endedAt)
+            assertEquals(session.endedAt, session.lastModifiedAt)
+            // iOS seeds none of the recorded-sitting fields (no snapshot, no READ-12 timing).
+            assertEquals(0, session.rulesVersion)
+            assertEquals("", session.deviceID)
+            assertEquals("read", session.modeRaw)
+            assertEquals(null, session.tzOffsetSeconds)
+            assertEquals(null, session.startProgress)
+            assertEquals(null, session.activeSeconds)
+            assertFalse(session.metadataSnapshotRecorded)
+            assertTrue(session.fandoms.isEmpty())
+            assertEquals(null, session.chapterSecondsJSON)
+            assertEquals(null, session.chapterWordsJSON)
+            assertEquals(null, session.reachedStoryChaptersJSON)
+            assertEquals(null, session.endedAtChapterEnd)
+        }
+        // Spot values against iOS's table (UTC, now 2026-07-31 12:00).
+        fun at(title: String, chapter: String) = sessions.single { it.workTitle == title && it.chapterTitle == chapter }
+        val frost = sessions.filter { it.workTitle == "Winter Garden" && it.chapterTitle == "Chapter 2: Frost" }
+            .minBy { it.startedAt }
+        assertEquals(Instant.parse("2026-04-05T21:15:00Z"), frost.startedAt)
+        assertEquals(30 * 60.0, frost.durationSeconds, 0.0)
+        assertEquals(0.30, frost.endingProgress, 0.0)
+        assertEquals(2, frost.lastSpineIndex)
+        assertEquals(4, frost.chapterCountAtVisit)
+        val end = at("What the River Keeps", "Chapter 30: What the River Keeps")
+        assertTrue(end.didFinish)
+        assertEquals(Instant.parse("2026-05-24T19:00:00Z"), end.startedAt)
+        // Today (day 31 is the fourth slot): 14 minutes ending half an hour ago, as iOS.
+        val letters = at("Unanswered Is Not Unread", "Chapter 1: Letters")
+        assertEquals(fixedNow.minusSeconds(14 * 60L + 30 * 60L), letters.startedAt)
+        // Day 31: slots 6, 12, 24, 31.
+        assertEquals(Instant.parse("2026-07-06T19:00:00Z"),
+            sessions.single { it.workTitle == "Winter Garden" && it.chapterTitle == "Chapter 4: Thaw" &&
+                it.startedAt.isAfter(Instant.parse("2026-07-01T00:00:00Z")) }.startedAt)
+        val cranes = sessions.filter { it.workTitle == "Paper Cranes" }.maxBy { it.startedAt }
+        assertEquals(Instant.parse("2026-07-24T14:15:00Z"), cranes.startedAt)
+        assertEquals(1, cranes.lastSpineIndex)
+        assertEquals("", cranes.chapterTitle)
+        val sodium = sessions.filter { it.workTitle == "Sodium Lights" }
+        assertEquals(4, sodium.size)
+        assertTrue(sodium.all { it.ao3WorkID == 999_000_005 })
+
+        // An installed demo, or a second launch, adds no second history.
+        DemoLibrary.seed(database, workRepository, queueRepository, fileStore, clock = { fixedNow.plusSeconds(86_400) }, zone = utc)
+        assertEquals(sessions.sortedBy { it.id }, database.readingLogDao().getAllSessions().sortedBy { it.id })
+    }
+
+    // iOS sessionDate: the edge days of a month, and a zone off UTC, still give past sittings.
+    @Test
+    fun demoSittingDatesFollowIosRulesOnEdgeDaysAndNeverEndInTheFuture() {
+        val zones = listOf("UTC", "America/New_York", "Asia/Tokyo").map(java.time.ZoneId::of)
+        val nows = listOf("2026-08-01T00:30:00", "2026-08-02T09:00:00", "2026-08-03T23:59:00",
+            "2026-08-04T12:00:00", "2026-08-05T12:00:00", "2026-03-31T20:00:00", "2026-02-28T08:00:00",
+            "2026-03-08T12:00:00")
+        for (zone in zones) for (local in nows) {
+            val now = java.time.LocalDateTime.parse(local).atZone(zone).toInstant()
+            for (spec in DemoLibrary.HISTORY_SPECS) {
+                val start = DemoLibrary.sessionDate(spec, now, zone)
+                val end = start.plusSeconds(spec.duration * 60L)
+                assertFalse("$spec at $local $zone ends $end", end.isAfter(now))
+                val startLocal = start.atZone(zone)
+                if (spec.monthOffset != 0) {
+                    val month = java.time.YearMonth.from(now.atZone(zone).plusMonths(spec.monthOffset.toLong()))
+                    assertEquals(month, java.time.YearMonth.from(startLocal))
+                    assertEquals(minOf(month.lengthOfMonth(), spec.day), startLocal.dayOfMonth)
+                    assertEquals(spec.hour, startLocal.hour)
+                    assertEquals(spec.minute, startLocal.minute)
+                }
+            }
+        }
+        // Day 1: all four of this month's sittings fall on today, iOS's 5, 3.5, 2 and 0.5 hours back.
+        val now = Instant.parse("2026-08-01T12:00:00Z")
+        val utc = java.time.ZoneId.of("UTC")
+        val current = DemoLibrary.HISTORY_SPECS.filter { it.monthOffset == 0 }
+        assertEquals(
+            listOf(5 * 3_600L + 25 * 60L, 3 * 3_600L + 30 * 60L + 30 * 60L, 2 * 3_600L + 10 * 60L, 30 * 60L + 14 * 60L),
+            current.map { java.time.Duration.between(DemoLibrary.sessionDate(it, now, utc), now).seconds }
+        )
+    }
+
+    // SHELL-14: never added to real reading, never to a user's own work of a demo title.
+    @Test
+    fun demoReadingHistoryNeverAddsToRealReadingOrToAUsersOwnWork() = runTest {
+        val own = workRepository.upsert(io.github.cidy02.kudos.core.model.SavedWork(
+            title = "Ashfall", author = "someone_else", chapters = "1/1", wordCount = 1_000, dateAdded = fixedNow))
+        // A store with any real sitting gets no demo history, as iOS's guard.
+        val real = ReadingSessionEntity(
+            id = java.util.UUID.randomUUID().toString(), workID = own.id, workTitle = "Ashfall",
+            startedAt = fixedNow.minusSeconds(600), endedAt = fixedNow, durationSeconds = 600.0,
+            lastModifiedAt = fixedNow
+        )
+        database.readingLogDao().upsertSession(real)
+        DemoLibrary.seed(database, workRepository, queueRepository, fileStore, clock = { fixedNow })
+        assertEquals(listOf(real), database.readingLogDao().getAllSessions())
+
+        // With no sittings, an installed demo gets the history, and the user's Ashfall none of it.
+        database.readingLogDao().deleteSession(real.id)
+        DemoLibrary.seed(database, workRepository, queueRepository, fileStore, clock = { fixedNow })
+        val sessions = database.readingLogDao().getAllSessions()
+        assertEquals(DemoLibrary.HISTORY_SPECS.size, sessions.size)
+        assertTrue(sessions.none { it.workID == own.id })
+        val demoAshfall = database.workDao().getAll().single { it.title == "Ashfall" && it.author == "TempusFugit" }
+        assertEquals(3, sessions.count { it.workID == demoAshfall.id })
+    }
+
+    // SHELL-14: seeded sittings back up in the shape iOS writes for them, and restore unchanged.
+    @Test
+    fun demoReadingHistorySurvivesABackupRoundTripInTheIosShape() = runTest {
+        DemoLibrary.seed(database, workRepository, queueRepository, fileStore, clock = { fixedNow.plusMillis(123).plusNanos(456) })
+        val sessions = database.readingLogDao().getAllSessions()
+        assertEquals(DemoLibrary.HISTORY_SPECS.size, sessions.size)
+        // iOS KudosBackupReadingSession.init(session:) for rulesVersion 0, no device id, no snapshot.
+        val omitted = listOf("tzOffsetSeconds", "startProgress", "startSpineIndex", "modeRaw", "playbackRate",
+            "activeSeconds", "deviceID", "rulesVersion", "fandoms", "relationships", "characters",
+            "freeformTags", "rating", "warnings", "categories", "authorAccounts", "language",
+            "metadataSnapshotRecorded", "isCompleteAtVisit", "ao3SeriesID", "seriesPosition", "publishedYear",
+            "chapterSecondsJSON", "chapterWordsJSON", "skimmedChaptersJSON", "skimmedStoryChaptersJSON",
+            "reachedStoryChaptersJSON", "endedAtChapterEnd", "peekedAtEnding")
+        for (session in sessions) {
+            val json = BackupJson.encodeToString(session.toBackupReadingSession())
+            val keys = BackupJson.parseToJsonElement(json).jsonObject.keys
+            for (key in omitted) assertFalse("$key written for ${session.workTitle}", key in keys)
+            for (key in listOf("id", "workID", "sourceURL", "workTitle", "startedAt", "endedAt", "durationSeconds",
+                "lastSpineIndex", "chapterTitle", "endingProgress", "wordCount", "chapterCountAtVisit",
+                "didFinish", "lastModifiedAt")) {
+                assertTrue("$key missing for ${session.workTitle}", key in keys)
+            }
+            assertEquals(session.ao3WorkID != null, "ao3WorkID" in keys)
+            val restored = BackupJson.decodeFromString<BackupReadingSession>(json).toReadingSession()
+            assertEquals(session, restored)
+        }
     }
 }
