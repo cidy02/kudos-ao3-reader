@@ -65,15 +65,12 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -129,7 +126,6 @@ import io.github.cidy02.kudos.ui.subject.KudosTokens
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.LocalSubjectPalette
 import io.github.cidy02.kudos.ui.subject.ReaderTheme
-import io.github.cidy02.kudos.ui.subject.SubjectPalette
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -212,10 +208,10 @@ fun ReaderScreen(
     ) {
         when (val state = uiState) {
             ReaderUiState.Loading -> ReaderPageSkeleton(message = "Opening…")
-            is ReaderUiState.Error -> ReaderErrorView(
+            is ReaderUiState.Error -> ReaderOpenFailure(
+                viewModel = viewModel,
                 error = state.error,
-                onBack = closeReader,
-                onRetry = { viewModel.load() },
+                onClose = closeReader,
                 onRemoveOfflineCopy = if (state.error is ReaderError.FileMissing) {
                     { viewModel.markEpubMissing(); closeReader() }
                 } else {
@@ -276,7 +272,6 @@ private fun ReaderReading(
         openPublication ?: ReadiumPublicationOpener(context)::open
     }
     val navigatorController = remember { ReadiumNavigatorController() }
-    var attempt by remember { mutableIntStateOf(0) }
 
     // Floating chrome visibility state
     // iOS ReadiumBook.chromeHidden starts true: the reader opens immersive; a tap shows the chrome.
@@ -376,7 +371,7 @@ private fun ReaderReading(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.pauseReadingSession() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.resumeReadingSession() }
 
-    val opening by produceState<ReadiumOpenResult?>(initialValue = null, state.epubPath, attempt, openEpub) {
+    val opening by produceState<ReadiumOpenResult?>(initialValue = null, state.epubPath, openEpub) {
         value = null
         value = openEpub(state.epubPath.toFile())
     }
@@ -404,15 +399,16 @@ private fun ReaderReading(
             backgroundColor = state.preferences.pageBackgroundColor
                 ?: state.preferences.theme.backgroundColor()
         )
-        is ReadiumOpenResult.Failure -> ReaderErrorView(
+        is ReadiumOpenResult.Failure -> ReaderOpenFailure(
+            viewModel = viewModel,
             error = result.error,
-            onBack = onBack,
-            onRetry = { attempt++ },
+            onClose = onBack,
             onRemoveOfflineCopy = if (result.error is ReaderError.FileMissing) {
                 { viewModel.markEpubMissing(); onBack() }
             } else {
                 null
-            }
+            },
+            pageTokens = tokens
         )
         is ReadiumOpenResult.Success -> {
             val publication = result.publication
@@ -1529,44 +1525,28 @@ private val chromeFadeEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
 private val chromeFadeIn = fadeIn(tween(ReaderChromeAutoHide.FADE_MILLIS, easing = chromeFadeEasing))
 private val chromeFadeOut = fadeOut(tween(ReaderChromeAutoHide.FADE_MILLIS, easing = chromeFadeEasing))
 
+/**
+ * The failed-to-open view with its recovery (iOS `ReadiumReaderView.failedToOpenView`). Whether an
+ * original exists is read each time the view shows, as iOS reads `WorkReconversion.candidate`.
+ */
 @Composable
-private fun ReaderErrorView(
+private fun ReaderOpenFailure(
+    viewModel: ReaderViewModel,
     error: ReaderError,
-    onBack: () -> Unit,
-    onRetry: () -> Unit,
-    onRemoveOfflineCopy: (() -> Unit)?
+    onClose: () -> Unit,
+    onRemoveOfflineCopy: (() -> Unit)?,
+    pageTokens: KudosTokens? = null
 ) {
-    val tokens = LocalKudosTokens.current
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text(
-                text = "Couldn’t open this work",
-                style = MaterialTheme.typography.headlineSmall
-            )
-            Text(
-                text = error.message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onBack) { Text("Back") }
-                Button(
-                    onClick = onRetry,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = tokens.accent,
-                        contentColor = SubjectPalette.label(tokens.accent)
-                    )
-                ) { Text("Retry") }
-            }
-            if (onRemoveOfflineCopy != null) {
-                TextButton(onClick = onRemoveOfflineCopy) { Text("Remove offline copy") }
-            }
-        }
-    }
+    val recovery by viewModel.openFailureRecovery.collectAsState()
+    LaunchedEffect(viewModel, error) { viewModel.refreshOpenFailureRecovery() }
+    ReaderOpenFailureView(
+        error = error,
+        recovery = recovery,
+        onClose = onClose,
+        onRebuild = viewModel::rebuildFromOriginalAfterOpenFailure,
+        onRemoveOfflineCopy = onRemoveOfflineCopy,
+        pageTokens = pageTokens
+    )
 }
 
 internal fun readerChromeTokens(

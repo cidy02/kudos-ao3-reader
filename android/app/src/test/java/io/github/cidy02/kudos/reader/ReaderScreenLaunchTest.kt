@@ -470,9 +470,10 @@ class ReaderScreenLaunchTest {
                 }
             }
             compose.waitUntil(5_000) {
-                compose.onAllNodesWithText("Corrupt EPUB").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithText(ReaderOpenFailureCopy.HEADING).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithText("Back").performClick()
+            // READ-13: iOS's failure view leaves by its Close button (no Back/Retry row).
+            compose.onNodeWithContentDescription("Close reader").performClick()
             compose.waitForIdle()
 
             assertNull(ReaderLaunchRequest.peek(workId))

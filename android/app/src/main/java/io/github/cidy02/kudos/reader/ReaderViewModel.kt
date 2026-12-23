@@ -602,6 +602,60 @@ class ReaderViewModel(
         }
     }
 
+    private val _openFailureRecovery = MutableStateFlow(ReaderOpenFailureRecovery())
+
+    /** The failed-to-open view's recovery state (iOS `isRecoveringBook`, `recoveryError`). */
+    val openFailureRecovery: StateFlow<ReaderOpenFailureRecovery> = _openFailureRecovery.asStateFlow()
+
+    /**
+     * iOS `WorkReconversion.candidate(for:) != nil`, read when the failure view shows: Rebuild
+     * from Original is offered only while the archived original is on disk.
+     */
+    fun refreshOpenFailureRecovery() {
+        val importer = readerWorkImporter
+        viewModelScope.launch {
+            val work = repository.currentWork(workId)
+            val canRebuild = importer != null && work != null && !work.isDeleted &&
+                withContext(kotlinx.coroutines.Dispatchers.IO) { importer.canRebuildFromOriginal(work) }
+            _openFailureRecovery.value = _openFailureRecovery.value.copy(canRebuild = canRebuild)
+        }
+    }
+
+    /**
+     * iOS `ReadiumReaderView.startRebuildFromError`: rebuilds the EPUB from its original and opens
+     * the book again; a failure stays on the failure view as a line under the message. The store
+     * writes run to the end even if the reader closes part-way (LESSONS, WRITE-8 review): a
+     * rebuild cut between the new EPUB and its record would leave the two disagreeing.
+     */
+    fun rebuildFromOriginalAfterOpenFailure() {
+        val importer = readerWorkImporter ?: return
+        val current = _openFailureRecovery.value
+        if (current.isRebuilding || !current.canRebuild) return
+        _openFailureRecovery.value = current.copy(isRebuilding = true, error = null)
+        viewModelScope.launch {
+            val outcome: Result<io.github.cidy02.kudos.works.WorkImportResult>? =
+                withContext(NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                    // iOS `guard work.modelContext != nil`: a work deleted meanwhile is left alone.
+                    val work = repository.currentWork(workId)?.takeUnless { it.isDeleted }
+                        ?: return@withContext null
+                    try {
+                        Result.success(importer.rebuildFromOriginal(work))
+                    } catch (failure: Exception) {
+                        Result.failure(failure)
+                    }
+                }
+            val result = outcome?.getOrNull()
+            val error = when {
+                outcome == null -> null
+                result == null -> outcome.exceptionOrNull()?.message ?: "The original file couldn't be rebuilt."
+                result is io.github.cidy02.kudos.works.WorkImportResult.Failure -> result.error.displayMessage()
+                else -> null
+            }
+            _openFailureRecovery.value = _openFailureRecovery.value.copy(isRebuilding = false, error = error)
+            if (result is io.github.cidy02.kudos.works.WorkImportResult.Success) reloadAfterRebuild()
+        }
+    }
+
     fun markFinished() {
         enqueueSessionLifecycle {
             // The position first: both writes replace the whole row, and a debounced save

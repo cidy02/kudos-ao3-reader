@@ -67,3 +67,13 @@ data class ReaderBookmarkComposer(
     val saving: Boolean = false,
     val error: String? = null
 )
+
+/**
+ * The reader's failed-to-open recovery (iOS `ReadiumReaderView.isRecoveringBook`,
+ * `recoveryError`). [canRebuild] is iOS `WorkReconversion.candidate(for:) != nil`. Transient.
+ */
+data class ReaderOpenFailureRecovery(
+    val canRebuild: Boolean = false,
+    val isRebuilding: Boolean = false,
+    val error: String? = null
+)
