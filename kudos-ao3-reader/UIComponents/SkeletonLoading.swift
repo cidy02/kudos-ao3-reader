@@ -53,18 +53,36 @@ struct SkeletonTextLine: View {
 
 private struct SkeletonShimmer: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.skeletonPulseClock) private var sharedClock
     @State private var dim = false
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
-            .opacity(reduceMotion ? 0.85 : (dim ? 0.5 : 0.9))
-            .animation(
-                reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: true),
-                value: dim
-            )
-            .onAppear { dim = true }
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
+        if let sharedClock {
+            // One clock for every block inside a handoff. The pulse stops when
+            // that handoff freezes the clock. Screens not on a handoff keep the
+            // per-view animation below until they move over.
+            content
+                .opacity(SkeletonPulse.opacity(
+                    now: sharedClock.now,
+                    startedAt: sharedClock.startedAt,
+                    frozen: sharedClock.frozen,
+                    reduceMotion: sharedClock.reduceMotion
+                ))
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        } else {
+            content
+                .opacity(reduceMotion ? 0.85 : (dim ? 0.5 : 0.9))
+                .animation(
+                    reduceMotion ? nil : .easeInOut(duration: SkeletonHandoffTiming.pulsePeriod)
+                        .repeatForever(autoreverses: true),
+                    value: dim
+                )
+                .onAppear { dim = true }
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
     }
 }
 

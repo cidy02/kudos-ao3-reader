@@ -294,6 +294,12 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         // `step.nextAllowed` is plannedStart + gap; the budget can only move the start later.
         nextAllowedRequestAt = budget.start.addingTimeInterval(minRequestInterval)
         do {
+            // Read-only. A screen that scoped this task sees the hold; every
+            // other request passes nil and changes nothing. The sleep is the
+            // same call as before.
+            let pacingToken = AO3PacingWaitScope.tokenID
+            AO3PacingWaitHub.shared.beginHold(pacingToken)
+            defer { AO3PacingWaitHub.shared.endHold(pacingToken) }
             try await paceSleep(wait)
             try Task.checkCancellation()
             // A request that waited here must not go out after another one met
