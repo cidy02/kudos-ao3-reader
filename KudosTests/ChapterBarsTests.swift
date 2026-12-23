@@ -220,8 +220,10 @@ struct ChapterBarsTests {
         #expect(cardLayout.trackFill == nil)
         #expect(model.postedLabel == "12 of 20 posted")
         #expect(model.postedShortLabel == "12 of 20")
-        #expect(model.detailPrimaryTitle(fallback: "Read") == "Resume Chapter 7")
-        #expect(model.detailPrimaryTitle(fallback: "Read", short: true) == "Resume Ch 7")
+        // Work Detail passes "Continue Reading" for an in-progress work. The short
+        // form is what the pill's ViewThatFits tries when "Chapter" will not fit.
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading") == "Resume Chapter 7")
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Resume Ch 7")
     }
 
     /// The demo's shared two-chapter book never matched a 4/6 work, so its bars fell back to one
@@ -303,7 +305,8 @@ struct ChapterBarsTests {
             updated: "Mar 3",
             newChapterCount: 0
         )
-        #expect(model.detailPrimaryTitle(fallback: "Read") == "Resume")
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading") == "Resume")
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Resume")
         #expect(model.postedLabel == "One chapter")
     }
 
@@ -574,4 +577,50 @@ struct ChapterBarsTests {
         }
     }
 
+
+    /// Deletes the "Read" / "Opening…" guard in `detailPrimaryTitle` and a finished or
+    /// busy Work Detail pill says "Resume Chapter N". Deletes the `short` branch and
+    /// the narrow pill no longer has "Resume Ch N" to fall back to.
+    @Test func detailPillKeepsReadAndOpeningAndShortensALongResume() {
+        let reading = resumeCard(chapters: "12/20", progress: 0.58, chapterName: "Ch 7, The Salt Road")
+        #expect(reading.detailPrimaryTitle(fallback: "Continue Reading") == "Resume Chapter 7")
+        #expect(reading.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Resume Ch 7")
+        #expect(reading.detailPrimaryTitle(fallback: "Read") == "Read")
+        #expect(reading.detailPrimaryTitle(fallback: "Read", short: true) == "Read")
+        #expect(reading.detailPrimaryTitle(fallback: "Opening…") == "Opening…")
+        #expect(reading.detailPrimaryTitle(fallback: "Opening…", short: true) == "Opening…")
+
+        let unread = resumeCard(chapters: "4/6", progress: nil, chapterName: nil)
+        #expect(unread.detailPrimaryTitle(fallback: "Continue Reading") == "Continue Reading")
+        #expect(unread.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Continue Reading")
+
+        let one = resumeCard(chapters: "1/1", progress: 0.38, chapterName: "Chapter 1")
+        #expect(one.isOneChapter)
+        #expect(one.detailPrimaryTitle(fallback: "Continue Reading") == "Resume")
+        #expect(one.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Resume")
+        #expect(one.detailPrimaryTitle(fallback: "Read") == "Read")
+    }
+
+    private func resumeCard(chapters: String, progress: Double?, chapterName: String?) -> ResumeCardModel {
+        ResumeCardModel(
+            coverRecipe: GeneratedCoverRecipe(id: nil, title: "Card", author: "", fandoms: []),
+            title: "Card",
+            authors: ["wren"],
+            authorIdentities: [],
+            fandoms: ["Original Work"],
+            rating: "T",
+            categories: ["Gen"],
+            warnings: [],
+            completion: .inProgress,
+            words: 1_000,
+            kudos: 10,
+            chapters: chapters,
+            progress: progress,
+            chapterProgress: nil,
+            chapterName: chapterName,
+            published: "Mar 3",
+            updated: "Oct 21",
+            newChapterCount: 0
+        )
+    }
 }

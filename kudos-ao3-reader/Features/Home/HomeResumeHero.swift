@@ -159,10 +159,12 @@ struct ResumeCardModel {
         return "\(chapterPercent)% of the chapter · \(work)"
     }
 
-    /// "Read" (the caller's title) until there is a position to resume; "Resume" for a 1/1 work.
-    /// `short` is the "Ch N" form of the card's own heading, for a pill too narrow for one line.
+    /// "Continue Reading" becomes "Resume Chapter N" once there is a position
+    /// ("Resume" for a 1/1 work). "Read" and "Opening…" stay literal: a finished
+    /// work opens again, and a fetch in flight is not a resume. `short` is "Ch N"
+    /// for the pill that will not fit "Chapter" on one line.
     func detailPrimaryTitle(fallback: String, short: Bool = false) -> String {
-        guard progress != nil else { return fallback }
+        guard progress != nil, fallback != "Read", fallback != "Opening…" else { return fallback }
         if isOneChapter { return "Resume" }
         return short ? "Resume Ch \(chapterNumber)" : "Resume Chapter \(chapterNumber)"
     }
