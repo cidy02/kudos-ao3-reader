@@ -591,15 +591,16 @@ struct ChapterBarsTests {
         #expect(opened.displayedChapterName != "Not started")
     }
 
-    /// Deletes the detail `ViewThatFits` in `primaryLabelContent` and the narrow
-    /// Resume pill wraps "Resume Chapter N" again. The accessibility-size case
-    /// still has to reach that label inside the card.
-    @Test @MainActor func detailResumePillStaysOneLineAndReachable() throws {
+    /// Deletes the detail `ViewThatFits` in `primaryLabelContent` (or its `"Resume"`
+    /// compact candidate) and the narrow Resume pill wraps "Resume Chapter N" again.
+    /// The accessibility-size case still has to reach that label inside the card.
+    @Test @MainActor func detailResumePillStaysOneLineAndReachable() async throws {
         let model = resumeCard(chapters: "20/40", progress: 0.4, chapterName: "Chapter 20")
         let full = "Resume Chapter 20"
         let short = "Resume Ch 20"
         #expect(model.detailPrimaryTitle(fallback: "Continue Reading") == full)
         #expect(model.detailPrimaryTitle(fallback: "Continue Reading", short: true) == short)
+        #expect(model.detailCompactPrimaryTitle(fallback: "Continue Reading") == "Resume")
 
         let traits = UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
         let font = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traits)
@@ -610,16 +611,16 @@ struct ChapterBarsTests {
         let shortWidth = textWidth(short)
         #expect(shortWidth + 8 < fullWidth)
 
-        let wideProbe = try hostedResumeButton(model, width: 640, height: 900, size: .xxxLarge, label: full)
+        let wideProbe = try await hostedResumeButton(model, width: 640, height: 900, size: .xxxLarge, label: full)
         let chrome = 640 - wideProbe.width
         // Button padding and the play icon sit inside the measured button.
         let interior: CGFloat = 76
         let slot = shortWidth + (fullWidth - shortWidth) * 0.35
         let narrowCard = slot + interior + chrome
-        let narrow = try hostedResumeButton(
+        let narrow = try await hostedResumeButton(
             model, width: narrowCard, height: 900, size: .xxxLarge, label: full
         )
-        let wide = try hostedResumeButton(
+        let wide = try await hostedResumeButton(
             model, width: 900, height: 900, size: .xxxLarge, label: full
         )
         // The full title does not fit this button on one line. ViewThatFits takes
@@ -628,7 +629,26 @@ struct ChapterBarsTests {
         #expect(narrow.frame.minX >= -1)
         #expect(narrow.frame.maxX <= narrowCard + 1)
 
-        let accessible = try hostedResumeButton(
+        // Three circle buttons (Contents, Read Aloud, Update) on a 375 pt iPhone
+        // (343 pt card) and upright Duo (320 pt card) leave no room for "Resume Ch 123".
+        // ViewThatFits must try one-line "Resume" before wrapping "Resume Chapter 123".
+        let updated = resumeCard(
+            chapters: "123/200", progress: 0.6, chapterName: "Chapter 123", newChapterCount: 2
+        )
+        let updatedFull = "Resume Chapter 123"
+        let wideThree = try await hostedResumeButton(
+            updated, width: 640, height: 900, size: .large, label: updatedFull, onUpdate: {}
+        )
+        for cardWidth in [CGFloat(343), CGFloat(320)] {
+            let narrowThree = try await hostedResumeButton(
+                updated, width: cardWidth, height: 900, size: .large, label: updatedFull, onUpdate: {}
+            )
+            #expect(abs(narrowThree.height - wideThree.height) < 2)
+            #expect(narrowThree.frame.minX >= -1)
+            #expect(narrowThree.frame.maxX <= cardWidth + 1)
+        }
+
+        let accessible = try await hostedResumeButton(
             model, width: 320, height: 2_400, size: .accessibility5, label: full
         )
         #expect(accessible.frame.minX >= -1)
@@ -674,17 +694,19 @@ struct ChapterBarsTests {
         #expect(DebugLaunchRoute.demoOwnedWorks([real, placeholder]).map(\.title) == ["Ashfall"])
     }
 
-    /// Hosts the real Work Detail card and returns the Resume button's frame in the
-    /// window. The spoken label stays "Resume Chapter N" even when the pill draws
-    /// "Resume Ch N", so the height is what shows a wrap.
+    /// Hosts the real Work Detail card in `SweepWindow` (which enables simulator
+    /// accessibility automation and locks the window frame to the requested size)
+    /// and returns the Resume button's frame. The spoken label stays "Resume Chapter N"
+    /// even when the pill draws "Resume Ch N" or "Resume", so height is what shows a wrap.
     @MainActor
     private func hostedResumeButton(
         _ model: ResumeCardModel,
         width: CGFloat,
         height: CGFloat,
         size: DynamicTypeSize,
-        label: String
-    ) throws -> HostedResumeButton {
+        label: String,
+        onUpdate: (() -> Void)? = nil
+    ) async throws -> HostedResumeButton {
         let suite = "rd-feel1-resume-pill-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -695,7 +717,9 @@ struct ChapterBarsTests {
             primaryLabel: "Continue Reading",
             isInteractive: true,
             onPrimary: {},
-            onReadAloud: {}
+            onReadAloud: {},
+            onContents: {},
+            onUpdate: onUpdate
         )
         .environment(AppRouter(writingStateStore: WritingTabStateStore(defaults: defaults)))
         .environment(DownloadQueue())
@@ -703,30 +727,13 @@ struct ChapterBarsTests {
         .environment(\.dynamicTypeSize, size)
         .frame(width: width, height: height, alignment: .top)
 
-        let host = UIHostingController(rootView: card)
-        host.traitOverrides.preferredContentSizeCategory = contentSizeCategory(size)
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        let previousKey = scene?.windows.first { $0.isKeyWindow }
-        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
-        window.frame = CGRect(x: 0, y: 0, width: width, height: height)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer {
-            window.isHidden = true
-            previousKey?.makeKey()
-        }
-        host.view.layoutIfNeeded()
-        let until = Date().addingTimeInterval(0.05)
-        RunLoop.current.run(mode: .default, before: until)
-        host.view.layoutIfNeeded()
+        let host = try SweepWindow(root: AnyView(card), size: CGSize(width: width, height: height))
+        defer { host.close() }
+        host.window.rootViewController?.traitOverrides.preferredContentSizeCategory = contentSizeCategory(size)
+        host.window.layoutIfNeeded()
 
-        var frames: [CGRect] = []
-        var visited: Set<ObjectIdentifier> = []
-        collectResumeFrames(in: host.view, label: label, window: window, into: &frames, visited: &visited)
-        let frame = try #require(
-            frames.filter { $0.height > 1 }.max { $0.height < $1.height },
-            "No Resume button labeled \(label)"
-        )
+        let frames = try await host.frames(of: [label], scrolling: false)
+        let frame = try #require(frames[label], "No Resume button labeled \(label)")
         return HostedResumeButton(frame: frame)
     }
 
@@ -738,82 +745,40 @@ struct ChapterBarsTests {
         }
     }
 
-    @MainActor
-    private func collectResumeFrames(
-        in object: NSObject,
-        label: String,
-        window: UIWindow,
-        into frames: inout [CGRect],
-        visited: inout Set<ObjectIdentifier>
-    ) {
-        guard visited.insert(ObjectIdentifier(object)).inserted else { return }
-        let hides = axBlock(object, Selector(("accessibilityElementsHiddenBlock"))) {
-            $0.accessibilityElementsHiddenBlock?()
-        } ?? object.accessibilityElementsHidden
-        guard !hides else { return }
-        if let view = object as? UIView, view.isHidden || view.alpha == 0 { return }
-
-        let spoken = axBlock(object, Selector(("accessibilityLabelBlock"))) {
-            $0.accessibilityLabelBlock?()
-        } ?? object.accessibilityLabel
-        let traits = axBlock(object, Selector(("accessibilityTraitsBlock"))) {
-            $0.accessibilityTraitsBlock?()
-        } ?? object.accessibilityTraits
-        if let spoken, spoken == label || (traits.contains(.button) && spoken.contains(label)) {
-            let raw = axBlock(object, Selector(("accessibilityFrameBlock"))) {
-                $0.accessibilityFrameBlock?()
-            } ?? object.accessibilityFrame
-            let frame = window.convert(raw, from: window.screen.coordinateSpace)
-            if frame.height > 1 { frames.append(frame) }
-        }
-        guard !object.isAccessibilityElement else { return }
-
-        let elements = axBlock(object, Selector(("accessibilityElementsBlock"))) {
-            $0.accessibilityElementsBlock?()
-        } ?? object.accessibilityElements ?? []
-        var children = elements.compactMap { $0 as? NSObject }
-        if children.isEmpty {
-            let count = object.accessibilityElementCount()
-            if count > 0, count != NSNotFound {
-                children = (0 ..< count).compactMap { object.accessibilityElement(at: $0) as? NSObject }
-            }
-        }
-        if children.isEmpty, let view = object as? UIView {
-            children = view.subviews
-        }
-        for child in children {
-            collectResumeFrames(in: child, label: label, window: window, into: &frames, visited: &visited)
-        }
-    }
-
-    private func axBlock<B>(_ object: NSObject, _ getter: Selector, _ read: (NSObject) -> B?) -> B? {
-        object.responds(to: getter) ? read(object) : nil
-    }
-
     /// Deletes the "Read" / "Opening…" guard in `detailPrimaryTitle` and a finished or
-    /// busy Work Detail pill says "Resume Chapter N". Deletes the `short` branch and
-    /// the narrow pill no longer has "Resume Ch N" to fall back to.
+    /// busy Work Detail pill says "Resume Chapter N". Deletes the `short` or compact
+    /// branch and narrow pills lose their one-line fallbacks.
     @Test func detailPillKeepsReadAndOpeningAndShortensALongResume() {
         let reading = resumeCard(chapters: "12/20", progress: 0.58, chapterName: "Ch 7, The Salt Road")
         #expect(reading.detailPrimaryTitle(fallback: "Continue Reading") == "Resume Chapter 7")
         #expect(reading.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Resume Ch 7")
+        #expect(reading.detailCompactPrimaryTitle(fallback: "Continue Reading") == "Resume")
         #expect(reading.detailPrimaryTitle(fallback: "Read") == "Read")
         #expect(reading.detailPrimaryTitle(fallback: "Read", short: true) == "Read")
+        #expect(reading.detailCompactPrimaryTitle(fallback: "Read") == nil)
         #expect(reading.detailPrimaryTitle(fallback: "Opening…") == "Opening…")
         #expect(reading.detailPrimaryTitle(fallback: "Opening…", short: true) == "Opening…")
+        #expect(reading.detailCompactPrimaryTitle(fallback: "Opening…") == nil)
 
         let unread = resumeCard(chapters: "4/6", progress: nil, chapterName: nil)
         #expect(unread.detailPrimaryTitle(fallback: "Continue Reading") == "Continue Reading")
         #expect(unread.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Continue Reading")
+        #expect(unread.detailCompactPrimaryTitle(fallback: "Continue Reading") == nil)
 
         let one = resumeCard(chapters: "1/1", progress: 0.38, chapterName: "Chapter 1")
         #expect(one.isOneChapter)
         #expect(one.detailPrimaryTitle(fallback: "Continue Reading") == "Resume")
         #expect(one.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Resume")
+        #expect(one.detailCompactPrimaryTitle(fallback: "Continue Reading") == nil)
         #expect(one.detailPrimaryTitle(fallback: "Read") == "Read")
     }
 
-    private func resumeCard(chapters: String, progress: Double?, chapterName: String?) -> ResumeCardModel {
+    private func resumeCard(
+        chapters: String,
+        progress: Double?,
+        chapterName: String?,
+        newChapterCount: Int = 0
+    ) -> ResumeCardModel {
         ResumeCardModel(
             coverRecipe: GeneratedCoverRecipe(id: nil, title: "Card", author: "", fandoms: []),
             title: "Card",
@@ -832,7 +797,7 @@ struct ChapterBarsTests {
             chapterName: chapterName,
             published: "Mar 3",
             updated: "Oct 21",
-            newChapterCount: 0
+            newChapterCount: newChapterCount
         )
     }
 }

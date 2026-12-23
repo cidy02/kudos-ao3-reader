@@ -168,6 +168,15 @@ struct ResumeCardModel {
         if isOneChapter { return "Resume" }
         return short ? "Resume Ch \(chapterNumber)" : "Resume Chapter \(chapterNumber)"
     }
+
+    /// Shortest one-line fallback for a `"Resume Chapter N"` pill beside three
+    /// circle buttons on narrow widths (375 pt iPhone, 320 pt upright Duo), where
+    /// the chapter label is already printed directly above.
+    func detailCompactPrimaryTitle(fallback: String) -> String? {
+        detailPrimaryTitle(fallback: fallback) == detailPrimaryTitle(fallback: fallback, short: true)
+            ? nil
+            : "Resume"
+    }
     var postedChapters: Int { SavedWork.postedChapterCount(from: chapters) }
     var totalChapters: Int? {
         guard let total = SavedWork.totalChapterCount(from: chapters),
@@ -1112,6 +1121,10 @@ extension WorkResumeCard {
     }
     #endif
 
+    private var primaryTitleText: String {
+        variant == .detail ? shown.detailPrimaryTitle(fallback: primaryLabel) : primaryLabel
+    }
+
     private var primaryButton: some View {
         let fullWidth = variant == .detail || HomeResumeLayout.stacksFullWidthButtons(dynamicTypeSize)
         return Button { if isInteractive { onPrimary() } } label: {
@@ -1120,6 +1133,7 @@ extension WorkResumeCard {
         }
         .buttonStyle(.kudos(variant: .onGradient, size: fullWidth ? .confirm : .regular))
         .disabled(!isInteractive || isBusy)
+        .accessibilityLabel(primaryTitleText)
     }
 
     /// Icon beside the word, except on the home and up-next cards at an
@@ -1128,7 +1142,7 @@ extension WorkResumeCard {
     /// card on a 320 pt phone.
     @ViewBuilder
     private var primaryLabelContent: some View {
-        let title = Text(variant == .detail ? shown.detailPrimaryTitle(fallback: primaryLabel) : primaryLabel)
+        let title = Text(primaryTitleText)
         if HomeResumeLayout.stacksActions(dynamicTypeSize), variant != .detail {
             VStack(spacing: 2) {
                 primaryIcon
@@ -1137,23 +1151,32 @@ extension WorkResumeCard {
         } else {
             // One line, never broken inside the word: when a pane is too narrow the
             // layout above is what gives, not the label (T-562c N8).
-            // Work Detail's "Resume Chapter 123" is long: beside three circle buttons it wrapped,
-            // so it falls back to "Resume Ch 123", and wraps only if even that won't fit.
+            // Work Detail's "Resume Chapter 123" is long: beside two or three circle buttons
+            // it falls back to "Resume Ch 123", then "Resume", and wraps only if even that
+            // will not fit. VoiceOver still speaks the full title via `primaryButton`.
             HStack(spacing: 8) {
                 primaryIcon
                 if variant == .detail {
-                    // One line each, so ViewThatFits rejects a title wider than the
-                    // button. The third copy may wrap when even "Resume Ch N" will not.
                     let oneLine = title.lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    let shortTitle = Text(shown.detailPrimaryTitle(fallback: primaryLabel, short: true))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    ViewThatFits(in: .horizontal) {
-                        oneLine
-                        shortTitle
-                        title
+                    if let compact = shown.detailCompactPrimaryTitle(fallback: primaryLabel) {
+                        let shortTitle = Text(shown.detailPrimaryTitle(fallback: primaryLabel, short: true))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        let compactTitle = Text(compact)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        ViewThatFits(in: .horizontal) {
+                            oneLine
+                            shortTitle
+                            compactTitle
+                            title
+                        }
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            oneLine
+                            title
+                        }
                     }
-                    .accessibilityLabel(title) // VoiceOver says "Chapter", not "C H"
                 } else {
                     title.lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 }
@@ -1165,8 +1188,10 @@ extension WorkResumeCard {
     private var primaryIcon: some View {
         if isBusy {
             ProgressView().controlSize(.small).tint(accentFill)
+                .accessibilityHidden(true)
         } else {
             Image(systemName: "play.fill").font(.caption)
+                .accessibilityHidden(true)
         }
     }
 }
