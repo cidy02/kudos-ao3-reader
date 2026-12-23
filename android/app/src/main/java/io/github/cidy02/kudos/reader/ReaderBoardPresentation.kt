@@ -2,7 +2,7 @@ package io.github.cidy02.kudos.reader
 
 /**
  * Board-matched reader copy, ported from iOS `ReaderBoardPresentation.swift`
- * (`ReaderMenuCopy`, `ReaderSearchCopy`). Pure, so `ReaderBoardCopyTests` can pin every string.
+ * (`ReaderMenuCopy`, `ReaderSearchCopy`, `ReaderOpenFailureCopy`). Pure, so `ReaderBoardCopyTests` can pin every string.
  */
 object ReaderMenuCopy {
     /** "Contents · 22%" when progress is known, otherwise "Contents". */
@@ -43,4 +43,26 @@ object ReaderSearchCopy {
     /** Secondary text under the empty This Chapter view when other chapters matched. */
     fun emptyThisChapterMessage(wholeWorkCount: Int): String =
         if (wholeWorkCount == 1) "1 match in another chapter." else "$wholeWorkCount matches in other chapters."
+}
+
+/**
+ * Copy for the reader's failed-to-open state (`States-Error`), iOS `ReaderOpenFailureCopy`. The
+ * apostrophes are straight, as iOS has them.
+ */
+object ReaderOpenFailureCopy {
+    const val HEADING = "This book won't open"
+    const val MESSAGE = "This file couldn't be opened. Your place in the story is safe."
+    const val REBUILD_TITLE = "Rebuild from Original"
+    const val DETAILS_AND_REPORT_TITLE = "Details · Report a Bug"
+
+    /** The rebuild button while the rebuild runs (iOS `isRecoveringBook ? "Rebuilding…" : …`). */
+    fun rebuildButtonTitle(isRebuilding: Boolean): String = if (isRebuilding) "Rebuilding…" else REBUILD_TITLE
+
+    /**
+     * The line under the heading. iOS reaches this view only with a work in hand, so it always
+     * says the place is safe; Android also lands here when the work has left the library, and
+     * there that would not be true, so that one case says what happened.
+     */
+    fun message(error: ReaderError): String =
+        if (error is ReaderError.WorkNotFound) error.message else MESSAGE
 }

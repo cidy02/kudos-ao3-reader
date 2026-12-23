@@ -8,7 +8,9 @@ import org.junit.Test
 
 /**
  * READ-11: the Reader-Menu and Reader-Find parts of iOS `KudosTests/ReaderBoardCopyTests.swift`
- * (`menuRowTitlesShowPercentAndBookmarkCountOnlyWhenPresent`, `findScopeAndSectionHeadersMatchReaderFindBoard`).
+ * (`menuRowTitlesShowPercentAndBookmarkCountOnlyWhenPresent`, `findScopeAndSectionHeadersMatchReaderFindBoard`),
+ * and READ-13 its failed-to-open copy (the `ReaderOpenFailureCopy` lines of
+ * `endCardCopyAndChapterEndStylesheetMatchBoards`).
  */
 class ReaderBoardCopyTests {
     @Test fun menuRowTitlesShowPercentAndBookmarkCountOnlyWhenPresent() {
@@ -42,5 +44,28 @@ class ReaderBoardCopyTests {
 
         assertEquals("1 match in another chapter.", ReaderSearchCopy.emptyThisChapterMessage(1))
         assertEquals("5 matches in other chapters.", ReaderSearchCopy.emptyThisChapterMessage(5))
+    }
+
+    /** iOS `endCardCopyAndChapterEndStylesheetMatchBoards`, its `ReaderOpenFailureCopy` lines. */
+    @Test fun openFailureCopyMatchesStatesErrorBoard() {
+        assertEquals("This book won't open", ReaderOpenFailureCopy.HEADING)
+        assertEquals(
+            "This file couldn't be opened. Your place in the story is safe.",
+            ReaderOpenFailureCopy.MESSAGE
+        )
+        assertEquals("Rebuild from Original", ReaderOpenFailureCopy.REBUILD_TITLE)
+        assertEquals("Details · Report a Bug", ReaderOpenFailureCopy.DETAILS_AND_REPORT_TITLE)
+        assertEquals("Rebuild from Original", ReaderOpenFailureCopy.rebuildButtonTitle(isRebuilding = false))
+        assertEquals("Rebuilding…", ReaderOpenFailureCopy.rebuildButtonTitle(isRebuilding = true))
+
+        // Every failure that still has a work says the place is safe, whatever the engine said.
+        listOf(
+            ReaderError.OpenFailed("Could not open this EPUB."),
+            ReaderError.FileMissing,
+            ReaderError.NotDownloaded,
+            ReaderError.Unknown("boom")
+        ).forEach { assertEquals(ReaderOpenFailureCopy.MESSAGE, ReaderOpenFailureCopy.message(it)) }
+        // Android-only: a work that has left the library has no place to keep.
+        assertEquals(ReaderError.WorkNotFound.message, ReaderOpenFailureCopy.message(ReaderError.WorkNotFound))
     }
 }
