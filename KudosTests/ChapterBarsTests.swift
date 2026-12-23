@@ -423,19 +423,16 @@ struct ChapterBarsTests {
 
     /// Deletes `chapteredEPUB` from `installFixtureEPUBs` (or its early return when
     /// `-KudosFixtureDir` / `demo_work.epub` is missing) and a placeholder stays flat.
+    /// Reads `KudosFixtureDir` from the defaults argument. Writing the key on
+    /// `UserDefaults.standard` instead races `DebugShotRouteTests`.
     @Test func installFixtureEPUBsWritesGeneratedChaptersWhenTheFixtureBookIsMissing() throws {
-        let defaults = UserDefaults.standard
-        let oldFixture = defaults.object(forKey: "KudosFixtureDir")
-        let oldRoute = defaults.object(forKey: "KudosDebugRoute")
+        let suite = "rd-feel1-fixture-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let empty = FileManager.default.temporaryDirectory
             .appending(path: "fixture-\(UUID().uuidString)")
-        defer {
-            restore(defaults, "KudosFixtureDir", oldFixture)
-            restore(defaults, "KudosDebugRoute", oldRoute)
-            try? FileManager.default.removeItem(at: empty)
-        }
+        defer { try? FileManager.default.removeItem(at: empty) }
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
-        defaults.removeObject(forKey: "KudosDebugRoute")
 
         let work = SavedWork(title: "Winter Garden", author: "frostbitten")
         work.chapters = "4/6"
@@ -445,15 +442,14 @@ struct ChapterBarsTests {
         )
         defer { try? FileManager.default.removeItem(at: url) }
 
-        defaults.removeObject(forKey: "KudosFixtureDir")
         try Data(repeating: 0, count: 2_048).write(to: url)
-        DebugLaunchRoute.installFixtureEPUBs(in: [work])
+        DebugLaunchRoute.installFixtureEPUBs(in: [work], defaults: defaults)
         let missingDirectory = try EPUBDocument.storyChapterLengths(ofEPUBAt: url)
         #expect(missingDirectory.words == [402, 1_102, 202, 702])
 
         defaults.set(empty.path, forKey: "KudosFixtureDir")
         try Data(repeating: 0, count: 2_048).write(to: url)
-        DebugLaunchRoute.installFixtureEPUBs(in: [work])
+        DebugLaunchRoute.installFixtureEPUBs(in: [work], defaults: defaults)
         let missingBook = try EPUBDocument.storyChapterLengths(ofEPUBAt: url)
         #expect(missingBook.words == [402, 1_102, 202, 702])
 
@@ -463,25 +459,19 @@ struct ChapterBarsTests {
         let twoURL = two.fileURL
         try Data(repeating: 0, count: 2_048).write(to: twoURL)
         defer { try? FileManager.default.removeItem(at: twoURL) }
-        DebugLaunchRoute.installFixtureEPUBs(in: [two])
+        DebugLaunchRoute.installFixtureEPUBs(in: [two], defaults: defaults)
         #expect(try twoURL.resourceValues(forKeys: [.fileSizeKey]).fileSize == 2_048)
     }
 
     /// Deletes `installDemoChapterBooks` from a later `seedIfRequested` (or `chapteredEPUB`
     /// from `writePlaceholder`) and Home, Library and Queues keep one-height bars.
+    /// `KudosDemoLibrary` is set on a private suite. `seedIfRequested` reads that
+    /// argument; `UserDefaults.standard` would race the other launch-route tests.
     @Test @MainActor func freshDemoLaunchMeasuresUnevenChaptersWithoutAFixtureDirectory() throws {
-        let defaults = UserDefaults.standard
-        let oldDemo = defaults.object(forKey: "KudosDemoLibrary")
-        let oldFixture = defaults.object(forKey: "KudosFixtureDir")
-        let oldRoute = defaults.object(forKey: "KudosDebugRoute")
-        defer {
-            restore(defaults, "KudosDemoLibrary", oldDemo)
-            restore(defaults, "KudosFixtureDir", oldFixture)
-            restore(defaults, "KudosDebugRoute", oldRoute)
-        }
+        let suite = "rd-feel1-seed-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "KudosDemoLibrary")
-        defaults.removeObject(forKey: "KudosFixtureDir")
-        defaults.removeObject(forKey: "KudosDebugRoute")
 
         let schema = Schema([
             SavedWork.self, ReadingQueue.self, SavedSearch.self, QueueSavedSearchLink.self,
@@ -495,7 +485,7 @@ struct ChapterBarsTests {
             let seeded = (try? context.fetch(FetchDescriptor<SavedWork>())) ?? []
             for work in seeded { try? FileManager.default.removeItem(at: work.fileURL) }
         }
-        DemoLibrary.seedIfRequested(in: context)
+        DemoLibrary.seedIfRequested(in: context, defaults: defaults)
         let works = try context.fetch(FetchDescriptor<SavedWork>())
         let winter = try #require(works.first { $0.title == "Winter Garden" })
         let sodium = try #require(works.first { $0.title == "Sodium Lights" })
@@ -503,7 +493,7 @@ struct ChapterBarsTests {
         #expect(try sodium.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize == 2_048)
 
         try Data(repeating: 0, count: 2_048).write(to: winter.fileURL)
-        DemoLibrary.seedIfRequested(in: context)
+        DemoLibrary.seedIfRequested(in: context, defaults: defaults)
         #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: winter.fileURL).words == [402, 1_102, 202, 702])
     }
 
@@ -777,15 +767,6 @@ struct ChapterBarsTests {
     private func axBlock<B>(_ object: NSObject, _ getter: Selector, _ read: (NSObject) -> B?) -> B? {
         object.responds(to: getter) ? read(object) : nil
     }
-
-    private func restore(_ defaults: UserDefaults, _ key: String, _ value: Any?) {
-        if let value {
-            defaults.set(value, forKey: key)
-        } else {
-            defaults.removeObject(forKey: key)
-        }
-    }
-
 
     /// Deletes the "Read" / "Opening…" guard in `detailPrimaryTitle` and a finished or
     /// busy Work Detail pill says "Resume Chapter N". Deletes the `short` branch and

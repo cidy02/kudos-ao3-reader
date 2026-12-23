@@ -71,15 +71,15 @@ enum DemoLibrary {
         if changed { try? context.save() }
     }
 
-    static func seedIfRequested(in context: ModelContext) {
-        guard UserDefaults.standard.bool(forKey: "KudosDemoLibrary") else { return }
+    static func seedIfRequested(in context: ModelContext, defaults: UserDefaults = .standard) {
+        guard defaults.bool(forKey: "KudosDemoLibrary") else { return }
         let existing = (try? context.fetch(FetchDescriptor<SavedWork>())) ?? []
         backfillDemoMetadata(existing: existing, in: context)
         guard !existing.contains(where: { $0.title == samples[0].title }) else {
             seedRecentlyDeleted(in: context)
             seedReadingHistory(in: context)
             // A later launch, not only the first: an older seed left zero-filled files.
-            installDemoChapterBooks(in: existing)
+            installDemoChapterBooks(in: existing, defaults: defaults)
             return
         }
 
@@ -164,14 +164,16 @@ enum DemoLibrary {
         try? context.save()
         seedRecentlyDeleted(in: context)
         seedReadingHistory(in: context)
-        installDemoChapterBooks(in: works)
+        installDemoChapterBooks(in: works, defaults: defaults)
     }
 
     /// Chapter bars read the file. Only the seeded titles are touched, so a real
     /// library that happens to share this store is left alone.
-    private static func installDemoChapterBooks(in works: [SavedWork]) {
+    private static func installDemoChapterBooks(in works: [SavedWork], defaults: UserDefaults) {
         let titles = Set(samples.map(\.title))
-        DebugLaunchRoute.installFixtureEPUBs(in: works.filter { titles.contains($0.title) })
+        DebugLaunchRoute.installFixtureEPUBs(
+            in: works.filter { titles.contains($0.title) }, defaults: defaults
+        )
     }
 
     /// One work and one collection in Recently Deleted, so that screen has rows.
@@ -1170,17 +1172,21 @@ enum DebugLaunchRoute {
     /// in place of the zero-filled placeholder. A generated multi-chapter book does
     /// not need that directory: without it the bars on Home, Library and Queues
     /// stayed one height. A missing fixture must not skip the generated book.
-    static func installFixtureEPUBs(in works: [SavedWork]) {
+    static func installFixtureEPUBs(in works: [SavedWork], defaults: UserDefaults = .standard) {
         // A well-formed XHTML book; `sample.epub` is bare XML and renders unstyled.
-        let shared = DemoNetworkBlock.fixtureDirectory
-            .map { $0.appendingPathComponent("demo_work.epub") }
+        // The directory and the shot route come from this defaults object, so a test
+        // can point them at a private suite instead of UserDefaults.standard.
+        let shared = defaults.string(forKey: "KudosFixtureDir")
+            .map { URL(fileURLWithPath: $0).appendingPathComponent("demo_work.epub") }
             .flatMap { try? Data(contentsOf: $0) }
+        let route = defaults.string(forKey: "KudosDebugRoute")
         for work in works {
             let url = work.fileURL
             // Title is not ownership. A real download that shares a sample title,
             // or any other book in the library passed in by a debug route, stays.
             guard isDemoOwnedEPUB(at: url) else { continue }
-            guard let payload = chapterEndNoteEPUB(for: work) ?? chapteredEPUB(for: work) ?? shared else {
+            guard let payload = chapterEndNoteEPUB(for: work, route: route)
+                ?? chapteredEPUB(for: work) ?? shared else {
                 continue
             }
             // A missing file stays missing: off-device samples have no EPUB on purpose.
@@ -1192,8 +1198,8 @@ enum DebugLaunchRoute {
     /// `shot:readerchapterendnote` opens River on a chapter whose closing note the card
     /// repeats. The shared `demo_work.epub` has no end note, so the page-end screenshot
     /// would have nothing to hide. Other shots keep `demo_work.epub`.
-    private static func chapterEndNoteEPUB(for work: SavedWork) -> Data? {
-        guard shotName == "readerchapterendnote", work.title == "What the River Keeps" else { return nil }
+    private static func chapterEndNoteEPUB(for work: SavedWork, route: String?) -> Data? {
+        guard route == "shot:readerchapterendnote", work.title == "What the River Keeps" else { return nil }
         return try? chapterEndNoteEPUB()
     }
 
