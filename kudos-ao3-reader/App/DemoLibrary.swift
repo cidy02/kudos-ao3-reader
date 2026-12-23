@@ -231,6 +231,12 @@ enum DemoLibrary {
         try? FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true
         )
+        // A path that already holds a downloaded book is left alone. New demo
+        // rows have no file yet, so they still receive the placeholder.
+        if FileManager.default.fileExists(atPath: url.path),
+           !DebugLaunchRoute.isDemoOwnedEPUB(at: url) {
+            return
+        }
         let bytes = DebugLaunchRoute.chapteredEPUB(for: work) ?? Data(repeating: 0, count: 2_048)
         try? bytes.write(to: url)
     }
@@ -1171,13 +1177,14 @@ enum DebugLaunchRoute {
             .flatMap { try? Data(contentsOf: $0) }
         for work in works {
             let url = work.fileURL
+            // Title is not ownership. A real download that shares a sample title,
+            // or any other book in the library passed in by a debug route, stays.
+            guard isDemoOwnedEPUB(at: url) else { continue }
             guard let payload = chapterEndNoteEPUB(for: work) ?? chapteredEPUB(for: work) ?? shared else {
                 continue
             }
-            // Demo works only ever hold a placeholder or this book. A missing file
-            // stays missing: off-device samples have no EPUB on purpose.
-            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  size != payload.count else { continue }
+            // A missing file stays missing: off-device samples have no EPUB on purpose.
+            guard let existing = try? Data(contentsOf: url), existing != payload else { continue }
             try? payload.write(to: url)
         }
     }

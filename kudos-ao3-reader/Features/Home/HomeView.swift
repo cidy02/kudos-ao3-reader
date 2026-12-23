@@ -380,7 +380,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     } else if let route = DebugLaunchRoute.authorRoute {
                         path.append(route)
                     } else if let work = DebugLaunchRoute.homeWork(in: works) {
-                        DebugLaunchRoute.installFixtureEPUBs(in: works)
+                        DebugLaunchRoute.installFixtureEPUBs(in: DebugLaunchRoute.demoOwnedWorks(works))
                         if DebugLaunchRoute.wantsSheet("readerend") {
                             work.lastSpineIndex = DebugLaunchRoute.readerEndSeed(for: work).spineIndex
                             work.readiumLocator = DebugLaunchRoute.readerEndSeed(for: work).locator

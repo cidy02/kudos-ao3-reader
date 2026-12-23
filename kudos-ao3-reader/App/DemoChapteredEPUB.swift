@@ -106,5 +106,25 @@ extension DebugLaunchRoute {
             locator: #"{"href":"\#(href)","locations":{"progression":1.0,"totalProgression":1.0}}"#
         )
     }
+
+    /// A file this installer may replace. The placeholder is 2,048 zero bytes.
+    /// Generated books and the end-note shot store their identifiers uncompressed,
+    /// so those bytes are visible without unzipping. A downloaded EPUB has neither,
+    /// and anything over a megabyte is a real book: our generated ones are smaller.
+    static func isDemoOwnedEPUB(at url: URL) -> Bool {
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size <= 1_000_000,
+              let data = try? Data(contentsOf: url) else { return false }
+        if data == Data(repeating: 0, count: 2_048) { return true }
+        if data.range(of: Data("demo-chapters-".utf8)) != nil { return true }
+        if data.range(of: Data("chapter-end-note-shot".utf8)) != nil { return true }
+        return false
+    }
+
+    /// Works whose file on disk is one this installer wrote. Home's debug route
+    /// passes this list, not the whole library.
+    static func demoOwnedWorks(_ works: [SavedWork]) -> [SavedWork] {
+        works.filter { isDemoOwnedEPUB(at: $0.fileURL) }
+    }
 }
 #endif

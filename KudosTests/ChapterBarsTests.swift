@@ -569,6 +569,42 @@ struct ChapterBarsTests {
         #expect(opened.displayedChapterName != "Not started")
     }
 
+    /// Deletes `isDemoOwnedEPUB(at:)`'s guard in `installFixtureEPUBs` and a debug
+    /// route replaces a downloaded EPUB — including one titled like a demo sample.
+    @Test func installLeavesADownloadedEPUBAndRewritesOnlyDemoOwnedFiles() throws {
+        let real = SavedWork(title: "Winter Garden", author: "frostbitten")
+        real.chapters = "4/6"
+        let placeholder = SavedWork(title: "Ashfall", author: "TempusFugit")
+        placeholder.chapters = "4/6"
+        let generated = SavedWork(title: "The Long Way Down", author: "velvetstatic")
+        generated.chapters = "4/6"
+        let urls = [real.fileURL, placeholder.fileURL, generated.fileURL]
+        for url in urls {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+        }
+        defer { for url in urls { try? FileManager.default.removeItem(at: url) } }
+
+        let downloaded = Data("PK\u{3}\u{4}real-downloaded-epub".utf8) + Data(repeating: 0xAB, count: 400)
+        try downloaded.write(to: real.fileURL)
+        try Data(repeating: 0, count: 2_048).write(to: placeholder.fileURL)
+        let original = try #require(DebugLaunchRoute.chapteredEPUB(for: generated))
+        try original.write(to: generated.fileURL)
+        generated.chapters = "8/8"
+
+        DebugLaunchRoute.installFixtureEPUBs(in: [real, placeholder, generated])
+
+        #expect(try Data(contentsOf: real.fileURL) == downloaded)
+        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: placeholder.fileURL).words == [
+            402, 1_102, 202, 702
+        ])
+        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: generated.fileURL).words == [
+            402, 1_102, 202, 702, 602, 902, 302, 1_302
+        ])
+        #expect(DebugLaunchRoute.demoOwnedWorks([real, placeholder]).map(\.title) == ["Ashfall"])
+    }
+
     private func restore(_ defaults: UserDefaults, _ key: String, _ value: Any?) {
         if let value {
             defaults.set(value, forKey: key)
