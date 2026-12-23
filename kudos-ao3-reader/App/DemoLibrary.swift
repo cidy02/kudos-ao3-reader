@@ -239,7 +239,9 @@ enum DemoLibrary {
            !DebugLaunchRoute.isDemoOwnedEPUB(at: url) {
             return
         }
-        let bytes = DebugLaunchRoute.chapteredEPUB(for: work) ?? Data(repeating: 0, count: 2_048)
+        let bytes = DebugLaunchRoute.chapteredEPUB(for: work)
+            ?? DebugLaunchRoute.twoChapterDemoEPUB(for: work)
+            ?? Data(repeating: 0, count: 2_048)
         try? bytes.write(to: url)
     }
 
@@ -1169,9 +1171,10 @@ enum DebugLaunchRoute {
     }
 
     /// With `-KudosFixtureDir`, one- and two-chapter demo works get `demo_work.epub`
-    /// in place of the zero-filled placeholder. A generated multi-chapter book does
-    /// not need that directory: without it the bars on Home, Library and Queues
-    /// stayed one height. A missing fixture must not skip the generated book.
+    /// in place of the zero-filled placeholder. A generated book does not need that
+    /// directory: three or more chapters use `chapteredEPUB`, and two chapters use
+    /// `twoChapterDemoEPUB` only when the shared file is missing. One chapter stays
+    /// the placeholder. A missing fixture must not skip the generated book.
     static func installFixtureEPUBs(in works: [SavedWork], defaults: UserDefaults = .standard) {
         // A well-formed XHTML book; `sample.epub` is bare XML and renders unstyled.
         // The directory and the shot route come from this defaults object, so a test
@@ -1186,7 +1189,7 @@ enum DebugLaunchRoute {
             // or any other book in the library passed in by a debug route, stays.
             guard isDemoOwnedEPUB(at: url) else { continue }
             guard let payload = chapterEndNoteEPUB(for: work, route: route)
-                ?? chapteredEPUB(for: work) ?? shared else {
+                ?? chapteredEPUB(for: work) ?? shared ?? twoChapterDemoEPUB(for: work) else {
                 continue
             }
             // A missing file stays missing: off-device samples have no EPUB on purpose.

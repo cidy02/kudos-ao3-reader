@@ -8,10 +8,21 @@ extension DebugLaunchRoute {
 
     /// A demo work with more posted chapters than `demo_work.epub`'s two gets one generated
     /// chapter per posted chapter. With the shared two-chapter book the measured count never
-    /// matched, so every bar fell back to one height. One- and two-chapter works keep the book.
+    /// matched, so every bar fell back to one height. One- and two-chapter works return nil
+    /// here. Two chapters without that shared file use `twoChapterDemoEPUB`.
     static func chapteredEPUB(for work: SavedWork) -> Data? {
         let posted = SavedWork.postedChapterCount(from: work.chapters)
         guard posted > 2 else { return nil }
+        let words = (0 ..< posted).map { demoChapterWords[$0 % demoChapterWords.count] }
+        return try? chapteredEPUB(wordCounts: words)
+    }
+
+    /// Last fallback for a two-chapter demo work when `demo_work.epub` is absent.
+    /// One chapter stays the 2,048-byte placeholder. Bars stay equal width; the
+    /// 400- and 1,100-word chapters are what makes the heights differ.
+    static func twoChapterDemoEPUB(for work: SavedWork) -> Data? {
+        let posted = SavedWork.postedChapterCount(from: work.chapters)
+        guard posted == 2 else { return nil }
         let words = (0 ..< posted).map { demoChapterWords[$0 % demoChapterWords.count] }
         return try? chapteredEPUB(wordCounts: words)
     }

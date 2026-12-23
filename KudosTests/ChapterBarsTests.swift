@@ -452,15 +452,38 @@ struct ChapterBarsTests {
         DebugLaunchRoute.installFixtureEPUBs(in: [work], defaults: defaults)
         let missingBook = try EPUBDocument.storyChapterLengths(ofEPUBAt: url)
         #expect(missingBook.words == [402, 1_102, 202, 702])
+    }
 
-        defaults.removeObject(forKey: "KudosFixtureDir")
-        let two = SavedWork(title: "Night Market", author: "lanternlight")
-        two.chapters = "2/3"
-        let twoURL = two.fileURL
-        try Data(repeating: 0, count: 2_048).write(to: twoURL)
-        defer { try? FileManager.default.removeItem(at: twoURL) }
-        DebugLaunchRoute.installFixtureEPUBs(in: [two], defaults: defaults)
-        #expect(try twoURL.resourceValues(forKeys: [.fileSizeKey]).fileSize == 2_048)
+    /// Deletes `?? twoChapterDemoEPUB(for:)` in `installFixtureEPUBs` and Night Market
+    /// stays 2,048 zero bytes, so its bars are one height. `chapteredEPUB(for:)` stays
+    /// nil at two chapters. A present `demo_work.epub` is still preferred over this book.
+    @Test func twoChapterDemoWorkMeasuresUnevenChaptersWithoutAFixture() throws {
+        let suite = "rd-feel1-two-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let work = SavedWork(title: "Night Market", author: "lanternlight")
+        work.chapters = "2/3"
+        #expect(DebugLaunchRoute.chapteredEPUB(for: work) == nil)
+        #expect(DebugLaunchRoute.twoChapterDemoEPUB(for: work) != nil)
+        let url = work.fileURL
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(repeating: 0, count: 2_048).write(to: url)
+        DebugLaunchRoute.installFixtureEPUBs(in: [work], defaults: defaults)
+        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: url).words == [402, 1_102])
+
+        let fixtureDir = FileManager.default.temporaryDirectory
+            .appending(path: "fix-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: fixtureDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixtureDir) }
+        let sharedBook = Data("PK\u{3}\u{4}shared-demo-work".utf8)
+        try sharedBook.write(to: fixtureDir.appendingPathComponent("demo_work.epub"))
+        defaults.set(fixtureDir.path, forKey: "KudosFixtureDir")
+        try Data(repeating: 0, count: 2_048).write(to: url)
+        DebugLaunchRoute.installFixtureEPUBs(in: [work], defaults: defaults)
+        #expect(try Data(contentsOf: url) == sharedBook)
     }
 
     /// Deletes `installDemoChapterBooks` from a later `seedIfRequested` (or `chapteredEPUB`
