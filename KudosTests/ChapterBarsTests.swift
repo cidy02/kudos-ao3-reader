@@ -2,15 +2,19 @@ import Foundation
 import SwiftData
 import SwiftUI
 import Testing
+#if os(iOS)
 import UIKit
+#endif
 @testable import Kudos
 
+#if os(iOS)
 /// The Resume button as hosted. `width` and `height` are the button, not the card.
 private struct HostedResumeButton {
     var frame: CGRect
     var width: CGFloat { frame.width }
     var height: CGFloat { frame.height }
 }
+#endif
 
 /// T-477: bar widths (I-15), read / current / posted / unposted, and the
 /// chapter-length cache dropping a record when the file changes.
@@ -591,6 +595,7 @@ struct ChapterBarsTests {
         #expect(opened.displayedChapterName != "Not started")
     }
 
+    #if os(iOS)
     /// Deletes the detail `ViewThatFits` in `primaryLabelContent` (or its `"Resume"`
     /// compact candidate) and the narrow Resume pill wraps "Resume Chapter N" again.
     /// The accessibility-size case still has to reach that label inside the card.
@@ -657,6 +662,7 @@ struct ChapterBarsTests {
         #expect(accessible.frame.maxY <= 2_401)
         #expect(accessible.height > 20)
     }
+    #endif
 
     /// Deletes `isDemoOwnedEPUB(at:)`'s guard in `installFixtureEPUBs` and a debug
     /// route replaces a downloaded EPUB — including one titled like a demo sample.
@@ -766,6 +772,7 @@ struct ChapterBarsTests {
         #expect(try Data(contentsOf: real.fileURL) == downloaded)
     }
 
+    #if os(iOS)
     /// Hosts the real Work Detail card in `SweepWindow` (which enables simulator
     /// accessibility automation and locks the window frame to the requested size)
     /// and returns the Resume button's frame. The spoken label stays "Resume Chapter N"
@@ -816,6 +823,7 @@ struct ChapterBarsTests {
         default: .large
         }
     }
+    #endif
 
     /// Deletes the "Read" / "Opening…" guard in `detailPrimaryTitle` and a finished or
     /// busy Work Detail pill says "Resume Chapter N". Deletes the `short` or compact
