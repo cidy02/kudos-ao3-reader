@@ -103,18 +103,30 @@ extension EnvironmentValues {
 /// Pure handoff. `LoadingHandoff` calls these with the dates it stored; tests call
 /// the same functions with a clock they choose.
 enum LoadingHandoffState {
+    /// `Date.addingTimeInterval(0.150).timeIntervalSince` lands a few hundred
+    /// picoseconds under 0.150, so a closed boundary written as `>=` never fires
+    /// for the show delay or the Reduce Motion fade. One microsecond covers that
+    /// rounding and stays inside the 1 ms gap around those marks.
+    private static let boundarySlack: TimeInterval = 0.000_001
+
+    static func reached(_ elapsed: TimeInterval, _ mark: TimeInterval) -> Bool {
+        elapsed + boundarySlack >= mark
+    }
+
     static func visual(_ input: LoadingHandoffInputs) -> LoadingHandoffVisual {
         if input.phase == .loading {
             return loadingVisual(input)
         }
         let resolvedAt = input.resolvedAt ?? input.now
-        let showedSkeleton = resolvedAt.timeIntervalSince(input.startedAt) >= SkeletonHandoffTiming.showDelay
+        let showedSkeleton = reached(
+            resolvedAt.timeIntervalSince(input.startedAt), SkeletonHandoffTiming.showDelay
+        )
         if input.phase != .failed && !showedSkeleton {
             return passThrough(input.phase)
         }
         let fade = SkeletonHandoffTiming.fadeDuration(reduceMotion: input.reduceMotion)
         let elapsed = input.now.timeIntervalSince(resolvedAt)
-        if elapsed < fade {
+        if !reached(elapsed, fade) {
             let progress = fade > 0 ? max(0, elapsed / fade) : 1
             return fadeVisual(input, showedSkeleton: showedSkeleton, progress: progress)
         }
@@ -162,7 +174,7 @@ enum LoadingHandoffState {
     }
 
     private static func loadingVisual(_ input: LoadingHandoffInputs) -> LoadingHandoffVisual {
-        let show = input.now.timeIntervalSince(input.startedAt) >= SkeletonHandoffTiming.showDelay
+        let show = reached(input.now.timeIntervalSince(input.startedAt), SkeletonHandoffTiming.showDelay)
         let waiting = show && input.waitingOnAO3
         return LoadingHandoffVisual(
             showsSkeleton: show,
