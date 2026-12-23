@@ -202,6 +202,77 @@ struct SkeletonHandoffTests {
         #expect(!slow.isSettled)
     }
 
+    @Test func voiceOverWaitsUntilThePageIsVisibleAndKeepsFocusAcrossTeardown() {
+        // The first fade frame is opacity 0. Focus must not move yet, and the
+        // rows stay out of VoiceOver. The resolve date has to be stored too:
+        // the view's stand-in clock would otherwise fire on that same pass.
+        let hidden = visual(phase: .loaded, resolved: 0.240, at: 0.240, waiting: false, painted: true)
+        #expect(hidden.contentOpacity == 0)
+        #expect(hidden.showsContent)
+        #expect(!hidden.contentAccessible)
+        #expect(!LoadingHandoffFocus.movesVoiceOver(visual: hidden, resolvedAtStored: true))
+        #expect(!LoadingHandoffFocus.movesVoiceOver(visual: hidden, resolvedAtStored: false))
+
+        let visible = visual(
+            phase: .loaded, resolved: 0.240, at: 0.240 + 1.0 / 60.0, waiting: false, painted: true
+        )
+        #expect(visible.contentOpacity > 0)
+        #expect(visible.contentAccessible)
+        #expect(LoadingHandoffFocus.movesVoiceOver(visual: visible, resolvedAtStored: true))
+        #expect(!LoadingHandoffFocus.movesVoiceOver(visual: visible, resolvedAtStored: false))
+
+        // A teardown snapshot of false must not erase focus tracked while loading.
+        #expect(LoadingHandoffFocus.retained(trackedWhileLoading: true, snapshot: false))
+        #expect(LoadingHandoffFocus.retained(trackedWhileLoading: true, snapshot: nil))
+        #expect(!LoadingHandoffFocus.retained(trackedWhileLoading: false, snapshot: false))
+        #expect(LoadingHandoffFocus.retained(trackedWhileLoading: false, snapshot: true))
+        let moved = LoadingHandoffState.voiceOverArrival(
+            skeletonWasShown: true,
+            focusIsOnLoading: LoadingHandoffFocus.retained(trackedWhileLoading: true, snapshot: false),
+            sectionName: "Work", resultCount: nil, phase: .loaded
+        )
+        #expect(moved == .moveFocus)
+
+        let failed = visual(
+            phase: .failed, resolved: 0.400, at: 0.400 + 0.050, waiting: false, painted: true
+        )
+        #expect(failed.contentOpacity > 0)
+        #expect(!LoadingHandoffFocus.movesVoiceOver(visual: failed, resolvedAtStored: true))
+        let fast = visual(phase: .loaded, resolved: 0.050, at: 0.050, waiting: false, painted: false)
+        #expect(fast.passesThrough)
+        #expect(!LoadingHandoffFocus.movesVoiceOver(visual: fast, resolvedAtStored: true))
+
+        // The line stays fully on during the fade. The layer opacity is the curve,
+        // so a second copy of that curve would square it.
+        let fadingLine = visual(
+            phase: .loaded, resolved: 0.400,
+            at: 0.400 + SkeletonHandoffTiming.crossFade / 2, waiting: true, painted: true
+        )
+        #expect(fadingLine.waitingLineOpacity == 1)
+        #expect(fadingLine.skeletonOpacity < 1)
+        #expect(fadingLine.skeletonOpacity > 0)
+
+        #expect(LoadingHandoffFocus.clearsContentFocus(onEntering: .loading))
+        #expect(!LoadingHandoffFocus.clearsContentFocus(onEntering: .loaded))
+        #expect(!LoadingHandoffFocus.clearsContentFocus(onEntering: .failed))
+    }
+
+    @Test func unpaintedSkeletonDoesNotAppearWhenTheTimerWakesLate() {
+        let late = visual(phase: .loaded, resolved: 0.165, at: 0.165, waiting: false, painted: false)
+        #expect(late.passesThrough)
+        #expect(!late.showsSkeleton)
+        #expect(!late.skeletonWasShown)
+        let painted = visual(phase: .loaded, resolved: 0.165, at: 0.165, waiting: false, painted: true)
+        #expect(painted.showsSkeleton)
+        #expect(painted.contentOpacity == 0)
+        #expect(!painted.passesThrough)
+        // A reload's body pass still holds the previous resolve. That is not this load.
+        #expect(LoadingHandoffState.suppressesStaleLoadingClock(phase: .loading, resolvedAt: start))
+        #expect(!LoadingHandoffState.suppressesStaleLoadingClock(phase: .loading, resolvedAt: nil))
+        #expect(!LoadingHandoffState.suppressesStaleLoadingClock(phase: .loaded, resolvedAt: start))
+        #expect(!LoadingHandoffState.suppressesStaleLoadingClock(phase: .failed, resolvedAt: start))
+    }
+
     @Test func resolvingEdgeRemembersFocusBeforeTheInstantIsStored() {
         #expect(LoadingHandoffFocus.wasOnLoading(
             phase: .loaded, resolvedAt: nil, loadingFocused: true
@@ -220,7 +291,7 @@ struct SkeletonHandoffTests {
     @Test func reduceMotionSkeletonDoesNotAdvanceTheFrameClock() {
         let held = LoadingHandoffInputs(
             phase: .loading, startedAt: start, resolvedAt: nil, waitingOnAO3: true,
-            reduceMotion: true, now: start.addingTimeInterval(0.200)
+            reduceMotion: true, now: start.addingTimeInterval(0.200), paintedSkeleton: nil
         )
         #expect(!LoadingHandoffState.advancesClock(held))
         #expect(LoadingHandoffState.tick(held) == 0.1)
@@ -230,13 +301,14 @@ struct SkeletonHandoffTests {
 
         let before = LoadingHandoffInputs(
             phase: .loading, startedAt: start, resolvedAt: nil, waitingOnAO3: false,
-            reduceMotion: true, now: start.addingTimeInterval(0.040)
+            reduceMotion: true, now: start.addingTimeInterval(0.040), paintedSkeleton: nil
         )
         #expect(LoadingHandoffState.advancesClock(before))
 
         let fading = LoadingHandoffInputs(
             phase: .loaded, startedAt: start, resolvedAt: start.addingTimeInterval(0.400),
-            waitingOnAO3: false, reduceMotion: true, now: start.addingTimeInterval(0.450)
+            waitingOnAO3: false, reduceMotion: true, now: start.addingTimeInterval(0.450),
+            paintedSkeleton: nil
         )
         #expect(LoadingHandoffState.advancesClock(fading))
         #expect(LoadingHandoffState.tick(fading) == 1.0 / 60.0)
@@ -324,6 +396,7 @@ struct SkeletonHandoffTests {
     }
 
     @Test func debugDelayReadsTheLaunchDefault() {
+        #if DEBUG
         let defaults = UserDefaults.standard
         let key = WorkDetailDebugDelay.defaultsKey
         let previous = defaults.object(forKey: key)
@@ -340,6 +413,10 @@ struct SkeletonHandoffTests {
         defaults.removeObject(forKey: key)
         #expect(WorkDetailDebugDelay.seconds == 0)
         #expect(WorkDetailDebugDelay.phase(forDelay: WorkDetailDebugDelay.seconds) == .loaded)
+        #else
+        #expect(WorkDetailDebugDelay.seconds == 0)
+        #expect(WorkDetailDebugDelay.phase(forDelay: WorkDetailDebugDelay.seconds) == .loaded)
+        #endif
     }
 
     @Test func linkedLandingPhaseMatchesWhatTheScreenPasses() {
@@ -502,6 +579,10 @@ struct SkeletonHandoffTests {
         let night = SkeletonBlock.fill(theme: .dark, increaseContrast: false).relativeLuminance
         let nightStep = SkeletonBlock.fill(theme: .dark, increaseContrast: true).relativeLuminance
         #expect(nightStep > night)
+        // Reader skeletons pin the reader theme. A nil pin is the app theme.
+        #expect(SkeletonBlock.surfaceTheme(pinned: .oled, appTheme: .light) == .oled)
+        #expect(SkeletonBlock.surfaceTheme(pinned: nil, appTheme: .sepia) == .sepia)
+        #expect(SkeletonBlock.surfaceTheme(pinned: nil, appTheme: nil) == nil)
     }
 
     @Test func refreshCopiesTheHubTheScreenReads() {
@@ -527,7 +608,8 @@ struct SkeletonHandoffTests {
         resolved: TimeInterval?,
         at seconds: TimeInterval,
         waiting: Bool,
-        reduceMotion: Bool = false
+        reduceMotion: Bool = false,
+        painted: Bool? = nil
     ) -> LoadingHandoffVisual {
         LoadingHandoffState.visual(LoadingHandoffInputs(
             phase: phase,
@@ -535,7 +617,8 @@ struct SkeletonHandoffTests {
             resolvedAt: resolved.map { start.addingTimeInterval($0) },
             waitingOnAO3: waiting,
             reduceMotion: reduceMotion,
-            now: start.addingTimeInterval(seconds)
+            now: start.addingTimeInterval(seconds),
+            paintedSkeleton: painted
         ))
     }
 }

@@ -61,6 +61,30 @@ enum LoadingHandoffFocus {
         guard phase != .loading, resolvedAt == nil else { return nil }
         return loadingFocused
     }
+
+    /// Hiding the loading element clears `loadingFocused` before this edge can
+    /// read it. Focus tracked while that element was up wins over the false
+    /// snapshot. `nil` means the edge was already stored, so the tracked flag stays.
+    static func retained(trackedWhileLoading: Bool, snapshot: Bool?) -> Bool {
+        trackedWhileLoading || snapshot == true
+    }
+
+    /// Focus and the announcement wait until the page can take VoiceOver.
+    /// Opacity 0 is the first fade frame: a focus request aimed at it is dropped,
+    /// and hiding the loading element on that frame races the snapshot above.
+    /// `resolvedAtStored` is the date the view stored, not the clock's stand-in.
+    static func movesVoiceOver(visual: LoadingHandoffVisual, resolvedAtStored: Bool) -> Bool {
+        guard resolvedAtStored else { return false }
+        guard visual.skeletonWasShown, !visual.passesThrough else { return false }
+        guard visual.contentPhase == .loaded || visual.contentPhase == .empty else { return false }
+        return visual.contentOpacity > 0
+    }
+
+    /// A new load drops the previous content-focus edge. Leaving it `true`
+    /// means the next arrival's `true` is not a change, so focus never moves.
+    static func clearsContentFocus(onEntering phase: LoadingHandoffPhase) -> Bool {
+        phase == .loading
+    }
 }
 
 struct LoadingHandoffInputs: Equatable {
@@ -70,6 +94,10 @@ struct LoadingHandoffInputs: Equatable {
     var waitingOnAO3: Bool
     var reduceMotion: Bool
     var now: Date
+    /// `nil` infers the skeleton from the resolve time. The view passes whether
+    /// it actually painted one, so a timer that wakes after the data cannot fade
+    /// in a skeleton that was never on screen.
+    var paintedSkeleton: Bool?
 }
 
 struct LoadingHandoffVisual: Equatable {
@@ -164,9 +192,10 @@ enum LoadingHandoffState {
             return loadingVisual(input)
         }
         let resolvedAt = input.resolvedAt ?? input.now
-        let showedSkeleton = reached(
+        let inferred = reached(
             resolvedAt.timeIntervalSince(input.startedAt), SkeletonHandoffTiming.showDelay
         )
+        let showedSkeleton = input.paintedSkeleton ?? inferred
         if input.phase != .failed && !showedSkeleton {
             return passThrough(input.phase)
         }
@@ -223,6 +252,13 @@ enum LoadingHandoffState {
         return 1.0 / 60.0
     }
 
+    /// The body runs before `onChange` resets the clock. A reload that is already
+    /// `.loading` while the previous resolve is still stored would otherwise treat
+    /// that old elapsed time as this load and flash a skeleton.
+    static func suppressesStaleLoadingClock(phase: LoadingHandoffPhase, resolvedAt: Date?) -> Bool {
+        phase == .loading && resolvedAt != nil
+    }
+
     /// The frame clock moves the fade and the show delay. A Reduce Motion skeleton
     /// that is already up does not change between frames, so the view leaves `now` put.
     static func advancesClock(_ input: LoadingHandoffInputs) -> Bool {
@@ -263,8 +299,12 @@ enum LoadingHandoffState {
             contentOpacity: curve.content,
             contentPhase: input.phase,
             reservesWaitingSlot: showedSkeleton,
-            waitingLineOpacity: waiting ? curve.skeleton : 0,
-            contentAccessible: true,
+            // The layer opacity is the fade. The line stays fully on so the two
+            // opacities do not multiply and drop the line early.
+            waitingLineOpacity: waiting ? 1 : 0,
+            // Opacity 0 is not a VoiceOver target. Rows stay out until the fade
+            // has drawn the page; the loading element stays up until this is true.
+            contentAccessible: curve.content > 0,
             pulseFrozen: true,
             skeletonWasShown: showedSkeleton,
             isSettled: false,
@@ -317,6 +357,7 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
     @State private var now: Date
     @State private var resolvedAt: Date?
     @State private var focusWasOnLoading = false
+    @State private var skeletonDidShow = false
     @State private var didArrive = false
     @AccessibilityFocusState private var loadingFocused: Bool
     @AccessibilityFocusState private var contentFocused: Bool
@@ -362,6 +403,15 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
         .onChange(of: phase) { old, newValue in
             handlePhaseChange(from: old, to: newValue)
         }
+        .onChange(of: loadingFocused) { _, focused in
+            // Read while the loading element is still the focus target. The
+            // resolving edge can run after a hide has already cleared it.
+            guard phase == .loading else { return }
+            focusWasOnLoading = focused
+        }
+        .onChange(of: paintedToken) { _, painted in
+            if painted { skeletonDidShow = true }
+        }
         .onChange(of: settleToken) { _, token in
             handleSettle(token)
         }
@@ -376,14 +426,31 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
 
     private var settleToken: String? {
         let visual = LoadingHandoffState.visual(inputs(at: now))
-        // Content landing is the start of the fade. That is when the skeleton
-        // drops out of VoiceOver, so focus moves then rather than 180 ms later.
-        guard visual.showsContent, visual.skeletonWasShown, !visual.passesThrough else { return nil }
-        guard visual.contentPhase == .loaded || visual.contentPhase == .empty else { return nil }
+        guard LoadingHandoffFocus.movesVoiceOver(
+            visual: visual, resolvedAtStored: resolvedAt != nil
+        ) else { return nil }
         return "\(visual.contentPhase)"
     }
 
+    /// True only on a loading frame that has painted the skeleton. A resolve
+    /// that never passed through that frame must not invent one.
+    private var paintedToken: Bool {
+        guard phase == .loading else { return skeletonDidShow }
+        return LoadingHandoffState.visual(inputs(at: now)).showsSkeleton
+    }
+
     private func inputs(at instant: Date) -> LoadingHandoffInputs {
+        if LoadingHandoffState.suppressesStaleLoadingClock(phase: phase, resolvedAt: resolvedAt) {
+            return LoadingHandoffInputs(
+                phase: phase,
+                startedAt: instant,
+                resolvedAt: nil,
+                waitingOnAO3: waitingOnAO3,
+                reduceMotion: reduceMotion,
+                now: instant,
+                paintedSkeleton: false
+            )
+        }
         let resolved: Date?
         if phase == .loading {
             resolved = nil
@@ -396,7 +463,8 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             resolvedAt: resolved,
             waitingOnAO3: waitingOnAO3,
             reduceMotion: reduceMotion,
-            now: instant
+            now: instant,
+            paintedSkeleton: phase == .loading ? nil : skeletonDidShow
         )
     }
 
@@ -407,7 +475,11 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             now = instant
             resolvedAt = nil
             focusWasOnLoading = false
+            skeletonDidShow = false
             didArrive = false
+            if LoadingHandoffFocus.clearsContentFocus(onEntering: newValue) {
+                contentFocused = false
+            }
             return
         }
         guard old == .loading else { return }
@@ -419,10 +491,12 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
     /// Stores the resolving instant and whether VoiceOver was on the skeleton.
     /// Both the phase change and the clock call this; the first one wins.
     private func noteResolution(at instant: Date) {
-        guard let focused = LoadingHandoffFocus.wasOnLoading(
+        guard let snapshot = LoadingHandoffFocus.wasOnLoading(
             phase: phase, resolvedAt: resolvedAt, loadingFocused: loadingFocused
         ) else { return }
-        focusWasOnLoading = focused
+        focusWasOnLoading = LoadingHandoffFocus.retained(
+            trackedWhileLoading: focusWasOnLoading, snapshot: snapshot
+        )
         resolvedAt = instant
     }
 
@@ -500,7 +574,9 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             )
         )
         .accessibilityFocused($loadingFocused)
-        .accessibilityHidden(visual.showsContent)
+        // The page is in the tree from the first fade frame, at opacity 0.
+        // Keep this element until that page can take focus (`contentAccessible`).
+        .accessibilityHidden(visual.contentAccessible)
         // The skeleton is on top of the fading page. While both are up, taps
         // belong to the page; while it is alone, it can scroll at accessibility
         // sizes instead of clipping the lower blocks.
@@ -516,9 +592,10 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             .padding(.top, 8)
             .padding(.bottom, 4)
             .opacity(visual.waitingLineOpacity)
-            // The clock already eases this with the skeleton once the fade starts.
-            // During the load, a pacing hold fades in and out on the same duration
-            // instead of popping, and the reserved slot keeps the blocks still.
+            // During the fade the layer opacity is the only curve (the line stays
+            // at 1, so the two do not multiply). During the load, a pacing hold
+            // fades in and out on the same duration, and the reserved slot keeps
+            // the blocks still.
             .animation(
                 visual.showsContent
                     ? nil

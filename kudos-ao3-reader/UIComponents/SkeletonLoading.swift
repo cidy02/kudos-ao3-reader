@@ -11,6 +11,19 @@ import UIKit
 
 // MARK: - Primitives
 
+private struct SkeletonThemeKey: EnvironmentKey {
+    static let defaultValue: ReaderTheme? = nil
+}
+
+extension EnvironmentValues {
+    /// Set by reader skeletons so their bars follow the reader theme when it
+    /// differs from the app theme. Nil everywhere else, which uses the app theme.
+    var skeletonTheme: ReaderTheme? {
+        get { self[SkeletonThemeKey.self] }
+        set { self[SkeletonThemeKey.self] = newValue }
+    }
+}
+
 /// A rounded wireframe block. `width: nil` fills the available width.
 struct SkeletonBlock: View {
     var height: CGFloat = 12
@@ -18,6 +31,7 @@ struct SkeletonBlock: View {
     var cornerRadius: CGFloat = 6
 
     @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+    @Environment(\.skeletonTheme) private var skeletonTheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -36,9 +50,17 @@ struct SkeletonBlock: View {
         //     overlapped the neighbouring one. `maxWidth` with no `minWidth`
         //     lets it shrink.
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Self.fill(theme: themeManager?.appTheme, increaseContrast: contrast == .increased))
+            .fill(Self.fill(
+                theme: Self.surfaceTheme(pinned: skeletonTheme, appTheme: themeManager?.appTheme),
+                increaseContrast: contrast == .increased
+            ))
             .frame(height: height)
             .frame(idealWidth: width, maxWidth: width ?? .infinity, alignment: .leading)
+    }
+
+    /// A reader skeleton pins its own theme. Every other surface uses the app theme.
+    static func surfaceTheme(pinned: ReaderTheme?, appTheme: ReaderTheme?) -> ReaderTheme? {
+        pinned ?? appTheme
     }
 
     /// Theme tone, or a neutral primary wash when no theme is in the environment
@@ -404,6 +426,8 @@ struct FandomRowSkeleton: View {
 /// status bar on top, home indicator on bottom — rather than relying on parent
 /// insets that may be zero.
 struct ReaderPageSkeleton: View {
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+
     static let headingHeight: CGFloat = 22
     static let lineHeight: CGFloat = 13
     static let lineSpacing: CGFloat = 9
@@ -439,6 +463,7 @@ struct ReaderPageSkeleton: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .skeletonShimmer()
+        .environment(\.skeletonTheme, themeManager?.readerTheme)
     }
 
     /// Window safe-area top/bottom. Parent readers may zero SwiftUI safe regions
@@ -528,6 +553,8 @@ struct ReaderOpeningSkeleton: View {
 /// Glass bottom-card wireframe so reader chrome layout is stable while the EPUB
 /// opens and before the first locator arrives (page / time / work lines).
 struct ReaderPositionCardSkeleton: View {
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+
     var body: some View {
         VStack(spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
@@ -546,6 +573,7 @@ struct ReaderPositionCardSkeleton: View {
         .frame(maxWidth: .infinity)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
         .skeletonShimmer()
+        .environment(\.skeletonTheme, themeManager?.readerTheme)
         .accessibilityHidden(true)
     }
 }
