@@ -83,4 +83,11 @@ iOS followed: `Features/ReaderReadium/ReadiumReaderView.swift` (`failedToOpenVie
 
 ## CI
 
-See the final run in the report to the orchestrator (run id and result are added below).
+- Android run **51419950744** on 58c408d6: success on attempt 2 (Build and unit tests, and the
+  Kokoro v1.0 variant). Attempt 1's main job failed only on a Maven download of Robolectric's
+  `nativeruntime-dist-compat` (infrastructure); the Kokoro job of that attempt passed every test.
+- Run 51413503291 (146dfed0) failed two of the new tests: they waited on a counter without letting
+  Robolectric run the main looper. Fixed in 58c408d6. Its other failure, `Brief3caScreenTest`, is
+  on the flaky list.
+- The repository's "CI / Lint & format" job (Swift side) was cancelled at its time limit on
+  2b9fc8fd and 58c408d6; this branch changes no Swift. It passed on 87f8938b and 146dfed0.
