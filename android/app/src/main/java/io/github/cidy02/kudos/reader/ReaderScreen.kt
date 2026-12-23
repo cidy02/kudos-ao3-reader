@@ -371,7 +371,7 @@ private fun ReaderReading(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.pauseReadingSession() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.resumeReadingSession() }
 
-    val opening by produceState<ReadiumOpenResult?>(initialValue = null, state.epubPath, openEpub) {
+    val opening by produceState<ReadiumOpenResult?>(initialValue = null, state.epubPath, state.openGeneration, openEpub) {
         value = null
         value = openEpub(state.epubPath.toFile())
     }

@@ -23,6 +23,12 @@ sealed interface ReaderUiState {
          * sections have one; null for every ordinary open and after a reload.
          */
         val openingStoryChapter: Int? = null,
+        /**
+         * Which [ReaderViewModel.load] produced this state. The screen opens the publication again
+         * when it changes: a reload after a rebuild keeps the same EPUB path, and the Loading state
+         * between can pass without a frame, so the path alone would keep the old open result.
+         */
+        val openGeneration: Int = 0,
         /** Latest navigator position for bottom progress chrome (not a second save path). */
         val liveProgress: ReaderProgress? = null,
         val viewport: ReaderViewport? = null,

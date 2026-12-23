@@ -111,6 +111,9 @@ class ReaderViewModel(
         repository.persistLocation(workId, progress)
     }
 
+    /** Counts [load]s, so every load opens the book again (see [ReaderUiState.Reading.openGeneration]). */
+    private var loadCount = 0
+
     init {
         trackPendingLaunch()
         repository.attachProgressWriter(
@@ -141,6 +144,7 @@ class ReaderViewModel(
     fun load() {
         settingsJob?.cancel()
         _state.value = ReaderUiState.Loading
+        val generation = ++loadCount
         viewModelScope.launch {
             _state.value = when (val result = repository.open(workId)) {
                 is ReaderOpenResult.Failure -> ReaderUiState.Error(result.error, result.work)
@@ -155,7 +159,8 @@ class ReaderViewModel(
                         preferences = settingsRepository.speechPreferences.first().applyTo(result.preferences),
                         endOfWork = EndOfWorkActions.forWork(result.work),
                         finished = result.work.isFinished,
-                        openingStoryChapter = opening
+                        openingStoryChapter = opening,
+                        openGeneration = generation
                     )
                 }
             }
