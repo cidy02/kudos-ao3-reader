@@ -380,7 +380,6 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     } else if let route = DebugLaunchRoute.authorRoute {
                         path.append(route)
                     } else if let work = DebugLaunchRoute.homeWork(in: works) {
-                        DebugLaunchRoute.installFixtureEPUBs(in: DebugLaunchRoute.demoOwnedWorks(works))
                         if DebugLaunchRoute.wantsSheet("readerend") {
                             work.lastSpineIndex = DebugLaunchRoute.readerEndSeed(for: work).spineIndex
                             work.readiumLocator = DebugLaunchRoute.readerEndSeed(for: work).locator
@@ -1764,7 +1763,7 @@ struct HomeNewChapterRow: View {
     }
 }
 
-private struct HomeQueueRow: View {
+struct HomeQueueRow: View {
     let queue: ReadingQueue
     var precomputedSmartWorks: [SavedWork]?
     var horizontalPadding: CGFloat = 16
@@ -1777,6 +1776,21 @@ private struct HomeQueueRow: View {
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @Environment(\.accentFill) private var accentFill
+
+    init(
+        queue: ReadingQueue,
+        precomputedSmartWorks: [SavedWork]? = nil,
+        horizontalPadding: CGFloat = 16,
+        onOpenQueue: @escaping () -> Void,
+        onStartWork: @escaping (SavedWork) -> Void
+    ) {
+        self.queue = queue
+        self.precomputedSmartWorks = precomputedSmartWorks
+        self.horizontalPadding = horizontalPadding
+        self.onOpenQueue = onOpenQueue
+        self.onStartWork = onStartWork
+    }
+
     /// The up-next work's measured chapters, so its "Ch N" matches its bars elsewhere.
     @State private var upNextLengths: ChapterLengths?
 

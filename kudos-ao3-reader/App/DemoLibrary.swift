@@ -78,8 +78,6 @@ enum DemoLibrary {
         guard !existing.contains(where: { $0.title == samples[0].title }) else {
             seedRecentlyDeleted(in: context)
             seedReadingHistory(in: context)
-            // A later launch, not only the first: an older seed left zero-filled files.
-            installDemoChapterBooks(in: existing, defaults: defaults)
             return
         }
 
@@ -114,7 +112,7 @@ enum DemoLibrary {
             applyWorkTags(from: sample, to: work)
             context.insert(work)
             if sample.onDevice {
-                writePlaceholder(for: work)
+                writePlaceholder(for: work, defaults: defaults)
             } else {
                 work.hasEPUB = false
             }
@@ -164,16 +162,6 @@ enum DemoLibrary {
         try? context.save()
         seedRecentlyDeleted(in: context)
         seedReadingHistory(in: context)
-        installDemoChapterBooks(in: works, defaults: defaults)
-    }
-
-    /// Chapter bars read the file. Only the seeded titles are touched, so a real
-    /// library that happens to share this store is left alone.
-    private static func installDemoChapterBooks(in works: [SavedWork], defaults: UserDefaults) {
-        let titles = Set(samples.map(\.title))
-        DebugLaunchRoute.installFixtureEPUBs(
-            in: works.filter { titles.contains($0.title) }, defaults: defaults
-        )
     }
 
     /// One work and one collection in Recently Deleted, so that screen has rows.
@@ -228,21 +216,8 @@ enum DemoLibrary {
         try? context.save()
     }
 
-    private static func writePlaceholder(for work: SavedWork) {
-        let url = work.fileURL
-        try? FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        // A path that already holds a downloaded book is left alone. New demo
-        // rows have no file yet, so they still receive the placeholder.
-        if FileManager.default.fileExists(atPath: url.path),
-           !DebugLaunchRoute.isDemoOwnedEPUB(at: url) {
-            return
-        }
-        let bytes = DebugLaunchRoute.chapteredEPUB(for: work)
-            ?? DebugLaunchRoute.twoChapterDemoEPUB(for: work)
-            ?? Data(repeating: 0, count: 2_048)
-        try? bytes.write(to: url)
+    private static func writePlaceholder(for work: SavedWork, defaults: UserDefaults = .standard) {
+        DebugLaunchRoute.createDemoEPUB(for: work, defaults: defaults)
     }
 
     /// Sources on the first demo queue for the Queue-Sources shots. Each is stamped
@@ -1170,30 +1145,19 @@ enum DebugLaunchRoute {
         return HomeSectionKind(rawValue: String(value.dropFirst("homesection:".count)))
     }
 
-    /// With `-KudosFixtureDir`, one- and two-chapter demo works get `demo_work.epub`
-    /// in place of the zero-filled placeholder. A generated book does not need that
-    /// directory: three or more chapters use `chapteredEPUB`, and two chapters use
-    /// `twoChapterDemoEPUB` only when the shared file is missing. One chapter stays
-    /// the placeholder. A missing fixture must not skip the generated book.
-    static func installFixtureEPUBs(in works: [SavedWork], defaults: UserDefaults = .standard) {
-        // A well-formed XHTML book; `sample.epub` is bare XML and renders unstyled.
-        // The directory and the shot route come from this defaults object, so a test
-        // can point them at a private suite instead of UserDefaults.standard.
-        let shared = sharedFixtureEPUB(defaults: defaults)
+    /// Only a newly seeded work may receive a demo book. Exclusive creation also
+    /// protects an orphaned or concurrently downloaded file at the same path.
+    /// Existing books are never replaced, even when they resemble a demo fixture.
+    static func createDemoEPUB(for work: SavedWork, defaults: UserDefaults = .standard) {
+        let url = work.fileURL
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
         let route = defaults.string(forKey: "KudosDebugRoute")
-        for work in works {
-            let url = work.fileURL
-            // Title is not ownership. A real download that shares a sample title,
-            // or any other book in the library passed in by a debug route, stays.
-            guard isDemoOwnedEPUB(at: url, shared: shared) else { continue }
-            guard let payload = chapterEndNoteEPUB(for: work, route: route)
-                ?? chapteredEPUB(for: work) ?? shared ?? twoChapterDemoEPUB(for: work) else {
-                continue
-            }
-            // A missing file stays missing: off-device samples have no EPUB on purpose.
-            guard let existing = try? Data(contentsOf: url), existing != payload else { continue }
-            try? payload.write(to: url)
-        }
+        let bytes = chapterEndNoteEPUB(for: work, route: route)
+            ?? chapteredEPUB(for: work) ?? sharedFixtureEPUB(defaults: defaults)
+            ?? twoChapterDemoEPUB(for: work) ?? Data(repeating: 0, count: 2_048)
+        try? bytes.write(to: url, options: .withoutOverwriting)
     }
 
     /// `shot:readerchapterendnote` opens River on a chapter whose closing note the card

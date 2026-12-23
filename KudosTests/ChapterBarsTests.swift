@@ -425,81 +425,12 @@ struct ChapterBarsTests {
         #expect(rowOpenFresh.accessibilityLabel == "1 new chapter, 5 posted, total not set by the author")
     }
 
-    /// Deletes `chapteredEPUB` from `installFixtureEPUBs` (or its early return when
-    /// `-KudosFixtureDir` / `demo_work.epub` is missing) and a placeholder stays flat.
-    /// Reads `KudosFixtureDir` from the defaults argument. Writing the key on
-    /// `UserDefaults.standard` instead races `DebugShotRouteTests`.
-    @Test func installFixtureEPUBsWritesGeneratedChaptersWhenTheFixtureBookIsMissing() throws {
-        let suite = "rd-feel1-fixture-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let empty = FileManager.default.temporaryDirectory
-            .appending(path: "fixture-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: empty) }
-        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
-
-        let work = SavedWork(title: "Winter Garden", author: "frostbitten")
-        work.chapters = "4/6"
-        let url = work.fileURL
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        try Data(repeating: 0, count: 2_048).write(to: url)
-        DebugLaunchRoute.installFixtureEPUBs(in: [work], defaults: defaults)
-        let missingDirectory = try EPUBDocument.storyChapterLengths(ofEPUBAt: url)
-        #expect(missingDirectory.words == [402, 1_102, 202, 702])
-
-        defaults.set(empty.path, forKey: "KudosFixtureDir")
-        try Data(repeating: 0, count: 2_048).write(to: url)
-        DebugLaunchRoute.installFixtureEPUBs(in: [work], defaults: defaults)
-        let missingBook = try EPUBDocument.storyChapterLengths(ofEPUBAt: url)
-        #expect(missingBook.words == [402, 1_102, 202, 702])
-    }
-
-    /// Deletes `?? twoChapterDemoEPUB(for:)` in `installFixtureEPUBs` and Night Market
-    /// stays 2,048 zero bytes, so its bars are one height. `chapteredEPUB(for:)` stays
-    /// nil at two chapters. A present `demo_work.epub` is still preferred over this book.
-    @Test func twoChapterDemoWorkMeasuresUnevenChaptersWithoutAFixture() throws {
-        let suite = "rd-feel1-two-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let work = SavedWork(title: "Night Market", author: "lanternlight")
-        work.chapters = "2/3"
-        #expect(DebugLaunchRoute.chapteredEPUB(for: work) == nil)
-        #expect(DebugLaunchRoute.twoChapterDemoEPUB(for: work) != nil)
-        let url = work.fileURL
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        defer { try? FileManager.default.removeItem(at: url) }
-        try Data(repeating: 0, count: 2_048).write(to: url)
-        DebugLaunchRoute.installFixtureEPUBs(in: [work], defaults: defaults)
-        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: url).words == [402, 1_102])
-
-        let fixtureDir = FileManager.default.temporaryDirectory
-            .appending(path: "fix-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: fixtureDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: fixtureDir) }
-        let sharedBook = Data("PK\u{3}\u{4}shared-demo-work".utf8)
-        try sharedBook.write(to: fixtureDir.appendingPathComponent("demo_work.epub"))
-        defaults.set(fixtureDir.path, forKey: "KudosFixtureDir")
-        try Data(repeating: 0, count: 2_048).write(to: url)
-        DebugLaunchRoute.installFixtureEPUBs(in: [work], defaults: defaults)
-        #expect(try Data(contentsOf: url) == sharedBook)
-    }
-
-    /// Deletes `installDemoChapterBooks` from a later `seedIfRequested` (or `chapteredEPUB`
-    /// from `writePlaceholder`) and Home, Library and Queues keep one-height bars.
-    /// `KudosDemoLibrary` is set on a private suite. `seedIfRequested` reads that
-    /// argument; `UserDefaults.standard` would race the other launch-route tests.
-    @Test @MainActor func freshDemoLaunchMeasuresUnevenChaptersWithoutAFixtureDirectory() throws {
+    /// The real seeder creates uneven demo chapters and never replaces an existing file.
+    @Test @MainActor func freshDemoLaunchCreatesBooksButLaterLaunchPreservesExistingEPUBs() throws {
         let suite = "rd-feel1-seed-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "KudosDemoLibrary")
-
         let schema = Schema([
             SavedWork.self, ReadingQueue.self, SavedSearch.self, QueueSavedSearchLink.self,
             WorkCollection.self, Tag.self, ReadingSession.self
@@ -515,13 +446,39 @@ struct ChapterBarsTests {
         DemoLibrary.seedIfRequested(in: context, defaults: defaults)
         let works = try context.fetch(FetchDescriptor<SavedWork>())
         let winter = try #require(works.first { $0.title == "Winter Garden" })
-        let sodium = try #require(works.first { $0.title == "Sodium Lights" })
         #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: winter.fileURL).words == [402, 1_102, 202, 702])
-        #expect(try sodium.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize == 2_048)
 
-        try Data(repeating: 0, count: 2_048).write(to: winter.fileURL)
+        let downloaded = try MiniZip.archiveData([
+            (name: "demo-chapters-real.xhtml", data: Data("real download".utf8)),
+            (name: "OEBPS/content.opf", data: Data("urn:uuid:kudos-demo-work".utf8))
+        ])
+        try downloaded.write(to: winter.fileURL)
         DemoLibrary.seedIfRequested(in: context, defaults: defaults)
-        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: winter.fileURL).words == [402, 1_102, 202, 702])
+        #expect(try Data(contentsOf: winter.fileURL) == downloaded)
+        DebugLaunchRoute.createDemoEPUB(for: winter, defaults: defaults)
+        #expect(try Data(contentsOf: winter.fileURL) == downloaded)
+    }
+
+    /// The seed writer chooses the two-chapter fallback and the end-note shot
+    /// before its first write; neither path may replace an existing file.
+    @Test func newDemoBooksChooseTheirFixtureOnce() throws {
+        let suite = "rd-feel1-new-demo-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let two = SavedWork(title: "Night Market", author: "lanternlight")
+        two.chapters = "2/3"
+        let river = SavedWork(title: "What the River Keeps", author: "saltmarsh")
+        river.chapters = "2/2"
+        defer { for work in [two, river] { try? FileManager.default.removeItem(at: work.fileURL) } }
+        DebugLaunchRoute.createDemoEPUB(for: two, defaults: defaults)
+        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: two.fileURL).words == [402, 1_102])
+        defaults.set("shot:readerchapterendnote", forKey: "KudosDebugRoute")
+        DebugLaunchRoute.createDemoEPUB(for: river, defaults: defaults)
+        let original = try Data(contentsOf: river.fileURL)
+        #expect(original.range(of: Data("chapter-end-note-shot".utf8)) != nil)
+        defaults.removeObject(forKey: "KudosDebugRoute")
+        DebugLaunchRoute.createDemoEPUB(for: river, defaults: defaults)
+        #expect(try Data(contentsOf: river.fileURL) == original)
     }
 
     /// Deletes `readerEndSeed(for:)`'s last-chapter math and `shot:readerend` opens
@@ -572,7 +529,15 @@ struct ChapterBarsTests {
         #expect(QueueUpNextAction.title(for: work) == "Start")
         #expect(QueueUpNextAction.title(for: nil) == "Start")
         work.lastReadDate = Date()
-        #expect(QueueUpNextAction.continues(work))
+        work.legacyReaderProgress = 0.5
+        #expect(QueueUpNextAction.title(for: work) == "Start")
+        work.readiumLocator = "{\"href\":\"chapter.xhtml\"}"
+        #expect(QueueUpNextAction.title(for: work) == "Resume")
+        work.readiumLocator = ""
+        work.lastSpineIndex = 2
+        #expect(QueueUpNextAction.title(for: work) == "Resume")
+        work.lastSpineIndex = 0
+        work.lastScrollFraction = 0.25
         #expect(QueueUpNextAction.title(for: work) == "Resume")
     }
 
@@ -626,6 +591,7 @@ struct ChapterBarsTests {
         #expect(WorkRow.standardProgress(for: work) != nil)
         #expect(WorkCoverCard.resolvedProgress(for: work) != nil)
         #expect(HomeNewChapterRow.chapterBarLayout(for: work).bars.first?.role != .postedUnread)
+        work.readiumLocator = "{\"href\":\"chapter.xhtml\"}"
         let startedCopy = ReaderEndCard.upNextButtonCopy(for: work)
         #expect(startedCopy.title == "Resume")
         #expect(startedCopy.accessibilityLabel == "Resume reading Three Chapters")
@@ -700,113 +666,64 @@ struct ChapterBarsTests {
     }
     #endif
 
-    /// Deletes `isDemoOwnedEPUB(at:)`'s guard in `installFixtureEPUBs` and a debug
-    /// route replaces a downloaded EPUB — including one titled like a demo sample.
-    @Test func installLeavesADownloadedEPUBAndRewritesOnlyDemoOwnedFiles() throws {
-        let real = SavedWork(title: "Winter Garden", author: "frostbitten")
-        real.chapters = "4/6"
-        let placeholder = SavedWork(title: "Ashfall", author: "TempusFugit")
-        placeholder.chapters = "4/6"
-        let generated = SavedWork(title: "The Long Way Down", author: "velvetstatic")
-        generated.chapters = "4/6"
-        let urls = [real.fileURL, placeholder.fileURL, generated.fileURL]
-        for url in urls {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
-        }
-        defer { for url in urls { try? FileManager.default.removeItem(at: url) } }
-
-        let downloaded = Data("PK\u{3}\u{4}real-downloaded-epub".utf8) + Data(repeating: 0xAB, count: 400)
-        try downloaded.write(to: real.fileURL)
-        try Data(repeating: 0, count: 2_048).write(to: placeholder.fileURL)
-        let original = try #require(DebugLaunchRoute.chapteredEPUB(for: generated))
-        try original.write(to: generated.fileURL)
-        generated.chapters = "8/8"
-
-        DebugLaunchRoute.installFixtureEPUBs(in: [real, placeholder, generated])
-
-        #expect(try Data(contentsOf: real.fileURL) == downloaded)
-        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: placeholder.fileURL).words == [
-            402, 1_102, 202, 702
-        ])
-        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: generated.fileURL).words == [
-            402, 1_102, 202, 702, 602, 902, 302, 1_302
-        ])
-        #expect(DebugLaunchRoute.demoOwnedWorks([real, placeholder]).map(\.title) == ["Ashfall"])
+    #if os(iOS)
+    /// Reverting WorkDetailView.displayCompletionStatus to the AO3-ID-only rule
+    /// makes the actual status grid announce Unknown instead of Complete.
+    @Test @MainActor func workDetailPresentsCompleteForAnImportedWork() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .localDetails)
+        defer { fixture.cleanUp() }
+        fixture.work.rating = "General Audiences"
+        fixture.work.sourceURL = "file:///tmp/import.epub"
+        fixture.work.ao3WorkID = nil
+        fixture.work.isComplete = true
+        let detail = NavigationStack { WorkDetailView(work: fixture.work, isLibraryPane: true) }
+        let host = try SweepWindow(root: fixture.root(hosting: detail))
+        defer { host.close() }
+        let surface = try await host.read(until: "Complete", attempts: 12)
+        #expect(surface.accessibility.contains { $0.hasSuffix(", Complete") })
     }
 
-    /// Deletes the `shared` byte match or `urn:uuid:kudos-demo-work` OPF check in
-    /// `isDemoOwnedEPUB` and a simulator previously seeded with `-KudosFixtureDir`
-    /// keeps the flat 2-chapter `demo_work.epub` and blocks `shot:readerchapterendnote`.
-    @Test func installUpgradesPreviouslySeededDemoWorkEPUBAndEndNoteShot() throws {
-        let suite = "rd-feel1-upgrade-demo-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+    /// These host the actual two callers: replacing either card's title with
+    /// a literal Start fails for the saved position, and clearing that position
+    /// must make both actions Start while leaving the shelf date intact.
+    @Test @MainActor func queueCardsPresentTheSavedPositionAction() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .queue)
+        defer { fixture.cleanUp() }
+        let work = fixture.work
+        work.rating = "General Audiences"
+        work.chapters = "2/3"
+        work.isFinished = false
+        work.lastReadDate = nil
+        work.readiumLocator = ""
+        work.lastSpineIndex = 0
+        work.lastScrollFraction = 0
+        work.legacyReaderProgress = nil
 
-        let fixtureDir = FileManager.default.temporaryDirectory
-            .appending(path: "fix-upgrade-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: fixtureDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: fixtureDir) }
+        func checkCards(_ expected: String) async throws {
+            let hero = HomeResumeHero(work: work, variant: .next, onPrimary: {})
+            let heroHost = try SweepWindow(root: fixture.root(hosting: hero))
+            let heroSurface = try await heroHost.read(until: expected, attempts: 12)
+            heroHost.close()
+            #expect(heroSurface.accessibility.contains(expected))
 
-        let customFixture = Data("PK\u{3}\u{4}custom-fixture-demo-work".utf8)
-        try customFixture.write(to: fixtureDir.appendingPathComponent("demo_work.epub"))
-        defaults.set(fixtureDir.path, forKey: "KudosFixtureDir")
-
-        let seededWithCustom = SavedWork(title: "Winter Garden", author: "frostbitten")
-        seededWithCustom.chapters = "4/6"
-        let river = SavedWork(title: "What the River Keeps", author: "saltmarsh")
-        river.chapters = "2/2"
-        let seededWithoutDir = SavedWork(title: "Ashfall", author: "TempusFugit")
-        seededWithoutDir.chapters = "4/6"
-        let real = SavedWork(title: "Real Book", author: "real")
-        real.chapters = "4/6"
-
-        let works = [seededWithCustom, river, seededWithoutDir, real]
-        for work in works {
-            try FileManager.default.createDirectory(
-                at: work.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
+            let row = HomeQueueRow(queue: fixture.queue, onOpenQueue: {}, onStartWork: { _ in })
+            let rowHost = try SweepWindow(root: fixture.root(hosting: row))
+            let rowLabel = "\(expected) \(work.title)"
+            let rowSurface = try await rowHost.read(until: rowLabel, attempts: 12)
+            rowHost.close()
+            #expect(rowSurface.accessibility.contains(rowLabel))
         }
-        defer { for work in works { try? FileManager.default.removeItem(at: work.fileURL) } }
 
-        let bundledDemoWork = try EPUBBuilder.archive(
-            metadata: .init(title: "Sodium Lights", author: "nine_of_wands", identifier: "urn:uuid:kudos-demo-work"),
-            chapters: [
-                .init(title: "Chapter 1", bodyXHTML: "<p>One.</p>"),
-                .init(title: "Chapter 2", bodyXHTML: "<p>Two.</p>")
-            ]
-        )
-        let downloaded = Data("PK\u{3}\u{4}real-downloaded-epub".utf8) + Data(repeating: 0xCD, count: 300)
-
-        try customFixture.write(to: seededWithCustom.fileURL)
-        try customFixture.write(to: river.fileURL)
-        try bundledDemoWork.write(to: seededWithoutDir.fileURL)
-        try downloaded.write(to: real.fileURL)
-
-        #expect(
-            DebugLaunchRoute.demoOwnedWorks(works, defaults: defaults).map(\.title)
-                == ["Winter Garden", "What the River Keeps", "Ashfall"]
-        )
-
-        defaults.set("shot:readerchapterendnote", forKey: "KudosDebugRoute")
-        DebugLaunchRoute.installFixtureEPUBs(in: [seededWithCustom, river, real], defaults: defaults)
-        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: seededWithCustom.fileURL).words == [
-            402, 1_102, 202, 702
-        ])
-        let riverData = try Data(contentsOf: river.fileURL)
-        #expect(riverData.range(of: Data("chapter-end-note-shot".utf8)) != nil)
-        #expect(try Data(contentsOf: real.fileURL) == downloaded)
-
-        // Even without -KudosFixtureDir, a file carrying urn:uuid:kudos-demo-work upgrades.
-        defaults.removeObject(forKey: "KudosFixtureDir")
-        defaults.removeObject(forKey: "KudosDebugRoute")
-        DebugLaunchRoute.installFixtureEPUBs(in: [seededWithoutDir, real], defaults: defaults)
-        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: seededWithoutDir.fileURL).words == [
-            402, 1_102, 202, 702
-        ])
-        #expect(try Data(contentsOf: real.fileURL) == downloaded)
+        try await checkCards("Start")
+        work.lastReadDate = Date()
+        work.readiumLocator = #"{"href":"chapter.xhtml","locations":{"progression":0.5}}"#
+        try await checkCards("Resume")
+        let cleared = LocalDataClearing.clearReadingPositions(from: [work], in: fixture.container.mainContext)
+        #expect(cleared == 1)
+        #expect(work.lastReadDate != nil)
+        try await checkCards("Start")
     }
+    #endif
 
     #if os(iOS)
     /// Hosts the real Work Detail card in `SweepWindow` (which enables simulator

@@ -1,7 +1,7 @@
 #if DEBUG
 import Foundation
 
-/// Generated books for the demo library's multi-chapter works (`installFixtureEPUBs`).
+/// Generated books for the demo library's multi-chapter works (`createDemoEPUB`).
 extension DebugLaunchRoute {
     /// Words per generated chapter, cycled. Uneven on purpose: the chapter bars draw them.
     static let demoChapterWords = [400, 1_100, 200, 700, 600, 900, 300, 1_300, 500]
@@ -125,33 +125,5 @@ extension DebugLaunchRoute {
             .flatMap { try? Data(contentsOf: $0) }
     }
 
-    /// A file this installer may replace. The placeholder is 2,048 zero bytes.
-    /// Generated books and the end-note shot store their identifiers uncompressed,
-    /// so those bytes are visible without unzipping. The shared fixture (`demo_work.epub`)
-    /// matches `shared` directly or carries `urn:uuid:kudos-demo-work` in its compressed
-    /// OPF, so simulators previously seeded with `-KudosFixtureDir` upgrade cleanly.
-    /// A downloaded EPUB has none of these, and anything over a megabyte is skipped.
-    static func isDemoOwnedEPUB(at url: URL, shared: Data? = nil) -> Bool {
-        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size <= 1_000_000,
-              let data = try? Data(contentsOf: url) else { return false }
-        if data == Data(repeating: 0, count: 2_048) { return true }
-        if let shared, data == shared { return true }
-        if data.range(of: Data("demo-chapters-".utf8)) != nil { return true }
-        if data.range(of: Data("chapter-end-note-shot".utf8)) != nil { return true }
-        if let zip = try? MiniZip(data: data),
-           let opf = zip.data(named: "OEBPS/content.opf"),
-           opf.range(of: Data("urn:uuid:kudos-demo-work".utf8)) != nil {
-            return true
-        }
-        return false
-    }
-
-    /// Works whose file on disk is one this installer wrote. Home's debug route
-    /// passes this list, not the whole library.
-    static func demoOwnedWorks(_ works: [SavedWork], defaults: UserDefaults = .standard) -> [SavedWork] {
-        let shared = sharedFixtureEPUB(defaults: defaults)
-        return works.filter { isDemoOwnedEPUB(at: $0.fileURL, shared: shared) }
-    }
 }
 #endif
