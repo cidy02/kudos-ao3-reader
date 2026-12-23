@@ -207,7 +207,8 @@ class AccountOverviewRowsTest {
 
         compose.waitUntil(15_000) {
             compose.onAllNodesWithText("YOUR LATEST", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodesWithText("First inbox preview message", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithContentDescription("First inbox preview message", substring = true)
+                    .fetchSemanticsNodes().isNotEmpty()
         }
         compose.waitForIdle()
 
@@ -241,7 +242,7 @@ class AccountOverviewRowsTest {
         val stripTop = top("Works")
         val latestTop = top("YOUR LATEST")
         val inboxCardTop = compose.onNodeWithTag("Account Inbox Card Header").fetchSemanticsNode().boundsInRoot.top
-        val ao3GroupTop = top("AO3")
+        val ao3GroupTop = top("ON AO3")
         val kudosGroupTop = top("KUDOS")
         val logOutTop = top("Log Out")
 
@@ -268,10 +269,10 @@ class AccountOverviewRowsTest {
         compose.onNodeWithText("AO3 Preferences").performClick()
         compose.onNodeWithText("My Dashboard").performClick()
         compose.onNodeWithText("More on AO3").performClick()
-        compose.onNodeWithText("Open AO3").performClick()
+        compose.onNodeWithText("Open AO3 in Kudos").performClick()
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Backup & Sync").performClick()
-        compose.onNodeWithText("About").performClick()
+        compose.onNodeWithText("About Kudos").performClick()
         assertEquals(1, dashboardClicks)
         assertEquals(1, settingsClicks)
         assertEquals(1, backupClicks)
@@ -440,11 +441,12 @@ class AccountOverviewRowsTest {
         }
         compose.waitForIdle()
 
-        compose.onNodeWithText("First inbox preview message").assertExists()
-        compose.onNodeWithText("Second inbox preview message").assertExists()
-        compose.onNodeWithText("Third inbox preview message that must not appear").assertDoesNotExist()
+        compose.onNodeWithContentDescription("First inbox preview message", substring = true).assertExists()
+        compose.onNodeWithContentDescription("Second inbox preview message", substring = true).assertExists()
+        compose.onAllNodesWithContentDescription("Third inbox preview message that must not appear", substring = true)
+            .assertCountEquals(0)
 
-        compose.onNodeWithText("First inbox preview message").performClick()
+        compose.onNodeWithContentDescription("First inbox preview message", substring = true).performClick()
         assertEquals(listOf(101L to 501L), openedComments)
 
         compose.onNodeWithTag("Account Inbox Card Header").performClick()
