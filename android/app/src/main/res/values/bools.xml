@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark status bar icons over the light launch screen (SHELL-10). -->
+    <bool name="kudos_launch_light_bars">true</bool>
+</resources>

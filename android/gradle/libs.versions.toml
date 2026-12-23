@@ -8,6 +8,8 @@ coil = "3.5.0"
 commonsCompress = "1.28.0"
 composeBom = "2026.06.00"
 composeCompiler = "2.3.21"
+# Launch screen (SHELL-10). Apache-2.0.
+coreSplashscreen = "1.2.0"
 datastore = "1.2.1"
 desugarJdkLibs = "2.1.5"
 documentfile = "1.1.0"
@@ -46,6 +48,7 @@ androidx-compose-ui = { module = "androidx.compose.ui:ui" }
 androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
+androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "coreSplashscreen" }
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 androidx-documentfile = { module = "androidx.documentfile:documentfile", version.ref = "documentfile" }
 androidx-fragment-ktx = { module = "androidx.fragment:fragment-ktx", version.ref = "fragment" }

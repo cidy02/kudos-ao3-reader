@@ -335,6 +335,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 15. Other AndroidX libraries
    https://developer.android.com/jetpack/androidx
    Maven: androidx.biometric:biometric-ktx:1.2.0-alpha05
+   Maven: androidx.core:core-splashscreen:1.2.0
    Maven: androidx.security:security-crypto:1.1.0
    Maven: androidx.documentfile:documentfile:1.1.0
    Maven: androidx.fragment:fragment-ktx:1.8.9

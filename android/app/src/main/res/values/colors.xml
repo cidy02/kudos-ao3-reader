@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Kudos.icon "fill": solid white (SHELL-10). -->
+    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- The launch screen's ground: iOS's generated launch screen is the system background,
+         white in light mode and black in dark mode, whatever theme the app later shows. -->
+    <color name="kudos_launch_background">#FFFFFF</color>
+</resources>
