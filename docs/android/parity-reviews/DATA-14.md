@@ -135,4 +135,10 @@ iOS files followed: `Features/Account/AccountView.swift` (`standardListBody`,
 
 ## CI
 
-Final run: see the report (filled in below on the last push).
+Android workflow run `51413534506` on `ce823801` (the last commit that touches `android/`).
+Attempt 1 failed only on infrastructure: 106 Robolectric classes could not fetch
+`android-all-instrumented` from Maven Central (HTTP 429), out of 4,925 tests; nothing else
+failed and everything compiled. Attempt 2 (failed jobs rerun): **success**, "Build and unit
+tests" and the Kokoro variant both green, so every unit test, the new ones included, passed.
+The later commits change only this note. The iOS "CI" workflow's macOS job was cancelled; it
+does not build Android.
