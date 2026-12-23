@@ -17,6 +17,9 @@ struct SkeletonBlock: View {
     var width: CGFloat?
     var cornerRadius: CGFloat = 6
 
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+    @Environment(\.colorSchemeContrast) private var contrast
+
     var body: some View {
         // `idealWidth` + `maxWidth`, not a hard `.frame(width:)` and not a bare
         // `.frame(maxWidth:)` — this block has to answer two different layouts
@@ -33,9 +36,19 @@ struct SkeletonBlock: View {
         //     overlapped the neighbouring one. `maxWidth` with no `minWidth`
         //     lets it shrink.
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(.quaternary)
+            .fill(Self.fill(theme: themeManager?.appTheme, increaseContrast: contrast == .increased))
             .frame(height: height)
             .frame(idealWidth: width, maxWidth: width ?? .infinity, alignment: .leading)
+    }
+
+    /// Theme tone, or a neutral primary wash when no theme is in the environment
+    /// (a sizing test renders the block on its own). Increase Contrast steps the
+    /// wash the same direction as `ReaderTheme.skeletonFill`.
+    static func fill(theme: ReaderTheme?, increaseContrast: Bool) -> Color {
+        if let theme {
+            return theme.skeletonFill(increaseContrast: increaseContrast)
+        }
+        return Color.primary.opacity(increaseContrast ? 0.22 : 0.12)
     }
 }
 

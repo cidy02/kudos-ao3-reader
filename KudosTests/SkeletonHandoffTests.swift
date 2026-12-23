@@ -192,10 +192,54 @@ struct SkeletonHandoffTests {
         let fast = visual(phase: .empty, resolved: 0.050, at: 0.050, waiting: false)
         #expect(fast.passesThrough)
         #expect(fast.contentPhase == .empty)
+        #expect(LoadingHandoffPage.choice(for: .empty) == .empty)
+        #expect(LoadingHandoffPage.choice(for: .failed) == .failure)
+        #expect(LoadingHandoffPage.choice(for: .loaded) == .content)
+        #expect(LoadingHandoffPage.choice(for: .loading) == .content)
         let slow = visual(phase: .empty, resolved: 0.400, at: 0.400, waiting: false)
         #expect(slow.showsSkeleton)
         #expect(slow.contentPhase == .empty)
         #expect(!slow.isSettled)
+    }
+
+    @Test func resolvingEdgeRemembersFocusBeforeTheInstantIsStored() {
+        #expect(LoadingHandoffFocus.wasOnLoading(
+            phase: .loaded, resolvedAt: nil, loadingFocused: true
+        ) == true)
+        #expect(LoadingHandoffFocus.wasOnLoading(
+            phase: .loaded, resolvedAt: nil, loadingFocused: false
+        ) == false)
+        #expect(LoadingHandoffFocus.wasOnLoading(
+            phase: .loaded, resolvedAt: start, loadingFocused: true
+        ) == nil)
+        #expect(LoadingHandoffFocus.wasOnLoading(
+            phase: .loading, resolvedAt: nil, loadingFocused: true
+        ) == nil)
+    }
+
+    @Test func reduceMotionSkeletonDoesNotAdvanceTheFrameClock() {
+        let held = LoadingHandoffInputs(
+            phase: .loading, startedAt: start, resolvedAt: nil, waitingOnAO3: true,
+            reduceMotion: true, now: start.addingTimeInterval(0.200)
+        )
+        #expect(!LoadingHandoffState.advancesClock(held))
+        #expect(LoadingHandoffState.tick(held) == 0.1)
+        let waiting = LoadingHandoffState.visual(held)
+        #expect(waiting.showsSkeleton)
+        #expect(waiting.waitingLineOpacity == 1)
+
+        let before = LoadingHandoffInputs(
+            phase: .loading, startedAt: start, resolvedAt: nil, waitingOnAO3: false,
+            reduceMotion: true, now: start.addingTimeInterval(0.040)
+        )
+        #expect(LoadingHandoffState.advancesClock(before))
+
+        let fading = LoadingHandoffInputs(
+            phase: .loaded, startedAt: start, resolvedAt: start.addingTimeInterval(0.400),
+            waitingOnAO3: false, reduceMotion: true, now: start.addingTimeInterval(0.450)
+        )
+        #expect(LoadingHandoffState.advancesClock(fading))
+        #expect(LoadingHandoffState.tick(fading) == 1.0 / 60.0)
     }
 
     // MARK: VoiceOver
@@ -251,10 +295,24 @@ struct SkeletonHandoffTests {
         #expect(abs(first - SkeletonHandoffTiming.pulseMinimumOpacity) < 0.001)
         let resting = SkeletonPulse.opacity(now: start, startedAt: start, frozen: false, reduceMotion: false)
         #expect(abs(resting - SkeletonHandoffTiming.pulseRestingOpacity) < 0.001)
+        // A freeze holds the phase at `now`. It does not jump back to rest.
         let frozen = SkeletonPulse.opacity(now: half, startedAt: start, frozen: true, reduceMotion: false)
-        #expect(frozen == SkeletonHandoffTiming.pulseRestingOpacity)
+        #expect(abs(frozen - first) < 0.001)
+        let later = start.addingTimeInterval(SkeletonHandoffTiming.pulsePeriod * 0.75)
+        let held = SkeletonPulse.sampledNow(
+            now: later, resolvedAt: half, frozen: true, reduceMotion: false
+        )
+        #expect(held == half)
+        let live = SkeletonPulse.sampledNow(
+            now: later, resolvedAt: half, frozen: false, reduceMotion: false
+        )
+        #expect(live == later)
         let reduced = SkeletonPulse.opacity(now: half, startedAt: start, frozen: false, reduceMotion: true)
         #expect(reduced == SkeletonHandoffTiming.pulseRestingOpacity)
+        let reducedFreeze = SkeletonPulse.sampledNow(
+            now: later, resolvedAt: half, frozen: true, reduceMotion: true
+        )
+        #expect(reducedFreeze == later)
     }
 
     // MARK: Work Detail wiring the view calls
@@ -344,6 +402,48 @@ struct SkeletonHandoffTests {
         #expect(!AO3PacingWaitHub.shared.isWaiting(screen.id))
     }
 
+    @Test func joinedFetchLightsTheWaitingLineWhileThatRequestSleeps() async throws {
+        let primary = AO3PacingWaitToken()
+        let joiner = AO3PacingWaitToken()
+        let key = "https://archiveofourown.org/works/123?view_adult=true"
+        let otherKey = key + "|other-session"
+        let now = Date()
+        let lateID = AO3PacingWaitHub.shared.allocate()
+        defer { AO3PacingWaitHub.shared.unwatch(key, token: lateID) }
+        let client = AO3Client(
+            session: URLSession(configuration: .ephemeral),
+            nextAllowedRequestAt: now.addingTimeInterval(2),
+            paceSleep: { _ in
+                #expect(AO3PacingWaitHub.shared.isWaiting(joiner.id))
+                #expect(AO3PacingWaitHub.shared.isWaiting(primary.id))
+                let stranger = AO3PacingWaitToken()
+                AO3PacingWaitHub.shared.watch(otherKey, token: stranger.id)
+                #expect(!AO3PacingWaitHub.shared.isWaiting(stranger.id))
+                AO3PacingWaitHub.shared.unwatch(otherKey, token: stranger.id)
+                // A screen that attaches during the sleep lights, and goes dark
+                // again when it leaves, while the sleep itself continues.
+                AO3PacingWaitHub.shared.watch(key, token: lateID)
+                #expect(AO3PacingWaitHub.shared.isWaiting(lateID))
+                AO3PacingWaitHub.shared.unwatch(key, token: lateID)
+                #expect(!AO3PacingWaitHub.shared.isWaiting(lateID))
+                #expect(AO3PacingWaitHub.shared.isWaiting(primary.id))
+            },
+            clock: { now }
+        )
+        AO3PacingWaitHub.shared.watch(key, token: joiner.id)
+        defer { AO3PacingWaitHub.shared.unwatch(key, token: joiner.id) }
+        try await AO3PacingFetchKey.$current.withValue(key) {
+            try await primary.scoped {
+                try await client.pace()
+            }
+        }
+        primary.refresh()
+        joiner.refresh()
+        #expect(!primary.isWaiting)
+        #expect(!joiner.isWaiting)
+        #expect(!AO3PacingWaitHub.shared.isWaiting(lateID))
+    }
+
     @Test func backgroundPaceDoesNotHoldAnotherScreensToken() async throws {
         let screen = AO3PacingWaitToken()
         let now = Date()
@@ -380,6 +480,28 @@ struct SkeletonHandoffTests {
         #expect(!AO3PacingWaitHub.shared.isWaiting(screen.id))
         screen.refresh()
         #expect(!screen.isWaiting)
+    }
+
+    @Test func skeletonBlocksUseTheThemeFillAndStepForContrast() {
+        for theme in ReaderTheme.allCases {
+            let resting = SkeletonBlock.fill(theme: theme, increaseContrast: false).hexString
+            let stepped = SkeletonBlock.fill(theme: theme, increaseContrast: true).hexString
+            #expect(resting == theme.skeletonFillHex(increaseContrast: false))
+            #expect(stepped == theme.skeletonFillHex(increaseContrast: true))
+            #expect(resting != stepped)
+        }
+        let sepia = ReaderTheme.sepia.skeletonFillHex(increaseContrast: false)
+        #expect(sepia.dropFirst(1).prefix(2) > sepia.suffix(2))
+        let oled = SkeletonBlock.fill(theme: .oled, increaseContrast: false)
+        let dark = SkeletonBlock.fill(theme: .dark, increaseContrast: false)
+        #expect(oled.hexString != "#000000")
+        #expect(oled.relativeLuminance > dark.relativeLuminance)
+        let paper = SkeletonBlock.fill(theme: .light, increaseContrast: false).relativeLuminance
+        let paperStep = SkeletonBlock.fill(theme: .light, increaseContrast: true).relativeLuminance
+        #expect(paperStep < paper)
+        let night = SkeletonBlock.fill(theme: .dark, increaseContrast: false).relativeLuminance
+        let nightStep = SkeletonBlock.fill(theme: .dark, increaseContrast: true).relativeLuminance
+        #expect(nightStep > night)
     }
 
     @Test func refreshCopiesTheHubTheScreenReads() {

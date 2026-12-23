@@ -34,6 +34,35 @@ enum LoadingHandoffPhase: Equatable {
     case failed
 }
 
+/// Which builder a phase draws. Pass-through and the fade both ask this, so a
+/// fast `.empty` does not draw the populated page.
+enum LoadingHandoffPage: Equatable {
+    case content
+    case empty
+    case failure
+
+    static func choice(for phase: LoadingHandoffPhase) -> LoadingHandoffPage {
+        switch phase {
+        case .failed: .failure
+        case .empty: .empty
+        case .loaded, .loading: .content
+        }
+    }
+}
+
+/// VoiceOver focus has to be read on the resolving edge, before `resolvedAt` is stored.
+/// The clock task and `onChange` can run in either order.
+enum LoadingHandoffFocus {
+    static func wasOnLoading(
+        phase: LoadingHandoffPhase,
+        resolvedAt: Date?,
+        loadingFocused: Bool
+    ) -> Bool? {
+        guard phase != .loading, resolvedAt == nil else { return nil }
+        return loadingFocused
+    }
+}
+
 struct LoadingHandoffInputs: Equatable {
     var phase: LoadingHandoffPhase
     var startedAt: Date
@@ -68,8 +97,18 @@ enum LoadingHandoffArrival: Equatable {
 /// The shared pulse. `skeletonShimmer()` calls `opacity` when a handoff has
 /// published a clock; every block on that screen passes the same dates.
 enum SkeletonPulse {
-    static func opacity(now: Date, startedAt: Date, frozen: Bool, reduceMotion: Bool) -> Double {
-        if frozen || reduceMotion { return SkeletonHandoffTiming.pulseRestingOpacity }
+    /// Freeze holds the wave at the handoff instant. Reduce Motion is the resting
+    /// tone. Snapping a freeze back to rest flashes the blocks brighter on the
+    /// frame they start fading out.
+    static func sampledNow(now: Date, resolvedAt: Date?, frozen: Bool, reduceMotion: Bool) -> Date {
+        if frozen, !reduceMotion, let resolvedAt { return resolvedAt }
+        return now
+    }
+
+    static func opacity(now: Date, startedAt: Date, frozen _: Bool, reduceMotion: Bool) -> Double {
+        if reduceMotion { return SkeletonHandoffTiming.pulseRestingOpacity }
+        // Freeze is `sampledNow` holding `now` on the handoff instant. The wave
+        // below is that instant; Reduce Motion is the only path that rests.
         let period = SkeletonHandoffTiming.pulsePeriod
         guard period > 0 else { return SkeletonHandoffTiming.pulseRestingOpacity }
         let elapsed = now.timeIntervalSince(startedAt)
@@ -169,15 +208,28 @@ enum LoadingHandoffState {
     }
 
     /// How long the view clock sleeps. Pending loads sleep until the show delay;
-    /// a visible skeleton or a fade sleeps one frame.
+    /// a visible skeleton or a fade sleeps one frame. Reduce Motion's static
+    /// skeleton only polls the waiting line.
     static func tick(_ input: LoadingHandoffInputs) -> TimeInterval {
         let shown = visual(input)
         if shown.passesThrough || shown.isSettled { return 0 }
+        if input.reduceMotion, input.phase == .loading, shown.showsSkeleton {
+            return 0.1
+        }
         if !shown.showsSkeleton && !shown.showsContent {
             let due = input.startedAt.addingTimeInterval(SkeletonHandoffTiming.showDelay)
             return max(1.0 / 60.0, due.timeIntervalSince(input.now))
         }
         return 1.0 / 60.0
+    }
+
+    /// The frame clock moves the fade and the show delay. A Reduce Motion skeleton
+    /// that is already up does not change between frames, so the view leaves `now` put.
+    static func advancesClock(_ input: LoadingHandoffInputs) -> Bool {
+        if input.reduceMotion, input.phase == .loading, visual(input).showsSkeleton {
+            return false
+        }
+        return true
     }
 
     private static func loadingVisual(_ input: LoadingHandoffInputs) -> LoadingHandoffVisual {
@@ -297,14 +349,14 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
 
     var body: some View {
         let visual = LoadingHandoffState.visual(inputs(at: now))
+        // Pass-through is the only branch that skips the stack. Once a skeleton
+        // or a fade has started, the page stays in `handoffStack` through settle
+        // so SwiftUI does not destroy it and build a second copy.
         Group {
             if visual.passesThrough {
-                content()
-            } else if visual.isSettled {
                 resolvedPage(visual.contentPhase)
-                    .accessibilityFocused($contentFocused)
             } else {
-                fadingOrSkeleton(visual)
+                handoffStack(visual)
             }
         }
         .onChange(of: phase) { old, newValue in
@@ -324,7 +376,9 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
 
     private var settleToken: String? {
         let visual = LoadingHandoffState.visual(inputs(at: now))
-        guard visual.isSettled, visual.skeletonWasShown else { return nil }
+        // Content landing is the start of the fade. That is when the skeleton
+        // drops out of VoiceOver, so focus moves then rather than 180 ms later.
+        guard visual.showsContent, visual.skeletonWasShown, !visual.passesThrough else { return nil }
         guard visual.contentPhase == .loaded || visual.contentPhase == .empty else { return nil }
         return "\(visual.contentPhase)"
     }
@@ -356,11 +410,20 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             didArrive = false
             return
         }
-        guard old == .loading, resolvedAt == nil else { return }
+        guard old == .loading else { return }
         let instant = Date()
-        resolvedAt = instant
+        noteResolution(at: instant)
         now = instant
-        focusWasOnLoading = loadingFocused
+    }
+
+    /// Stores the resolving instant and whether VoiceOver was on the skeleton.
+    /// Both the phase change and the clock call this; the first one wins.
+    private func noteResolution(at instant: Date) {
+        guard let focused = LoadingHandoffFocus.wasOnLoading(
+            phase: phase, resolvedAt: resolvedAt, loadingFocused: loadingFocused
+        ) else { return }
+        focusWasOnLoading = focused
+        resolvedAt = instant
     }
 
     private func handleSettle(_ token: String?) {
@@ -387,54 +450,61 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
 
     @ViewBuilder
     private func resolvedPage(_ pagePhase: LoadingHandoffPhase) -> some View {
-        switch pagePhase {
-        case .failed:
+        switch LoadingHandoffPage.choice(for: pagePhase) {
+        case .failure:
             failure()
         case .empty:
             empty()
-        case .loaded, .loading:
+        case .content:
             content()
         }
     }
 
-    private func fadingOrSkeleton(_ visual: LoadingHandoffVisual) -> some View {
-        VStack(spacing: 0) {
-            if visual.reservesWaitingSlot {
-                waitingLine(visual)
+    private func handoffStack(_ visual: LoadingHandoffVisual) -> some View {
+        ZStack(alignment: .top) {
+            if visual.showsContent {
+                resolvedPage(visual.contentPhase)
+                    .opacity(visual.contentOpacity)
+                    .accessibilityHidden(!visual.contentAccessible)
+                    .accessibilityFocused($contentFocused)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            ZStack(alignment: .top) {
-                if visual.showsContent {
-                    resolvedPage(visual.contentPhase)
-                        .opacity(visual.contentOpacity)
-                        .accessibilityHidden(!visual.contentAccessible)
-                        .accessibilityFocused($contentFocused)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                }
-                if visual.showsSkeleton {
-                    ScrollView {
-                        skeleton()
-                            .padding(.horizontal, SubjectMetrics.gutter)
-                            .padding(.top, 12)
-                    }
-                    .opacity(visual.skeletonOpacity)
-                    .environment(\.skeletonPulseClock, pulseClock(frozen: visual.pulseFrozen))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(
-                        LoadingHandoffState.loadingLabel(
-                            sectionName: sectionName,
-                            waiting: visual.waitingLineOpacity > 0
-                        )
-                    )
-                    .accessibilityFocused($loadingFocused)
-                    // The skeleton is on top of the fading content. While both are
-                    // up, taps belong to the content; while it is alone, it can scroll
-                    // at accessibility sizes instead of clipping the lower blocks.
-                    .allowsHitTesting(!visual.showsContent)
-                }
+            if visual.showsSkeleton {
+                skeletonLayer(visual)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .appScreenSurface(.content)
+    }
+
+    private func skeletonLayer(_ visual: LoadingHandoffVisual) -> some View {
+        // The waiting slot is part of the skeleton, above its blocks, so the
+        // page underneath stays put when the line fades and when the skeleton leaves.
+        VStack(spacing: 0) {
+            if visual.reservesWaitingSlot {
+                waitingLine(visual)
+            }
+            ScrollView {
+                skeleton()
+                    .padding(.horizontal, SubjectMetrics.gutter)
+                    .padding(.top, 12)
+            }
+        }
+        .opacity(visual.skeletonOpacity)
+        .environment(\.skeletonPulseClock, pulseClock(frozen: visual.pulseFrozen))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            LoadingHandoffState.loadingLabel(
+                sectionName: sectionName,
+                waiting: visual.waitingLineOpacity > 0
+            )
+        )
+        .accessibilityFocused($loadingFocused)
+        .accessibilityHidden(visual.showsContent)
+        // The skeleton is on top of the fading page. While both are up, taps
+        // belong to the page; while it is alone, it can scroll at accessibility
+        // sizes instead of clipping the lower blocks.
+        .allowsHitTesting(!visual.showsContent)
     }
 
     private func waitingLine(_ visual: LoadingHandoffVisual) -> some View {
@@ -446,13 +516,24 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             .padding(.top, 8)
             .padding(.bottom, 4)
             .opacity(visual.waitingLineOpacity)
+            // The clock already eases this with the skeleton once the fade starts.
+            // During the load, a pacing hold fades in and out on the same duration
+            // instead of popping, and the reserved slot keeps the blocks still.
+            .animation(
+                visual.showsContent
+                    ? nil
+                    : .easeOut(duration: SkeletonHandoffTiming.fadeDuration(reduceMotion: reduceMotion)),
+                value: visual.waitingLineOpacity
+            )
             .accessibilityHidden(true)
     }
 
     private func pulseClock(frozen: Bool) -> SkeletonPulseClock {
         SkeletonPulseClock(
             startedAt: startedAt,
-            now: now,
+            now: SkeletonPulse.sampledNow(
+                now: now, resolvedAt: resolvedAt, frozen: frozen, reduceMotion: reduceMotion
+            ),
             frozen: frozen || reduceMotion,
             reduceMotion: reduceMotion
         )
@@ -464,11 +545,13 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
         while !Task.isCancelled {
             refreshWaiting()
             let instant = Date()
-            if phase != .loading, resolvedAt == nil {
-                resolvedAt = instant
+            noteResolution(at: instant)
+            // Ask with the stored `now`. A fresh instant already past the show
+            // delay would look like a static skeleton and the delay would never land.
+            if LoadingHandoffState.advancesClock(inputs(at: now)) {
+                now = instant
             }
-            now = instant
-            let snapshot = inputs(at: instant)
+            let snapshot = inputs(at: now)
             let shown = LoadingHandoffState.visual(snapshot)
             if shown.passesThrough || shown.isSettled { return }
             let pause = LoadingHandoffState.tick(snapshot)

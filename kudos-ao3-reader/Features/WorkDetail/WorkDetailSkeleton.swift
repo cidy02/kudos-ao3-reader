@@ -60,23 +60,21 @@ struct WorkDetailSkeleton: View {
     }
 
     private var resumeCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if dynamicTypeSize.isAccessibilitySize {
-                SkeletonTextLine(height: authorHeight, width: 180)
-            } else {
-                HStack(spacing: 12) {
-                    SkeletonBlock(height: 40, width: 40, cornerRadius: 20)
+        card {
+            VStack(alignment: .leading, spacing: 10) {
+                if dynamicTypeSize.isAccessibilitySize {
                     SkeletonTextLine(height: authorHeight, width: 180)
+                } else {
+                    HStack(spacing: 12) {
+                        SkeletonBlock(height: 40, width: 40, cornerRadius: 20)
+                        SkeletonTextLine(height: authorHeight, width: 180)
+                    }
                 }
+                SkeletonBlock(height: ResumeCardVariant.detail.barsHeight, cornerRadius: 8)
+                resumeActions
             }
-            SkeletonBlock(height: ResumeCardVariant.detail.barsHeight, cornerRadius: 8)
-            resumeActions
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
-                .fill(cardFill)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -98,9 +96,13 @@ struct WorkDetailSkeleton: View {
 
     @ViewBuilder
     private var stats: some View {
-        Group {
+        card {
+            // The stats card already stacks one labelled row per figure at
+            // accessibility sizes (`SubjectFormRow`: label over value, 12×14).
+            // A side-by-side pair clips the figure at AX5, which is why this
+            // branch stays.
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(spacing: 0) {
                     ForEach(0..<9, id: \.self) { _ in
                         statRow
                     }
@@ -120,21 +122,19 @@ struct WorkDetailSkeleton: View {
                     }
                 }
                 .padding(.vertical, 14)
+                .padding(.horizontal, 8)
             }
-        }
-        .padding(.horizontal, 8)
-        .background {
-            RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
-                .fill(cardFill)
         }
     }
 
     private var statRow: some View {
-        HStack {
+        VStack(alignment: .leading, spacing: 2) {
             SkeletonTextLine(height: authorHeight, width: 88)
-            Spacer(minLength: 12)
             SkeletonTextLine(height: authorHeight, width: 48)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
     }
 
     private var summary: some View {
@@ -145,8 +145,22 @@ struct WorkDetailSkeleton: View {
         }
     }
 
+    /// Same panel as `WorkDetailStatsCard`: `subjectPanelFill`, and the light
+    /// hairline. `cardSurface` is white on the light page, so the cards vanished.
     private var cardFill: Color {
-        themeManager?.appTheme.cardSurface ?? Color.primary.opacity(0.05)
+        themeManager?.appTheme.subjectPanelFill ?? Color.primary.opacity(0.05)
+    }
+
+    private var cardHairline: Color {
+        guard themeManager?.appTheme == .light else { return .clear }
+        return themeManager?.appTheme.glassStroke(0.13) ?? .clear
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
+        content()
+            .background { shape.fill(cardFill) }
+            .overlay { shape.strokeBorder(cardHairline, lineWidth: 0.5) }
     }
 }
 
