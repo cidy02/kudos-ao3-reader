@@ -428,8 +428,8 @@ extension ReaderPhoneChromeTests {
     }
 
     /// T-649: an unavailable Read Aloud is dimmed, and VoiceOver's "Read Aloud Settings" still runs.
-    /// Deleting `.disabled(true)` in `LongPressableRoundAction`'s `keepsSettingsWhileDisabled` branch
-    /// drops `.notEnabled` (the outer `.disabled` stays off because `settingsAction` is set). Deleting
+    /// Deleting `.disabled(!action.isEnabled)` in `LongPressableRoundAction.roundControl` drops
+    /// `.notEnabled` (the outer `.disabled` stays off because `settingsAction` is set). Deleting
     /// the "Read Aloud Settings" button in `accessible` leaves the action unreachable. Restoring the
     /// "Unavailable" hint fails the hint check. Unrun — build-check does not execute tests.
     @Test func anUnavailableReadAloudInTheFanIsDimmedAndItsSettingsStayReachable() async throws {
@@ -479,6 +479,36 @@ extension ReaderPhoneChromeTests {
 
         _ = try await host.activate("Read aloud")
         #expect(!flags.spoke)
+    }
+
+    /// T-649: Give Kudos disables itself while the fan stays open. The button has to be the same
+    /// accessibility element afterwards, or VoiceOver drops focus. Restoring `if action.isEnabled`
+    /// in `LongPressableRoundAction.body` builds a new element and fails this. No long-press gesture.
+    /// Unrun — build-check does not execute tests.
+    @Test func disablingKudosKeepsTheSameFanButton() async throws {
+        let taps = FanTapCount()
+        let host = try SweepWindow(
+            root: AnyView(FanKudosEnablementHost(taps: taps)),
+            size: CGSize(width: 390, height: 844)
+        )
+        defer { host.close() }
+
+        let give = ReaderEndCopy.kudosButtonTitle(given: false)
+        let before = try await host.read(until: give, attempts: 12)
+        let element = try #require(before.named[give]?.first)
+        let id = ObjectIdentifier(element)
+        #expect(before.traits[give]?.contains(.notEnabled) == false)
+
+        let pressed = try await host.activate(give)
+        #expect(pressed)
+        #expect(taps.count == 1)
+
+        let given = ReaderEndCopy.kudosButtonTitle(given: true)
+        let after = try await host.read(until: given, attempts: 12)
+        let alive = after.named.values.joined().contains { ObjectIdentifier($0) == id }
+        #expect(alive)
+        #expect(after.traits[given]?.contains(.notEnabled) == true)
+        #expect(taps.count == 1)
     }
 
     @Test func aHostedReloadWithChromeShownKeepsTheCapsuleWithoutExposingItsActions() async throws {
@@ -647,6 +677,42 @@ extension ReaderPhoneChromeTests {
             host.window.rootViewController = UIHostingController(rootView: reader)
         }
         try await body(host, try await hold.heldBook(), file)
+    }
+}
+
+/// Give Kudos flips from enabled to given without leaving the fan. The tap count is what the
+/// button's own action records.
+@MainActor
+private final class FanTapCount {
+    var count = 0
+}
+
+@MainActor
+private struct FanKudosEnablementHost: View {
+    let taps: FanTapCount
+    @State private var enabled = true
+
+    var body: some View {
+        let title = ReaderEndCopy.kudosButtonTitle(given: !enabled)
+        let kudos = ReaderFanRoundAction(
+            id: "kudos",
+            systemImage: enabled ? "heart" : "heart.fill",
+            accessibilityLabel: title,
+            isEnabled: enabled,
+            isEmphasized: !enabled,
+            action: {
+                taps.count += 1
+                enabled = false
+            }
+        )
+        ReaderPhoneFanMenu(
+            isOpen: .constant(true),
+            menu: ReaderFanMenu(pills: [], shareURL: nil, roundActions: [kudos], accentColor: .red),
+            reduceMotion: true,
+            availableWidth: 320
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .padding(24)
     }
 }
 

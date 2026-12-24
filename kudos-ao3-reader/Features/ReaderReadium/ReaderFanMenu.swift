@@ -435,36 +435,34 @@ struct ReaderPhoneFanMenu: View {
     /// When the action can't run but still has a hold (Read Aloud with no voice), the button is
     /// disabled so VoiceOver says dimmed and a double-tap does not run it. The hold stays on an
     /// enabled wrapper, and the settings accessibility action stays outside that disable.
+    /// One `Button` for every state: switching on `isEnabled` replaced the accessibility element
+    /// and VoiceOver lost the button (Give Kudos disables itself while the fan stays open).
     private struct LongPressableRoundAction<Content: View>: View {
         let action: ReaderFanRoundAction
         @ViewBuilder var content: () -> Content
         @State private var longPressedAt: Date?
 
+        /// Read Aloud, while it cannot speak. Its glyph is already dimmed; plain would fade it again.
         private var keepsSettingsWhileDisabled: Bool {
             !action.isEnabled && action.settingsAction != nil
         }
 
         var body: some View {
-            if action.isEnabled {
-                accessible(roundButton.simultaneousGesture(settingsHold))
-            } else if keepsSettingsWhileDisabled {
-                accessible(roundButton.disabled(true))
-                    .overlay { settingsHoldTarget }
-            } else {
-                accessible(roundButton.disabled(true))
-            }
+            accessible(roundControl)
+                .overlay {
+                    if action.settingsAction != nil {
+                        // A disabled button does not take the hold. While the button is enabled this
+                        // stays out of the hit test, so the tap still reaches it.
+                        settingsHoldTarget.allowsHitTesting(!action.isEnabled)
+                    }
+                }
         }
 
-        @ViewBuilder
-        private var roundButton: some View {
-            let button = Button(action: performTap) { content() }
-            // Plain dims a disabled label. This button's glyph colour is already the dimmed one,
-            // and it was not system-disabled before (the hold had to stay reachable).
-            if keepsSettingsWhileDisabled {
-                button.buttonStyle(UndimmedButtonStyle())
-            } else {
-                button.buttonStyle(.plain)
-            }
+        private var roundControl: some View {
+            Button(action: performTap) { content() }
+                .buttonStyle(ReaderFanRoundButtonStyle(dimsWhenDisabled: !keepsSettingsWhileDisabled))
+                .simultaneousGesture(settingsHold)
+                .disabled(!action.isEnabled)
         }
 
         private func accessible<V: View>(_ view: V) -> some View {
@@ -512,4 +510,19 @@ struct ReaderPhoneFanMenu: View {
 
 /// File scope because a generic type cannot hold a static stored property.
 private let readerFanSuppressTapWindow: TimeInterval = 1.0
+
+/// Plain for every round action, except a disabled Read Aloud that still opens settings on a hold.
+/// One style either way, so the button is not rebuilt when `isEnabled` changes.
+private struct ReaderFanRoundButtonStyle: PrimitiveButtonStyle {
+    var dimsWhenDisabled: Bool
+
+    @ViewBuilder
+    func makeBody(configuration: Configuration) -> some View {
+        if dimsWhenDisabled {
+            PlainButtonStyle().makeBody(configuration: configuration)
+        } else {
+            configuration.label
+        }
+    }
+}
 #endif
