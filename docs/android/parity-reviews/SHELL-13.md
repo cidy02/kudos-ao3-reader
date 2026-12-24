@@ -260,14 +260,17 @@ are fixed.
   its own busy state clears, `join`/`leave` follow the composition, and `setStarted` records whether
   it is on screen. The guarantees from round 1 now rest on two rules:
   - The checking step (`prepareDocumentImports`) and the importing step (`importExternalFiles`)
-    run inside `ExternalFileImport.exclusive`, one process-wide `Mutex`. No two passes check or
+    run inside `ExternalFileImport.exclusive`, one process-wide `Mutex` [round 3, review N6: now
+    only the importer's call holds it]. No two passes check or
     import at once, the progress text is always the running one's, and a second import of the
     same file runs after the first and finds it (the importer's identity check), so it reads
     "Already in Your Library" and makes no second work.
   - A file already held by a started window's pass is on screen there, so it is not queued
     again, and if it is queued it is dropped when another window takes it (one confirmation).
     A file held by a window that is not started is kept in the queue (dedupe of the queue itself
-    still holds), and the window the person is in takes and shows it. Nothing is dropped for good.
+    still holds), and the window the person is in takes and shows it. ~~Nothing is dropped for
+    good.~~ [Round 3: not true on a device as built here, because the started flag never cleared
+    on `ON_STOP` (review N5); see Fix round 3.]
   In-app picks are tagged with their window through the new `LocalImportWindow` composition
   local, which `KudosApp` provides around `MainScaffold`; Settings > Import and Library > Import
   Files pass it to `offer`, and only that window takes them, so they show where they were picked,
@@ -327,3 +330,63 @@ test, `CoverArtBackupTest.aCoverEditLeavesTheWorkClockAloneMarksSyncDirtyAndHeal
 this package does not touch. Both jobs were rerun once and passed. An earlier run (51673911210, head
 e3ca1077) stopped at a test compile error of this round's own (`async` called outside the test's
 coroutine scope), fixed in 694fd3ad. This note's own commit is docs-only and starts no run.
+
+## Fix round 3
+
+The round-3 review (FIX) found one P3 to fix before landing (N5) and one P3 that could follow
+(N6). Both are fixed here.
+
+- **N5, a stopped window stayed "started", so a file opened again while it held it was dropped.**
+  Round 2 set the flag from a `LaunchedEffect` keyed on `currentStateAsState()`. Compose pauses a
+  window's recomposer while its activity is stopped, so that effect never ran on `ON_STOP`, and
+  `setStarted(false)` was dead code on a device. The new `TrackImportWindow(window)` composable
+  (in `works/ExternalFileImport.kt`, called once by `KudosApp`) joins the window, adds a
+  `LifecycleEventObserver` to `LocalLifecycleOwner`'s lifecycle and sets the flag from each
+  event's target state (`ON_START` started, `ON_STOP`/`ON_DESTROY` not), and on dispose removes
+  the observer, clears the flag and leaves. The intake effect no longer reads lifecycle state:
+  `take` already refuses a window that is not started, and a start or stop changes `changes`,
+  which the effect is keyed on. `setStarted` now ignores a window that has not joined or has left,
+  so a late call never brings one back. Test: `ImportWindowLifecycleTest` builds real
+  `ComponentActivity` windows whose content is `TrackImportWindow`, and moves them through their
+  lifecycle with Robolectric (no test calls `setStarted` by hand).
+  `aFileReopenedWhileAStoppedWindowHoldsItIsTakenByTheVisibleWindow`: window A takes the file; a
+  second open while A is resumed is not queued; A is paused and stopped (state `CREATED`); the
+  file opened again is queued and taken by the visible window B; A resumed counts as started again.
+  `aStoppedWindowTakesNothingAndADestroyedOneLetsGo`: a stopped window takes nothing, takes the
+  waiting file once started, and once destroyed with its pass held the file is queued again and
+  taken by a new window.
+  What can still be lost, now stated in the KDoc: everything queued or awaiting confirmation at
+  process death (as before); and a file opened again while it is on screen in a started window
+  (split screen, or a window behind a dialog) joins the pass shown there instead of being queued,
+  so if the person cancels that confirmation the second open leaves nothing. That is the dedupe
+  rule (one confirmation per file on screen), not a loss.
+- **N6, the process-wide lock was held across provider reads.** `ExternalFileImport.exclusive`
+  is now held only around `importLocalEpub` (the importer's identity check and its write).
+  Preparation (`prepareDocumentImports`: query, open, peek) no longer takes it at all, and in
+  `importExternalFiles` (now `internal`, with the read and the import passed in) each file is read
+  with `readPickedDocument` outside the lock and then imported inside it. A provider that never
+  answers therefore stops only its own window's pass. After a read returns, a window that went
+  away meanwhile imports nothing (`ensureActive`). Two imports of the same file still give one
+  work: both reads may run at once, but the imports run in turn and the second reads "Already in
+  Your Library". Progress text is now kept per window (`reportProgress(window, text)`,
+  `windowProgress`, cleared when the window leaves), and Library's Import Files reads its own
+  window's (`progressFor`), so a pass stalled or waiting in another window neither shows there nor
+  disables the button; outside a window the latest writer's text is shown, as before. This also
+  covers the review's minor point: a window waiting on the lock to import now shows its own
+  "Importing 1 of 1…". Tests (`LocalImportOutcomeTest`): `aStalledReadBlocksNoOtherWindowsImport`
+  (a read that blocks its thread on a latch; another window's HTML import completes within the
+  timeout, each window shows only its own progress, and the stalled import completes once the read
+  returns), `twoWindowsImportingTheSameFileMakeOneWork` (now through `importExternalFiles`: one
+  Imported, one Duplicate, one work), `eachWindowHasItsOwnProgressText`.
+  Decision: no time bound on provider reads. A slow cloud download is legitimate, and with the
+  lock gone a stall costs only that window's pass. Reverse: wrap the reads in a timeout.
+
+Not verified here (no Android SDK): it compiles and passes only in CI. Robolectric runs the real
+activity lifecycle and Compose's window recomposer, but not a real task stack. On a phone: open an
+EPUB from Gmail (new task) and leave its confirmation up, press Home, and open the same file again
+from Gmail or Files: Kudos should show its confirmation in the new window, and importing it in both
+should give one work ("Already in Your Library" the second time). A stalled provider was not
+reproduced on a device.
+
+CI: run 51684127000 on b614684a passed both jobs ("Build and unit tests" and the Kokoro v1.0
+variant) on attempt 2. This note's own commit is docs-only and starts no run.
