@@ -448,14 +448,29 @@ struct ReaderPhoneFanMenu: View {
         }
 
         var body: some View {
-            accessible(roundControl)
-                .overlay {
-                    if action.settingsAction != nil {
-                        // A disabled button does not take the hold. While the button is enabled this
-                        // stays out of the hit test, so the tap still reaches it.
-                        settingsHoldTarget.allowsHitTesting(!action.isEnabled)
-                    }
+            if let settings = action.settingsAction {
+                // SwiftUI will not run a custom action on a disabled button: its handler returns
+                // false. This element stays the one VoiceOver focuses, dimmed or not.
+                readAloudAccess(settings)
+            } else {
+                accessible(roundControl)
+            }
+        }
+
+        private func readAloudAccess(_ settings: @escaping () -> Void) -> some View {
+            ZStack {
+                roundControl.accessibilityHidden(true)
+                ReaderFanReadAloudElement(
+                    label: action.accessibilityLabel,
+                    dimmed: !action.isEnabled,
+                    selected: action.isEmphasized,
+                    onSettings: settings
+                )
+                .accessibilityShowsLargeContentViewer {
+                    Label(action.accessibilityLabel, systemImage: action.systemImage)
                 }
+                settingsHoldTarget.allowsHitTesting(!action.isEnabled)
+            }
         }
 
         private var roundControl: some View {
@@ -470,13 +485,6 @@ struct ReaderPhoneFanMenu: View {
                 .accessibilityLabel(action.accessibilityLabel)
                 .accessibilityShowsLargeContentViewer {
                     Label(action.accessibilityLabel, systemImage: action.systemImage)
-                }
-                // Outside `.disabled`: VoiceOver cannot long-press, so settings stay a custom
-                // action even while Read Aloud can't start.
-                .accessibilityActions {
-                    if let settings = action.settingsAction {
-                        Button("Read Aloud Settings", action: settings)
-                    }
                 }
                 .accessibilityAddTraits(action.isEmphasized ? [.isSelected] : [])
         }
@@ -510,6 +518,57 @@ struct ReaderPhoneFanMenu: View {
 
 /// File scope because a generic type cannot hold a static stored property.
 private let readerFanSuppressTapWindow: TimeInterval = 1.0
+
+/// The VoiceOver element for Read Aloud. A disabled SwiftUI button reports dimmed, and its
+/// settings action then does not run. This view reports both, and it is not rebuilt when
+/// `dimmed` changes.
+private struct ReaderFanReadAloudElement: UIViewRepresentable {
+    var label: String
+    var dimmed: Bool
+    var selected: Bool
+    var onSettings: () -> Void
+
+    func makeUIView(context: Context) -> Element {
+        let element = Element()
+        element.isUserInteractionEnabled = false
+        return element
+    }
+
+    func updateUIView(_ element: Element, context: Context) {
+        element.label = label
+        element.dimmed = dimmed
+        element.selected = selected
+        element.onSettings = onSettings
+        element.refresh()
+    }
+
+    final class Element: UIView {
+        var label = ""
+        var dimmed = false
+        var selected = false
+        var onSettings: () -> Void = {}
+
+        override var isAccessibilityElement: Bool {
+            get { true }
+            set {}
+        }
+
+        func refresh() {
+            accessibilityLabel = label
+            var traits: UIAccessibilityTraits = .button
+            if dimmed { traits.insert(.notEnabled) }
+            if selected { traits.insert(.selected) }
+            accessibilityTraits = traits
+            let settings = onSettings
+            accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: "Read Aloud Settings") { _ in
+                    settings()
+                    return true
+                }
+            ]
+        }
+    }
+}
 
 /// One label either way, so the button is not rebuilt when `isEnabled` changes.
 /// `ButtonStyle`, not `PrimitiveButtonStyle`: a primitive style that returns only the label
