@@ -259,6 +259,15 @@ enum LoadingHandoffState {
         return settled(input.phase, skeletonWasShown: showedSkeleton)
     }
 
+    /// The fade draws the waiting line as it was on the last loading frame.
+    /// The live flag can clear on the same turn the load resolves. Reading it
+    /// then puts the placeholder back on the first fade frame, and that frame
+    /// has no line animation, so the swap is instant.
+    static func waitingForVisual(phase: LoadingHandoffPhase, live: Bool, frozen: Bool?) -> Bool {
+        if phase == .loading { return live }
+        return frozen ?? live
+    }
+
     static func loadingLabel(sectionName: String, waiting: Bool) -> String {
         let base = "Loading \(sectionName)"
         return waiting ? base + ". Waiting on AO3." : base
@@ -352,7 +361,9 @@ enum LoadingHandoffState {
             contentOpacity: curve.content,
             contentPhase: input.phase,
             // The layer opacity is the fade. The line stays fully on so the two
-            // opacities do not multiply and drop the line early.
+            // opacities do not multiply and drop the line early. `waiting` is
+            // the last loading frame, so a flag that drops on this turn cannot
+            // put the placeholder back with no animation.
             waitingLineOpacity: waiting ? 1 : 0,
             // Opacity 0 is not a VoiceOver target. Rows stay out until the fade
             // has drawn the page; the loading element stays up until this is true.
@@ -407,6 +418,9 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
     @State private var startedAt: Date
     @State private var now: Date
     @State private var resolvedAt: Date?
+    /// Waiting flag from the last loading frame. The resolving turn can clear
+    /// the live flag before this body runs; the fade keeps this snapshot.
+    @State private var waitingAtResolution: Bool? = nil
     @State private var focusWasOnLoading = false
     @State private var skeletonDidShow = false
     @State private var didArrive = false
@@ -454,6 +468,9 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
         .onChange(of: phase) { old, newValue in
             handlePhaseChange(from: old, to: newValue)
         }
+        .onChange(of: loadingWaitingMemory, initial: true) { _, waiting in
+            if let waiting { waitingAtResolution = waiting }
+        }
         .onChange(of: loadingFocused) { _, focused in
             // Read while the loading element is still the focus target. The
             // resolving edge can run after a hide has already cleared it.
@@ -490,13 +507,22 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
         return LoadingHandoffState.visual(inputs(at: now)).showsSkeleton
     }
 
+    /// The live flag while the skeleton can still change. `nil` once the load
+    /// has resolved, so the stored snapshot is what the fade draws.
+    private var loadingWaitingMemory: Bool? {
+        phase == .loading ? waitingOnAO3 : nil
+    }
+
     private func inputs(at instant: Date) -> LoadingHandoffInputs {
+        let waiting = LoadingHandoffState.waitingForVisual(
+            phase: phase, live: waitingOnAO3, frozen: waitingAtResolution
+        )
         if LoadingHandoffState.suppressesStaleLoadingClock(phase: phase, resolvedAt: resolvedAt) {
             return LoadingHandoffInputs(
                 phase: phase,
                 startedAt: instant,
                 resolvedAt: nil,
-                waitingOnAO3: waitingOnAO3,
+                waitingOnAO3: waiting,
                 reduceMotion: reduceMotion,
                 now: instant,
                 paintedSkeleton: false
@@ -512,7 +538,7 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             phase: phase,
             startedAt: startedAt,
             resolvedAt: resolved,
-            waitingOnAO3: waitingOnAO3,
+            waitingOnAO3: waiting,
             reduceMotion: reduceMotion,
             now: instant,
             paintedSkeleton: phase == .loading ? nil : skeletonDidShow
@@ -528,6 +554,7 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             focusWasOnLoading = false
             skeletonDidShow = false
             didArrive = false
+            waitingAtResolution = waitingOnAO3
             if LoadingHandoffFocus.clearsContentFocus(onEntering: newValue) {
                 contentFocused = false
             }
@@ -614,6 +641,10 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             skeleton()
                 .padding(.horizontal, SubjectMetrics.gutter)
         }
+        // Decorative. Its offset is not the page's, so a drag would be thrown
+        // away when the page's own list arrives and the reader would be back
+        // at the top. A tall accessibility size is clipped until then.
+        .scrollDisabled(true)
         .opacity(visual.skeletonOpacity)
         .environment(\.skeletonWaitingLine, waitingLine(visual))
         .environment(\.skeletonPulseClock, pulseClock(frozen: visual.pulseFrozen))
@@ -629,8 +660,7 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
         // Keep this element until that page can take focus (`contentAccessible`).
         .accessibilityHidden(visual.contentAccessible)
         // The skeleton is on top of the fading page. While both are up, taps
-        // belong to the page; while it is alone, it can scroll at accessibility
-        // sizes instead of clipping the lower blocks.
+        // belong to the page.
         .allowsHitTesting(!visual.showsContent)
     }
 

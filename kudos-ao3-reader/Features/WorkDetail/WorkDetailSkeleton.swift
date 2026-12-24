@@ -26,7 +26,11 @@ struct WorkDetailSkeleton: View {
             }
             .skeletonShimmer()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // The handoff pads by the page gutter, and that gutter is inside the
+        // pane. The blocks stop two gutters short of the pane and a wider
+        // screen centres them. One column: the page's second pane is its own.
+        .frame(maxWidth: WorkDetailPresentation.skeletonColumnMaxWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .padding(.top, WorkDetailPresentation.headingTopInset)
     }
 }
