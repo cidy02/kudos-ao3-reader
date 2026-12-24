@@ -59,6 +59,32 @@ class LocalImportOutcomeTest {
     private fun sampleEpub(): ByteArray =
         javaClass.getResourceAsStream("/epub/sample-source-less.epub").use { requireNotNull(it).readBytes() }
 
+    // Fix round 1, review P3-1: a ZIP that inflates past the converter's total cap is refused with
+    // iOS's `MiniZipError.archiveTooLarge` copy and adds nothing. The padding is a member Kudos
+    // does not read, so the test never holds it in memory.
+    @Test fun aZipThatUnpacksPastTheCapIsRefusedAndAddsNothing() = runBlocking {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("chapter1.txt"))
+            zos.write("Chapter 1: Start\n\nOpening lines.".toByteArray()); zos.closeEntry()
+            zos.putNextEntry(java.util.zip.ZipEntry("padding.bin"))
+            val block = ByteArray(1024 * 1024)
+            repeat((io.github.cidy02.kudos.works.converters.ArchiveWorkConverter.MAX_TOTAL_BYTES / block.size).toInt() + 1) {
+                zos.write(block)
+            }
+            zos.closeEntry()
+        }
+        val result = importer.importLocalEpub("bundle.zip", out.toByteArray())
+        val failure = result as WorkImportResult.Failure
+        assertEquals(
+            io.github.cidy02.kudos.network.ao3.AO3Error.Validation(
+                "The archive's total uncompressed size exceeds the allowed limit."
+            ),
+            failure.error
+        )
+        assertEquals(0, works.listWorksForIdentity().size)
+    }
+
     @Test fun anEpubIsImportedThenADuplicateThenRestoredFromRecentlyDeleted() = runBlocking {
         val bytes = sampleEpub()
         val first = import("first.epub", bytes)

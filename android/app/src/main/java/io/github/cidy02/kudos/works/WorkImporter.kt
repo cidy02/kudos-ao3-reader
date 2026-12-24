@@ -33,7 +33,11 @@ enum class LocalImportOutcome { Imported, Restored, Duplicate }
 sealed interface WorkImportResult {
     data class Success(
         val work: SavedWork,
-        /** Set by a local file import only ([WorkImporter.importLocalEpub]); null for AO3 downloads. */
+        /**
+         * What a local file import did ([WorkImporter.importLocalEpub], which a website download
+         * through [WorkImporter.importWebEpub] also goes through). Null for AO3 work downloads
+         * and for results rebuilt elsewhere (`RemoteWorkSelection`).
+         */
         val localOutcome: LocalImportOutcome? = null,
         /** The format a local file was converted from, null for an EPUB (iOS `convertedFrom`). */
         val convertedFrom: ImportedFileFormat? = null
@@ -302,8 +306,11 @@ class WorkImporter(
                 io.github.cidy02.kudos.works.converters.HTMLWorkConverter().convert(title, bytes)
             ImportedFileFormat.TEXT ->
                 io.github.cidy02.kudos.works.converters.PlainTextWorkConverter().convert(title, bytes)
-            ImportedFileFormat.ZIP ->
+            ImportedFileFormat.ZIP -> try {
                 io.github.cidy02.kudos.works.converters.ArchiveWorkConverter.convert(title, bytes)
+            } catch (tooLarge: io.github.cidy02.kudos.works.converters.ArchiveWorkConverter.TooLargeException) {
+                return WorkImportResult.Failure(null, AO3Error.Validation(tooLarge.message.orEmpty()))
+            }
             else -> null
         } ?: return WorkImportResult.Failure(
             null,
@@ -578,8 +585,11 @@ class WorkImporter(
                 io.github.cidy02.kudos.works.converters.HTMLWorkConverter().convert(work.title, bytes)
             ImportedFileFormat.TEXT ->
                 io.github.cidy02.kudos.works.converters.PlainTextWorkConverter().convert(work.title, bytes)
-            ImportedFileFormat.ZIP ->
+            ImportedFileFormat.ZIP -> try {
                 io.github.cidy02.kudos.works.converters.ArchiveWorkConverter.convert(work.title, bytes)
+            } catch (tooLarge: io.github.cidy02.kudos.works.converters.ArchiveWorkConverter.TooLargeException) {
+                return WorkImportResult.Failure(work, AO3Error.Validation(tooLarge.message.orEmpty()))
+            }
             ImportedFileFormat.EPUB -> bytes
             else -> null
         } ?: return WorkImportResult.Failure(
