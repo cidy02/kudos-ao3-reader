@@ -165,6 +165,55 @@ class ExternalImportRoutingTest {
         }
     }
 
+    // Fix round 2, review N1: ContentResolver resolves the decoded authority, so percent escapes in
+    // the authority must not hide Kudos's own providers from the check.
+    @Test fun anEncodedAuthorityCannotHideKudosOwnProviders() {
+        val own = context.packageName
+        val dotsEncoded = own.replace(".", "%2E")
+        val firstLetterEncoded = "%" + "%02X".format(own.first().code) + own.drop(1)
+        listOf(
+            // %2E for every dot, upper and lower case hex.
+            "content://$dotsEncoded%2Efileprovider/recovery-copy/Recovered%20text.txt",
+            "content://${own.replace(".", "%2e")}%2esafetycopies/document/undo-1",
+            // %40 for the cross-user prefix's @.
+            "content://0%40$own.safetycopies/document/undo-1",
+            "content://10%40$dotsEncoded%2Efileprovider/works/work-1.epub",
+            // Mixed: some dots and a letter encoded, the rest plain.
+            "content://${own.replaceFirst(".", "%2E")}.fileprovider/works/work-1.epub",
+            "content://$firstLetterEncoded.fileprovider/originals/a.txt",
+            "content://0%40${own.uppercase().replace(".", "%2E")}%2EFILEPROVIDER/works/work-1.epub",
+            // A trailing dot, plain or encoded.
+            "content://$own.fileprovider./works/work-1.epub",
+            "content://$own%2E/anything",
+            "content://$dotsEncoded%2Efileprovider%2E/works/work-1.epub"
+        ).map(Uri::parse).forEach { uri ->
+            assertTrue("$uri", ExternalFileImport.isKudosOwnProvider(context, uri))
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "text/plain")
+            assertTrue("$uri", ExternalFileImport.extractUris(context, view).isEmpty())
+            val many = Intent(Intent.ACTION_SEND_MULTIPLE).setType("application/epub+zip")
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(uri, document))
+            assertEquals("$uri", listOf(document), ExternalFileImport.extractUris(context, many))
+        }
+        ExternalFileImport.offer(context, Intent(Intent.ACTION_VIEW)
+            .setDataAndType(Uri.parse("content://$dotsEncoded%2Efileprovider/recovery-copy/Recovered%20text.txt"), "text/plain"))
+        assertTrue(ExternalFileImport.pending.value.isEmpty())
+    }
+
+    @Test fun anAuthorityThatDoesNotDecodeCleanlyIsRefused() {
+        listOf(
+            "content://com.example%2Xdocuments/document/1", // not a hex escape
+            "content://com.example.documents%/document/1", // escape cut short
+            "content://com.example%C3.documents/document/1", // not UTF-8
+            "content://com.example%252Edocuments/document/1", // a % left after decoding
+            "content://com.example%20documents/document/1", // a space
+            "content://com.example.documents%2Fx/document/1" // a slash
+        ).map(Uri::parse).forEach { uri ->
+            assertTrue("$uri", ExternalFileImport.isKudosOwnProvider(context, uri))
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/epub+zip")
+            assertTrue("$uri", ExternalFileImport.extractUris(context, view).isEmpty())
+        }
+    }
+
     @Test fun anOrdinaryProvidersFileIsStillTaken() {
         val downloads = Uri.parse("content://com.android.providers.downloads.documents/document/msf%3A42")
         val drive = Uri.parse("content://com.google.android.apps.docs.storage/document/acc%3D1%3Bdoc%3D2")

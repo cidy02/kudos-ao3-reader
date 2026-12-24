@@ -173,10 +173,18 @@ object ExternalFileImport {
      * Kudos is refused too, which only fails closed); any other authority that the package manager
      * resolves to Kudos is refused as well. A cross-user prefix (`content://0@authority/...`) is
      * stripped first, as `ContentResolver` does. A URI with no authority is refused.
+     *
+     * Fix round 2 (review N1): the check reads the decoded authority, because that is the string
+     * `ContentResolver` resolves; `content://io%2Egithub%2E…` or a `%40` user prefix would
+     * otherwise pass the check and still open Kudos's own provider. An authority that does not
+     * decode cleanly (a broken escape, bytes that are not UTF-8, a `%` left after decoding, or any
+     * character no provider authority uses) is refused too, which only fails closed.
      */
     internal fun isKudosOwnProvider(context: Context, uri: Uri): Boolean {
-        val authority = uri.encodedAuthority?.substringAfterLast('@')?.substringBefore(':')?.lowercase()
-            ?.takeIf { it.isNotEmpty() } ?: return true
+        val decoded = uri.authority?.takeIf { it.isNotEmpty() } ?: return true
+        if (!decoded.all { it.isCleanAuthorityChar() }) return true
+        val authority = decoded.substringAfterLast('@').substringBefore(':').trimEnd('.').lowercase()
+            .takeIf { it.isNotEmpty() } ?: return true
         val ownPackage = context.packageName.lowercase()
         if (authority == ownPackage || authority.startsWith("$ownPackage.")) return true
         val provider = runCatching {
@@ -184,6 +192,11 @@ object ExternalFileImport {
         }.getOrNull()
         return provider?.packageName == context.packageName
     }
+
+    /** ASCII letters, digits and `.`, `_`, `-`, plus the user prefix's `@` and a port's `:`. */
+    private fun Char.isCleanAuthorityChar(): Boolean =
+        this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9' || this == '.' || this == '_' ||
+            this == '-' || this == '@' || this == ':'
 
     @Suppress("DEPRECATION")
     private fun Intent.streamExtra(): Uri? =
