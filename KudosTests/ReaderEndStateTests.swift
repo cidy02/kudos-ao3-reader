@@ -320,10 +320,167 @@ struct ReaderEndStateTests {
         #expect(book.endCard.presented == nil)
         #expect(navigator.forwardCalls == 1)
     }
+
+    /// The positions, sections and page-turn binding from a superseded open must
+    /// not replace a newer open that already published. Deleting the
+    /// `stopOpenIfSupersededOrCancelled` call before `publishOpenedOutline` in
+    /// `ReadiumBook.open` lets the stale outline land on top.
+    @Test func supersededOpenDoesNotReplaceTheNewerOutline() async throws {
+        let book = ReadiumBook()
+        let file = URL(fileURLWithPath: "/tmp/kudos-open-supersede.epub")
+        let seed = try outlineLocator("seed.xhtml", position: 7)
+        book.seedChaptersForTests([[seed]], current: seed, presentedFileURL: file)
+        book.endCard.arrive(at: .publication)
+        let kept = EndCardKeySpyNavigator(progression: .ltr)
+        book.bindPageTurns(to: kept)
+        defer { book.cancelPageBoxRemeasure() }
+
+        let freshPage = try outlineLocator("fresh.xhtml", position: 22)
+        let stalePage = try outlineLocator("stale.xhtml", position: 11)
+        let fresh = EndCardKeySpyNavigator(progression: .ltr)
+        let stale = EndCardKeySpyNavigator(progression: .ltr)
+        let freshOutline = ReadiumBook.ScriptedOpen(
+            readingOrder: [ReadiumShared.Link(href: "fresh.xhtml", title: "Fresh")],
+            tocLinks: [ReadiumShared.Link(href: "fresh.xhtml", title: "Fresh")],
+            positions: [[freshPage]],
+            pageTurnNavigator: fresh
+        )
+        let staleOutline = ReadiumBook.ScriptedOpen(
+            readingOrder: [ReadiumShared.Link(href: "stale.xhtml", title: "Stale")],
+            tocLinks: [ReadiumShared.Link(href: "stale.xhtml", title: "Stale")],
+            positions: [[stalePage]],
+            pageTurnNavigator: stale
+        )
+        let hold = OpenOutlineHold()
+        ReadiumBook.scriptedOpenForTests = { _, _ in
+            if !hold.entered {
+                hold.entered = true
+                let publish = await withCheckedContinuation { hold.release = $0 }
+                return publish ? hold.pending : nil
+            }
+            return freshOutline
+        }
+        defer {
+            ReadiumBook.scriptedOpenForTests = nil
+            hold.release?.resume(returning: false)
+            hold.release = nil
+        }
+
+        let staleConfig = EPUBNavigatorViewController.Configuration(
+            preferences: EPUBPreferences(fontSize: 1.0, scroll: false)
+        )
+        let freshConfig = EPUBNavigatorViewController.Configuration(
+            preferences: EPUBPreferences(fontSize: 1.25, scroll: false)
+        )
+        let task = Task { @MainActor in
+            await book.open(fileURL: file, initialLocator: stalePage, config: staleConfig)
+        }
+        for _ in 0..<100 where !hold.entered {
+            await Task.yield()
+        }
+        try #require(hold.entered)
+        await book.open(fileURL: file, initialLocator: freshPage, config: freshConfig)
+        let release = try #require(hold.release)
+        hold.release = nil
+        hold.pending = staleOutline
+        release.resume(returning: true)
+        await task.value
+
+        #expect(book.positionsByReadingOrder.first?.first?.locations.position == 22)
+        #expect(book.sections.map(\.title) == ["Fresh"])
+        #expect(book.readingOrder.first?.title == "Fresh")
+        #expect(book.currentLocator?.locations.position == 22)
+        #expect(!book.hasPresentedFirstPage)
+        #expect(book.phase == .ready)
+        #expect(book.endCard.boundary == nil)
+        #expect(!book.submit(freshConfig.preferences))
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
+        #expect(fresh.forwardCalls == 1)
+        #expect(stale.forwardCalls == 0)
+        #expect(kept.forwardCalls == 0)
+    }
+
+    /// A cancelled open must leave the outline, page turns and presented page as
+    /// they were. Deleting the `stopOpenIfSupersededOrCancelled` call before
+    /// `publishOpenedOutline` publishes the discarded positions and binds page
+    /// turns to the navigator this open will not keep.
+    @Test func cancelledOpenPublishesNothing() async throws {
+        let book = ReadiumBook()
+        let file = URL(fileURLWithPath: "/tmp/kudos-open-cancel.epub")
+        let seed = try outlineLocator("seed.xhtml", position: 7)
+        book.seedChaptersForTests([[seed]], current: seed, presentedFileURL: file)
+        book.endCard.arrive(at: .publication)
+        let kept = EndCardKeySpyNavigator(progression: .ltr)
+        book.bindPageTurns(to: kept)
+        defer { book.cancelPageBoxRemeasure() }
+
+        let stalePage = try outlineLocator("stale.xhtml", position: 11)
+        let stale = EndCardKeySpyNavigator(progression: .ltr)
+        let staleOutline = ReadiumBook.ScriptedOpen(
+            readingOrder: [ReadiumShared.Link(href: "stale.xhtml", title: "Stale")],
+            tocLinks: [ReadiumShared.Link(href: "stale.xhtml", title: "Stale")],
+            positions: [[stalePage]],
+            pageTurnNavigator: stale
+        )
+        let hold = OpenOutlineHold()
+        ReadiumBook.scriptedOpenForTests = { _, _ in
+            hold.entered = true
+            let publish = await withCheckedContinuation { hold.release = $0 }
+            return publish ? hold.pending : nil
+        }
+        defer {
+            ReadiumBook.scriptedOpenForTests = nil
+            hold.release?.resume(returning: false)
+            hold.release = nil
+        }
+
+        let staleConfig = EPUBNavigatorViewController.Configuration(
+            preferences: EPUBPreferences(fontSize: 1.0, scroll: false)
+        )
+        let task = Task { @MainActor in
+            await book.open(fileURL: file, initialLocator: stalePage, config: staleConfig)
+        }
+        for _ in 0..<100 where !hold.entered {
+            await Task.yield()
+        }
+        try #require(hold.entered)
+        task.cancel()
+        let release = try #require(hold.release)
+        hold.release = nil
+        hold.pending = staleOutline
+        release.resume(returning: true)
+        await task.value
+
+        #expect(book.positionsByReadingOrder.first?.first?.locations.position == 7)
+        #expect(book.sections.isEmpty)
+        #expect(book.readingOrder.isEmpty)
+        #expect(book.currentLocator?.locations.position == 7)
+        #expect(book.hasPresentedFirstPage)
+        #expect(book.phase == .loading)
+        #expect(book.endCard.boundary == .publication)
+        #expect(book.submit(staleConfig.preferences))
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
+        #expect(kept.forwardCalls == 1)
+        #expect(stale.forwardCalls == 0)
+    }
+
+    private func outlineLocator(_ href: String, position: Int) throws -> Locator {
+        Locator(
+            href: try #require(AnyURL(string: href)),
+            mediaType: .xhtml,
+            locations: Locator.Locations(progression: 0.2, position: position)
+        )
+    }
     #endif
 }
 
 #if os(iOS)
+private final class OpenOutlineHold {
+    var entered = false
+    var pending: ReadiumBook.ScriptedOpen?
+    var release: CheckedContinuation<Bool, Never>?
+}
+
 private final class EndCardKeySpyNavigator: @preconcurrency VisualNavigator {
     let publication = Publication(manifest: Manifest())
     let view: UIView! = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))

@@ -45,6 +45,18 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// drive its book without racing WebKit. Returns true for an intercepted open, which
     /// must end without touching its fixture when the hold is released. Always nil in the app.
     static var openHoldForTests: ((ReadiumBook, URL) async -> Bool)?
+
+    /// Replaces EPUB loading inside `open`. The outline is published only after
+    /// `stopOpenIfSupersededOrCancelled` says this open is still current, so a test
+    /// can suspend here without building a navigator. Nil in the app.
+    struct ScriptedOpen {
+        var readingOrder: [ReadiumShared.Link] = []
+        var tocLinks: [ReadiumShared.Link] = []
+        var positions: [[Locator]] = []
+        var pageTurnNavigator: (any VisualNavigator)?
+    }
+
+    static var scriptedOpenForTests: ((ReadiumBook, URL) async -> ScriptedOpen?)?
     #endif
 
     private(set) var phase: Phase = .loading
@@ -722,77 +734,49 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         #endif
         if stopOpenIfSupersededOrCancelled(snapshot) { return }
         do {
-            let publication = try await ReadiumPublicationLoader.openEPUB(
-                at: fileURL, hideTrailingEndNotes: hideTrailingEndNotes
-            )
-            if stopOpenIfSupersededOrCancelled(snapshot) { return }
-            // A saved locator is already in this chapter's coordinates. Do not scale it:
-            // the native card is not part of the resource, and positions written while the
-            // old in-book card was showing were normalised before they were stored.
-            var initial = initialLocator
-            if initial == nil, let index = fallbackSpineIndex,
-               publication.readingOrder.indices.contains(index) {
-                initial = await publication.locate(publication.readingOrder[index])
-                if stopOpenIfSupersededOrCancelled(snapshot) { return }
-            }
-            let navigator = try EPUBNavigatorViewController(
-                publication: publication,
-                initialLocation: initial,
-                config: config
-            )
-            navigator.delegate = self
-            // The spoken-word mark is on the page being read for a moment: it must not
-            // empty the page-turn cache on every utterance (BUG-14).
-            navigator.transientDecorationGroups = [Self.speechDecorationGroup]
-            // Belt-and-braces. Spreads are wrapped when they assign
-            // `navigationDelegate` (ReaderWebIsolation setter hook);
-            // this only refreshes the Browse callback on views already
-            // in the tree. A preloaded spread is guarded before load.
-            if let view = navigator.view {
-                ReaderWebIsolation.installNavigationGuards(
-                    in: view,
-                    origin: .readiumScheme,
-                    onOpenExternalURL: ReaderWebIsolation.onReadiumOpenExternalURL
+            let opened: OpenedOutline?
+            #if DEBUG
+            if let scripted = Self.scriptedOpenForTests {
+                if let loaded = await scripted(self, fileURL) {
+                    opened = OpenedOutline(
+                        publication: nil,
+                        navigator: nil,
+                        initial: initialLocator,
+                        readingOrder: loaded.readingOrder,
+                        tocLinks: loaded.tocLinks,
+                        positions: loaded.positions,
+                        preferences: config.preferences,
+                        pageTurnNavigator: loaded.pageTurnNavigator
+                    )
+                } else {
+                    opened = nil
+                }
+            } else {
+                opened = try await loadOpenedOutline(
+                    OpenRequest(
+                        fileURL: fileURL, initialLocator: initialLocator,
+                        fallbackSpineIndex: fallbackSpineIndex, config: config,
+                        hideTrailingEndNotes: hideTrailingEndNotes
+                    ),
+                    snapshot: snapshot
                 )
             }
-            let tocLinks = await (try? publication.tableOfContents().get()) ?? []
-            if stopOpenIfSupersededOrCancelled(snapshot) { return }
-            self.navigator = navigator
-            self.publication = publication
-            // Seed with the navigator's opening preferences so closing an unchanged
-            // panel does not look like a preference change and arm the 1.2 s turn echo.
-            self.lastSubmittedPreferences = config.preferences
-            // After the navigator exists. The legacy tap callback is already
-            // installed (and must stay a no-op — see `didTapAt`). This registers
-            // the edge/key adapter, then the centre-tap chrome toggle.
-            bindPageTurns(to: navigator)
-            visualPageBridge.book = self
-            clearVisualPageMetrics()
-            highlightTapsInstalled = false
-            readingOrder = publication.readingOrder
-            toc = tocLinks.isEmpty ? readingOrder : tocLinks
-            // The first viewport can already be a chapter end while positions load.
-            sections = Self.buildSections(toc: toc, readingOrder: readingOrder)
-            positionsByReadingOrder = await (try? publication.positionsByReadingOrder().get()) ?? []
-            if stopOpenIfSupersededOrCancelled(snapshot) { return }
-            // Seed locator for chapter/percent; page line waits for swipe-scale measure.
-            // Do **not** set `hasPresentedFirstPage` here — seeding is not a rendered
-            // spread. Readium still shows its centered activity indicator until the
-            // first WebView spread loads; the view keeps the skeleton over the
-            // navigator until `locationDidChange` (or the safety timeout below).
-            if let initial {
-                currentLocator = initial
-            }
-            phase = .ready
-            // Single owner of open pageCount: delayed WKWebView measures.
-            schedulePageBarRemeasure()
-            scheduleFirstPagePresentationTimeout(generation: presentationGeneration)
-            #if DEBUG
-            if pendingDebugGoToEnd {
-                goToPublicationEndForDebug()
-            }
+            #else
+            opened = try await loadOpenedOutline(
+                OpenRequest(
+                    fileURL: fileURL, initialLocator: initialLocator,
+                    fallbackSpineIndex: fallbackSpineIndex, config: config,
+                    hideTrailingEndNotes: hideTrailingEndNotes
+                ),
+                snapshot: snapshot
+            )
             #endif
-            Log.epub.info("Opened EPUB (Readium): \(self.toc.count) TOC entries")
+            // The fetch is local until here. Publishing before this check let a
+            // superseded open replace the newer outline, and a cancelled open
+            // leave page turns bound to a navigator this book no longer owns.
+            guard let opened else { return }
+            if stopOpenIfSupersededOrCancelled(snapshot) { return }
+            publishOpenedOutline(opened, presentationGeneration: presentationGeneration)
         } catch {
             // A cancelled recreate is not a broken book. Setting the page presented
             // here, with no locator, is what lets the next toggle treat the deep
@@ -805,6 +789,129 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             phase = .failed(error.localizedDescription)
             Log.epub.error("Couldn't open EPUB (Readium): \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Arguments for one `open`. Bundled so the loader stays under the parameter limit.
+    private struct OpenRequest {
+        var fileURL: URL
+        var initialLocator: Locator?
+        var fallbackSpineIndex: Int?
+        var config: EPUBNavigatorViewController.Configuration
+        var hideTrailingEndNotes: Bool
+    }
+
+    /// Loaded, not yet published. `open` drops it when this open was superseded or cancelled.
+    private struct OpenedOutline {
+        var publication: Publication?
+        var navigator: EPUBNavigatorViewController?
+        var initial: Locator?
+        var readingOrder: [ReadiumShared.Link]
+        var tocLinks: [ReadiumShared.Link]
+        var positions: [[Locator]]
+        var preferences: EPUBPreferences
+        var pageTurnNavigator: (any VisualNavigator)?
+    }
+
+    /// Fetches the publication, navigator and position list without writing them
+    /// onto the book. The view stays unloaded: Readium's first location arrives
+    /// from `viewDidLoad`, and that must not run for an open that will be discarded.
+    private func loadOpenedOutline(
+        _ request: OpenRequest, snapshot: OpenSnapshot
+    ) async throws -> OpenedOutline? {
+        let publication = try await ReadiumPublicationLoader.openEPUB(
+            at: request.fileURL, hideTrailingEndNotes: request.hideTrailingEndNotes
+        )
+        if stopOpenIfSupersededOrCancelled(snapshot) { return nil }
+        // A saved locator is already in this chapter's coordinates. Do not scale it:
+        // the native card is not part of the resource, and positions written while the
+        // old in-book card was showing were normalised before they were stored.
+        var initial = request.initialLocator
+        if initial == nil, let index = request.fallbackSpineIndex,
+           publication.readingOrder.indices.contains(index) {
+            initial = await publication.locate(publication.readingOrder[index])
+            if stopOpenIfSupersededOrCancelled(snapshot) { return nil }
+        }
+        let navigator = try EPUBNavigatorViewController(
+            publication: publication,
+            initialLocation: initial,
+            config: request.config
+        )
+        // The spoken-word mark is on the page being read for a moment: it must not
+        // empty the page-turn cache on every utterance (BUG-14).
+        navigator.transientDecorationGroups = [Self.speechDecorationGroup]
+        let tocLinks = await (try? publication.tableOfContents().get()) ?? []
+        if stopOpenIfSupersededOrCancelled(snapshot) { return nil }
+        let positions = await (try? publication.positionsByReadingOrder().get()) ?? []
+        return OpenedOutline(
+            publication: publication,
+            navigator: navigator,
+            initial: initial,
+            readingOrder: publication.readingOrder,
+            tocLinks: tocLinks,
+            positions: positions,
+            preferences: request.config.preferences,
+            pageTurnNavigator: nil
+        )
+    }
+
+    /// Commits a loaded outline. The view loads here, after `sections` is set, so
+    /// the first viewport can already be a chapter end. Nothing in this function
+    /// runs for a superseded or cancelled open.
+    private func publishOpenedOutline(_ opened: OpenedOutline, presentationGeneration: Int) {
+        if let publication = opened.publication {
+            self.publication = publication
+        }
+        // Seed with the navigator's opening preferences so closing an unchanged
+        // panel does not look like a preference change and arm the 1.2 s turn echo.
+        self.lastSubmittedPreferences = opened.preferences
+        readingOrder = opened.readingOrder
+        toc = opened.tocLinks.isEmpty ? readingOrder : opened.tocLinks
+        sections = Self.buildSections(toc: toc, readingOrder: readingOrder)
+        positionsByReadingOrder = opened.positions
+        highlightTapsInstalled = false
+        if let navigator = opened.navigator {
+            // Delegate before the view loads, or the first location is missed
+            // (`paginationViewDidUpdateViews`).
+            navigator.delegate = self
+            self.navigator = navigator
+            // After the navigator exists. The legacy tap callback is already
+            // installed (and must stay a no-op — see `didTapAt`). This registers
+            // the edge/key adapter, then the centre-tap chrome toggle.
+            bindPageTurns(to: navigator)
+            // Belt-and-braces. Spreads are wrapped when they assign
+            // `navigationDelegate` (ReaderWebIsolation setter hook);
+            // this only refreshes the Browse callback on views already
+            // in the tree. A preloaded spread is guarded before load.
+            if let view = navigator.view {
+                ReaderWebIsolation.installNavigationGuards(
+                    in: view,
+                    origin: .readiumScheme,
+                    onOpenExternalURL: ReaderWebIsolation.onReadiumOpenExternalURL
+                )
+            }
+        } else if let turns = opened.pageTurnNavigator {
+            bindPageTurns(to: turns)
+        }
+        visualPageBridge.book = self
+        clearVisualPageMetrics()
+        // Seed locator for chapter/percent; page line waits for swipe-scale measure.
+        // Do **not** set `hasPresentedFirstPage` here — seeding is not a rendered
+        // spread. Readium still shows its centered activity indicator until the
+        // first WebView spread loads; the view keeps the skeleton over the
+        // navigator until `locationDidChange` (or the safety timeout below).
+        if let initial = opened.initial {
+            currentLocator = initial
+        }
+        phase = .ready
+        // Single owner of open pageCount: delayed WKWebView measures.
+        schedulePageBarRemeasure()
+        scheduleFirstPagePresentationTimeout(generation: presentationGeneration)
+        #if DEBUG
+        if pendingDebugGoToEnd {
+            goToPublicationEndForDebug()
+        }
+        #endif
+        Log.epub.info("Opened EPUB (Readium): \(self.toc.count) TOC entries")
     }
 
     /// Page that was on screen when `open` started. Restored if that open is
