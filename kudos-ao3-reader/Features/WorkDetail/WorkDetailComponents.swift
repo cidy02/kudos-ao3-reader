@@ -91,6 +91,9 @@ struct WorkQuickActionTile: View {
 /// rows, extracted from the old single-list view so the moved logic stays
 /// unit-testable.
 enum WorkDetailPresentation {
+    /// Above the page's heading. `WorkDetailSkeleton` starts at the same place.
+    static let headingTopInset: CGFloat = 20
+
     /// Read never says it downloads (owner, 2026-10-01): a copy fetched to
     /// read is bookkeeping, and "Download" means keeping a work.
     static func readAction(working: Bool, continueReading: Bool = false) -> (title: String, systemImage: String) {

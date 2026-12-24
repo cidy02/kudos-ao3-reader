@@ -124,17 +124,14 @@ struct SkeletonHandoffTests {
     @Test func pacingHoldShowsTheWaitingLineAndASlowLocalLoadDoesNot() {
         let held = visual(phase: .loading, resolved: nil, at: 0.200, waiting: true)
         #expect(held.showsSkeleton)
-        #expect(held.reservesWaitingSlot)
         #expect(held.waitingLineOpacity == 1)
 
         let local = visual(phase: .loading, resolved: nil, at: 0.200, waiting: false)
         #expect(local.showsSkeleton)
-        #expect(local.reservesWaitingSlot)
         #expect(local.waitingLineOpacity == 0)
 
         let beforeSkeleton = visual(phase: .loading, resolved: nil, at: 0.050, waiting: true)
         #expect(!beforeSkeleton.showsSkeleton)
-        #expect(!beforeSkeleton.reservesWaitingSlot)
         #expect(beforeSkeleton.waitingLineOpacity == 0)
     }
 
@@ -167,7 +164,6 @@ struct SkeletonHandoffTests {
         #expect(slowDone.isSettled)
         #expect(!slowDone.showsSkeleton)
         #expect(slowDone.waitingLineOpacity == 0)
-        #expect(!slowDone.reservesWaitingSlot)
     }
 
     @Test func reduceMotionUsesTheShortFadeAndNoPulse() {
@@ -237,7 +233,14 @@ struct SkeletonHandoffTests {
             phase: .failed, resolved: 0.400, at: 0.400 + 0.050, waiting: false, painted: true
         )
         #expect(failed.contentOpacity > 0)
-        #expect(!LoadingHandoffFocus.movesVoiceOver(visual: failed, resolvedAtStored: true))
+        #expect(LoadingHandoffFocus.movesVoiceOver(visual: failed, resolvedAtStored: true))
+        #expect(!LoadingHandoffFocus.movesVoiceOver(visual: failed, resolvedAtStored: false))
+        // A failure before the show delay had no loading element to lose focus from.
+        let fastFailure = visual(
+            phase: .failed, resolved: 0.050, at: 0.050 + 0.050, waiting: false, painted: false
+        )
+        #expect(fastFailure.contentOpacity > 0)
+        #expect(!LoadingHandoffFocus.movesVoiceOver(visual: fastFailure, resolvedAtStored: true))
         let fast = visual(phase: .loaded, resolved: 0.050, at: 0.050, waiting: false, painted: false)
         #expect(fast.passesThrough)
         #expect(!LoadingHandoffFocus.movesVoiceOver(visual: fast, resolvedAtStored: true))
@@ -345,6 +348,11 @@ struct SkeletonHandoffTests {
             resultCount: nil, phase: .failed
         )
         #expect(error == .silent)
+        let focusedError = LoadingHandoffState.voiceOverArrival(
+            skeletonWasShown: true, focusIsOnLoading: true, sectionName: "Work",
+            resultCount: nil, phase: .failed
+        )
+        #expect(focusedError == .moveFocus)
         #expect(LoadingHandoffState.loadingLabel(sectionName: "Work", waiting: false) == "Loading Work")
         #expect(
             LoadingHandoffState.loadingLabel(sectionName: "Work", waiting: true)

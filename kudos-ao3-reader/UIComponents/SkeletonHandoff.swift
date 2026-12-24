@@ -73,10 +73,12 @@ enum LoadingHandoffFocus {
     /// Opacity 0 is the first fade frame: a focus request aimed at it is dropped,
     /// and hiding the loading element on that frame races the snapshot above.
     /// `resolvedAtStored` is the date the view stored, not the clock's stand-in.
+    /// A failure counts too: it also removes the loading element. Whether anything
+    /// moves is `voiceOverArrival`'s answer.
     static func movesVoiceOver(visual: LoadingHandoffVisual, resolvedAtStored: Bool) -> Bool {
         guard resolvedAtStored else { return false }
         guard visual.skeletonWasShown, !visual.passesThrough else { return false }
-        guard visual.contentPhase == .loaded || visual.contentPhase == .empty else { return false }
+        guard visual.contentPhase != .loading else { return false }
         return visual.contentOpacity > 0
     }
 
@@ -106,7 +108,6 @@ struct LoadingHandoffVisual: Equatable {
     var showsContent: Bool
     var contentOpacity: Double
     var contentPhase: LoadingHandoffPhase
-    var reservesWaitingSlot: Bool
     var waitingLineOpacity: Double
     var contentAccessible: Bool
     var pulseFrozen: Bool
@@ -167,6 +168,56 @@ extension EnvironmentValues {
     }
 }
 
+/// The "Waiting on AO3…" line, as `LoadingHandoff` publishes it to its skeleton.
+struct SkeletonWaitingLineState: Equatable, Sendable {
+    var opacity: Double
+    /// `nil` while the skeleton is leaving: the layer's opacity is the only curve
+    /// then, so the two do not multiply.
+    var fadeDuration: TimeInterval?
+}
+
+private struct SkeletonWaitingLineKey: EnvironmentKey {
+    static let defaultValue: SkeletonWaitingLineState? = nil
+}
+
+extension EnvironmentValues {
+    var skeletonWaitingLine: SkeletonWaitingLineState? {
+        get { self[SkeletonWaitingLineKey.self] }
+        set { self[SkeletonWaitingLineKey.self] = newValue }
+    }
+}
+
+/// The line's reserved place: the skeleton's first placeholder. The placeholder
+/// gives way while the line shows. The line is an overlay, so it never takes
+/// part in layout and no row moves at any text size. A row of its own above the
+/// blocks pushed them below the page they hand off to. A skeleton without this
+/// slot draws no line; VoiceOver still hears it from the loading label.
+struct SkeletonWaitingSlot<Placeholder: View>: View {
+    @ViewBuilder var placeholder: () -> Placeholder
+    @Environment(\.skeletonWaitingLine) private var line
+
+    var body: some View {
+        let opacity = line?.opacity ?? 0
+        let fade = line?.fadeDuration.map { Animation.easeOut(duration: $0) }
+        placeholder()
+            .skeletonShimmer()
+            .animation(fade) { $0.opacity(1 - opacity) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                // Outside the shimmer: words do not pulse. One line, so it
+                // stays inside the slot; a narrow screen at AX5 shrinks it.
+                Text("Waiting on AO3…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondaryInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .animation(fade) { $0.opacity(opacity) }
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
 /// Pure handoff. `LoadingHandoff` calls these with the dates it stored; tests call
 /// the same functions with a clock they choose.
 enum LoadingHandoffState {
@@ -223,7 +274,9 @@ enum LoadingHandoffState {
 
     /// Nothing is said when the skeleton never appeared. Focus on the loading
     /// element moves into the content instead of a second announcement.
-    /// A failure keeps the error view's own text.
+    /// A failure moves focus the same way, or VoiceOver is left on an element that
+    /// is gone. Focus anywhere else stays put, and nothing is announced: the
+    /// error view has its own text.
     static func voiceOverArrival(
         skeletonWasShown: Bool,
         focusIsOnLoading: Bool,
@@ -231,8 +284,9 @@ enum LoadingHandoffState {
         resultCount: Int?,
         phase: LoadingHandoffPhase
     ) -> LoadingHandoffArrival {
-        guard skeletonWasShown, phase == .loaded || phase == .empty else { return .silent }
+        guard skeletonWasShown, phase != .loading else { return .silent }
         if focusIsOnLoading { return .moveFocus }
+        if phase == .failed { return .silent }
         return .announce(loadedAnnouncement(sectionName: sectionName, resultCount: resultCount))
     }
 
@@ -277,7 +331,6 @@ enum LoadingHandoffState {
             showsContent: false,
             contentOpacity: 0,
             contentPhase: .loading,
-            reservesWaitingSlot: show,
             waitingLineOpacity: waiting ? 1 : 0,
             contentAccessible: false,
             pulseFrozen: false,
@@ -298,7 +351,6 @@ enum LoadingHandoffState {
             showsContent: true,
             contentOpacity: curve.content,
             contentPhase: input.phase,
-            reservesWaitingSlot: showedSkeleton,
             // The layer opacity is the fade. The line stays fully on so the two
             // opacities do not multiply and drop the line early.
             waitingLineOpacity: waiting ? 1 : 0,
@@ -321,7 +373,6 @@ enum LoadingHandoffState {
             showsContent: true,
             contentOpacity: 1,
             contentPhase: phase,
-            reservesWaitingSlot: false,
             waitingLineOpacity: 0,
             contentAccessible: true,
             pulseFrozen: true,
@@ -503,7 +554,9 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
     private func handleSettle(_ token: String?) {
         guard token != nil else { return }
         guard !didArrive else { return }
-        didArrive = true
+        // A failure is not the arrival. A retry can go straight from the error to
+        // the page without a loading frame, and that page still has to be heard.
+        didArrive = phase != .failed
         let arrival = LoadingHandoffState.voiceOverArrival(
             skeletonWasShown: true,
             focusIsOnLoading: focusWasOnLoading,
@@ -516,6 +569,9 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             break
         case .moveFocus:
             contentFocused = true
+            // Spent. If this was the failure, a page that follows it directly is
+            // announced: setting an already true focus flag would move nothing.
+            focusWasOnLoading = false
         case .announce(let text):
             guard voiceOver else { return }
             AccessibilityNotification.Announcement(text).post()
@@ -552,19 +608,14 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
     }
 
     private func skeletonLayer(_ visual: LoadingHandoffVisual) -> some View {
-        // The waiting slot is part of the skeleton, above its blocks, so the
-        // page underneath stays put when the line fades and when the skeleton leaves.
-        VStack(spacing: 0) {
-            if visual.reservesWaitingSlot {
-                waitingLine(visual)
-            }
-            ScrollView {
-                skeleton()
-                    .padding(.horizontal, SubjectMetrics.gutter)
-                    .padding(.top, 12)
-            }
+        // Nothing here adds space above the skeleton. It starts where the page
+        // starts, and it brings the page's own top inset.
+        ScrollView {
+            skeleton()
+                .padding(.horizontal, SubjectMetrics.gutter)
         }
         .opacity(visual.skeletonOpacity)
+        .environment(\.skeletonWaitingLine, waitingLine(visual))
         .environment(\.skeletonPulseClock, pulseClock(frozen: visual.pulseFrozen))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
@@ -583,26 +634,14 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
         .allowsHitTesting(!visual.showsContent)
     }
 
-    private func waitingLine(_ visual: LoadingHandoffVisual) -> some View {
-        Text("Waiting on AO3…")
-            .font(.footnote)
-            .foregroundStyle(.secondaryInk)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, SubjectMetrics.gutter)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
-            .opacity(visual.waitingLineOpacity)
-            // During the fade the layer opacity is the only curve (the line stays
-            // at 1, so the two do not multiply). During the load, a pacing hold
-            // fades in and out on the same duration, and the reserved slot keeps
-            // the blocks still.
-            .animation(
-                visual.showsContent
-                    ? nil
-                    : .easeOut(duration: SkeletonHandoffTiming.fadeDuration(reduceMotion: reduceMotion)),
-                value: visual.waitingLineOpacity
-            )
-            .accessibilityHidden(true)
+    /// During the load, a pacing hold fades the line in and out on the shared duration.
+    private func waitingLine(_ visual: LoadingHandoffVisual) -> SkeletonWaitingLineState {
+        SkeletonWaitingLineState(
+            opacity: visual.waitingLineOpacity,
+            fadeDuration: visual.showsContent
+                ? nil
+                : SkeletonHandoffTiming.fadeDuration(reduceMotion: reduceMotion)
+        )
     }
 
     private func pulseClock(frozen: Bool) -> SkeletonPulseClock {

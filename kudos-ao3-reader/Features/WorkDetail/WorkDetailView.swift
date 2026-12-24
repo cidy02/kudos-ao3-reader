@@ -572,7 +572,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 fandoms: displayFandoms,
                 palette: workPalette
             )
-            .pageBodyRow(top: 20, gutter: 0)
+            .pageBodyRow(top: WorkDetailPresentation.headingTopInset, gutter: 0)
 
             // Home's icon-only strip at standard sizes; at accessibility sizes
             // the four symbols become a labelled vertical list (AX5 board).

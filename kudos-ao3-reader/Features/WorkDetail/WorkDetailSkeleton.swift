@@ -7,160 +7,269 @@ import SwiftUI
 // branches (`WorkStatusIconGrid.workDetailArrangement`, the stats card's stacked
 // list) instead of inventing a second layout.
 //
+// Every block sits in its real counterpart's line box, so each one starts where
+// that part of the page starts. The shape is a work this device has not opened,
+// which is what a fetched link lands on: a one-line title and no progress ring.
+//
 // The skeleton names nothing about the work. A concealed work never reaches it:
 // `workPrivacyBoundary` replaces the page with the cover.
 
 struct WorkDetailSkeleton: View {
-    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .caption) private var kickerHeight: CGFloat = 12
-    @ScaledMetric(relativeTo: .title) private var titleHeight: CGFloat = 28
-    @ScaledMetric(relativeTo: .body) private var authorHeight: CGFloat = 17
-    @ScaledMetric(relativeTo: .caption2) private var statLabelHeight: CGFloat = 11
-    @ScaledMetric(relativeTo: .headline) private var statValueHeight: CGFloat = 17
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            identity
-            symbols
-            resumeCard
-            stats
-            summary
+            WorkDetailSkeletonHeading()
+            VStack(alignment: .leading, spacing: 14) {
+                WorkDetailSkeletonSymbols()
+                WorkDetailSkeletonResume()
+                WorkDetailSkeletonStats()
+                WorkDetailSkeletonSummary()
+            }
+            .skeletonShimmer()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .skeletonShimmer()
+        .padding(.top, WorkDetailPresentation.headingTopInset)
     }
+}
 
-    private var identity: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SkeletonTextLine(height: kickerHeight, width: 120)
-            SkeletonTextLine(height: titleHeight, width: 240)
-            SkeletonTextLine(height: authorHeight, width: 160)
+/// A placeholder bar centred in the line box of the text it stands for.
+private struct SkeletonLineBox: View {
+    let font: Font
+    let height: CGFloat
+    var width: CGFloat?
+    var alignment: Alignment = .leading
+
+    var body: some View {
+        Text(verbatim: "A")
+            .font(font)
+            .lineLimit(1)
+            .hidden()
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: alignment) { SkeletonTextLine(height: height, width: width) }
+    }
+}
+
+/// `SubjectKicker` as the page draws it, and the place the waiting line shows.
+/// At every text size it is taller than that line.
+struct WorkDetailSkeletonKicker: View {
+    @ScaledMetric(relativeTo: .caption2) private var scale: CGFloat = 1
+
+    var body: some View {
+        SkeletonWaitingSlot {
+            VStack(alignment: .leading, spacing: 6) {
+                SkeletonLineBox(font: .system(size: 13 * scale, weight: .bold), height: 11 * scale, width: 120)
+                SkeletonBlock(height: SubjectMetrics.kickerRuleHeight, width: 16, cornerRadius: 1)
+            }
         }
     }
+}
 
-    @ViewBuilder
-    private var symbols: some View {
-        if WorkStatusIconGrid.workDetailArrangement(for: dynamicTypeSize) == .verticalList {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(0..<4, id: \.self) { _ in
-                    HStack(spacing: 8) {
-                        SkeletonBlock(height: 22, width: 22, cornerRadius: 6)
-                        SkeletonTextLine(height: authorHeight, width: 140)
+/// `SubjectPageHeading`'s three rows, at its 6 pt spacing.
+struct WorkDetailSkeletonHeading: View {
+    @ScaledMetric(relativeTo: .title) private var titleHeight: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var authorHeight: CGFloat = 17
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            WorkDetailSkeletonKicker()
+            VStack(alignment: .leading, spacing: 6) {
+                SkeletonLineBox(font: .title.bold(), height: titleHeight, width: 240)
+                SkeletonLineBox(font: .body, height: authorHeight, width: 160)
+            }
+            .skeletonShimmer()
+        }
+    }
+}
+
+struct WorkDetailSkeletonSymbols: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The names are not under the tiles' size cap, as in `WorkStatusIconGrid`.
+    @ScaledMetric(relativeTo: .footnote) private var labelSize: CGFloat = 13
+
+    var body: some View {
+        let isList = WorkStatusIconGrid.workDetailArrangement(for: dynamicTypeSize) == .verticalList
+        WorkStatusGridMatched(tileSize: 22) { gridHeight in
+            let side = gridHeight / (2 + WorkStatusIconGrid.gapRatio)
+            if isList {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(0..<4, id: \.self) { _ in
+                        HStack(spacing: 14) {
+                            tile(side)
+                            SkeletonLineBox(
+                                font: .system(size: labelSize, weight: .semibold),
+                                height: labelSize, width: 140
+                            )
+                        }
                     }
                 }
-            }
-        } else {
-            HStack(spacing: 8) {
-                ForEach(0..<4, id: \.self) { _ in
-                    SkeletonBlock(height: 22, width: 22, cornerRadius: 6)
+            } else {
+                HStack(spacing: side * WorkStatusIconGrid.gapRatio) {
+                    ForEach(0..<4, id: \.self) { _ in tile(side) }
                 }
             }
         }
     }
 
-    private var resumeCard: some View {
-        card {
-            VStack(alignment: .leading, spacing: 10) {
-                if dynamicTypeSize.isAccessibilitySize {
-                    SkeletonTextLine(height: authorHeight, width: 180)
-                } else {
-                    HStack(spacing: 12) {
-                        SkeletonBlock(height: 40, width: 40, cornerRadius: 20)
-                        SkeletonTextLine(height: authorHeight, width: 180)
-                    }
+    private func tile(_ side: CGFloat) -> some View {
+        SkeletonBlock(height: side, width: side, cornerRadius: side * WorkStatusIconGrid.cornerRadiusRatio)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+struct WorkDetailSkeletonResume: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .headline) private var chapterHeight: CGFloat = 17
+    @ScaledMetric(relativeTo: .caption) private var legendHeight: CGFloat = 11
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SkeletonLineBox(font: .headline, height: chapterHeight, width: 180)
+            if dynamicTypeSize.isAccessibilitySize {
+                // The page's chapter block is empty here for an unopened work, and
+                // still takes its spacing.
+                Color.clear.frame(height: 0)
+                button
+                #if os(iOS)
+                button
+                #endif
+                circle(ResumeCardVariant.detail.primaryHeight * 1.35)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    SkeletonBlock(height: ResumeCardVariant.detail.barsHeight, cornerRadius: 8)
+                    SkeletonLineBox(font: .caption, height: legendHeight, width: 200)
                 }
-                SkeletonBlock(height: ResumeCardVariant.detail.barsHeight, cornerRadius: 8)
-                resumeActions
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    @ViewBuilder
-    private var resumeActions: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 10) {
-                SkeletonBlock(height: ResumeCardVariant.detail.primaryHeight, cornerRadius: 22)
-                SkeletonBlock(height: ResumeCardVariant.detail.primaryHeight, cornerRadius: 22)
-            }
-        } else {
-            HStack(spacing: 10) {
-                SkeletonBlock(height: ResumeCardVariant.detail.primaryHeight, cornerRadius: 22)
-                SkeletonBlock(height: 44, width: 44, cornerRadius: 22)
-                SkeletonBlock(height: 44, width: 44, cornerRadius: 22)
+                HStack(spacing: 10) {
+                    button
+                    circle(ResumeCardVariant.detail.primaryHeight)
+                    #if os(iOS)
+                    circle(ResumeCardVariant.detail.primaryHeight)
+                    #endif
+                }
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(WorkDetailSkeletonCard())
     }
 
-    @ViewBuilder
-    private var stats: some View {
-        card {
+    /// `KudosButtonStyle`'s confirm size: a headline with 8 pt above and below.
+    private var button: some View {
+        Text(verbatim: "A")
+            .font(.headline)
+            .lineLimit(1)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: KudosButtonStyle.Size.confirm.minHeight)
+            .hidden()
+            .overlay {
+                GeometryReader { geometry in
+                    SkeletonBlock(
+                        height: geometry.size.height,
+                        cornerRadius: dynamicTypeSize.isAccessibilitySize
+                            ? SubjectMetrics.cornerRadius : geometry.size.height / 2
+                    )
+                }
+            }
+    }
+
+    private func circle(_ side: CGFloat) -> some View {
+        SkeletonBlock(height: side, width: side, cornerRadius: side / 2)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+struct WorkDetailSkeletonStats: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2) private var labelHeight: CGFloat = 9
+    @ScaledMetric(relativeTo: .headline) private var valueHeight: CGFloat = 15
+    /// `SubjectFormRow`'s own size, for the stacked list.
+    @ScaledMetric(relativeTo: .body) private var rowTextSize: CGFloat = 15
+
+    var body: some View {
+        Group {
             // The stats card already stacks one labelled row per figure at
             // accessibility sizes (`SubjectFormRow`: label over value, 12×14).
             // A side-by-side pair clips the figure at AX5, which is why this
             // branch stays.
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(spacing: 0) {
-                    ForEach(0..<9, id: \.self) { _ in
+                    ForEach(0..<9, id: \.self) { index in
+                        // `SubjectRowSeparator`'s height.
+                        if index > 0 { Color.clear.frame(height: 0.5) }
                         statRow
                     }
                 }
             } else {
                 VStack(spacing: 14) {
                     ForEach(0..<3, id: \.self) { _ in
-                        HStack(spacing: 8) {
-                            ForEach(0..<3, id: \.self) { _ in
-                                VStack(spacing: 4) {
-                                    SkeletonTextLine(height: statLabelHeight, width: 52)
-                                    SkeletonTextLine(height: statValueHeight, width: 36)
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
+                        HStack(spacing: 0) {
+                            ForEach(0..<3, id: \.self) { _ in statCell }
                         }
                     }
                 }
                 .padding(.vertical, 14)
-                .padding(.horizontal, 8)
             }
         }
+        .modifier(WorkDetailSkeletonCard())
+    }
+
+    private var statCell: some View {
+        VStack(spacing: 2) {
+            SkeletonLineBox(
+                font: .caption2.weight(.semibold), height: labelHeight, width: 52, alignment: .center
+            )
+            SkeletonLineBox(
+                font: .system(.headline, design: .rounded, weight: .bold),
+                height: valueHeight, width: 36, alignment: .center
+            )
+        }
+        .padding(.horizontal, 4)
     }
 
     private var statRow: some View {
         VStack(alignment: .leading, spacing: 2) {
-            SkeletonTextLine(height: authorHeight, width: 88)
-            SkeletonTextLine(height: authorHeight, width: 48)
+            SkeletonLineBox(font: .system(size: rowTextSize), height: rowTextSize, width: 88)
+            SkeletonLineBox(font: .system(size: rowTextSize), height: rowTextSize, width: 48)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 12)
         .padding(.horizontal, 14)
     }
+}
 
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SkeletonTextLine(height: authorHeight, width: 96)
-            SkeletonTextLine(height: kickerHeight, width: nil)
-            SkeletonTextLine(height: kickerHeight, width: 220)
+/// The Summary header and its three-line clamp.
+private struct WorkDetailSkeletonSummary: View {
+    @ScaledMetric(relativeTo: .title3) private var headerHeight: CGFloat = 18
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 13
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SkeletonLineBox(font: .title3.weight(.bold), height: headerHeight, width: 96)
+            VStack(alignment: .leading, spacing: 0) {
+                SkeletonLineBox(font: .body, height: lineHeight)
+                SkeletonLineBox(font: .body, height: lineHeight)
+                SkeletonLineBox(font: .body, height: lineHeight, width: 220)
+            }
         }
     }
+}
 
-    /// Same panel as `WorkDetailStatsCard`: `subjectPanelFill`, and the light
-    /// hairline. `cardSurface` is white on the light page, so the cards vanished.
-    private var cardFill: Color {
+/// Same panel as `WorkDetailStatsCard`: `subjectPanelFill`, and the light
+/// hairline. `cardSurface` is white on the light page, so the cards vanished.
+private struct WorkDetailSkeletonCard: ViewModifier {
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+
+    private var fill: Color {
         themeManager?.appTheme.subjectPanelFill ?? Color.primary.opacity(0.05)
     }
 
-    private var cardHairline: Color {
+    private var hairline: Color {
         guard themeManager?.appTheme == .light else { return .clear }
         return themeManager?.appTheme.glassStroke(0.13) ?? .clear
     }
 
-    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
-        return content()
-            .background { shape.fill(cardFill) }
-            .overlay { shape.strokeBorder(cardHairline, lineWidth: 0.5) }
+        content
+            .background { shape.fill(fill) }
+            .overlay { shape.strokeBorder(hairline, lineWidth: 0.5) }
     }
 }
 

@@ -181,7 +181,7 @@ extension WorkDetailView {
                     .frame(width: WorkDetailPresentation.uprightHeroResumeWidth)
                     .padding(.trailing, SubjectMetrics.gutter)
             }
-            .pageBodyRow(top: 20, gutter: 0)
+            .pageBodyRow(top: WorkDetailPresentation.headingTopInset, gutter: 0)
         }
     }
 }
