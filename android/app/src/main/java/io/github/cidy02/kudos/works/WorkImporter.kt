@@ -27,8 +27,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** iOS `UserEPUBImportOutcome`: what a local file import did to the Library (SHELL-13). */
+enum class LocalImportOutcome { Imported, Restored, Duplicate }
+
 sealed interface WorkImportResult {
-    data class Success(val work: SavedWork) : WorkImportResult
+    data class Success(
+        val work: SavedWork,
+        /** Set by a local file import only ([WorkImporter.importLocalEpub]); null for AO3 downloads. */
+        val localOutcome: LocalImportOutcome? = null,
+        /** The format a local file was converted from, null for an EPUB (iOS `convertedFrom`). */
+        val convertedFrom: ImportedFileFormat? = null
+    ) : WorkImportResult
     data class Failure(val work: SavedWork?, val error: AO3Error) : WorkImportResult
 }
 
@@ -363,6 +372,8 @@ class WorkImporter(
                 // DATA-2, iOS `replaceEPUB`: the digest of bytes written here, so counts measured
                 // from other bytes go (null when the existing file is kept).
                 var writtenDigest: String? = null
+                // iOS `importUserEPUB`: a revived or re-filed copy is Restored, otherwise Duplicate.
+                var revived = false
                 if (!existing.hasEpub || !fileStore.workEpubExists(existing.id)) {
                     when (val write = fileStore.writeWorkEpub(existing.id, finalBytes)) {
                         is FileWriteResult.Failure -> return WorkImportResult.Failure(
@@ -373,6 +384,7 @@ class WorkImporter(
                     }
                 }
                 val saved = workRepository.rewriteFresh(existing.id) { current ->
+                    revived = current.isDeleted
                     val live = if (current.isDeleted) {
                         workRepository.restoreFromRecentlyDeleted(current.id) ?: current
                     } else {
@@ -395,7 +407,12 @@ class WorkImporter(
                     existing,
                     AO3Error.Validation("This local work no longer exists.")
                 )
-                return WorkImportResult.Success(saved)
+                val outcome = if (writtenDigest != null || revived) {
+                    LocalImportOutcome.Restored
+                } else {
+                    LocalImportOutcome.Duplicate
+                }
+                return WorkImportResult.Success(saved, localOutcome = outcome)
             }
             work = epubMetadata.applyTo(work, fillOnly = false).withImportedAo3Ids()
         }
@@ -405,7 +422,11 @@ class WorkImporter(
         }
         return when (val write = fileStore.writeWorkEpub(work.id, finalBytes)) {
             is FileWriteResult.Failure -> WorkImportResult.Failure(work, AO3Error.Validation(write.message))
-            is FileWriteResult.Success -> WorkImportResult.Success(workRepository.upsert(work))
+            is FileWriteResult.Success -> WorkImportResult.Success(
+                workRepository.upsert(work),
+                localOutcome = LocalImportOutcome.Imported,
+                convertedFrom = format.takeIf { it != ImportedFileFormat.EPUB }
+            )
         }
     }
 
@@ -456,7 +477,12 @@ class WorkImporter(
                         downloadedAt = existing.downloadedAt ?: imported.downloadedAt,
                         lastModifiedAt = workRepository.currentInstant()
                     ) ?: imported
-                    WorkImportResult.Success(workRepository.upsert(work))
+                    val outcome = when {
+                        duplicate == null -> LocalImportOutcome.Imported
+                        replacesEpub || duplicate.isDeleted -> LocalImportOutcome.Restored
+                        else -> LocalImportOutcome.Duplicate
+                    }
+                    WorkImportResult.Success(workRepository.upsert(work), localOutcome = outcome, convertedFrom = format)
                 }
             }
         } catch (error: CancellationException) {

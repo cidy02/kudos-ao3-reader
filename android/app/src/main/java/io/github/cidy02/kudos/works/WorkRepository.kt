@@ -228,6 +228,13 @@ class WorkRepository(
 
     suspend fun getWork(id: String): SavedWork? = workDao.getById(id)?.toDomain()?.let { decorate(it) }
 
+    /** One work as it changes, null once it is gone (SHELL-13's import result sheet). */
+    fun observeWork(id: String): Flow<SavedWork?> = workDao.observeById(id)
+        .conflate()
+        .map { entity -> entity?.toDomain()?.let { decorate(it) } }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
     internal suspend fun listWorksForIdentity(): List<SavedWork> =
         decorate(workDao.getAllIncludingDeleted().map { it.toDomain() })
 

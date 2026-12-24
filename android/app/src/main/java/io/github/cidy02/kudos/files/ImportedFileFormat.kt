@@ -18,6 +18,23 @@ enum class ImportedFileFormat {
     val isConvertible: Boolean
         get() = this in setOf(EPUB, PDF, HTML, TEXT, ZIP)
 
+    /** iOS `ImportedFileFormat.displayName`: the name an import notice gives the format. */
+    val displayName: String
+        get() = when (this) {
+            EPUB -> "EPUB"
+            HTML -> "HTML"
+            TEXT -> "plain text"
+            ZIP -> "ZIP archive"
+            DOCX -> "Word document"
+            ODT -> "OpenDocument text"
+            PDF -> "PDF"
+            RTF -> "RTF"
+            MOBI -> "Kindle book"
+            RAR -> "RAR archive"
+            SEVEN_ZIP -> "7-Zip archive"
+            UNKNOWN -> "unrecognized file"
+        }
+
     companion object {
         private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B)
         private val PDF_MAGIC = byteArrayOf(0x25, 0x50, 0x44, 0x46) // %PDF

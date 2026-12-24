@@ -17,11 +17,19 @@ data class SelectedDocumentImport(
     val downloadedAt: Instant
 )
 
+/** A file preparation refused: its name and why, kept apart for the import notice (SHELL-13). */
+data class DocumentImportFailure(val fileName: String, val message: String) {
+    val line: String get() = "$fileName: $message"
+}
+
 data class DocumentImportPreparation(
     val imports: List<PendingDocumentImport>,
-    val failures: List<String>,
+    val failedFiles: List<DocumentImportFailure>,
     val backups: List<Uri> = emptyList()
-)
+) {
+    /** "name: reason", one per refused file. */
+    val failures: List<String> get() = failedFiles.map { it.line }
+}
 
 /** Inspects picks with bounded I/O; confirmation retains URIs, never document payloads. */
 suspend fun prepareDocumentImports(
@@ -31,7 +39,7 @@ suspend fun prepareDocumentImports(
     onProgress: (index: Int, count: Int) -> Unit = { _, _ -> }
 ): DocumentImportPreparation = withContext(Dispatchers.IO) {
     val imports = mutableListOf<PendingDocumentImport>()
-    val failures = mutableListOf<String>()
+    val failures = mutableListOf<DocumentImportFailure>()
     val backups = mutableListOf<Uri>()
     for ((index, uri) in uris.withIndex()) {
         onProgress(index, uris.size)
@@ -55,7 +63,7 @@ suspend fun prepareDocumentImports(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            failures += "$label: ${error.message ?: "Could not read the selected file."}"
+            failures += DocumentImportFailure(label, error.message ?: "Could not read the selected file.")
         }
     }
     DocumentImportPreparation(imports, failures, backups)

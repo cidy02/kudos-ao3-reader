@@ -42,10 +42,22 @@ object ExternalFileImport {
 
     /** Queues picked files (Settings > Import) for the same confirmation and import. */
     fun offer(uris: List<Uri>) {
-        if (uris.isNotEmpty()) {
-            _pending.value = _pending.value + uris
+        // SHELL-13: one file offered twice before it is taken (two quick "Open with" taps, or a
+        // share that lists it twice) is checked and imported once.
+        val fresh = uris.distinct().filterNot { it in _pending.value }
+        if (fresh.isNotEmpty()) {
+            _pending.value = _pending.value + fresh
         }
     }
+
+    /**
+     * Whether `onCreate` should offer its launch intent (SHELL-13). Not on a restore: the same
+     * intent comes back and the file was offered a second time. Not on a relaunch from Recents
+     * either: Android hands back the intent that first opened the task, so a file imported days
+     * ago would be offered again (and its read permission has usually lapsed).
+     */
+    fun offersLaunchIntent(intent: Intent?, restoring: Boolean): Boolean =
+        !restoring && intent != null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
 
     private val _progress = MutableStateFlow<String?>(null)
 
@@ -80,7 +92,9 @@ object ExternalFileImport {
         Intent.ACTION_SEND -> listOfNotNull(intent.streamExtra())
         Intent.ACTION_SEND_MULTIPLE -> intent.streamExtras()
         else -> emptyList()
-    }
+    }.filter { it.scheme?.lowercase() in LOCAL_SCHEMES } // Only files: a web address is never read here.
+
+    private val LOCAL_SCHEMES = setOf(android.content.ContentResolver.SCHEME_CONTENT, android.content.ContentResolver.SCHEME_FILE)
 
     @Suppress("DEPRECATION")
     private fun Intent.streamExtra(): Uri? =

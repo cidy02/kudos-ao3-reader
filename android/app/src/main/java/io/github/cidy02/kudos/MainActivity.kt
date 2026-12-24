@@ -56,7 +56,10 @@ class MainActivity : FragmentActivity() {
         // "Open with Kudos" / "Share to Kudos" — the manifest advertises these
         // mime types, so something has to actually read the incoming Intent.
         // Once: a restart hands the same Intent back, and the file was offered a second time.
-        if (savedInstanceState == null) ExternalFileImport.offer(intent)
+        // Nor from Recents, which hands back the intent that first opened the task (SHELL-13).
+        if (ExternalFileImport.offersLaunchIntent(intent, restoring = savedInstanceState != null)) {
+            ExternalFileImport.offer(intent)
+        }
         DemoNetwork.applyCachedPagesExtra(intent)
         publishDebugRoute(intent)
         val container = (application as KudosApplication).container
