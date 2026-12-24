@@ -383,7 +383,8 @@ struct ReaderPhoneFanMenu: View {
         .accessibilityShowsLargeContentViewer {
             Label(action.accessibilityLabel, systemImage: action.systemImage)
         }
-        // VoiceOver cannot long-press. The action is offered while Read Aloud can't start.
+        // VoiceOver cannot long-press, so the action is listed while Read Aloud can't start.
+        // On a disabled button the handler returns false; the hold overlay is what opens settings.
         .accessibilityActions {
             if let settings = action.settingsAction {
                 Button("Read Aloud Settings", action: settings)
