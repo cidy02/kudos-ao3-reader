@@ -256,6 +256,15 @@ struct SkeletonHandoffTests {
         #expect(fadingLine.skeletonOpacity < 1)
         #expect(fadingLine.skeletonOpacity > 0)
 
+        // The view passes `waitingForVisual`. A resolve that clears the live
+        // flag keeps the line that was already up.
+        #expect(LoadingHandoffState.waitingForVisual(phase: .loading, live: true, frozen: false))
+        #expect(!LoadingHandoffState.waitingForVisual(phase: .loading, live: false, frozen: true))
+        #expect(LoadingHandoffState.waitingForVisual(phase: .loaded, live: false, frozen: true))
+        #expect(!LoadingHandoffState.waitingForVisual(phase: .loaded, live: true, frozen: false))
+        #expect(LoadingHandoffState.waitingForVisual(phase: .failed, live: false, frozen: true))
+        #expect(!LoadingHandoffState.waitingForVisual(phase: .loaded, live: false, frozen: nil))
+
         #expect(LoadingHandoffFocus.clearsContentFocus(onEntering: .loading))
         #expect(!LoadingHandoffFocus.clearsContentFocus(onEntering: .loaded))
         #expect(!LoadingHandoffFocus.clearsContentFocus(onEntering: .failed))

@@ -56,12 +56,16 @@ extension SkeletonHandoffTests {
         // The line is drawn and stays inside its slot: nothing shows between the
         // slot and the title, with or without it. From the title down, every row
         // is the same pixels. (Bools, so a failure does not print the images.)
+        // Counts before any slice. An index taken from `plain` traps the test
+        // process when `held` is shorter, instead of failing this test.
         let slotEnd = top + slot
+        try #require(plain.count == held.count)
+        try #require(slotEnd <= plain.count)
         let title = try #require(plain.indices.dropFirst(slotEnd).first { isDrawn(plain[$0]) })
+        try #require(title <= held.count)
         let lineShows = plain.prefix(slotEnd) != held.prefix(slotEnd)
         let lineLeavesSlot = held[slotEnd ..< title].contains(where: isDrawn)
         let rowsBelowMatch = plain.dropFirst(title) == held.dropFirst(title)
-        #expect(plain.count == held.count)
         #expect(title > slotEnd)
         #expect(lineShows)
         #expect(!lineLeavesSlot)
@@ -215,6 +219,79 @@ extension SkeletonHandoffTests {
         #expect(strongest > 1.15, "\(theme): \(strongest)")
     }
 
+    /// One column, the page's own cap. At the cap the bars run to both edges
+    /// (the column fits). Wider than the cap, they stay in the centred column.
+    @MainActor @Test func theSkeletonUsesTheReadableColumnWhereOneFits() throws {
+        let cap = WorkDetailPresentation.skeletonColumnMaxWidth
+        let slack = Int(2 * renderScale)
+        let fitted = try drawnXRange(WorkDetailSkeleton(), width: cap)
+        #expect(fitted.min <= slack)
+        #expect(fitted.max >= Int(cap * renderScale) - 1 - slack)
+
+        let wide: CGFloat = 960
+        let clamped = try drawnXRange(WorkDetailSkeleton(), width: wide)
+        let inset = Int(((wide - cap) / 2) * renderScale)
+        let last = Int(wide * renderScale) - 1
+        #expect(clamped.min >= inset - slack)
+        #expect(clamped.max <= last - inset + slack)
+        #expect(clamped.min <= inset + slack)
+        #expect(clamped.max >= last - inset - slack)
+    }
+
+    /// The handoff's scroll view clips. It does not scroll: that offset is not
+    /// the page's list, so a drag would be discarded when the work arrives.
+    @MainActor @Test func theDecorativeSkeletonDoesNotScroll() async throws {
+        let host = try SweepWindow(
+            root: AnyView(
+                LoadingHandoff(
+                    phase: .loading,
+                    sectionName: "Work",
+                    skeleton: { Color.clear.frame(height: 4_000) },
+                    content: { Color.clear },
+                    failure: { EmptyView() },
+                    empty: { EmptyView() }
+                )
+                .environment(ThemeManager())
+            ),
+            size: CGSize(width: 393, height: 400)
+        )
+        defer { host.close() }
+        var scrolls: [UIScrollView] = []
+        for _ in 0..<50 where scrolls.isEmpty {
+            try await Task.sleep(for: .milliseconds(40))
+            scrolls = scrollViews(in: host.window).filter { $0.contentSize.height > $0.bounds.height + 1 }
+        }
+        let found = try #require(scrolls.first)
+        #expect(!found.isScrollEnabled)
+        #expect(scrolls.allSatisfy { !$0.isScrollEnabled })
+    }
+
+    /// Pacing can clear on the same turn the load resolves. The line that was
+    /// up stays up for the fade; it does not snap back to the placeholder.
+    @MainActor @Test func theWaitingLineHoldsWhenPacingEndsOnTheResolvingTurn() async throws {
+        let seen = SkeletonProbeReadings()
+        let model = WaitingLineFlip()
+        let host = try SweepWindow(
+            root: AnyView(WaitingLineFlipHost(model: model, seen: seen)),
+            size: CGSize(width: 393, height: 400)
+        )
+        defer { host.close() }
+        for _ in 0..<50 where seen.lineOpacity != 1 {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect(seen.lineOpacity == 1)
+        #expect(!seen.pulseFrozen)
+        model.phase = .loaded
+        model.waiting = false
+        // `pulseFrozen` flips on the first fade frame, which is the frame that
+        // used to put the placeholder back.
+        for _ in 0..<40 where !seen.pulseFrozen {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(seen.pulseFrozen)
+        #expect(seen.lineOpacity == 1)
+    }
+
     private var contentWidth: CGFloat { 361 }
 
     @MainActor private func expectSameHeight(
@@ -248,12 +325,30 @@ extension SkeletonHandoffTests {
     }
 
     /// The view's RGBA pixels, one `Data` per pixel row, with the pulse held at rest.
+    /// Leftmost and rightmost drawn pixel, in renderer pixels.
+    @MainActor private func drawnXRange(_ view: some View, width: CGFloat) throws -> (min: Int, max: Int) {
+        let rows = try pixelRows(view, waiting: 0, size: .large, width: width)
+        var minX = Int.max
+        var maxX = Int.min
+        for row in rows {
+            let pixels = row.count / 4
+            for x in 0..<pixels where row[row.startIndex + x * 4 + 3] > 8 {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+            }
+        }
+        try #require(minX <= maxX)
+        return (minX, maxX)
+    }
+
     @MainActor private func pixelRows(
-        _ view: some View, waiting: Double, size: DynamicTypeSize
+        _ view: some View, waiting: Double, size: DynamicTypeSize, width: CGFloat? = nil
     ) throws -> [Data] {
         let now = Date(timeIntervalSinceReferenceDate: 10_000)
         let content = view
-            .frame(width: contentWidth)
+            // Leading, so a column the skeleton forgot to centre stays at the
+            // left edge and the wide-screen check can see it.
+            .frame(width: width ?? contentWidth, alignment: .leading)
             .environment(\.skeletonWaitingLine, SkeletonWaitingLineState(opacity: waiting, fadeDuration: nil))
             .environment(\.skeletonPulseClock, SkeletonPulseClock(
                 startedAt: now, now: now, frozen: true, reduceMotion: true
@@ -288,18 +383,66 @@ private final class SkeletonProbeReadings {
     var handoffTop: CGFloat?
     var skeletonTop: CGFloat?
     var lineOpacity: Double?
+    var pulseFrozen = false
+}
+
+/// Flips the load and the pacing flag together, the way one turn can.
+@MainActor
+@Observable
+private final class WaitingLineFlip {
+    var phase: LoadingHandoffPhase = .loading
+    var waiting = true
+}
+
+private struct WaitingLineFlipHost: View {
+    var model: WaitingLineFlip
+    let seen: SkeletonProbeReadings
+
+    var body: some View {
+        LoadingHandoff(
+            phase: model.phase,
+            sectionName: "Work",
+            waitingOnAO3: model.waiting,
+            skeleton: { SkeletonHandoffProbe(seen: seen) },
+            content: { Color.clear },
+            failure: { EmptyView() },
+            empty: { EmptyView() }
+        )
+        .environment(ThemeManager())
+    }
+}
+
+private struct SkeletonProbeSample: Equatable {
+    var frozen: Bool
+    var opacity: Double
 }
 
 /// Stands where a screen's skeleton does and records what the handoff gives it.
 private struct SkeletonHandoffProbe: View {
     let seen: SkeletonProbeReadings
     @Environment(\.skeletonWaitingLine) private var line
+    @Environment(\.skeletonPulseClock) private var clock
 
     var body: some View {
         Color.clear
             .frame(height: 100)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { seen.skeletonTop = $0 }
-            .onChange(of: line?.opacity, initial: true) { _, opacity in seen.lineOpacity = opacity }
+            .onChange(of: SkeletonProbeSample(
+                frozen: clock?.frozen ?? false, opacity: line?.opacity ?? 0
+            ), initial: true) { _, sample in
+                seen.pulseFrozen = sample.frozen
+                seen.lineOpacity = sample.opacity
+            }
     }
+}
+
+@MainActor
+private func scrollViews(in view: UIView) -> [UIScrollView] {
+    var found: [UIScrollView] = []
+    if let scroll = view as? UIScrollView { found.append(scroll) }
+    for subview in view.subviews {
+        found.append(contentsOf: scrollViews(in: subview))
+    }
+    return found
 }
 #endif
