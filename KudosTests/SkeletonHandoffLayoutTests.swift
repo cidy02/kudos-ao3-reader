@@ -69,6 +69,86 @@ extension SkeletonHandoffTests {
         #expect(line <= slot)
     }
 
+    /// One window, one handoff, from the skeleton to the real page: the heading is in
+    /// the same place on the screen in both. Measured from what is drawn, so an inset
+    /// added on either side shows, wherever it is added.
+    @MainActor @Test(arguments: [DynamicTypeSize.large, .accessibility5])
+    func theRealPagesHeadingLandsWhereTheSkeletonsWas(size: DynamicTypeSize) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .remoteDetails)
+        defer { fixture.cleanUp() }
+        // The landing waits on its skeleton while the session is being restored.
+        try #require(fixture.auth.status == .restoring)
+        let host = try SweepWindow(
+            root: fixture.root(hosting: LinkedWorkLandingView(workID: 9_616_781).dynamicTypeSize(size)),
+            size: CGSize(width: 393, height: 852)
+        )
+        defer { host.close() }
+
+        var placeholder: CGFloat?
+        for _ in 0..<50 where placeholder == nil {
+            try await Task.sleep(for: .milliseconds(40))
+            placeholder = try headingRuleTop(in: host.window)
+        }
+        let skeletonTop = try #require(placeholder, "The skeleton's heading never appeared")
+
+        // The sign-in makes the landing look again, and it finds this copy in the
+        // library. A recent tag refresh keeps the page from asking AO3 for anything.
+        let work = SavedWork(
+            title: "Salt Road", author: "Wren", sourceURL: AO3Client.workURL(workID: 9_616_781).absoluteString
+        )
+        work.ao3WorkID = 9_616_781
+        work.rating = "General Audiences"
+        work.workFandoms = ["Dune"]
+        work.workTagsFetched = true
+        work.lastTagRefreshAttemptAt = .now
+        fixture.container.mainContext.insert(work)
+        try fixture.container.mainContext.save()
+        await fixture.auth.login(username: "reader", password: "stub")
+        // Past the fade, so only the page is on screen.
+        try await Task.sleep(for: .milliseconds(600))
+        let page = try await host.read(until: "Salt Road", attempts: 12)
+        try #require(page.contains("Salt Road"))
+        let pageTop = try #require(try headingRuleTop(in: host.window), "The page's heading was not found")
+        #expect(abs(skeletonTop - pageTop) < 0.5, "skeleton \(skeletonTop) against page \(pageTop)")
+    }
+
+    /// The top of the 16×2.5 rule under the fandom line, in window points. Both
+    /// surfaces draw it, and nothing else there is one flat colour across 12 pt
+    /// and ends before x = 36.
+    @MainActor private func headingRuleTop(in window: UIWindow) throws -> CGFloat? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = renderScale
+        format.preferredRange = .standard
+        let picture = UIGraphicsImageRenderer(size: window.bounds.size, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let rows = try rgbaRows(try #require(picture.cgImage))
+        func pixel(_ row: Data, at x: Int) -> [Int] {
+            let start = row.startIndex + x * Int(renderScale) * 4
+            return (0..<3).map { Int(row[start + $0]) }
+        }
+        func apart(_ first: [Int], _ second: [Int]) -> Int {
+            zip(first, second).map { abs($0 - $1) }.reduce(0, +)
+        }
+        func isRule(_ row: Data) -> Bool {
+            let ink = pixel(row, at: 18)
+            // The skeleton's grey is faint on the light page, and fainter mid-pulse.
+            return apart(ink, pixel(row, at: 36)) > 12 && apart(ink, pixel(row, at: 8)) > 12
+                && (19...30).allSatisfy { apart(ink, pixel(row, at: $0)) <= 3 }
+        }
+        var start: Int?
+        for (index, row) in rows.enumerated() {
+            if isRule(row) {
+                start = start ?? index
+            } else if let first = start {
+                let height = CGFloat(index - first) / renderScale
+                if abs(height - SubjectMetrics.kickerRuleHeight) <= 1 { return CGFloat(first) / renderScale }
+                start = nil
+            }
+        }
+        return nil
+    }
+
     /// Each block is as tall as what replaces it, so the next one starts in place too.
     @MainActor @Test(arguments: [DynamicTypeSize.large, .accessibility5])
     func everyBlockIsAsTallAsThePagePartItStandsFor(size: DynamicTypeSize) {
@@ -157,7 +237,10 @@ extension SkeletonHandoffTests {
         renderer.scale = renderScale
         // ImageRenderer's first pass can be blank.
         _ = renderer.cgImage
-        let image = try #require(renderer.cgImage)
+        return try rgbaRows(try #require(renderer.cgImage))
+    }
+
+    private func rgbaRows(_ image: CGImage) throws -> [Data] {
         var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         try bytes.withUnsafeMutableBytes { buffer in
