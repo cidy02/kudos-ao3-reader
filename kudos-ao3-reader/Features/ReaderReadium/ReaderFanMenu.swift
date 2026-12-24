@@ -511,18 +511,17 @@ struct ReaderPhoneFanMenu: View {
 /// File scope because a generic type cannot hold a static stored property.
 private let readerFanSuppressTapWindow: TimeInterval = 1.0
 
-/// Plain for every round action, except a disabled Read Aloud that still opens settings on a hold.
-/// One style either way, so the button is not rebuilt when `isEnabled` changes.
-private struct ReaderFanRoundButtonStyle: PrimitiveButtonStyle {
+/// One label either way, so the button is not rebuilt when `isEnabled` changes.
+/// `ButtonStyle`, not `PrimitiveButtonStyle`: a primitive style that returns only the label
+/// is not a button, and an unavailable Read Aloud then loses `.button` and `.notEnabled`.
+private struct ReaderFanRoundButtonStyle: ButtonStyle {
     var dimsWhenDisabled: Bool
+    @Environment(\.isEnabled) private var isEnabled
 
-    @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
-        if dimsWhenDisabled {
-            PlainButtonStyle().makeBody(configuration: configuration)
-        } else {
-            configuration.label
-        }
+        // Plain's fade, except a disabled Read Aloud: its glyph is already dimmed.
+        configuration.label
+            .opacity(!isEnabled && dimsWhenDisabled ? 0.5 : (configuration.isPressed ? 0.4 : 1))
     }
 }
 #endif

@@ -429,9 +429,10 @@ extension ReaderPhoneChromeTests {
 
     /// T-649: an unavailable Read Aloud is dimmed, and VoiceOver's "Read Aloud Settings" still runs.
     /// Deleting `.disabled(!action.isEnabled)` in `LongPressableRoundAction.roundControl` drops
-    /// `.notEnabled` (the outer `.disabled` stays off because `settingsAction` is set). Deleting
-    /// the "Read Aloud Settings" button in `accessible` leaves the action unreachable. Restoring the
-    /// "Unavailable" hint fails the hint check. Unrun — build-check does not execute tests.
+    /// `.notEnabled` (the outer `.disabled` stays off because `settingsAction` is set). Returning
+    /// only the label from `ReaderFanRoundButtonStyle` drops `.button`. Deleting the
+    /// "Read Aloud Settings" button in `accessible` leaves the action unreachable. Restoring the
+    /// "Unavailable" hint fails the hint check.
     @Test func anUnavailableReadAloudInTheFanIsDimmedAndItsSettingsStayReachable() async throws {
         final class Flags { var spoke = false; var openedSettings = false }
         let flags = Flags()
