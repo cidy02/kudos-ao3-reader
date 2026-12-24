@@ -146,6 +146,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @State private var showingStopped = false
     @State var working = false // a download / import is in flight
     @State var loadError: String?
+    /// Ready on the first frame unless a Debug launch is holding the skeleton.
+    @State private var detailHandoffPhase = WorkDetailDebugDelay.phase(
+        forDelay: WorkDetailDebugDelay.seconds
+    )
     #if os(iOS)
     @State var seriesLoadError: String?
     #else
@@ -232,6 +236,21 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     @ViewBuilder
     private var detailSurface: some View {
+        LoadingHandoff(
+            phase: detailHandoffPhase,
+            sectionName: "Work",
+            waitingOnAO3: false,
+            skeleton: { WorkDetailSkeleton() },
+            content: { settledDetailSurface },
+            failure: { EmptyView() },
+            empty: { EmptyView() }
+        )
+    }
+
+    /// The page once its data is in hand. A saved or already-fetched work takes
+    /// the pass-through path, so this is what the screen has always drawn.
+    @ViewBuilder
+    private var settledDetailSurface: some View {
         let surface = detailContent
             // Rows at their own padding, not the List minimum (L3-FORM-1).
             .environment(\.defaultMinListRowHeight, 0)
@@ -344,6 +363,18 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             guard !Task.isCancelled else { return }
             hasEmbeddedArt = hasArt
         }
+        #if DEBUG
+        .task {
+            // `-KudosDebugWorkDetailDelay <seconds>`: the demo library's works are
+            // already local, and the network is blocked, so nothing else holds
+            // this page on its skeleton. Release builds omit this task.
+            let delay = WorkDetailDebugDelay.seconds
+            guard delay > 0 else { return }
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            detailHandoffPhase = .loaded
+        }
+        #endif
         .task {
             // Resolve an existing library record once (so a browsed work already in the
             // library shows its real saved state), then run the same Work Tags refresh
@@ -541,7 +572,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 fandoms: displayFandoms,
                 palette: workPalette
             )
-            .pageBodyRow(top: 20, gutter: 0)
+            .pageBodyRow(top: WorkDetailPresentation.headingTopInset, gutter: 0)
 
             // Home's icon-only strip at standard sizes; at accessibility sizes
             // the four symbols become a labelled vertical list (AX5 board).
