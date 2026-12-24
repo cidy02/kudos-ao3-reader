@@ -48,7 +48,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
 
     /// Replaces EPUB loading inside `open`. The outline is published only after
     /// `stopOpenIfSupersededOrCancelled` says this open is still current, so a test
-    /// can suspend here without building a navigator. Nil in the app.
+    /// can suspend here without building a navigator. A nil result is an aborted
+    /// open: the page this open cleared is restored unless a newer open owns the book.
     struct ScriptedOpen {
         var readingOrder: [ReadiumShared.Link] = []
         var tocLinks: [ReadiumShared.Link] = []
@@ -56,7 +57,9 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         var pageTurnNavigator: (any VisualNavigator)?
     }
 
-    static var scriptedOpenForTests: ((ReadiumBook, URL) async -> ScriptedOpen?)?
+    /// Per book. A static hook is visible to every open in the process, so two
+    /// suites running at once steal each other's continuation.
+    @ObservationIgnored var scriptedOpenForTests: ((URL) async -> ScriptedOpen?)?
     #endif
 
     private(set) var phase: Phase = .loading
@@ -736,8 +739,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         do {
             let opened: OpenedOutline?
             #if DEBUG
-            if let scripted = Self.scriptedOpenForTests {
-                if let loaded = await scripted(self, fileURL) {
+            if let scripted = scriptedOpenForTests {
+                if let loaded = await scripted(fileURL) {
                     opened = OpenedOutline(
                         publication: nil,
                         navigator: nil,
@@ -774,7 +777,13 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             // The fetch is local until here. Publishing before this check let a
             // superseded open replace the newer outline, and a cancelled open
             // leave page turns bound to a navigator this book no longer owns.
-            guard let opened else { return }
+            // Nil is an abort. The loader already stopped; a scripted nil has not.
+            // Restoring here puts the cleared page back when this open is still
+            // current, and the generation check leaves a newer open alone.
+            guard let opened else {
+                _ = stopOpenIfSupersededOrCancelled(snapshot, forceCancel: true)
+                return
+            }
             if stopOpenIfSupersededOrCancelled(snapshot) { return }
             publishOpenedOutline(opened, presentationGeneration: presentationGeneration)
         } catch {

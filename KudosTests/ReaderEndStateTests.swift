@@ -352,7 +352,7 @@ struct ReaderEndStateTests {
             pageTurnNavigator: stale
         )
         let hold = OpenOutlineHold()
-        ReadiumBook.scriptedOpenForTests = { _, _ in
+        book.scriptedOpenForTests = { _ in
             if !hold.entered {
                 hold.entered = true
                 let publish = await withCheckedContinuation { hold.release = $0 }
@@ -361,7 +361,7 @@ struct ReaderEndStateTests {
             return freshOutline
         }
         defer {
-            ReadiumBook.scriptedOpenForTests = nil
+            book.scriptedOpenForTests = nil
             hold.release?.resume(returning: false)
             hold.release = nil
         }
@@ -423,13 +423,13 @@ struct ReaderEndStateTests {
             pageTurnNavigator: stale
         )
         let hold = OpenOutlineHold()
-        ReadiumBook.scriptedOpenForTests = { _, _ in
+        book.scriptedOpenForTests = { _ in
             hold.entered = true
             let publish = await withCheckedContinuation { hold.release = $0 }
             return publish ? hold.pending : nil
         }
         defer {
-            ReadiumBook.scriptedOpenForTests = nil
+            book.scriptedOpenForTests = nil
             hold.release?.resume(returning: false)
             hold.release = nil
         }
@@ -462,6 +462,32 @@ struct ReaderEndStateTests {
         #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
         #expect(kept.forwardCalls == 1)
         #expect(stale.forwardCalls == 0)
+    }
+
+    /// A scripted open that returns nil must put back the page `open` cleared.
+    /// Deleting the `stopOpenIfSupersededOrCancelled` call in the nil branch of
+    /// `ReadiumBook.open` leaves the locator cleared and the end card reset.
+    @Test func abortedScriptedOpenRestoresThePresentedPage() async throws {
+        let book = ReadiumBook()
+        let file = URL(fileURLWithPath: "/tmp/kudos-open-abort.epub")
+        let seed = try outlineLocator("seed.xhtml", position: 7)
+        book.seedChaptersForTests([[seed]], current: seed, presentedFileURL: file)
+        book.endCard.arrive(at: .publication)
+        book.scriptedOpenForTests = { _ in nil }
+        defer { book.scriptedOpenForTests = nil }
+
+        let config = EPUBNavigatorViewController.Configuration(
+            preferences: EPUBPreferences(fontSize: 1.0, scroll: false)
+        )
+        await book.open(fileURL: file, initialLocator: seed, config: config)
+
+        #expect(book.positionsByReadingOrder.first?.first?.locations.position == 7)
+        #expect(book.sections.isEmpty)
+        #expect(book.currentLocator?.locations.position == 7)
+        #expect(book.hasPresentedFirstPage)
+        #expect(book.phase == .loading)
+        #expect(book.endCard.boundary == .publication)
+        #expect(book.submit(config.preferences))
     }
 
     private func outlineLocator(_ href: String, position: Int) throws -> Locator {
