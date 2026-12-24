@@ -154,8 +154,8 @@ class MainActivity : FragmentActivity() {
     // Only when this instance is reused (a sender that sets FLAG_ACTIVITY_SINGLE_TOP or
     // CLEAR_TOP while it is on top). With the standard launch mode, "Open with" from another app
     // usually starts a new MainActivity in that app's task, which offers the file in onCreate;
-    // the queue and the one running pass are process-wide (ExternalFileImport), so either
-    // instance may take it.
+    // the queue is process-wide (ExternalFileImport), so whichever instance is on screen and
+    // free takes it, and each instance runs its own pass.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

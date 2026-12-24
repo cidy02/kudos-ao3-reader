@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.PatternMatcher
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -236,52 +237,159 @@ class ExternalImportRoutingTest {
         assertEquals(listOf(document), ExternalFileImport.pending.value)
     }
 
-    // Fix round 1, review P3-3: two MainActivity instances share one queue and one running pass.
-    @Test fun onePassRunsAtATimeForTheWholeProcess() {
-        val first = Any()
-        val second = Any()
-        val other = Uri.parse("content://com.example.documents/document/5678")
-        ExternalFileImport.offer(listOf(document))
-        assertEquals(listOf(document), ExternalFileImport.startPass(first))
-        assertTrue(ExternalFileImport.passRunning.value)
-
-        // The same file opened from a second instance while its pass runs is imported once.
-        ExternalFileImport.offer(context, Intent(Intent.ACTION_VIEW).setDataAndType(document, "application/epub+zip"))
-        assertTrue(ExternalFileImport.pending.value.isEmpty())
-        // Another file waits; the second instance can't start a pass of its own.
-        ExternalFileImport.offer(listOf(other))
-        assertEquals(null, ExternalFileImport.startPass(second))
-        ExternalFileImport.holdPass(second)
-        ExternalFileImport.endPass(second) // not the owner: changes nothing
-        assertTrue(ExternalFileImport.passRunning.value)
-        assertEquals(listOf(other), ExternalFileImport.pending.value)
-        // Only the owner's start may take more (its own next pass, once it has shown its result).
-        ExternalFileImport.endPass(first)
-        assertFalse(ExternalFileImport.passRunning.value)
-        assertEquals(listOf(other), ExternalFileImport.startPass(second))
-        // Once the first pass is over, the same file may be opened again on purpose.
-        ExternalFileImport.offer(listOf(document))
-        assertEquals(listOf(document), ExternalFileImport.pending.value)
-        ExternalFileImport.endPass(second)
-        assertFalse(ExternalFileImport.passRunning.value)
+    private fun window(started: Boolean): Any = Any().also {
+        ExternalFileImport.join(it)
+        ExternalFileImport.setStarted(it, started)
     }
 
-    @Test fun aRestoredResultSheetHoldsThePassOnlyWhenItIsFree() {
-        val restored = Any()
-        val running = Any()
-        ExternalFileImport.holdPass(restored)
-        assertTrue(ExternalFileImport.passRunning.value)
+    private fun openFile(uri: Uri) =
+        ExternalFileImport.offer(context, Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/epub+zip"))
+
+    // Fix round 1, review P3-3, kept in fix round 2: a window runs one pass at a time, and a file
+    // on screen in a started window is not taken again by another.
+    @Test fun aWindowRunsOnePassAtATimeAndAFileOnScreenIsNotTakenTwice() {
+        val first = window(started = true)
+        val second = window(started = true) // split screen: both on screen
+        val other = Uri.parse("content://com.example.documents/document/5678")
         ExternalFileImport.offer(listOf(document))
-        assertEquals(null, ExternalFileImport.startPass(running))
-        ExternalFileImport.endPass(restored)
-        assertEquals(listOf(document), ExternalFileImport.startPass(running))
-        ExternalFileImport.holdPass(restored) // held by another: no change
-        ExternalFileImport.endPass(restored)
-        assertTrue(ExternalFileImport.passRunning.value)
-        ExternalFileImport.endPass(running)
-        assertFalse(ExternalFileImport.passRunning.value)
-        assertEquals(null, ExternalFileImport.startPass(running)) // empty queue: no pass
-        assertFalse(ExternalFileImport.passRunning.value)
+        assertEquals(listOf(document), ExternalFileImport.take(first))
+        assertTrue(ExternalFileImport.pending.value.isEmpty())
+
+        // The same file opened again while the first window shows it is imported once.
+        openFile(document)
+        assertTrue(ExternalFileImport.pending.value.isEmpty())
+        // The first window takes nothing more until its pass is over.
+        ExternalFileImport.offer(listOf(other))
+        assertEquals(null, ExternalFileImport.take(first))
+        ExternalFileImport.release(second) // holds nothing: changes nothing
+        assertEquals(null, ExternalFileImport.take(first))
+        // Another free window may take the other file.
+        assertEquals(listOf(other), ExternalFileImport.take(second))
+        // Once the first pass is over, the same file may be opened again on purpose.
+        ExternalFileImport.release(first)
+        openFile(document)
+        assertEquals(listOf(document), ExternalFileImport.take(first))
+        // A window that is not started takes nothing.
+        val hidden = window(started = false)
+        ExternalFileImport.release(first)
+        ExternalFileImport.release(second)
+        ExternalFileImport.offer(listOf(other))
+        assertEquals(null, ExternalFileImport.take(hidden))
+        assertEquals(listOf(other), ExternalFileImport.pending.value)
+        // Nor does a window the process does not know (a test of the guard only).
+        assertEquals(null, ExternalFileImport.take(Any()))
+    }
+
+    // Fix round 2, review N2 scenarios 1 and 2: a confirmation or result sheet left open in a window
+    // in another task blocks neither Settings > Import, Library > Import Files nor another app's file.
+    @Test fun aPassLeftOpenInAHiddenWindowBlocksNoOtherWindow() {
+        val gmail = window(started = true)
+        ExternalFileImport.offer(listOf(document))
+        assertEquals(listOf(document), ExternalFileImport.take(gmail))
+        ExternalFileImport.setStarted(gmail, false) // Home pressed with the sheet still open
+
+        val launcher = window(started = true)
+        val picked = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ABooks%2Fa.epub")
+        ExternalFileImport.offer(listOf(picked), launcher)
+        assertEquals(listOf(picked), ExternalFileImport.take(launcher))
+        ExternalFileImport.release(launcher)
+
+        val shared = Uri.parse("content://com.example.documents/document/5678")
+        openFile(shared)
+        assertEquals(listOf(shared), ExternalFileImport.take(launcher))
+        ExternalFileImport.release(launcher)
+        // The hidden window, back on screen, still holds only its own pass.
+        ExternalFileImport.setStarted(gmail, true)
+        assertEquals(null, ExternalFileImport.take(gmail))
+    }
+
+    // Fix round 2, review N2 scenario 3: the same file opened again while a hidden window still
+    // holds it is kept and shown where the person is, never dropped.
+    @Test fun aFileReopenedWhileAHiddenWindowHoldsItIsKept() {
+        val gmail = window(started = true)
+        openFile(document)
+        assertEquals(listOf(document), ExternalFileImport.take(gmail))
+        ExternalFileImport.setStarted(gmail, false)
+
+        openFile(document) // from Files, while the Gmail task's window still shows it
+        assertEquals(listOf(document), ExternalFileImport.pending.value)
+        openFile(document) // and again before it is taken: still once
+        assertEquals(listOf(document), ExternalFileImport.pending.value)
+        val files = window(started = true)
+        assertEquals(listOf(document), ExternalFileImport.take(files))
+
+        // If the holding window comes back on screen before the file is taken, it is shown there
+        // and the other window drops its copy (one confirmation, one import).
+        ExternalFileImport.release(files)
+        ExternalFileImport.setStarted(files, false)
+        openFile(document)
+        ExternalFileImport.setStarted(gmail, true)
+        ExternalFileImport.setStarted(files, true)
+        assertEquals(null, ExternalFileImport.take(files))
+        assertTrue(ExternalFileImport.pending.value.isEmpty())
+    }
+
+    @Test fun aPickIsShownInTheWindowItWasPickedIn() {
+        val left = window(started = true)
+        val right = window(started = true)
+        val picked = Uri.parse("content://com.example.documents/document/1")
+        ExternalFileImport.offer(listOf(picked), left)
+        assertEquals(null, ExternalFileImport.take(right))
+        assertEquals(listOf(picked), ExternalFileImport.take(left))
+        ExternalFileImport.release(left)
+
+        // A file another app offered and the person then picked moves to the picking window.
+        openFile(picked)
+        ExternalFileImport.offer(listOf(picked), right)
+        assertEquals(null, ExternalFileImport.take(left))
+        assertEquals(listOf(picked), ExternalFileImport.take(right))
+        ExternalFileImport.release(right)
+
+        // A pick whose window went away (recreated or closed) goes to any window.
+        ExternalFileImport.offer(listOf(picked), left)
+        ExternalFileImport.leave(left)
+        assertEquals(listOf(picked), ExternalFileImport.take(right))
+    }
+
+    @Test fun windowsThatStartStopOrLetGoSignalAChange() {
+        val first = window(started = false)
+        val before = ExternalFileImport.changes.value
+        ExternalFileImport.setStarted(first, true)
+        val started = ExternalFileImport.changes.value
+        assertTrue(started > before)
+        ExternalFileImport.setStarted(first, true) // no change: no signal
+        assertEquals(started, ExternalFileImport.changes.value)
+        ExternalFileImport.offer(listOf(document))
+        ExternalFileImport.take(first)
+        ExternalFileImport.release(first)
+        val released = ExternalFileImport.changes.value
+        assertTrue(released > started)
+        ExternalFileImport.release(first) // nothing held: no signal
+        assertEquals(released, ExternalFileImport.changes.value)
+        ExternalFileImport.leave(first)
+        assertTrue(ExternalFileImport.changes.value > released)
+    }
+
+    // Fix round 2: the guarantee that replaces the process-wide pass. Two windows' checking or
+    // importing steps never overlap, so a file can't be imported twice at once.
+    @Test fun noTwoWindowsCheckOrImportAtOnce() = kotlinx.coroutines.runBlocking {
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val firstInside = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val letFirstFinish = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val first = launch(kotlinx.coroutines.Dispatchers.Default) {
+            ExternalFileImport.exclusive {
+                events += "first in"; firstInside.complete(Unit); letFirstFinish.await(); events += "first out"
+            }
+        }
+        firstInside.await()
+        val second = launch(kotlinx.coroutines.Dispatchers.Default) {
+            ExternalFileImport.exclusive { events += "second in"; events += "second out" }
+        }
+        kotlinx.coroutines.delay(100)
+        assertEquals(listOf("first in"), events.toList())
+        letFirstFinish.complete(Unit)
+        first.join(); second.join()
+        assertEquals(listOf("first in", "first out", "second in", "second out"), events.toList())
     }
 
     @Test fun aLaunchIntentIsOfferedOnceAndNeverFromRecents() {

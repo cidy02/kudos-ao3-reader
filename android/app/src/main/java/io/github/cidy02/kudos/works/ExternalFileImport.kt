@@ -9,6 +9,15 @@ import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * The window (one composed `KudosApp`, one `MainActivity` instance) that a screen belongs to, so
+ * a file picked with the in-app picker is shown in that window ([ExternalFileImport.offer]).
+ * Null outside `KudosApp`: the file then goes to any started window.
+ */
+val LocalImportWindow = androidx.compose.runtime.staticCompositionLocalOf<Any?> { null }
 
 /**
  * "Open with Kudos" / "Share to Kudos" handling (iOS `ExternalFileImport`).
@@ -20,17 +29,46 @@ import kotlinx.coroutines.flow.asStateFlow
  * Process-scoped rather than Activity-scoped on purpose. `MainActivity` has the standard launch
  * mode, so "Open with" from another app usually starts a new instance in that app's task (its
  * `onCreate` offers the file); `onNewIntent` fires only when an instance is reused. Several
- * instances can be alive at once, so the queue, the progress text and the pass that is running
- * all live here, and only one pass runs in the process at a time ([startPass], [endPass]).
- * Nothing here survives process death: a file still queued or awaiting its confirmation then is
- * dropped without a message (only the result sheet is restored, by `KudosApp`).
+ * instances ("windows" here) can be alive at once, so the queue and the progress text live here.
+ *
+ * Each window runs its own pass: it takes what it may from the queue ([take]), checks it, asks
+ * for the download dates, imports and shows the result, then lets go ([release]). A pass left
+ * open in a window the person has moved away from blocks no other window (fix round 2, review
+ * N2). Two guarantees hold across windows:
+ *  - The checking and importing steps run one at a time for the whole process ([exclusive]), so
+ *    no two passes ever import at once, the same file or not, and a second import of a file
+ *    finds the first and reports "Already in Your Library" rather than adding a second work.
+ *  - A file already on screen in a started window is not taken again by another; a file held by
+ *    a window that is not started is kept in the queue and shown in the window the person is in.
+ *
+ * A file the person picks with the in-app picker (Settings > Import, Library > Import Files) is
+ * offered with the picking window ([LocalImportWindow]) and only that window takes it, so it is
+ * shown where it was picked. Files from another app's intent go to whichever started window is
+ * free. Nothing here survives process death: a file still queued or awaiting its confirmation
+ * then is dropped without a message (only the result sheet is restored, by `KudosApp`).
  */
 object ExternalFileImport {
 
-    private val _pending = MutableStateFlow<List<Uri>>(emptyList())
+    /** One queued file and, for an in-app pick, the window it was picked in (null: another app). */
+    private data class Offer(val uri: Uri, val window: Any?)
 
-    /** URIs handed to us by another app, waiting to be imported. */
+    /** A live window: whether it is started (on screen), and the files its current pass holds. */
+    private class Window(var started: Boolean = false, var claims: Set<Uri> = emptySet())
+
+    private val lock = Any()
+    private var queue: List<Offer> = emptyList()
+    private val windows = HashMap<Any, Window>()
+    private val _pending = MutableStateFlow<List<Uri>>(emptyList())
+    private val _changes = MutableStateFlow(0)
+
+    /** URIs waiting to be imported, from another app or the in-app picker. */
     val pending: StateFlow<List<Uri>> = _pending.asStateFlow()
+
+    /**
+     * Changes whenever a window starts, stops, lets go of its pass or goes away, any of which can
+     * let a free window take a queued file; `KudosApp` keys its intake on it with [pending].
+     */
+    val changes: StateFlow<Int> = _changes.asStateFlow()
 
     /**
      * Extracts any importable URIs from [intent] and queues them.
@@ -43,63 +81,103 @@ object ExternalFileImport {
         offer(extractUris(context, intent ?: return))
     }
 
-    /** Queues picked files (Settings > Import) for the same confirmation and import. */
-    fun offer(uris: List<Uri>) = synchronized(lock) {
-        // SHELL-13: one file offered twice before it is taken or while its pass runs (two quick
-        // "Open with" taps that start two MainActivity instances, or a share that lists it twice)
-        // is checked and imported once. Once its pass has ended it may be opened again.
-        val fresh = uris.distinct().filterNot { it in _pending.value || it in inPass }
-        if (fresh.isNotEmpty()) {
-            _pending.value = _pending.value + fresh
+    /**
+     * Queues files for the same confirmation and import. [window] is the window whose in-app
+     * picker chose them (Settings > Import, Library > Import Files), which then takes them; null
+     * for another app's intent.
+     *
+     * A file offered again before it is taken is queued once (two quick "Open with" taps, or a
+     * share that lists it twice). One a started window's pass holds is on screen there and is not
+     * queued again. One held by a window that is not started is kept (fix round 2, review N2), so
+     * it is shown in the window the person is in; [exclusive] keeps it from being imported twice.
+     */
+    fun offer(uris: List<Uri>, window: Any? = null): Unit = synchronized(lock) {
+        var next = queue
+        for (uri in uris.distinct()) {
+            val queued = next.indexOfFirst { it.uri == uri }
+            if (queued >= 0) {
+                // A pick of a file another app offered moves it to the picking window.
+                if (window != null && next[queued].window == null) {
+                    next = next.toMutableList().also { it[queued] = Offer(uri, window) }
+                }
+                continue
+            }
+            if (shownElsewhere(uri, window)) continue
+            next = next + Offer(uri, window)
+        }
+        setQueue(next)
+    }
+
+    /** Whether a started window other than [window] holds [uri] in its pass (it is on screen there). */
+    private fun shownElsewhere(uri: Uri, window: Any?): Boolean =
+        windows.any { (owner, state) -> owner !== window && state.started && uri in state.claims }
+
+    private fun setQueue(next: List<Offer>) {
+        if (next == queue) return
+        queue = next
+        _pending.value = next.map { it.uri }
+    }
+
+    private fun changed() {
+        _changes.value = _changes.value + 1
+    }
+
+    /** A window joins when it is composed; until then a file picked in it is anyone's. */
+    fun join(window: Any): Unit = synchronized(lock) {
+        windows.getOrPut(window) { Window() }
+    }
+
+    /** Whether [window] is started (on screen); only a started window takes files. */
+    fun setStarted(window: Any, started: Boolean): Unit = synchronized(lock) {
+        val state = windows.getOrPut(window) { Window() }
+        if (state.started != started) {
+            state.started = started
+            changed()
         }
     }
 
-    private val lock = Any()
-    private var passOwner: Any? = null
-    private var inPass: Set<Uri> = emptySet()
-    private val _passRunning = MutableStateFlow(false)
-
     /**
-     * True while some screen of the process runs an import pass (SHELL-13 fix round 1, review
-     * P3-3): from the moment it takes the queue until its result sheet is closed or the pass is
-     * cancelled. Another `MainActivity` instance waits for it to end before it takes the queue.
+     * Takes the files [window] may run as its own pass and holds them until [release], or returns
+     * null when there are none, the window is not started or its last pass is still held. A
+     * window takes its own picks and every file from another app; a file another started window
+     * holds is dropped as a duplicate, since that window shows it.
      */
-    val passRunning: StateFlow<Boolean> = _passRunning.asStateFlow()
-
-    /**
-     * Takes the whole queue and starts a pass owned by [owner], or returns null when the queue is
-     * empty or another owner's pass is running. One pass at a time for the whole process.
-     */
-    fun startPass(owner: Any): List<Uri>? = synchronized(lock) {
-        if (passOwner != null && passOwner !== owner) return null
-        val uris = _pending.value
+    fun take(window: Any): List<Uri>? = synchronized(lock) {
+        val state = windows[window] ?: return null
+        if (!state.started || state.claims.isNotEmpty()) return null
+        val mine = queue.filter { offer ->
+            val picked = offer.window
+            picked == null || picked === window || !windows.containsKey(picked)
+        }
+        if (mine.isEmpty()) return null
+        setQueue(queue - mine.toSet())
+        val uris = mine.map { it.uri }.filterNot { shownElsewhere(it, window) }
         if (uris.isEmpty()) return null
-        _pending.value = emptyList()
-        passOwner = owner
-        inPass = inPass + uris
-        _passRunning.value = true
+        state.claims = uris.toSet()
         uris
     }
 
-    /**
-     * Claims the pass for [owner] when no pass is running, without taking the queue: a result
-     * sheet that came back after the Activity was recreated holds the pass until it is closed.
-     */
-    fun holdPass(owner: Any): Unit = synchronized(lock) {
-        if (passOwner == null) {
-            passOwner = owner
-            _passRunning.value = true
+    /** [window]'s pass is over (its result closed, or cancelled): its files may be opened again. */
+    fun release(window: Any): Unit = synchronized(lock) {
+        val state = windows[window] ?: return
+        if (state.claims.isNotEmpty()) {
+            state.claims = emptySet()
+            changed()
         }
     }
 
-    /** Ends [owner]'s pass, if it holds one; the next queued file may then be taken. */
-    fun endPass(owner: Any): Unit = synchronized(lock) {
-        if (passOwner === owner) {
-            passOwner = null
-            inPass = emptySet()
-            _passRunning.value = false
-        }
+    /** [window] went away: its pass is over, and a file picked in it may go to any window. */
+    fun leave(window: Any): Unit = synchronized(lock) {
+        if (windows.remove(window) != null) changed()
     }
+
+    private val work = Mutex()
+
+    /**
+     * Runs [block] (a pass's checking or importing step) while no other window's pass checks or
+     * imports. Queued windows wait their turn; the progress text is then always the running one's.
+     */
+    suspend fun <T> exclusive(block: suspend () -> T): T = work.withLock { block() }
 
     /**
      * Whether `onCreate` should offer its launch intent (SHELL-13). Not on a restore: the same
@@ -131,19 +209,18 @@ object ExternalFileImport {
 
     const val CHECKING_DOWNLOAD_DATES = "Checking download dates…"
 
-    /** Takes the queued URIs and clears the queue without starting a pass (KudosApp uses [startPass]). */
+    /** Takes every queued URI and clears the queue without starting a pass (tests; KudosApp uses [take]). */
     fun consume(): List<Uri> = synchronized(lock) {
-        val current = _pending.value
-        if (current.isNotEmpty()) _pending.value = emptyList()
+        val current = queue.map { it.uri }
+        setQueue(emptyList())
         current
     }
 
-    /** Tests only: forget any pass, as a fresh process would. */
+    /** Tests only: forget every window and file, as a fresh process would. */
     internal fun resetForTest(): Unit = synchronized(lock) {
-        _pending.value = emptyList()
-        passOwner = null
-        inPass = emptySet()
-        _passRunning.value = false
+        setQueue(emptyList())
+        windows.clear()
+        _changes.value = 0
         _progress.value = null
     }
 

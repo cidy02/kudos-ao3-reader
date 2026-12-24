@@ -206,48 +206,52 @@ fun KudosApp(
     var runningImport by remember { androidx.compose.runtime.mutableStateOf(false) }
     var readerRequest by remember { androidx.compose.runtime.mutableStateOf<ImportedReaderRequest?>(null) }
     var nextReaderToken by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    // One pass at a time, for the whole process: a file opened while another is being checked,
-    // confirmed, imported or reported waits in the queue until that result sheet is closed, so no
-    // result is lost under the next confirmation (iOS ignores the second file instead). Several
-    // MainActivity instances can be alive (standard launch mode), so the pass is held in
-    // ExternalFileImport, not here; this screen's own busy state says when its pass is over.
+    // One pass at a time in this window: a file opened while this window checks, confirms,
+    // imports or reports one waits in the queue until its result sheet is closed, so no result is
+    // lost under the next confirmation (iOS ignores the second file instead). Several MainActivity
+    // instances can be alive (standard launch mode), and each runs its own pass, so a sheet left
+    // open in another task never blocks this one (fix round 2, review N2). ExternalFileImport
+    // runs the checking and importing steps one window at a time, so no file is imported twice.
     val importBusy = preparingImports || runningImport || importNotice != null ||
         pendingImports.isNotEmpty() || pendingBackups.isNotEmpty()
     val passOwner = remember { Any() }
-    val anyPassRunning by io.github.cidy02.kudos.works.ExternalFileImport.passRunning.collectAsState()
+    val intakeChanges by io.github.cidy02.kudos.works.ExternalFileImport.changes.collectAsState()
     // Only a started screen takes the queue, so a file goes to the instance the person can see
     // rather than one stopped behind it in another task.
     val lifecycleState by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
         .currentStateAsState()
     val started = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
     androidx.compose.runtime.DisposableEffect(passOwner) {
-        // A screen that goes away mid-pass (its coroutines are cancelled with it) frees the pass.
-        onDispose { io.github.cidy02.kudos.works.ExternalFileImport.endPass(passOwner) }
+        io.github.cidy02.kudos.works.ExternalFileImport.join(passOwner)
+        // A screen that goes away mid-pass (its coroutines are cancelled with it) lets go of its
+        // files, and a file picked in it goes to any window.
+        onDispose { io.github.cidy02.kudos.works.ExternalFileImport.leave(passOwner) }
     }
-    androidx.compose.runtime.LaunchedEffect(offeredImports, effectiveCompletedOnboarding, importBusy, anyPassRunning, started) {
+    androidx.compose.runtime.LaunchedEffect(
+        offeredImports, intakeChanges, effectiveCompletedOnboarding, importBusy, started
+    ) {
         val intake = io.github.cidy02.kudos.works.ExternalFileImport
-        if (importBusy) {
-            // A result sheet restored after a recreate holds the pass until it is closed.
-            intake.holdPass(passOwner)
-            return@LaunchedEffect
-        }
+        intake.setStarted(passOwner, started)
+        if (importBusy) return@LaunchedEffect
         // This screen's pass, if it had one, is over: the sheet was closed or the pass cancelled.
-        intake.endPass(passOwner)
+        intake.release(passOwner)
         if (offeredImports.isEmpty() || effectiveCompletedOnboarding != true || !started) return@LaunchedEffect
-        val uris = intake.startPass(passOwner) ?: return@LaunchedEffect
+        val uris = intake.take(passOwner) ?: return@LaunchedEffect
         preparingImports = true
-        // startPass() empties the queue, which changes this effect's key and cancels it, so
+        // take() empties the queue, which changes this effect's key and cancels it, so
         // the preparation runs in the composition's scope rather than the effect's.
         scope.launch {
             try {
                 val importProgress = io.github.cidy02.kudos.works.ExternalFileImport
-                importProgress.reportProgress(io.github.cidy02.kudos.works.ExternalFileImport.CHECKING_DOWNLOAD_DATES)
-                val preparation = try {
-                    io.github.cidy02.kudos.works.prepareDocumentImports(context, uris) { index, count ->
-                        importProgress.reportProgress(importProgress.checkingProgress(index, count))
+                val preparation = importProgress.exclusive {
+                    importProgress.reportProgress(io.github.cidy02.kudos.works.ExternalFileImport.CHECKING_DOWNLOAD_DATES)
+                    try {
+                        io.github.cidy02.kudos.works.prepareDocumentImports(context, uris) { index, count ->
+                            importProgress.reportProgress(importProgress.checkingProgress(index, count))
+                        }
+                    } finally {
+                        importProgress.reportProgress(null)
                     }
-                } finally {
-                    importProgress.reportProgress(null)
                 }
                 pendingImports = preparation.imports
                 pendingBackups = preparation.backups
@@ -302,7 +306,10 @@ fun KudosApp(
                     runningImport = true
                     scope.launch {
                         try {
-                            val results = importExternalFiles(container, context, selections)
+                            // One window's import at a time, so the same file is never imported twice.
+                            val results = io.github.cidy02.kudos.works.ExternalFileImport.exclusive {
+                                importExternalFiles(container, context, selections)
+                            }
                             importNotice = ExternalImportNotices.forPass(results + failures.asFileResults())
                         } finally {
                             runningImport = false
@@ -418,6 +425,8 @@ fun KudosApp(
                         }
                     }
                     androidx.compose.runtime.CompositionLocalProvider(
+                        // Fix round 2, review N2: a file picked in this window is shown in it.
+                        io.github.cidy02.kudos.works.LocalImportWindow provides passOwner,
                         io.github.cidy02.kudos.ui.components.LocalShowsZeroStats provides
                             settings.app.showsZeroStats,
                         io.github.cidy02.kudos.ui.components.LocalWorkSymbolPlacement provides

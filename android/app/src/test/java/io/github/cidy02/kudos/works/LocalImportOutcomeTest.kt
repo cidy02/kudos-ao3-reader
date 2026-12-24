@@ -170,6 +170,23 @@ class LocalImportOutcomeTest {
         )
     }
 
+    // Fix round 2, review N2: two windows may confirm the same file, but their imports run one at a
+    // time (ExternalFileImport.exclusive), so the second finds the first: one work, not two.
+    @Test fun twoWindowsImportingTheSameFileMakeOneWork() = runBlocking {
+        val bytes = sampleEpub()
+        val results = listOf("left.epub", "right.epub").map { name ->
+            kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                ExternalFileImport.exclusive { import(name, bytes) }
+            }
+        }.map { it.await() }
+        assertEquals(1, works.listWorksForIdentity().size)
+        assertEquals(results[0].work.id, results[1].work.id)
+        assertEquals(
+            setOf(LocalImportOutcome.Imported, LocalImportOutcome.Duplicate),
+            results.map { it.localOutcome }.toSet()
+        )
+    }
+
     @Test fun anHtmlPageReportsHtml() = runBlocking {
         val page = "<!DOCTYPE html><html><head><title>Lantern</title></head><body><p>One two three.</p></body></html>"
         val result = import("lantern.html", page.toByteArray())
