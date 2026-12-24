@@ -85,6 +85,9 @@ note and merge hunks (before 2026-12-20); **adv** means an independent adversari
 | A-054 | READ-13 Reader failure state | `claude/android-parity-read-13` | green (51419950744) | adv r1 LAND (6 P3) | 2 | ✅ |
 | A-055 | DATA-14 Account hub and More on AO3 copy | `claude/android-parity-data-14` | green (51413534506) | adv r1 LAND (3 P3) | 2 | ✅ |
 | A-056 | SHELL-14 Demo library reading history | `claude/android-parity-shell-14` | green (51412697629) | adv r1 LAND (3 P3) | 2 | ✅ |
+| A-057 | READ-14 Honest reader fonts | `claude/android-parity-read-14` | — | — | 2 | ⏳ |
+| A-058 | SHELL-13 External import result and file types | `claude/android-parity-shell-13` | — | — | 2 | ⏳ |
+| A-059 | WORK-6 Mute a commenter from Comments | `claude/android-parity-work-6` | — | — | 2 | ⏳ |
 
 Kokoro (KOKORO-G2P, KOKORO-ENGINE, KOKORO-JOIN) lives on `claude/android-parity-kokoro`, outside
 the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
