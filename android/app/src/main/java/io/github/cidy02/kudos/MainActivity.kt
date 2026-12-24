@@ -58,7 +58,7 @@ class MainActivity : FragmentActivity() {
         // Once: a restart hands the same Intent back, and the file was offered a second time.
         // Nor from Recents, which hands back the intent that first opened the task (SHELL-13).
         if (ExternalFileImport.offersLaunchIntent(intent, restoring = savedInstanceState != null)) {
-            ExternalFileImport.offer(intent)
+            ExternalFileImport.offer(this, intent)
         }
         DemoNetwork.applyCachedPagesExtra(intent)
         publishDebugRoute(intent)
@@ -155,7 +155,7 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        ExternalFileImport.offer(intent)
+        ExternalFileImport.offer(this, intent)
         DemoNetwork.applyCachedPagesExtra(intent)
         publishDebugRoute(intent)
         if (BuildConfig.DEBUG) {

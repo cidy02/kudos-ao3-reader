@@ -116,19 +116,70 @@ class ExternalImportRoutingTest {
         assertTrue(opens(Intent.ACTION_VIEW, "application/zip", document))
     }
 
+    private val context: android.content.Context
+        get() = androidx.test.core.app.ApplicationProvider.getApplicationContext()
+
     @Test fun onlyLocalFilesAreTakenFromAnIntent() {
         val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://archiveofourown.org/works/1"))
-        assertTrue(ExternalFileImport.extractUris(web).isEmpty())
+        assertTrue(ExternalFileImport.extractUris(context, web).isEmpty())
         val local = Intent(Intent.ACTION_VIEW).setDataAndType(document, "application/epub+zip")
-        assertEquals(listOf(document), ExternalFileImport.extractUris(local))
+        assertEquals(listOf(document), ExternalFileImport.extractUris(context, local))
         val shared = Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, document)
-        assertEquals(listOf(document), ExternalFileImport.extractUris(shared))
+        assertEquals(listOf(document), ExternalFileImport.extractUris(context, shared))
+    }
+
+    // Fix round 1, review P2-1: another app may send MainActivity an explicit intent naming a file
+    // inside Kudos's own folder, or one of Kudos's own providers; neither is ever read.
+    @Test fun aFilePathIsNeverTakenFromAnIntent() {
+        val own = Uri.parse("file:///data/data/${context.packageName}/shared_prefs/reading-log.xml")
+        val shared = Uri.parse("file:///storage/emulated/0/Download/story.epub")
+        listOf(own, shared).forEach { uri ->
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "text/plain")
+            assertTrue("$uri", ExternalFileImport.extractUris(context, view).isEmpty())
+            val send = Intent(Intent.ACTION_SEND).setType("application/epub+zip").putExtra(Intent.EXTRA_STREAM, uri)
+            assertTrue("$uri", ExternalFileImport.extractUris(context, send).isEmpty())
+        }
+        ExternalFileImport.offer(context, Intent(Intent.ACTION_VIEW).setDataAndType(own, "text/plain"))
+        assertTrue(ExternalFileImport.pending.value.isEmpty())
+        // The by-name backup filter names content: only now.
+        val backup = Uri.parse("file:///data/data/${context.packageName}/files/safety/undo.kudosbackup")
+        assertFalse(opens(Intent.ACTION_VIEW, "application/octet-stream", backup))
+    }
+
+    @Test fun kudosNeverImportsFromItsOwnProvidersThroughAnIntent() {
+        val own = context.packageName
+        listOf(
+            "content://$own.fileprovider/works/work-1.epub",
+            "content://$own.safetycopies/document/undo-1",
+            "content://0@$own.safetycopies/document/undo-1",
+            "content://$own.androidx-startup/x",
+            "content://$own/anything",
+            "content://${own.uppercase()}.FILEPROVIDER/works/work-1.epub",
+            "content:///no-authority"
+        ).map(Uri::parse).forEach { uri ->
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/epub+zip")
+            assertTrue("$uri", ExternalFileImport.extractUris(context, view).isEmpty())
+            val many = Intent(Intent.ACTION_SEND_MULTIPLE).setType("application/epub+zip")
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(uri, document))
+            assertEquals("$uri", listOf(document), ExternalFileImport.extractUris(context, many))
+        }
+    }
+
+    @Test fun anOrdinaryProvidersFileIsStillTaken() {
+        val downloads = Uri.parse("content://com.android.providers.downloads.documents/document/msf%3A42")
+        val drive = Uri.parse("content://com.google.android.apps.docs.storage/document/acc%3D1%3Bdoc%3D2")
+        listOf(document, downloads, drive).forEach { uri ->
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/epub+zip")
+            assertEquals(listOf(uri), ExternalFileImport.extractUris(context, view))
+        }
+        ExternalFileImport.offer(context, Intent(Intent.ACTION_VIEW).setDataAndType(downloads, "application/epub+zip"))
+        assertEquals(listOf(downloads), ExternalFileImport.pending.value)
     }
 
     @Test fun aFileOfferedTwiceBeforeItIsTakenIsQueuedOnce() {
         val other = Uri.parse("content://com.example.documents/document/5678")
         ExternalFileImport.offer(listOf(document, document))
-        ExternalFileImport.offer(Intent(Intent.ACTION_VIEW).setDataAndType(document, "application/epub+zip"))
+        ExternalFileImport.offer(context, Intent(Intent.ACTION_VIEW).setDataAndType(document, "application/epub+zip"))
         ExternalFileImport.offer(listOf(other, document))
         assertEquals(listOf(document, other), ExternalFileImport.consume())
         // Once taken, the same file may be opened again (a second, deliberate import).

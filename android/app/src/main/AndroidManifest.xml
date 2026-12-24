@@ -40,6 +40,8 @@
                  (iOS CFBundleDocumentTypes, Alternate rank): EPUB, PDF, HTML, text and Markdown,
                  ZIP (a zipped work, or a backup, which goes to the restore sheet). No scheme is
                  named, so only content: and file: match: a web link never opens Kudos here.
+                 ExternalFileImport then reads content: only, and never one of Kudos's own
+                 providers (a file: path would be read as Kudos itself).
                  Word and RTF stay off until the importer converts them (WorkImporter refuses them). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -66,12 +68,12 @@
             </intent-filter>
             <!-- A .kudosbackup has no registered type, so a file manager calls it octet-stream.
                  Match it by name only, never every unknown file. pathPattern's "." is any
-                 character and its "*" is not greedy, hence the forms with earlier dots. -->
+                 character and its "*" is not greedy, hence the forms with earlier dots. content: only:
+                 a file: path would be read with Kudos's own identity. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:host="*" />
                 <data android:mimeType="application/octet-stream" />
                 <data android:pathPattern=".*\\.kudosbackup" />

@@ -36,8 +36,8 @@ object ExternalFileImport {
      * and document preparation checks size/format before the importer validates
      * the EPUB and writes anything to the library.
      */
-    fun offer(intent: Intent?) {
-        offer(extractUris(intent ?: return))
+    fun offer(context: Context, intent: Intent?) {
+        offer(extractUris(context, intent ?: return))
     }
 
     /** Queues picked files (Settings > Import) for the same confirmation and import. */
@@ -87,14 +87,43 @@ object ExternalFileImport {
         return current
     }
 
-    internal fun extractUris(intent: Intent): List<Uri> = when (intent.action) {
+    /**
+     * The URIs of [intent] that Kudos may read (SHELL-13 fix round 1, review P2-1).
+     *
+     * `content:` only. A `file:` path is opened with Kudos's own identity, and `MainActivity` is
+     * exported, so any installed app could name a file inside Kudos's private folder with an
+     * explicit intent; Kudos holds no storage permission, so a real `file:` share would not open
+     * anyway. A `content:` URI served by one of Kudos's own providers (its FileProvider, the undo
+     * copies' document provider, or any other authority Kudos declares) is refused for the same
+     * reason: Kudos never imports or restores from itself through another app's intent. A web
+     * address is never read here either.
+     */
+    internal fun extractUris(context: Context, intent: Intent): List<Uri> = when (intent.action) {
         Intent.ACTION_VIEW -> listOfNotNull(intent.data)
         Intent.ACTION_SEND -> listOfNotNull(intent.streamExtra())
         Intent.ACTION_SEND_MULTIPLE -> intent.streamExtras()
         else -> emptyList()
-    }.filter { it.scheme?.lowercase() in LOCAL_SCHEMES } // Only files: a web address is never read here.
+    }.filter { uri ->
+        uri.scheme?.lowercase() == android.content.ContentResolver.SCHEME_CONTENT && !isKudosOwnProvider(context, uri)
+    }
 
-    private val LOCAL_SCHEMES = setOf(android.content.ContentResolver.SCHEME_CONTENT, android.content.ContentResolver.SCHEME_FILE)
+    /**
+     * Whether [uri] names a provider of Kudos's own. Every authority Kudos declares starts with its
+     * application id, so that prefix is refused outright (an app that names an authority after
+     * Kudos is refused too, which only fails closed); any other authority that the package manager
+     * resolves to Kudos is refused as well. A cross-user prefix (`content://0@authority/...`) is
+     * stripped first, as `ContentResolver` does. A URI with no authority is refused.
+     */
+    internal fun isKudosOwnProvider(context: Context, uri: Uri): Boolean {
+        val authority = uri.encodedAuthority?.substringAfterLast('@')?.substringBefore(':')?.lowercase()
+            ?.takeIf { it.isNotEmpty() } ?: return true
+        val ownPackage = context.packageName.lowercase()
+        if (authority == ownPackage || authority.startsWith("$ownPackage.")) return true
+        val provider = runCatching {
+            context.packageManager.resolveContentProvider(authority, 0)
+        }.getOrNull()
+        return provider?.packageName == context.packageName
+    }
 
     @Suppress("DEPRECATION")
     private fun Intent.streamExtra(): Uri? =
