@@ -151,4 +151,7 @@ inside PdfBox-Android; see `docs/android/parity-reviews/NOTICES.md` and `READ-1.
 
 ## CI
 
-Final run: see the report; filled in below after CI.
+Android workflow run 51648651805 on `84aa7e06` (the last commit touching `android/`): **success**.
+Both jobs passed: "Build and unit tests" (`./gradlew build`: compile, unit tests, lint; BUILD
+SUCCESSFUL in 21m 20s) and "Kokoro v1.0 variant". No test failed, flaky-listed ones included. The log
+prints failures only, so per-test counts are not visible. Later commits change only this note.
