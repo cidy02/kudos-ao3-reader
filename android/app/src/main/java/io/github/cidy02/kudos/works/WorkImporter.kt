@@ -383,9 +383,10 @@ class WorkImporter(
                 var revived = false
                 if (!existing.hasEpub || !fileStore.workEpubExists(existing.id)) {
                     when (val write = fileStore.writeWorkEpub(existing.id, finalBytes)) {
+                        // Fix round 2, review N4: never the store's raw text or internal path.
                         is FileWriteResult.Failure -> return WorkImportResult.Failure(
                             existing,
-                            AO3Error.Validation(write.message)
+                            AO3Error.Validation(ImportFailureText.couldNotSave(displayName, write.cause))
                         )
                         is FileWriteResult.Success -> writtenDigest = BackupPaths.sha256(finalBytes)
                     }
@@ -428,7 +429,9 @@ class WorkImporter(
             return saveConvertedImport(work.withImportedAo3Ids(), finalBytes, staged, format, displayName ?: title)
         }
         return when (val write = fileStore.writeWorkEpub(work.id, finalBytes)) {
-            is FileWriteResult.Failure -> WorkImportResult.Failure(work, AO3Error.Validation(write.message))
+            is FileWriteResult.Failure -> WorkImportResult.Failure(
+                work, AO3Error.Validation(ImportFailureText.couldNotSave(displayName, write.cause))
+            )
             is FileWriteResult.Success -> WorkImportResult.Success(
                 workRepository.upsert(work),
                 localOutcome = LocalImportOutcome.Imported,

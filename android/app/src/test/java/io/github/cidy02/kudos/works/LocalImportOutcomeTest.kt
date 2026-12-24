@@ -113,6 +113,63 @@ class LocalImportOutcomeTest {
         assertEquals(ImportedFileFormat.TEXT, again.convertedFrom)
     }
 
+    // Fix round 2, review N4: a work file that cannot be written (here, a full disk) reads as
+    // Foundation's sentence naming the picked file, never the store's raw text or its path.
+    @Test fun aFailedWriteNamesTheFileWithoutSystemTextOrAPath() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var failure: io.github.cidy02.kudos.files.FileWriteResult.Failure? = null
+        val failing = object : WorkFileStore(Files.createTempDirectory("local-import-full-disk")) {
+            override suspend fun writeWorkEpub(workId: String, bytes: ByteArray) =
+                failure ?: super.writeWorkEpub(workId, bytes)
+        }
+        val failingWorks = WorkRepository(database, failing)
+        val offline = object : AO3Client {
+            override suspend fun get(url: String, headers: Map<String, String>): AO3Result<AO3HttpResponse> =
+                error("A local import must not reach the network")
+            override suspend fun getBytes(url: String, headers: Map<String, String>): AO3Result<AO3BinaryResponse> =
+                error("A local import must not reach the network")
+        }
+        val failingImporter = WorkImporter(
+            failingWorks, AO3WorkMetadataRepository(offline), AO3EpubDownloader(offline), failing, context.cacheDir
+        )
+        val raw = "/data/user/0/${context.packageName}/files/works/x.epub: open failed: ENOSPC (No space left on device)"
+        val fullDisk = io.github.cidy02.kudos.files.FileWriteResult.Failure(raw, java.io.IOException(raw))
+        val otherFailure = io.github.cidy02.kudos.files.FileWriteResult.Failure(
+            "/data/user/0/x: Read-only file system", java.nio.file.AccessDeniedException("/data/user/0/x")
+        )
+
+        // A new work.
+        failure = fullDisk
+        val fresh = failingImporter.importLocalEpub("story.epub", sampleEpub()) as WorkImportResult.Failure
+        assertEquals(
+            io.github.cidy02.kudos.network.ao3.AO3Error.Validation(
+                "The file “story.epub” couldn’t be saved because there isn’t enough space."
+            ),
+            fresh.error
+        )
+        failure = otherFailure
+        val other = failingImporter.importLocalEpub("story.epub", sampleEpub()) as WorkImportResult.Failure
+        assertEquals(
+            io.github.cidy02.kudos.network.ao3.AO3Error.Validation("The file “story.epub” couldn’t be saved."),
+            other.error
+        )
+        assertEquals(0, failingWorks.listWorksForIdentity().size)
+
+        // A metadata-only work already in the Library, given its file from the picked copy.
+        failure = null
+        val first = failingImporter.importLocalEpub("story.epub", sampleEpub()) as WorkImportResult.Success
+        failingWorks.upsert(first.work.copy(hasEpub = false))
+        failure = fullDisk
+        val refiled = failingImporter.importLocalEpub("story again.epub", sampleEpub()) as WorkImportResult.Failure
+        assertEquals(first.work.id, refiled.work?.id)
+        assertEquals(
+            io.github.cidy02.kudos.network.ao3.AO3Error.Validation(
+                "The file “story again.epub” couldn’t be saved because there isn’t enough space."
+            ),
+            refiled.error
+        )
+    }
+
     @Test fun anHtmlPageReportsHtml() = runBlocking {
         val page = "<!DOCTYPE html><html><head><title>Lantern</title></head><body><p>One two three.</p></body></html>"
         val result = import("lantern.html", page.toByteArray())

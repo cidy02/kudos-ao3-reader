@@ -33,6 +33,26 @@ object ImportFailureText {
     /** For an import that failed past reading, with no reason of Kudos's own. */
     fun couldNotImport(fileName: String?): String = "${theFile(fileName)} couldn’t be imported."
 
+    /**
+     * For a work file Kudos could not write while importing (fix round 2, review N4): Foundation's
+     * `NSFileWriteOutOfSpaceError` sentence when the disk is full, else `NSFileWriteUnknownError`'s.
+     * The store's own message (a system string with an internal path) is never shown; [cause] is
+     * read only to tell a full disk from any other failure.
+     */
+    fun couldNotSave(fileName: String?, cause: Throwable?): String =
+        if (cause.isOutOfSpace()) {
+            "${theFile(fileName)} couldn’t be saved because there isn’t enough space."
+        } else {
+            "${theFile(fileName)} couldn’t be saved."
+        }
+
+    /** ENOSPC anywhere in the cause chain (`ErrnoException`'s and `FileSystemException`'s text). */
+    private fun Throwable?.isOutOfSpace(): Boolean =
+        generateSequence(this) { it.cause.takeIf { next -> next !== it } }.take(8).any { error ->
+            val text = error.message.orEmpty()
+            text.contains("ENOSPC") || text.contains("No space left on device", ignoreCase = true)
+        }
+
     private fun theFile(fileName: String?): String =
         fileName?.substringAfterLast('/')?.takeIf { it.isNotBlank() }?.let { "The file “$it”" } ?: "The file"
 }
