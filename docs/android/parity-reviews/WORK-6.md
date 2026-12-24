@@ -125,4 +125,12 @@ reach AO3.
 
 ## CI
 
-Final run: see the report (filled after the last push).
+Final Android run `51651537281` on `a3f4c735` (the last code commit; only this note follows it):
+success. Both jobs passed ("Build and unit tests": compile, all unit tests, lint; "Kokoro v1.0
+variant"), with no test failing, flaky-listed ones included. The log does not print per-test
+counts for a passing run. Run `51648542718` on `3d498a3f` failed to compile existing
+`CommentsViewModel*Test` callers that pass `currentUsername` as a trailing lambda;
+`a3f4c735` moved the new constructor parameter ahead of it.
+
+New compiler warning: `Icons.Outlined.VolumeOff` is deprecated in favour of the AutoMirrored
+icon. Kept to match the author page's Mute button, which uses the same icon.
