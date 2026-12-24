@@ -5,6 +5,7 @@ import Testing
 
 #if os(iOS)
 import ReadiumShared
+import UIKit
 @testable import Kudos
 #endif
 
@@ -424,6 +425,60 @@ extension ReaderPhoneChromeTests {
         let wide = ReaderPhoneFanMenu.widths(roundCount: 6, available: 402 - 32)
         #expect(wide.round == 52 && wide.pill == 357)
         #expect(ReaderPhoneFanMenu.widths(roundCount: 3, available: .infinity).pill == 250)
+    }
+
+    /// T-649: an unavailable Read Aloud is dimmed, and VoiceOver's "Read Aloud Settings" still runs.
+    /// Deleting `.disabled(true)` in `LongPressableRoundAction`'s `keepsSettingsWhileDisabled` branch
+    /// drops `.notEnabled` (the outer `.disabled` stays off because `settingsAction` is set). Deleting
+    /// the "Read Aloud Settings" button in `accessible` leaves the action unreachable. Restoring the
+    /// "Unavailable" hint fails the hint check. Unrun — build-check does not execute tests.
+    @Test func anUnavailableReadAloudInTheFanIsDimmedAndItsSettingsStayReachable() async throws {
+        final class Flags { var spoke = false; var openedSettings = false }
+        let flags = Flags()
+        let readAloud = ReaderFanRoundAction(
+            id: "readAloud", systemImage: "waveform", accessibilityLabel: "Read aloud",
+            isEnabled: false, action: { flags.spoke = true }
+        ).withSettingsAction { flags.openedSettings = true }
+        let kudos = ReaderFanRoundAction(
+            id: "kudos", systemImage: "heart.fill",
+            accessibilityLabel: ReaderEndCopy.kudosButtonTitle(given: true),
+            isEnabled: false, isEmphasized: true, action: {}
+        )
+        let rotation = ReaderFanRoundAction(
+            id: "rotationLock", systemImage: "lock.open.rotation", accessibilityLabel: "Lock rotation",
+            action: {}
+        )
+        let menu = ReaderFanMenu(
+            pills: [], shareURL: nil, roundActions: [kudos, readAloud, rotation], accentColor: .red
+        )
+        let host = try SweepWindow(
+            root: AnyView(
+                ReaderPhoneFanMenu(
+                    isOpen: .constant(true), menu: menu, reduceMotion: true, availableWidth: 320
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .padding(24)
+            ),
+            size: CGSize(width: 390, height: 844)
+        )
+        defer { host.close() }
+
+        let fan = try await host.read(until: "Read Aloud Settings", attempts: 12)
+        let spoken = try #require(fan.traits["Read aloud"])
+        #expect(spoken.contains(.button))
+        #expect(spoken.contains(.notEnabled))
+        #expect(!fan.accessibility.contains("Unavailable"))
+        let given = ReaderEndCopy.kudosButtonTitle(given: true)
+        #expect(fan.traits[given]?.contains(.notEnabled) == true)
+        #expect(fan.traits["Lock rotation"]?.contains(.notEnabled) == false)
+
+        let settings = try await host.activate("Read Aloud Settings")
+        #expect(settings)
+        #expect(flags.openedSettings)
+        #expect(!flags.spoke)
+
+        _ = try await host.activate("Read aloud")
+        #expect(!flags.spoke)
     }
 
     @Test func aHostedReloadWithChromeShownKeepsTheCapsuleWithoutExposingItsActions() async throws {

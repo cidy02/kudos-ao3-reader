@@ -374,23 +374,10 @@ struct ReaderPhoneFanMenu: View {
         .background { if action.isEmphasized { Capsule().fill(menu.accentColor) } }
         .glassEffect(action.isEmphasized ? .clear : .regular, in: .capsule)
         .glassEffectID(action.id, in: glassNamespace)
-        // Read Aloud stays pressable while it can't speak: its long press is the way to the voice
-        // settings, and a missing voice is when they are needed. Its tap does nothing then.
+        // No settings hold: dim the whole control, glass included. Read Aloud leaves this off
+        // while it can't speak — `LongPressableRoundAction` disables the button (VoiceOver's
+        // "dimmed") and keeps the hold on a wrapper this does not cover.
         .disabled(!action.isEnabled && action.settingsAction == nil)
-        .accessibilityLabel(action.accessibilityLabel)
-        // Only where the button stays enabled (Read Aloud, for its long press); `.disabled` already says "dimmed".
-        .accessibilityHint(!action.isEnabled && action.settingsAction != nil ? "Unavailable" : "")
-        .accessibilityShowsLargeContentViewer {
-            Label(action.accessibilityLabel, systemImage: action.systemImage)
-        }
-        // VoiceOver cannot long-press: Read Aloud's settings are a custom action too. Offered
-        // even while Read Aloud can't start, since a missing voice is when they are needed.
-        .accessibilityActions {
-            if let settings = action.settingsAction {
-                Button("Read Aloud Settings", action: settings)
-            }
-        }
-        .accessibilityAddTraits(action.isEmphasized ? [.isSelected] : [])
     }
 
     @ViewBuilder
@@ -444,31 +431,81 @@ struct ReaderPhoneFanMenu: View {
     /// button's tap on release, so the tap within `suppressTapWindow` of a hold is swallowed. A
     /// timestamp, not a flag, because the hold presents a sheet that may cancel the touch and a
     /// flag could latch and eat the next real tap.
+    ///
+    /// When the action can't run but still has a hold (Read Aloud with no voice), the button is
+    /// disabled so VoiceOver says dimmed and a double-tap does not run it. The hold stays on an
+    /// enabled wrapper, and the settings accessibility action stays outside that disable.
     private struct LongPressableRoundAction<Content: View>: View {
         let action: ReaderFanRoundAction
         @ViewBuilder var content: () -> Content
         @State private var longPressedAt: Date?
 
+        private var keepsSettingsWhileDisabled: Bool {
+            !action.isEnabled && action.settingsAction != nil
+        }
+
         var body: some View {
-            Button {
-                if let longPressedAt, Date().timeIntervalSince(longPressedAt) < readerFanSuppressTapWindow {
-                    self.longPressedAt = nil
-                    return
-                }
-                guard action.isEnabled else { return }
-                action.action()
-            } label: {
-                content()
+            if action.isEnabled {
+                accessible(roundButton.simultaneousGesture(settingsHold))
+            } else if keepsSettingsWhileDisabled {
+                accessible(roundButton.disabled(true))
+                    .overlay { settingsHoldTarget }
+            } else {
+                accessible(roundButton.disabled(true))
             }
-            .buttonStyle(.plain)
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.4).onEnded { _ in
-                    guard let settings = action.settingsAction else { return }
-                    longPressedAt = Date()
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    settings()
+        }
+
+        @ViewBuilder
+        private var roundButton: some View {
+            let button = Button(action: performTap) { content() }
+            // Plain dims a disabled label. This button's glyph colour is already the dimmed one,
+            // and it was not system-disabled before (the hold had to stay reachable).
+            if keepsSettingsWhileDisabled {
+                button.buttonStyle(UndimmedButtonStyle())
+            } else {
+                button.buttonStyle(.plain)
+            }
+        }
+
+        private func accessible<V: View>(_ view: V) -> some View {
+            view
+                .accessibilityLabel(action.accessibilityLabel)
+                .accessibilityShowsLargeContentViewer {
+                    Label(action.accessibilityLabel, systemImage: action.systemImage)
                 }
-            )
+                // Outside `.disabled`: VoiceOver cannot long-press, so settings stay a custom
+                // action even while Read Aloud can't start.
+                .accessibilityActions {
+                    if let settings = action.settingsAction {
+                        Button("Read Aloud Settings", action: settings)
+                    }
+                }
+                .accessibilityAddTraits(action.isEmphasized ? [.isSelected] : [])
+        }
+
+        private var settingsHoldTarget: some View {
+            Color.clear
+                .contentShape(.capsule)
+                .simultaneousGesture(settingsHold)
+                .accessibilityHidden(true)
+        }
+
+        private func performTap() {
+            if let longPressedAt, Date().timeIntervalSince(longPressedAt) < readerFanSuppressTapWindow {
+                self.longPressedAt = nil
+                return
+            }
+            guard action.isEnabled else { return }
+            action.action()
+        }
+
+        private var settingsHold: some Gesture {
+            LongPressGesture(minimumDuration: 0.4).onEnded { _ in
+                guard let settings = action.settingsAction else { return }
+                longPressedAt = Date()
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                settings()
+            }
         }
     }
 }
