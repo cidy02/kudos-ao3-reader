@@ -90,9 +90,11 @@ struct ReaderEndStateTests {
     }
 
     /// The swipe must not claim a chapter end while the card setting is off, and
-    /// must still claim The End. Deleting the `chapterCards` / `.publication`
-    /// check in `consumesForwardTurn` makes one of these fail. `endSwipe` calls
-    /// this with `requireUnpresented: true`; the edge-tap path calls it with false.
+    /// must still claim The End. A key continues a chapter card the tab already
+    /// opened with the setting off. Deleting the `presented` / `chapterCards` /
+    /// `.publication` check in `consumesForwardTurn` makes one of these fail.
+    /// `endSwipe` calls this with `requireUnpresented: true`; the edge-tap path
+    /// calls it with false.
     @Test func settingOffLeavesTheChapterTurnAndTheEndStillTakesIt() throws {
         let chapter = try firstChapter()
         let off = ReaderEndState.consumesForwardTurn(
@@ -120,12 +122,23 @@ struct ReaderEndStateTests {
             hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
             requireUnpresented: false
         )
+        let keyWhileUpSettingOff = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: chapter, chapterCards: false, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: false
+        )
+        let swipeWhileUpSettingOff = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: chapter, chapterCards: false, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: true
+        )
         let locked = ReaderEndState.consumesForwardTurn(
             boundary: chapter, presented: nil, chapterCards: true, allowsCard: false,
             hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
             requireUnpresented: false
         )
-        #expect(!off && on && end && !swipeWhileUp && keyWhileUp && !locked)
+        #expect(!off && on && end && !swipeWhileUp && keyWhileUp && keyWhileUpSettingOff)
+        #expect(!swipeWhileUpSettingOff && !locked)
         #expect(!ReaderEndState.consumesForwardTurn(
             boundary: nil, presented: nil, chapterCards: true, allowsCard: true,
             hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
@@ -266,6 +279,42 @@ struct ReaderEndStateTests {
 
         book.endCard.dismiss()
         book.endCardAllowed = coveredNow
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
+        #expect(book.endCard.presented == nil)
+        #expect(navigator.forwardCalls == 1)
+    }
+
+    /// The end tab can open a chapter card while "Card at chapter ends" is off.
+    /// A forward key then continues that card instead of turning the page.
+    /// Deleting the `presented != nil` return in `consumesForwardTurn` lets the
+    /// key reach `goForward`. `openBook` calls `ReaderEndCardKey.install`; the
+    /// tab calls `handle(.tab)`.
+    @Test func forwardKeyContinuesAChapterCardOpenedWhileTheSettingIsOff() async throws {
+        let book = ReadiumBook()
+        book.seedChaptersForTests(
+            [[Locator]](), current: nil,
+            presentedFileURL: URL(fileURLWithPath: "/tmp/kudos-endcard-tab.epub")
+        )
+        let chapter = try firstChapter()
+        book.endCard.arrive(at: chapter)
+        let opened = book.endCard.handle(.tab, chapterCards: false)
+        #expect(opened == nil && book.endCard.presented == chapter)
+
+        let navigator = EndCardKeySpyNavigator(progression: .ltr)
+        ReaderEndCardKey.install(
+            on: book,
+            chapterCards: { false },
+            chromeBlocks: { false },
+            editingSlider: { false },
+            onAdvance: {}
+        )
+        book.bindPageTurns(to: navigator)
+        book.endCardAllowed = true
+
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
+        #expect(book.endCard.presented == nil)
+        #expect(navigator.forwardCalls == 0)
+
         #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
         #expect(book.endCard.presented == nil)
         #expect(navigator.forwardCalls == 1)
