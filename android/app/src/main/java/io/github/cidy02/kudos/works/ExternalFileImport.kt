@@ -17,10 +17,13 @@ import kotlinx.coroutines.flow.asStateFlow
  * mime types Kudos can import; this is the other half — without it the Activity
  * launches and the incoming file is silently dropped.
  *
- * Process-scoped rather than Activity-scoped on purpose: the Activity is not
- * recreated on configuration change (see `android:configChanges`), and a shared
- * flow lets Compose pick the file up whenever it next composes, including when
- * the app was already running and only `onNewIntent` fired.
+ * Process-scoped rather than Activity-scoped on purpose. `MainActivity` has the standard launch
+ * mode, so "Open with" from another app usually starts a new instance in that app's task (its
+ * `onCreate` offers the file); `onNewIntent` fires only when an instance is reused. Several
+ * instances can be alive at once, so the queue, the progress text and the pass that is running
+ * all live here, and only one pass runs in the process at a time ([startPass], [endPass]).
+ * Nothing here survives process death: a file still queued or awaiting its confirmation then is
+ * dropped without a message (only the result sheet is restored, by `KudosApp`).
  */
 object ExternalFileImport {
 
@@ -41,12 +44,60 @@ object ExternalFileImport {
     }
 
     /** Queues picked files (Settings > Import) for the same confirmation and import. */
-    fun offer(uris: List<Uri>) {
-        // SHELL-13: one file offered twice before it is taken (two quick "Open with" taps, or a
-        // share that lists it twice) is checked and imported once.
-        val fresh = uris.distinct().filterNot { it in _pending.value }
+    fun offer(uris: List<Uri>) = synchronized(lock) {
+        // SHELL-13: one file offered twice before it is taken or while its pass runs (two quick
+        // "Open with" taps that start two MainActivity instances, or a share that lists it twice)
+        // is checked and imported once. Once its pass has ended it may be opened again.
+        val fresh = uris.distinct().filterNot { it in _pending.value || it in inPass }
         if (fresh.isNotEmpty()) {
             _pending.value = _pending.value + fresh
+        }
+    }
+
+    private val lock = Any()
+    private var passOwner: Any? = null
+    private var inPass: Set<Uri> = emptySet()
+    private val _passRunning = MutableStateFlow(false)
+
+    /**
+     * True while some screen of the process runs an import pass (SHELL-13 fix round 1, review
+     * P3-3): from the moment it takes the queue until its result sheet is closed or the pass is
+     * cancelled. Another `MainActivity` instance waits for it to end before it takes the queue.
+     */
+    val passRunning: StateFlow<Boolean> = _passRunning.asStateFlow()
+
+    /**
+     * Takes the whole queue and starts a pass owned by [owner], or returns null when the queue is
+     * empty or another owner's pass is running. One pass at a time for the whole process.
+     */
+    fun startPass(owner: Any): List<Uri>? = synchronized(lock) {
+        if (passOwner != null && passOwner !== owner) return null
+        val uris = _pending.value
+        if (uris.isEmpty()) return null
+        _pending.value = emptyList()
+        passOwner = owner
+        inPass = inPass + uris
+        _passRunning.value = true
+        uris
+    }
+
+    /**
+     * Claims the pass for [owner] when no pass is running, without taking the queue: a result
+     * sheet that came back after the Activity was recreated holds the pass until it is closed.
+     */
+    fun holdPass(owner: Any): Unit = synchronized(lock) {
+        if (passOwner == null) {
+            passOwner = owner
+            _passRunning.value = true
+        }
+    }
+
+    /** Ends [owner]'s pass, if it holds one; the next queued file may then be taken. */
+    fun endPass(owner: Any): Unit = synchronized(lock) {
+        if (passOwner === owner) {
+            passOwner = null
+            inPass = emptySet()
+            _passRunning.value = false
         }
     }
 
@@ -80,11 +131,20 @@ object ExternalFileImport {
 
     const val CHECKING_DOWNLOAD_DATES = "Checking download dates…"
 
-    /** Takes the queued URIs and clears the queue, so one file imports once. */
-    fun consume(): List<Uri> {
+    /** Takes the queued URIs and clears the queue, outside any pass (tests reset with it). */
+    fun consume(): List<Uri> = synchronized(lock) {
         val current = _pending.value
         if (current.isNotEmpty()) _pending.value = emptyList()
-        return current
+        current
+    }
+
+    /** Tests only: forget any pass, as a fresh process would. */
+    internal fun resetForTest(): Unit = synchronized(lock) {
+        _pending.value = emptyList()
+        passOwner = null
+        inPass = emptySet()
+        _passRunning.value = false
+        _progress.value = null
     }
 
     /**

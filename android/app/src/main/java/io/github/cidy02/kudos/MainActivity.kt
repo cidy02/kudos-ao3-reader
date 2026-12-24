@@ -151,7 +151,11 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    // Already-running app: a second "Open with" arrives here, not in onCreate.
+    // Only when this instance is reused (a sender that sets FLAG_ACTIVITY_SINGLE_TOP or
+    // CLEAR_TOP while it is on top). With the standard launch mode, "Open with" from another app
+    // usually starts a new MainActivity in that app's task, which offers the file in onCreate;
+    // the queue and the one running pass are process-wide (ExternalFileImport), so either
+    // instance may take it.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

@@ -31,6 +31,7 @@ import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import androidx.lifecycle.compose.currentStateAsState
 
 // Settings' persisted 4-option app theme and the quick-toggle palette icon in
 // MainScaffold both need to read and write the *same* value — previously the
@@ -202,16 +203,37 @@ fun KudosApp(
     var runningImport by remember { androidx.compose.runtime.mutableStateOf(false) }
     var readerRequest by remember { androidx.compose.runtime.mutableStateOf<ImportedReaderRequest?>(null) }
     var nextReaderToken by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    // One pass at a time: a file opened while another is being checked, confirmed, imported or
-    // reported waits in the queue until the result sheet is closed, so no result is lost under
-    // the next confirmation (iOS ignores the second file instead).
+    // One pass at a time, for the whole process: a file opened while another is being checked,
+    // confirmed, imported or reported waits in the queue until that result sheet is closed, so no
+    // result is lost under the next confirmation (iOS ignores the second file instead). Several
+    // MainActivity instances can be alive (standard launch mode), so the pass is held in
+    // ExternalFileImport, not here; this screen's own busy state says when its pass is over.
     val importBusy = preparingImports || runningImport || importNotice != null ||
         pendingImports.isNotEmpty() || pendingBackups.isNotEmpty()
-    androidx.compose.runtime.LaunchedEffect(offeredImports, effectiveCompletedOnboarding, importBusy) {
-        if (offeredImports.isEmpty() || effectiveCompletedOnboarding != true || importBusy) return@LaunchedEffect
-        val uris = io.github.cidy02.kudos.works.ExternalFileImport.consume()
+    val passOwner = remember { Any() }
+    val anyPassRunning by io.github.cidy02.kudos.works.ExternalFileImport.passRunning.collectAsState()
+    // Only a started screen takes the queue, so a file goes to the instance the person can see
+    // rather than one stopped behind it in another task.
+    val lifecycleState by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+        .currentStateAsState()
+    val started = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    androidx.compose.runtime.DisposableEffect(passOwner) {
+        // A screen that goes away mid-pass (its coroutines are cancelled with it) frees the pass.
+        onDispose { io.github.cidy02.kudos.works.ExternalFileImport.endPass(passOwner) }
+    }
+    androidx.compose.runtime.LaunchedEffect(offeredImports, effectiveCompletedOnboarding, importBusy, anyPassRunning, started) {
+        val intake = io.github.cidy02.kudos.works.ExternalFileImport
+        if (importBusy) {
+            // A result sheet restored after a recreate holds the pass until it is closed.
+            intake.holdPass(passOwner)
+            return@LaunchedEffect
+        }
+        // This screen's pass, if it had one, is over: the sheet was closed or the pass cancelled.
+        intake.endPass(passOwner)
+        if (offeredImports.isEmpty() || effectiveCompletedOnboarding != true || !started) return@LaunchedEffect
+        val uris = intake.startPass(passOwner) ?: return@LaunchedEffect
         preparingImports = true
-        // consume() empties the queue, which changes this effect's key and cancels it, so
+        // startPass() empties the queue, which changes this effect's key and cancels it, so
         // the preparation runs in the composition's scope rather than the effect's.
         scope.launch {
             try {

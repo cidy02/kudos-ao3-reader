@@ -30,8 +30,8 @@ class ExternalImportRoutingTest {
     private val android = "http://schemas.android.com/apk/res/android"
     private val filters: List<IntentFilter> by lazy { mainActivityFilters() }
 
-    @Before fun clearQueue() { ExternalFileImport.consume() }
-    @After fun clearQueueAfter() { ExternalFileImport.consume() }
+    @Before fun clearQueue() { ExternalFileImport.resetForTest() }
+    @After fun clearQueueAfter() { ExternalFileImport.resetForTest() }
 
     private fun mainActivityFilters(): List<IntentFilter> {
         val manifest = listOf(File("src/main/AndroidManifest.xml"), File("app/src/main/AndroidManifest.xml"),
@@ -185,6 +185,54 @@ class ExternalImportRoutingTest {
         // Once taken, the same file may be opened again (a second, deliberate import).
         ExternalFileImport.offer(listOf(document))
         assertEquals(listOf(document), ExternalFileImport.pending.value)
+    }
+
+    // Fix round 1, review P3-3: two MainActivity instances share one queue and one running pass.
+    @Test fun onePassRunsAtATimeForTheWholeProcess() {
+        val first = Any()
+        val second = Any()
+        val other = Uri.parse("content://com.example.documents/document/5678")
+        ExternalFileImport.offer(listOf(document))
+        assertEquals(listOf(document), ExternalFileImport.startPass(first))
+        assertTrue(ExternalFileImport.passRunning.value)
+
+        // The same file opened from a second instance while its pass runs is imported once.
+        ExternalFileImport.offer(context, Intent(Intent.ACTION_VIEW).setDataAndType(document, "application/epub+zip"))
+        assertTrue(ExternalFileImport.pending.value.isEmpty())
+        // Another file waits; the second instance can't start a pass of its own.
+        ExternalFileImport.offer(listOf(other))
+        assertEquals(null, ExternalFileImport.startPass(second))
+        ExternalFileImport.holdPass(second)
+        ExternalFileImport.endPass(second) // not the owner: changes nothing
+        assertTrue(ExternalFileImport.passRunning.value)
+        assertEquals(listOf(other), ExternalFileImport.pending.value)
+        // Only the owner's start may take more (its own next pass, once it has shown its result).
+        ExternalFileImport.endPass(first)
+        assertFalse(ExternalFileImport.passRunning.value)
+        assertEquals(listOf(other), ExternalFileImport.startPass(second))
+        // Once the first pass is over, the same file may be opened again on purpose.
+        ExternalFileImport.offer(listOf(document))
+        assertEquals(listOf(document), ExternalFileImport.pending.value)
+        ExternalFileImport.endPass(second)
+        assertFalse(ExternalFileImport.passRunning.value)
+    }
+
+    @Test fun aRestoredResultSheetHoldsThePassOnlyWhenItIsFree() {
+        val restored = Any()
+        val running = Any()
+        ExternalFileImport.holdPass(restored)
+        assertTrue(ExternalFileImport.passRunning.value)
+        ExternalFileImport.offer(listOf(document))
+        assertEquals(null, ExternalFileImport.startPass(running))
+        ExternalFileImport.endPass(restored)
+        assertEquals(listOf(document), ExternalFileImport.startPass(running))
+        ExternalFileImport.holdPass(restored) // held by another: no change
+        ExternalFileImport.endPass(restored)
+        assertTrue(ExternalFileImport.passRunning.value)
+        ExternalFileImport.endPass(running)
+        assertFalse(ExternalFileImport.passRunning.value)
+        assertEquals(null, ExternalFileImport.startPass(running)) // empty queue: no pass
+        assertFalse(ExternalFileImport.passRunning.value)
     }
 
     @Test fun aLaunchIntentIsOfferedOnceAndNeverFromRecents() {
