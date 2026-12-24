@@ -56,6 +56,19 @@ class ArchiveTotalSizeCapTest {
         }
     }
 
+    // Fix round 2, review N3: a "directory" entry that carries deflated data is inflated too when
+    // the walk moves past it, so it counts like any other member.
+    @Test fun aDirectoryEntryWithDataCountsTowardTheCap() {
+        val padded = zip("chapter1.txt" to prose("One", 500), "padding/" to ByteArray(5_000))
+        assertNotNull(ArchiveWorkConverter.convert("Tides", padded, maxTotalBytes = 5_500))
+        assertThrows(ArchiveWorkConverter.TooLargeException::class.java) {
+            ArchiveWorkConverter.convert("Tides", padded, maxTotalBytes = 5_499)
+        }
+        // An ordinary, empty directory entry costs nothing and still converts.
+        val foldered = zip("book/" to ByteArray(0), "book/chapter1.txt" to prose("One", 500))
+        assertNotNull(ArchiveWorkConverter.convert("Tides", foldered, maxTotalBytes = 500))
+    }
+
     @Test fun theCapLeavesRoomForAnyDocumentKudosOpensOnItsOwn() {
         // A work that imports as one HTML or text file (up to 32 MB) still imports zipped.
         assertTrue(ArchiveWorkConverter.MAX_TOTAL_BYTES >= 2 * PickedDocumentReader.MAX_BYTES)

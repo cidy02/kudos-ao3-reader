@@ -115,10 +115,15 @@ object ArchiveWorkConverter {
                 val chunk = ByteArray(16 * 1024)
                 repeat(MAX_MEMBERS) {
                     val entry = zip.nextEntry ?: return@use
-                    if (entry.isDirectory) return@repeat
                     // Every member is read to its end here, so each inflated byte is counted
-                    // (nextEntry would otherwise inflate the rest uncounted).
-                    var kept = if (entry.name.isUsedMember()) java.io.ByteArrayOutputStream() else null
+                    // (nextEntry would otherwise inflate the rest uncounted). A directory entry is
+                    // drained the same way and never kept: one that carries data counts toward the
+                    // cap like any member (fix round 2, review N3).
+                    var kept = if (!entry.isDirectory && entry.name.isUsedMember()) {
+                        java.io.ByteArrayOutputStream()
+                    } else {
+                        null
+                    }
                     while (true) {
                         val read = zip.read(chunk)
                         if (read <= 0) break
