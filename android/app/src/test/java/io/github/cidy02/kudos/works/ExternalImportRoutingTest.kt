@@ -370,9 +370,10 @@ class ExternalImportRoutingTest {
         assertTrue(ExternalFileImport.changes.value > released)
     }
 
-    // Fix round 2: the guarantee that replaces the process-wide pass. Two windows' checking or
-    // importing steps never overlap, so a file can't be imported twice at once.
-    @Test fun noTwoWindowsCheckOrImportAtOnce() = kotlinx.coroutines.runBlocking {
+    // Fix round 2: the guarantee that replaces the process-wide pass. Two windows' imports into the
+    // library never overlap, so a file can't be imported twice at once (round 3, review N6: only
+    // the import itself holds it; LocalImportOutcomeTest.aStalledReadBlocksNoOtherWindowsImport).
+    @Test fun noTwoWindowsImportAtOnce() = kotlinx.coroutines.runBlocking {
         val events = java.util.Collections.synchronizedList(mutableListOf<String>())
         val firstInside = kotlinx.coroutines.CompletableDeferred<Unit>()
         val letFirstFinish = kotlinx.coroutines.CompletableDeferred<Unit>()

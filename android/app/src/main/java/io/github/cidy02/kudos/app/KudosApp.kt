@@ -30,8 +30,8 @@ import io.github.cidy02.kudos.account.BugReportScreen
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import androidx.lifecycle.compose.currentStateAsState
 
 // Settings' persisted 4-option app theme and the quick-toggle palette icon in
 // MainScaffold both need to read and write the *same* value — previously the
@@ -58,24 +58,37 @@ internal fun KudosThemeMode.toAppTheme(): AppThemeSetting = when (this) {
  * returning what became of each file. Failures are per-file so one bad attachment doesn't sink the
  * rest of a multi-file share.
  */
-private suspend fun importExternalFiles(
-    container: KudosAppContainer,
-    context: android.content.Context,
-    selections: List<io.github.cidy02.kudos.works.SelectedDocumentImport>
+/**
+ * The import step of one window's pass: each confirmed file is read and imported in turn, and the
+ * window's own progress text says which.
+ *
+ * Fix round 3 (review N6): [read] (another app's content provider, with no time bound) runs
+ * outside [io.github.cidy02.kudos.works.ExternalFileImport.exclusive], so a provider that stalls
+ * stops only this window's pass. The process-wide lock is held only around [importFile], the
+ * importer's identity check and write, so two windows importing the same file still make one
+ * work: the second finds the first and reads "Already in Your Library".
+ */
+internal suspend fun importExternalFiles(
+    selections: List<io.github.cidy02.kudos.works.SelectedDocumentImport>,
+    window: Any,
+    read: suspend (android.net.Uri) -> ByteArray,
+    importFile: suspend (displayName: String?, bytes: ByteArray, downloadedAt: java.time.Instant) ->
+        io.github.cidy02.kudos.works.WorkImportResult
 ): List<ExternalImportFileResult> {
     val results = mutableListOf<ExternalImportFileResult>()
     val progress = io.github.cidy02.kudos.works.ExternalFileImport
     try {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             for ((index, selection) in selections.withIndex()) {
-                progress.reportProgress(progress.importingProgress(index, selections.size))
+                progress.reportProgress(window, progress.importingProgress(index, selections.size))
                 val item = selection.pending
                 val label = item.displayName?.substringAfterLast('/')?.ifBlank { null } ?: "file"
                 try {
-                    val bytes = io.github.cidy02.kudos.works.readPickedDocument(context, item.uri)
-                    when (val result = container.workImporter.importLocalEpub(
-                        item.displayName, bytes, selection.downloadedAt
-                    )) {
+                    val bytes = read(item.uri)
+                    // A window that went away while its read was stalled imports nothing.
+                    ensureActive()
+                    // One import into the library at a time, so the same file is never added twice.
+                    when (val result = progress.exclusive { importFile(item.displayName, bytes, selection.downloadedAt) }) {
                         is io.github.cidy02.kudos.works.WorkImportResult.Success ->
                             results += ExternalImportFileResult.Imported(
                                 workId = result.work.id,
@@ -99,7 +112,7 @@ private suspend fun importExternalFiles(
             }
         }
     } finally {
-        progress.reportProgress(null)
+        progress.reportProgress(window, null)
     }
     return results
 }
@@ -211,7 +224,7 @@ fun KudosApp(
     // lost under the next confirmation (iOS ignores the second file instead). Several MainActivity
     // instances can be alive (standard launch mode), and each runs its own pass, so a sheet left
     // open in another task never blocks this one (fix round 2, review N2). ExternalFileImport
-    // runs the checking and importing steps one window at a time, so no file is imported twice.
+    // runs the imports into the library one at a time, so no file is imported twice.
     val importBusy = preparingImports || runningImport || importNotice != null ||
         pendingImports.isNotEmpty() || pendingBackups.isNotEmpty()
     val passOwner = remember { Any() }
@@ -236,16 +249,16 @@ fun KudosApp(
         // the preparation runs in the composition's scope rather than the effect's.
         scope.launch {
             try {
+                // Fix round 3, review N6: only reads, so it runs outside ExternalFileImport.exclusive;
+                // a provider that never answers stops this window's pass and no other.
                 val importProgress = io.github.cidy02.kudos.works.ExternalFileImport
-                val preparation = importProgress.exclusive {
-                    importProgress.reportProgress(io.github.cidy02.kudos.works.ExternalFileImport.CHECKING_DOWNLOAD_DATES)
-                    try {
-                        io.github.cidy02.kudos.works.prepareDocumentImports(context, uris) { index, count ->
-                            importProgress.reportProgress(importProgress.checkingProgress(index, count))
-                        }
-                    } finally {
-                        importProgress.reportProgress(null)
+                importProgress.reportProgress(passOwner, io.github.cidy02.kudos.works.ExternalFileImport.CHECKING_DOWNLOAD_DATES)
+                val preparation = try {
+                    io.github.cidy02.kudos.works.prepareDocumentImports(context, uris) { index, count ->
+                        importProgress.reportProgress(passOwner, importProgress.checkingProgress(index, count))
                     }
+                } finally {
+                    importProgress.reportProgress(passOwner, null)
                 }
                 pendingImports = preparation.imports
                 pendingBackups = preparation.backups
@@ -300,10 +313,14 @@ fun KudosApp(
                     runningImport = true
                     scope.launch {
                         try {
-                            // One window's import at a time, so the same file is never imported twice.
-                            val results = io.github.cidy02.kudos.works.ExternalFileImport.exclusive {
-                                importExternalFiles(container, context, selections)
-                            }
+                            val results = importExternalFiles(
+                                selections,
+                                window = passOwner,
+                                read = { uri -> io.github.cidy02.kudos.works.readPickedDocument(context, uri) },
+                                importFile = { name, bytes, downloadedAt ->
+                                    container.workImporter.importLocalEpub(name, bytes, downloadedAt)
+                                }
+                            )
                             importNotice = ExternalImportNotices.forPass(results + failures.asFileResults())
                         } finally {
                             runningImport = false

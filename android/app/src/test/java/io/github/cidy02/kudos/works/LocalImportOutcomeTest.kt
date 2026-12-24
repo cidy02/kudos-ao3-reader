@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.cidy02.kudos.data.local.KudosDatabase
 import io.github.cidy02.kudos.files.ImportedFileFormat
+import io.github.cidy02.kudos.app.importExternalFiles
 import io.github.cidy02.kudos.files.WorkFileStore
 import io.github.cidy02.kudos.network.ao3.AO3BinaryResponse
 import io.github.cidy02.kudos.network.ao3.AO3Client
@@ -18,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,7 +54,12 @@ class LocalImportOutcomeTest {
         importer = WorkImporter(works, AO3WorkMetadataRepository(offline), AO3EpubDownloader(offline), store, context.cacheDir)
     }
 
-    @After fun tearDown() { database.close() }
+    @Before fun clearImports() { ExternalFileImport.resetForTest() }
+
+    @After fun tearDown() {
+        database.close()
+        ExternalFileImport.resetForTest()
+    }
 
     private suspend fun import(name: String, bytes: ByteArray): WorkImportResult.Success =
         importer.importLocalEpub(name, bytes) as WorkImportResult.Success
@@ -171,21 +178,88 @@ class LocalImportOutcomeTest {
         )
     }
 
-    // Fix round 2, review N2: two windows may confirm the same file, but their imports run one at a
-    // time (ExternalFileImport.exclusive), so the second finds the first: one work, not two.
+    private fun selection(name: String): SelectedDocumentImport {
+        val at = java.time.Instant.parse("2026-01-02T03:04:05Z")
+        return SelectedDocumentImport(
+            PendingDocumentImport(
+                android.net.Uri.parse("content://com.example.documents/document/$name"), name,
+                DownloadDateDetection(at, DownloadDateSource.File)
+            ),
+            at
+        )
+    }
+
+    private suspend fun importStep(name: String, window: Any, read: suspend (android.net.Uri) -> ByteArray) =
+        importExternalFiles(listOf(selection(name)), window, read) { displayName, bytes, downloadedAt ->
+            importer.importLocalEpub(displayName, bytes, downloadedAt)
+        }
+
+    // Fix round 2, review N2, kept in fix round 3: two windows may confirm the same file, but their
+    // imports into the library run one at a time (ExternalFileImport.exclusive, now held only
+    // around the importer), so the second finds the first: one work, not two.
     @Test fun twoWindowsImportingTheSameFileMakeOneWork() = runBlocking {
         val bytes = sampleEpub()
         val results = listOf("left.epub", "right.epub").map { name ->
-            async(kotlinx.coroutines.Dispatchers.IO) {
-                ExternalFileImport.exclusive { import(name, bytes) }
-            }
-        }.map { it.await() }
+            async(kotlinx.coroutines.Dispatchers.IO) { importStep(name, Any()) { bytes } }
+        }.map { it.await().single() as io.github.cidy02.kudos.app.ExternalImportFileResult.Imported }
         assertEquals(1, works.listWorksForIdentity().size)
-        assertEquals(results[0].work.id, results[1].work.id)
+        assertEquals(results[0].workId, results[1].workId)
         assertEquals(
             setOf(LocalImportOutcome.Imported, LocalImportOutcome.Duplicate),
-            results.map { it.localOutcome }.toSet()
+            results.map { it.outcome }.toSet()
         )
+    }
+
+    // Fix round 3, review N6: a provider read that never returns (it blocks its thread, as a stalled
+    // binder call or pipe does) holds no process-wide lock, so another window's import of an
+    // unrelated file goes ahead, and each window shows only its own progress.
+    @Test fun aStalledReadBlocksNoOtherWindowsImport() = runBlocking {
+        val reading = java.util.concurrent.CountDownLatch(1)
+        val unblock = java.util.concurrent.CountDownLatch(1)
+        val stalledWindow = Any()
+        val otherWindow = Any()
+        val stalled = async(kotlinx.coroutines.Dispatchers.IO) {
+            importStep("stalled.epub", stalledWindow) { reading.countDown(); unblock.await(); sampleEpub() }
+        }
+        try {
+            assertTrue(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                reading.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            })
+            val page = "<!DOCTYPE html><html><head><title>Lantern</title></head><body><p>One two.</p></body></html>"
+            val other = kotlinx.coroutines.withTimeout(30_000) {
+                importStep("lantern.html", otherWindow) { page.toByteArray() }
+            }
+            val imported = other.single() as io.github.cidy02.kudos.app.ExternalImportFileResult.Imported
+            assertEquals(LocalImportOutcome.Imported, imported.outcome)
+            assertEquals("Importing 1 of 1…", ExternalFileImport.windowProgress.value[stalledWindow])
+            assertNull(ExternalFileImport.windowProgress.value[otherWindow])
+            assertEquals(null, ExternalFileImport.progressFor(otherWindow, ExternalFileImport.windowProgress.value, null))
+        } finally {
+            unblock.countDown()
+        }
+        // Once the read returns, the stalled window's import completes as usual.
+        val first = stalled.await().single() as io.github.cidy02.kudos.app.ExternalImportFileResult.Imported
+        assertEquals(LocalImportOutcome.Imported, first.outcome)
+        assertNull(ExternalFileImport.windowProgress.value[stalledWindow])
+    }
+
+    // Fix round 3, review N6: a window's progress text is its own; the latest writer's text is the
+    // one a screen outside any window sees, and a window that leaves clears its text.
+    @Test fun eachWindowHasItsOwnProgressText() {
+        val left = Any()
+        val right = Any()
+        ExternalFileImport.reportProgress(left, ExternalFileImport.checkingProgress(0, 2))
+        ExternalFileImport.reportProgress(right, ExternalFileImport.importingProgress(0, 1))
+        val all = ExternalFileImport.windowProgress.value
+        assertEquals("Checking 1 of 2…", ExternalFileImport.progressFor(left, all, ExternalFileImport.progress.value))
+        assertEquals("Importing 1 of 1…", ExternalFileImport.progressFor(right, all, ExternalFileImport.progress.value))
+        assertEquals("Importing 1 of 1…", ExternalFileImport.progress.value)
+        ExternalFileImport.reportProgress(right, null)
+        assertEquals("Checking 1 of 2…", ExternalFileImport.progress.value)
+        ExternalFileImport.join(left)
+        ExternalFileImport.leave(left)
+        assertNull(ExternalFileImport.progress.value)
+        assertTrue(ExternalFileImport.windowProgress.value.isEmpty())
     }
 
     @Test fun anHtmlPageReportsHtml() = runBlocking {

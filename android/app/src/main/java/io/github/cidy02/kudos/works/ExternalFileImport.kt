@@ -63,15 +63,18 @@ fun TrackImportWindow(window: Any) {
  * Process-scoped rather than Activity-scoped on purpose. `MainActivity` has the standard launch
  * mode, so "Open with" from another app usually starts a new instance in that app's task (its
  * `onCreate` offers the file); `onNewIntent` fires only when an instance is reused. Several
- * instances ("windows" here) can be alive at once, so the queue and the progress text live here.
+ * instances ("windows" here) can be alive at once, so the queue and each window's progress text
+ * live here.
  *
  * Each window runs its own pass: it takes what it may from the queue ([take]), checks it, asks
  * for the download dates, imports and shows the result, then lets go ([release]). A pass left
  * open in a window the person has moved away from blocks no other window (fix round 2, review
  * N2). Two guarantees hold across windows:
- *  - The checking and importing steps run one at a time for the whole process ([exclusive]), so
- *    no two passes ever import at once, the same file or not, and a second import of a file
- *    finds the first and reports "Already in Your Library" rather than adding a second work.
+ *  - Imports into the library run one at a time for the whole process ([exclusive]), so no two
+ *    passes ever import at once, the same file or not, and a second import of a file finds the
+ *    first and reports "Already in Your Library" rather than adding a second work. Reads from
+ *    another app's provider (checking, reading a confirmed file) run outside it, so a provider
+ *    that stalls stops only its own window's pass (fix round 3, review N6).
  *  - A file already on screen in a started window is not taken again by another (it joins the
  *    pass shown there); a file held by a window that is not started (its activity is stopped,
  *    [TrackImportWindow]) is kept in the queue and shown in the window the person is in.
@@ -206,16 +209,26 @@ object ExternalFileImport {
         }
     }
 
-    /** [window] went away: its pass is over, and a file picked in it may go to any window. */
+    /**
+     * [window] went away: its pass is over, a file picked in it may go to any window, and its
+     * progress text is cleared (a read it left blocked may still be running).
+     */
     fun leave(window: Any): Unit = synchronized(lock) {
+        setProgress(window, null)
         if (windows.remove(window) != null) changed()
     }
 
     private val work = Mutex()
 
     /**
-     * Runs [block] (a pass's checking or importing step) while no other window's pass checks or
-     * imports. Queued windows wait their turn; the progress text is then always the running one's.
+     * Runs [block], one window's import of one file into the library (the importer's identity
+     * check and its write), while no other window imports. A second import of the same file then
+     * finds the first and reports "Already in Your Library".
+     *
+     * Fix round 3 (review N6): hold it for nothing that reads another app's provider. Those reads
+     * have no time bound, so a provider that stalls inside the lock would stop every import in
+     * the process. Checking (`prepareDocumentImports`) and reading a confirmed file
+     * (`readPickedDocument`) run outside it.
      */
     suspend fun <T> exclusive(block: suspend () -> T): T = work.withLock { block() }
 
@@ -229,16 +242,39 @@ object ExternalFileImport {
         !restoring && intent != null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
 
     private val _progress = MutableStateFlow<String?>(null)
+    private val _windowProgress = MutableStateFlow<Map<Any, String>>(emptyMap())
 
     /**
-     * What the shared import is doing, or null when idle (iOS `workFileImporter`'s
-     * `isImporting` and `progressText`): "Checking download dates…", "Checking 2 of 5…",
-     * "Importing 2 of 5…". Library's empty state shows it on its Import Files button.
+     * What an import is doing, or null when idle (iOS `workFileImporter`'s `isImporting` and
+     * `progressText`): "Checking download dates…", "Checking 2 of 5…", "Importing 2 of 5…". The
+     * latest text of any window; a screen inside a window reads [progressFor] instead.
      */
     val progress: StateFlow<String?> = _progress.asStateFlow()
 
-    fun reportProgress(text: String?) {
-        _progress.value = text
+    /** Each window's own progress text (fix round 3, review N6); see [progressFor]. */
+    val windowProgress: StateFlow<Map<Any, String>> = _windowProgress.asStateFlow()
+
+    /**
+     * The progress text Library's empty state shows on its Import Files button in [window]: that
+     * window's own, so a pass that stalls or waits in another window neither shows nor disables
+     * anything here. Outside a window (null), the latest text of any window, [progress].
+     */
+    fun progressFor(window: Any?, all: Map<Any, String>, latest: String?): String? =
+        if (window == null) latest else all[window]
+
+    /** Sets [window]'s progress text, null when its step is over. */
+    fun reportProgress(window: Any, text: String?): Unit = synchronized(lock) { setProgress(window, text) }
+
+    /** Progress text with no window (tests and screens outside a window). */
+    fun reportProgress(text: String?) = reportProgress(this, text)
+
+    private fun setProgress(window: Any, text: String?) {
+        val current = _windowProgress.value
+        if (current[window] == text) return
+        // Re-inserted last, so the latest writer's text is the one [progress] shows.
+        val next = LinkedHashMap(current).apply { remove(window); if (text != null) put(window, text) }
+        _windowProgress.value = next
+        _progress.value = next.values.lastOrNull()
     }
 
     /** iOS copy for the checking step: "Checking 2 of 5…". */
@@ -261,6 +297,7 @@ object ExternalFileImport {
         setQueue(emptyList())
         windows.clear()
         _changes.value = 0
+        _windowProgress.value = emptyMap()
         _progress.value = null
     }
 
