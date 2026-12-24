@@ -11,16 +11,16 @@ import UIKit
 
 // MARK: - Primitives
 
-private struct SkeletonThemeKey: EnvironmentKey {
-    static let defaultValue: ReaderTheme? = nil
+private struct SkeletonPageKey: EnvironmentKey {
+    static let defaultValue: ReaderPageColors? = nil
 }
 
 extension EnvironmentValues {
-    /// Set by reader skeletons so their bars follow the reader theme when it
-    /// differs from the app theme. Nil everywhere else, which uses the app theme.
-    var skeletonTheme: ReaderTheme? {
-        get { self[SkeletonThemeKey.self] }
-        set { self[SkeletonThemeKey.self] = newValue }
+    /// Set by reader skeletons so their bars follow the page the reader paints,
+    /// custom paper included. Nil everywhere else, which uses the app theme.
+    var skeletonPage: ReaderPageColors? {
+        get { self[SkeletonPageKey.self] }
+        set { self[SkeletonPageKey.self] = newValue }
     }
 }
 
@@ -31,7 +31,7 @@ struct SkeletonBlock: View {
     var cornerRadius: CGFloat = 6
 
     @Environment(ThemeManager.self) private var themeManager: ThemeManager?
-    @Environment(\.skeletonTheme) private var skeletonTheme
+    @Environment(\.skeletonPage) private var skeletonPage
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -51,22 +51,22 @@ struct SkeletonBlock: View {
         //     lets it shrink.
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(Self.fill(
-                theme: Self.surfaceTheme(pinned: skeletonTheme, appTheme: themeManager?.appTheme),
+                page: skeletonPage,
+                theme: themeManager?.appTheme,
                 increaseContrast: contrast == .increased
             ))
             .frame(height: height)
             .frame(idealWidth: width, maxWidth: width ?? .infinity, alignment: .leading)
     }
 
-    /// A reader skeleton pins its own theme. Every other surface uses the app theme.
-    static func surfaceTheme(pinned: ReaderTheme?, appTheme: ReaderTheme?) -> ReaderTheme? {
-        pinned ?? appTheme
-    }
-
-    /// Theme tone, or a neutral primary wash when no theme is in the environment
+    /// A reader skeleton pins its own page. Every other surface uses the app theme's
+    /// tone, or a neutral primary wash when no theme is in the environment
     /// (a sizing test renders the block on its own). Increase Contrast steps the
     /// wash the same direction as `ReaderTheme.skeletonFill`.
-    static func fill(theme: ReaderTheme?, increaseContrast: Bool) -> Color {
+    static func fill(page: ReaderPageColors? = nil, theme: ReaderTheme?, increaseContrast: Bool) -> Color {
+        if let page {
+            return page.skeletonFill(increaseContrast: increaseContrast)
+        }
         if let theme {
             return theme.skeletonFill(increaseContrast: increaseContrast)
         }
@@ -463,7 +463,7 @@ struct ReaderPageSkeleton: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .skeletonShimmer()
-        .environment(\.skeletonTheme, themeManager?.readerTheme)
+        .environment(\.skeletonPage, themeManager?.readerPage)
     }
 
     /// Window safe-area top/bottom. Parent readers may zero SwiftUI safe regions
@@ -521,18 +521,19 @@ struct ReaderPageSkeleton: View {
 }
 
 /// Full-screen reader open/restore/download placeholder: page skeleton on the
-/// **reader** theme background (not `.systemBackground`, which flashes Light/Dark
-/// OLED black under Sepia and other reader themes during the push handoff).
+/// **reader** page colour, custom paper included (not `.systemBackground`, which
+/// flashes Light/Dark OLED black under Sepia and other reader themes during the
+/// push handoff).
 struct ReaderOpeningSkeleton: View {
     @Environment(ThemeManager.self) private var themeManager
     var accessibilityLabel: String = "Opening"
 
-    private var theme: ReaderTheme { themeManager.readerTheme }
+    private var page: ReaderPageColors { themeManager.readerPage }
 
     var body: some View {
         ReaderPageSkeleton()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.backgroundColor)
+            .background(page.background)
             // Full-bleed on purpose. `ReaderPageSkeleton` pads from the *window*
             // safe area itself, which is right inside the reader (the peel host
             // sets `host.safeAreaRegions = []`) but would be a second inset on top
@@ -540,7 +541,7 @@ struct ReaderOpeningSkeleton: View {
             // and stopped ~34pt short. Matching the reader's full-bleed page box
             // means one skeleton renders identically on both paths.
             .ignoresSafeArea()
-            .preferredColorScheme(theme.colorScheme)
+            .preferredColorScheme(page.colorScheme)
             #if os(iOS)
             .navigationBarBackButtonHidden(true)
             .toolbar(.hidden, for: .navigationBar)
@@ -573,7 +574,7 @@ struct ReaderPositionCardSkeleton: View {
         .frame(maxWidth: .infinity)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
         .skeletonShimmer()
-        .environment(\.skeletonTheme, themeManager?.readerTheme)
+        .environment(\.skeletonPage, themeManager?.readerPage)
         .accessibilityHidden(true)
     }
 }

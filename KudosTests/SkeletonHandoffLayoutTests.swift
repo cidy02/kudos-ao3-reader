@@ -188,6 +188,33 @@ extension SkeletonHandoffTests {
         expectSameHeight(WorkDetailSkeletonStats(), stats, size: size, "stats card")
     }
 
+    /// The opening screen as drawn: the reader's custom paper, with bars that show on
+    /// it. Each paper is the preset's own bar colour, where they used to disappear.
+    @MainActor @Test(arguments: ReaderTheme.allCases)
+    func theOpeningSkeletonShowsOnACustomPaper(theme: ReaderTheme) throws {
+        let defaults = UserDefaults.standard
+        let saved = ["appTheme", "readerTheme", ThemeManager.paperKey].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        let manager = ThemeManager()
+        manager.readerTheme = theme
+        let paper = theme.skeletonFillHex(increaseContrast: false)
+        manager.readerCustomPaperHex = paper
+
+        let rows = try pixelRows(
+            ReaderOpeningSkeleton().frame(height: 400).environment(manager), waiting: 0, size: .large
+        )
+        func color(_ row: Data, at x: CGFloat) -> Color {
+            let start = row.startIndex + Int(x * renderScale) * 4
+            func channel(_ offset: Int) -> Double { Double(row[start + offset]) / 255 }
+            return Color(red: channel(0), green: channel(1), blue: channel(2))
+        }
+        // The gutter is bare page; the heading bar and every line cross x = 40.
+        let page = color(try #require(rows.last), at: 4)
+        #expect(page.contrastRatio(on: try #require(Color(hex: paper))) < 1.02)
+        let strongest = rows.map { color($0, at: 40).contrastRatio(on: page) }.max() ?? 1
+        #expect(strongest > 1.15, "\(theme): \(strongest)")
+    }
+
     private var contentWidth: CGFloat { 361 }
 
     @MainActor private func expectSameHeight(

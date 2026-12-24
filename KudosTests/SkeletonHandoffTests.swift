@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Kudos
 
@@ -587,10 +588,31 @@ struct SkeletonHandoffTests {
         let night = SkeletonBlock.fill(theme: .dark, increaseContrast: false).relativeLuminance
         let nightStep = SkeletonBlock.fill(theme: .dark, increaseContrast: true).relativeLuminance
         #expect(nightStep > night)
-        // Reader skeletons pin the reader theme. A nil pin is the app theme.
-        #expect(SkeletonBlock.surfaceTheme(pinned: .oled, appTheme: .light) == .oled)
-        #expect(SkeletonBlock.surfaceTheme(pinned: nil, appTheme: .sepia) == .sepia)
-        #expect(SkeletonBlock.surfaceTheme(pinned: nil, appTheme: nil) == nil)
+        // Reader skeletons pin the reader's page. A nil pin is the app theme.
+        for theme in ReaderTheme.allCases {
+            let page = ReaderPageColors.resolve(theme: theme, paperHex: nil)
+            let app: ReaderTheme = theme == .light ? .oled : .light
+            #expect(SkeletonBlock.fill(page: page, theme: app, increaseContrast: false).hexString
+                == theme.skeletonFillHex(increaseContrast: false))
+        }
+        #expect(SkeletonBlock.fill(page: nil, theme: .sepia, increaseContrast: false).hexString == sepia)
+        #expect(SkeletonBlock.fill(page: nil, theme: nil, increaseContrast: false) == Color.primary.opacity(0.12))
+    }
+
+    /// Every preset's own fill as the paper, then the ends of the range, both sides of
+    /// the light/dark split, and strong colours.
+    @Test(arguments: [
+        "#E9E9EE", "#D1D1D6", "#E4D0B0", "#CDB892", "#2C2C2E", "#3A3A3C", "#48484A",
+        "#FFFFFF", "#000000", "#757575", "#777777", "#BBBBBB", "#BDBDBD", "#0000FF", "#D00000", "#FFFF00"
+    ])
+    func skeletonBarsStandOffAnyCustomPaper(paper: String) {
+        for theme in ReaderTheme.allCases {
+            let page = ReaderPageColors.resolve(theme: theme, paperHex: paper)
+            let resting = SkeletonBlock.fill(page: page, theme: theme, increaseContrast: false)
+            let stepped = SkeletonBlock.fill(page: page, theme: theme, increaseContrast: true)
+            #expect(resting.contrastRatio(on: page.background) >= 1.3)
+            #expect(stepped.contrastRatio(on: page.background) >= 1.6)
+        }
     }
 
     @Test func refreshCopiesTheHubTheScreenReads() {
