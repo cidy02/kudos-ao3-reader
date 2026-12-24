@@ -125,7 +125,7 @@ internal fun ExternalImportResultSheet(
                 if (readable) {
                     KudosButton(
                         text = "Read Now",
-                        onClick = { onRead(work!!.id) },
+                        onClick = { onRead(work.id) },
                         variant = KudosButtonVariant.Primary,
                         modifier = itemModifier.testTag(READ_NOW_TAG)
                     )
