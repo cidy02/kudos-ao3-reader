@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute
 import io.github.cidy02.kudos.network.ao3.comments.AO3Comment
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentParticipantRole
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentWorkAuthor
@@ -108,8 +110,29 @@ data class CommentThreadHandlers(
     /** Signed out, no row offers Reply and none keeps its band (iOS `showsLeadingReply`; A59). */
     val isSignedIn: Boolean = true,
     /** AO3's own "N more comments in this thread": its page, in the app's web view (A63 F31). */
-    val onOpenWebPage: (String) -> Unit = {}
+    val onOpenWebPage: (String) -> Unit = {},
+    /** The signed-in account's name, for "Mute <name>": never offered on the reader's own comment. */
+    val currentUsername: String? = null,
+    /**
+     * iOS `CommentThreadHandlers.onMute`: mutes a commenter through the author page's confirm and
+     * submit path. Null where the screen has no way to send it, and then no row offers Mute.
+     */
+    val onMute: ((AO3AuthorRoute) -> Unit)? = null
 )
+
+/** iOS `CommentMenuItems.MuteDescriptor`: the menu's "Mute <name>" and the account it mutes. */
+data class CommentMuteMenuItem(val title: String, val target: AO3AuthorRoute)
+
+/**
+ * iOS `CommentMenuItems.muteItem`: offered only when the screen can mute and the comment's
+ * author may be muted by this reader ([AO3Comment.muteTargetRoute]). The title is the name the
+ * comment shows; the target is the account behind it.
+ */
+fun commentMuteMenuItem(comment: AO3Comment, handlers: CommentThreadHandlers): CommentMuteMenuItem? {
+    if (handlers.onMute == null) return null
+    val target = comment.muteTargetRoute(handlers.isSignedIn, handlers.currentUsername) ?: return null
+    return CommentMuteMenuItem("Mute ${comment.author.name}", target)
+}
 
 /**
  * Formats AO3 timestamps to relative or short dates (iOS AO3CommentTimestamp.swift).
@@ -913,7 +936,19 @@ fun CommentActionRowLayout(
                     )
                 }
 
-                if (comment.editPath != null || comment.deletePath != null) HorizontalDivider()
+                val muteItem = commentMuteMenuItem(comment, handlers)
+                val onMute = handlers.onMute
+                if (muteItem != null || comment.editPath != null || comment.deletePath != null) HorizontalDivider()
+                if (muteItem != null && onMute != null) {
+                    DropdownMenuItem(
+                        text = { Text(muteItem.title) },
+                        leadingIcon = { Icon(Icons.Outlined.VolumeOff, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            onMute(muteItem.target)
+                        }
+                    )
+                }
                 if (comment.editPath != null) {
                     DropdownMenuItem(
                         text = { Text("Edit Comment") },

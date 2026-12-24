@@ -1570,6 +1570,7 @@ fun AppNavHost(
                 initialChapterPosition = chapterPosition,
                 initialComposes = backStackEntry.arguments?.getBoolean("compose") == true,
                 chapterIndexRepository = container.chapterIndexRepository,
+                writeRepository = container.writeRepository,
                 draftStore = container.commentDraftStore,
                 settingsRepository = container.settingsRepository
             )
