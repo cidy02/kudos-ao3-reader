@@ -63,7 +63,8 @@ suspend fun prepareDocumentImports(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            failures += DocumentImportFailure(label, error.message ?: "Could not read the selected file.")
+            // Kudos's own refusals as they are; a system error's raw text is never shown (P3-2).
+            failures += DocumentImportFailure(label, ImportFailureText.forError(error, displayName))
         }
     }
     DocumentImportPreparation(imports, failures, backups)

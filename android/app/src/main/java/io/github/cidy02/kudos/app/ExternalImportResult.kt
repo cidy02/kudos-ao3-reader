@@ -81,6 +81,19 @@ internal object ExternalImportNotices {
     fun failure(message: String): ExternalImportNotice = ExternalImportNotice(FAILURE_TITLE, message, null)
 
     /**
+     * One failed file's message names it (review P3-2): a reason that already does (Foundation's
+     * "The file “a.epub” couldn’t be opened.") reads as it is; Kudos's own reasons, which say
+     * "This file …", lead with the name as iOS's summary lines do ("name: reason").
+     */
+    private fun ExternalImportFileResult.Failed.singleMessage(): String {
+        val name = fileName.substringAfterLast('/')
+        return if (name.isBlank() || name == UNNAMED_FILE || message.contains(name)) message else "$name: $message"
+    }
+
+    /** The label KudosApp and preparation give a file the provider did not name. */
+    private const val UNNAMED_FILE = "file"
+
+    /**
      * The notice for one pass. One file reads as iOS's "Open in Kudos" notice; several (Android's
      * share of several files, or Settings' multi-pick, which shares this queue) read as iOS's
      * Settings import summary (`EPUBImportNoticeSummary`) and offer no single work to read.
@@ -90,7 +103,7 @@ internal object ExternalImportNotices {
         return when {
             results.isEmpty() -> null
             single is ExternalImportFileResult.Imported -> success(single.workId, single.outcome, single.convertedFrom)
-            single is ExternalImportFileResult.Failed -> failure(single.message)
+            single is ExternalImportFileResult.Failed -> failure(single.singleMessage())
             else -> {
                 val summary = Summary()
                 results.forEach { result ->

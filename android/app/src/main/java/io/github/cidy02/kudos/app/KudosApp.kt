@@ -84,14 +84,17 @@ private suspend fun importExternalFiles(
                             )
                         is io.github.cidy02.kudos.works.WorkImportResult.Failure -> {
                             val message = (result.error as? io.github.cidy02.kudos.network.ao3.AO3Error.Validation)
-                                ?.message ?: "couldn't be imported"
+                                ?.message ?: io.github.cidy02.kudos.works.ImportFailureText.couldNotImport(item.displayName)
                             results += ExternalImportFileResult.Failed(label, message)
                         }
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    results += ExternalImportFileResult.Failed(label, error.message ?: "couldn't be imported")
+                    // Never a raw system string such as "Permission Denial: …" (review P3-2).
+                    results += ExternalImportFileResult.Failed(
+                        label, io.github.cidy02.kudos.works.ImportFailureText.forError(error, item.displayName)
+                    )
                 }
             }
         }

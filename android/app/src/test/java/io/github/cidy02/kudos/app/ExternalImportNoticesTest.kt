@@ -54,8 +54,25 @@ class ExternalImportNoticesTest {
 
     @Test fun oneFileThatFailedNamesTheReasonAndNoWork() {
         val notice = ExternalImportNotices.forPass(listOf(ExternalImportFileResult.Failed("notes.docx", "Not yet.")))
-        assertEquals(ExternalImportNotice("Couldn't Import This File", "Not yet.", null), notice)
+        assertEquals(ExternalImportNotice("Couldn't Import This File", "notes.docx: Not yet.", null), notice)
         assertNull(ExternalImportNotices.forPass(emptyList()))
+    }
+
+    // Fix round 1, review P3-2: one failed file is named, and a system error's raw text never shows.
+    @Test fun oneFailedFileIsNamedOnceAndNeverShowsRawSystemText() {
+        val denied = io.github.cidy02.kudos.works.ImportFailureText.forError(
+            SecurityException("Permission Denial: opening provider com.example.Docs from ProcessRecord uid 10123"),
+            "Lanterns.epub"
+        )
+        val notice = ExternalImportNotices.forPass(listOf(ExternalImportFileResult.Failed("Lanterns.epub", denied)))!!
+        assertEquals("Couldn't Import This File", notice.title)
+        assertEquals(
+            "The file “Lanterns.epub” couldn’t be opened because you don’t have permission to view it.",
+            notice.message
+        )
+        // A file the provider gave no name keeps the reason alone, not "file: …".
+        val unnamed = ExternalImportNotices.forPass(listOf(ExternalImportFileResult.Failed("file", "Not yet.")))!!
+        assertEquals("Not yet.", unnamed.message)
     }
 
     @Test fun severalFilesReadAsTheSettingsSummaryWithNoWorkToOpen() {
