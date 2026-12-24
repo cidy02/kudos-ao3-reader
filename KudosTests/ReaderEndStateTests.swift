@@ -230,6 +230,54 @@ struct ReaderEndStateTests {
     }
 
     #if os(iOS)
+    /// A scroll that takes the panel drag never delivers `onEnded`. A cancel in the
+    /// same touch event also never renders `panelDragLive`, so the next drag's first
+    /// `changed` has `continuing: false` and samples the top again. Deleting the
+    /// `!continuing` resample in `ReaderEndPanelDrag.changed` leaves the cancelled
+    /// latch, and the downward drag below still closes. `panelDrag`'s `onChanged`
+    /// passes `continuing: panelDragLive`. This test does not host the gesture, so
+    /// passing a constant there stays green. Deleting `startedAtTop = nil` in
+    /// `stopped()` fails the clear after `onEnded`.
+    @Test func aScrollThatCancelsThePanelDragClearsTheTopLatch() {
+        var drag = ReaderEndPanelDrag()
+        let down = CGSize(width: 0, height: 80)
+
+        drag.changed(atTop: true, continuing: false)
+        drag.stopped()
+        #expect(drag.startedAtTop == nil)
+        drag.changed(atTop: false, continuing: false)
+        #expect(drag.stopped(
+            translation: down, rightToLeft: false, scrolling: true
+        ) == nil)
+
+        drag.changed(atTop: false, continuing: false)
+        drag.stopped()
+        drag.changed(atTop: true, continuing: false)
+        #expect(drag.stopped(
+            translation: down, rightToLeft: false, scrolling: false
+        ) == .close)
+        #expect(drag.startedAtTop == nil)
+
+        // A later sample of the same drag must not replace the latched top.
+        drag.changed(atTop: true, continuing: false)
+        drag.changed(atTop: false, continuing: true)
+        #expect(drag.stopped(
+            translation: down, rightToLeft: false, scrolling: false
+        ) == .close)
+
+        drag.changed(atTop: false, continuing: false)
+        #expect(drag.stopped(
+            translation: CGSize(width: -80, height: 10), rightToLeft: false, scrolling: false
+        ) == .forward)
+
+        // Same-event cancel: no `stopped()`, and the next drag is not continuing.
+        drag.changed(atTop: true, continuing: false)
+        drag.changed(atTop: false, continuing: false)
+        #expect(drag.stopped(
+            translation: down, rightToLeft: false, scrolling: false
+        ) == nil)
+    }
+
     /// A forward key at The End follows privacy changed after the closure was built.
     /// Deleting the `book.endCardAllowed` read in `ReaderEndCardKey.claim` leaves
     /// the key on the value from `install`. `openBook` calls `install`.
