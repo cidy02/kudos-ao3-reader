@@ -107,8 +107,9 @@ Android counterpart was already in place and is unchanged.
    `LibraryPrivacy.isConcealed` alone.
 6. **One pass at a time, the next waits.** iOS ignores a file opened while another is pending or
    importing. Android queues it and shows its confirmation after the result sheet closes, so no
-   result is hidden under the next confirmation. Since fix round 1 the rule holds for the whole
-   process, not one `MainActivity` instance (see Fix round 1, P3-3). The queue and the pass live
+   result is hidden under the next confirmation. The rule holds per window (one `MainActivity`
+   instance), and the checking and importing steps run one window at a time for the whole process
+   (see Fix round 2, N2, which replaced fix round 1's process-wide pass). The queue and the pass live
    in memory only: a file still queued, or waiting at its confirmation, when the process dies is
    dropped without a message (only the result sheet comes back). Reverse: drop the queued URIs
    while a pass runs instead of waiting.
@@ -232,3 +233,97 @@ touch it, it passed in the other job on the same commit, and the failure is the 
 teardown race LESSONS describes (TEST-FLAKES-2), so the job was rerun once and passed. It should
 probably join the flaky list. The log prints failures only, so per-test counts for the passing
 attempt are not visible. This note's own commit is docs-only and starts no run.
+
+## Fix round 2
+
+The re-review (verdict FIX) found N1 to fix before landing and three P3s (N2, N4, N3). All four
+are fixed.
+
+- **N1, the own-provider guard read the encoded authority.** `ContentResolver` resolves
+  `Uri.getAuthority()`, the decoded string, so `content://io%2Egithub%2Ecidy02%2Ekudos.fileprovider/…`
+  or a `%40` user prefix passed `isKudosOwnProvider` and still opened Kudos's own FileProvider.
+  The guard now reads `uri.authority`, then normalises it as before (text after the last `@`,
+  before any `:`, trailing dots dropped, lower case) and refuses Kudos's prefix or any authority
+  the package manager resolves to Kudos. An authority that does not decode cleanly is refused
+  too: a broken or cut-short escape and bytes that are not UTF-8 (which decode to U+FFFD), a `%`
+  left after decoding (`%252E`), or any character outside ASCII letters, digits and `. _ - @ :`.
+  That only fails closed; no real provider's authority uses other characters. Tests
+  (`ExternalImportRoutingTest`): `anEncodedAuthorityCannotHideKudosOwnProviders` (`%2E` and
+  `%2e` for every dot, `%40` user prefixes, a mixed form with one dot or one letter encoded, upper
+  case with encoding, and a trailing dot plain, encoded and after an encoded authority; each
+  refused for VIEW, dropped from a SEND_MULTIPLE beside a good file, and never queued) and
+  `anAuthorityThatDoesNotDecodeCleanlyIsRefused`; the existing own-provider and ordinary-provider
+  cases still pass.
+- **N2, a pass left open in another task blocked every import.** Fix round 1's process-wide pass
+  is gone. Each window (`KudosApp` composition, one `MainActivity`) runs its own pass:
+  `ExternalFileImport.take(window)` gives it what it may take, `release(window)` ends its pass when
+  its own busy state clears, `join`/`leave` follow the composition, and `setStarted` records whether
+  it is on screen. The guarantees from round 1 now rest on two rules:
+  - The checking step (`prepareDocumentImports`) and the importing step (`importExternalFiles`)
+    run inside `ExternalFileImport.exclusive`, one process-wide `Mutex`. No two passes check or
+    import at once, the progress text is always the running one's, and a second import of the
+    same file runs after the first and finds it (the importer's identity check), so it reads
+    "Already in Your Library" and makes no second work.
+  - A file already held by a started window's pass is on screen there, so it is not queued
+    again, and if it is queued it is dropped when another window takes it (one confirmation).
+    A file held by a window that is not started is kept in the queue (dedupe of the queue itself
+    still holds), and the window the person is in takes and shows it. Nothing is dropped for good.
+  In-app picks are tagged with their window through the new `LocalImportWindow` composition
+  local, which `KudosApp` provides around `MainScaffold`; Settings > Import and Library > Import
+  Files pass it to `offer`, and only that window takes them, so they show where they were picked,
+  whatever another window holds. A pick whose window went away (recreated or closed) goes to any
+  window. A file from another app's intent goes to whichever started window is free.
+  `changes` tells other windows when one starts, stops, lets go or leaves, so a waiting file is
+  retried. A restored result sheet no longer needs to hold anything (`holdPass` is gone).
+  Tests: `ExternalImportRoutingTest.aWindowRunsOnePassAtATimeAndAFileOnScreenIsNotTakenTwice`
+  (round 1's rule, per window), `aPassLeftOpenInAHiddenWindowBlocksNoOtherWindow` (review
+  scenarios 1 and 2: a pick in the launcher window and another app's file are both taken while
+  the hidden window's sheet is open), `aFileReopenedWhileAHiddenWindowHoldsItIsKept` (scenario 3:
+  kept, queued once, taken by the visible window; and dropped as a duplicate if the holding window
+  is back on screen first), `aPickIsShownInTheWindowItWasPickedIn`,
+  `windowsThatStartStopOrLetGoSignalAChange`, `noTwoWindowsCheckOrImportAtOnce` (the `Mutex`), and
+  `LocalImportOutcomeTest.twoWindowsImportingTheSameFileMakeOneWork` (two concurrent imports of one
+  EPUB through `exclusive`: one Imported, one Duplicate, one work).
+  Decision: two windows may now each show a confirmation for the same file when the first is not
+  on screen; the second import then reads "Already in Your Library". The alternative (the second
+  window waits for the first to finish) is what the review found blocked. A `.kudosbackup` is
+  handled the same way, so two hidden-and-visible windows can each show its restore sheet; the
+  restore itself is outside `exclusive` (it was outside the pass's work before, too) and still asks
+  before it changes anything. Reverse: hold the `Mutex` for the whole pass instead, which brings
+  back the blocking.
+  Not covered by a test: the `KudosApp` effect itself (it calls `setStarted`, `release` and `take`
+  in that order, each tested above) and the two `LocalImportWindow.current` reads.
+- **N3, directory entries inflated outside the cap.** `ArchiveWorkConverter.readMembers` no longer
+  skips a directory entry before its data: it drains it through the same counted loop and never
+  keeps it, so a "directory" carrying deflated data counts toward `MAX_TOTAL_BYTES` like any
+  member. Test: `ArchiveTotalSizeCapTest.aDirectoryEntryWithDataCountsTowardTheCap` (5,000 bytes in
+  `padding/` push a 500-byte chapter past a 5,499-byte cap and fit a 5,500-byte one; an ordinary
+  empty directory entry costs nothing).
+- **N4, a failed EPUB write showed raw system text.** Both write sites of the local import
+  (`importLocalDocument`: a new work, and a work already in the Library given its file) now read
+  `ImportFailureText.couldNotSave(displayName, cause)`: Foundation's `NSFileWriteOutOfSpaceError`
+  sentence "The file “story.epub” couldn’t be saved because there isn’t enough space." when the
+  cause chain says ENOSPC ("No space left on device"), else `NSFileWriteUnknownError`'s "The file
+  “story.epub” couldn’t be saved." The store's message and its path are never shown. Which file
+  iOS's Foundation names in its copy error was not checked on a device; the picked file's name is
+  what the person recognises. Test: `LocalImportOutcomeTest.aFailedWriteNamesTheFileWithoutSystemTextOrAPath`
+  (a store that fails with an ENOSPC message and internal path, and with a read-only error, for a
+  new work and for a metadata-only work; nothing is added). Not changed: the same raw text can
+  still reach other screens from `rebuildFromOriginal` and AO3 downloads (`persistDownloadedEpub`),
+  which are outside this package; a follow-up should map them the same way.
+
+Not verified here (no Android SDK): all of it compiles and passes only in CI. On a phone: open an
+EPUB from Gmail, leave its result sheet open and press Home, then use Settings > Import and the
+Library's Import Files from the launcher (each should show its confirmation at once); with that
+sheet still open, open the same file again from Files (it should be confirmed and reported as
+already in the Library); and fill the storage before an import to see the new sentence.
+
+CI for fix round 2: run 51676899426 (`Android`, head 694fd3ad, the last code commit of the round):
+**success**, both jobs, on attempt 2. Attempt 1 failed for reasons outside this package: the
+"Build and unit tests" job could not resolve the Kotlin Compose Gradle plugin from the plugin
+repositories (infrastructure, 27 s, nothing compiled), and the Kokoro v1.0 variant job failed one
+test, `CoverArtBackupTest.aCoverEditLeavesTheWorkClockAloneMarksSyncDirtyAndHealsAFarFutureStamp`
+(a 5-second timeout; 5,615 tests, 1 failed, 10 skipped), which is on the flaky list and in an area
+this package does not touch. Both jobs were rerun once and passed. An earlier run (51673911210, head
+e3ca1077) stopped at a test compile error of this round's own (`async` called outside the test's
+coroutine scope), fixed in 694fd3ad. This note's own commit is docs-only and starts no run.
