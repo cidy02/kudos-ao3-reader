@@ -375,9 +375,21 @@ struct ReaderPhoneFanMenu: View {
         .glassEffect(action.isEmphasized ? .clear : .regular, in: .capsule)
         .glassEffectID(action.id, in: glassNamespace)
         // No settings hold: dim the whole control, glass included. Read Aloud leaves this off
-        // while it can't speak — `LongPressableRoundAction` disables the button (VoiceOver's
-        // "dimmed") and keeps the hold on a wrapper this does not cover.
+        // while it can't speak. The button inside is what VoiceOver dims, and the hold sits
+        // on an overlay this disable does not cover.
         .disabled(!action.isEnabled && action.settingsAction == nil)
+        .accessibilityLabel(action.accessibilityLabel)
+        // On the control the finger hits. A viewer on a view underneath the hold target never shows.
+        .accessibilityShowsLargeContentViewer {
+            Label(action.accessibilityLabel, systemImage: action.systemImage)
+        }
+        // VoiceOver cannot long-press. The action is offered while Read Aloud can't start.
+        .accessibilityActions {
+            if let settings = action.settingsAction {
+                Button("Read Aloud Settings", action: settings)
+            }
+        }
+        .accessibilityAddTraits(action.isEmphasized ? [.isSelected] : [])
     }
 
     @ViewBuilder
@@ -434,59 +446,25 @@ struct ReaderPhoneFanMenu: View {
     ///
     /// When the action can't run but still has a hold (Read Aloud with no voice), the button is
     /// disabled so VoiceOver says dimmed and a double-tap does not run it. The hold stays on an
-    /// enabled wrapper, and the settings accessibility action stays outside that disable.
-    /// One `Button` for every state: switching on `isEnabled` replaced the accessibility element
-    /// and VoiceOver lost the button (Give Kudos disables itself while the fan stays open).
+    /// overlay the disable does not cover. One `Button` for every state: switching on `isEnabled`
+    /// replaced the accessibility element and VoiceOver lost the button (Give Kudos disables
+    /// itself while the fan stays open).
     private struct LongPressableRoundAction<Content: View>: View {
         let action: ReaderFanRoundAction
         @ViewBuilder var content: () -> Content
         @State private var longPressedAt: Date?
 
-        /// Read Aloud, while it cannot speak. Its glyph is already dimmed; plain would fade it again.
-        private var keepsSettingsWhileDisabled: Bool {
-            !action.isEnabled && action.settingsAction != nil
-        }
-
         var body: some View {
-            if let settings = action.settingsAction {
-                // SwiftUI will not run a custom action on a disabled button: its handler returns
-                // false. This element stays the one VoiceOver focuses, dimmed or not.
-                readAloudAccess(settings)
-            } else {
-                accessible(roundControl)
-            }
-        }
-
-        private func readAloudAccess(_ settings: @escaping () -> Void) -> some View {
-            ZStack {
-                roundControl.accessibilityHidden(true)
-                ReaderFanReadAloudElement(
-                    label: action.accessibilityLabel,
-                    dimmed: !action.isEnabled,
-                    selected: action.isEmphasized,
-                    onSettings: settings
-                )
-                .accessibilityShowsLargeContentViewer {
-                    Label(action.accessibilityLabel, systemImage: action.systemImage)
-                }
-                settingsHoldTarget.allowsHitTesting(!action.isEnabled)
-            }
-        }
-
-        private var roundControl: some View {
+            // Overlay, not a ZStack: a flexible sibling takes the fan's leftover width and height.
             Button(action: performTap) { content() }
-                .buttonStyle(ReaderFanRoundButtonStyle(dimsWhenDisabled: !keepsSettingsWhileDisabled))
+                .buttonStyle(ReaderFanRoundButtonStyle(dimsWhenDisabled: action.settingsAction == nil))
                 .simultaneousGesture(settingsHold)
                 .disabled(!action.isEnabled)
-        }
-
-        private func accessible<V: View>(_ view: V) -> some View {
-            view
-                .accessibilityLabel(action.accessibilityLabel)
-                .accessibilityShowsLargeContentViewer {
-                    Label(action.accessibilityLabel, systemImage: action.systemImage)
+                .overlay {
+                    if action.settingsAction != nil {
+                        settingsHoldTarget.allowsHitTesting(!action.isEnabled)
+                    }
                 }
-                .accessibilityAddTraits(action.isEmphasized ? [.isSelected] : [])
         }
 
         private var settingsHoldTarget: some View {
@@ -518,57 +496,6 @@ struct ReaderPhoneFanMenu: View {
 
 /// File scope because a generic type cannot hold a static stored property.
 private let readerFanSuppressTapWindow: TimeInterval = 1.0
-
-/// The VoiceOver element for Read Aloud. A disabled SwiftUI button reports dimmed, and its
-/// settings action then does not run. This view reports both, and it is not rebuilt when
-/// `dimmed` changes.
-private struct ReaderFanReadAloudElement: UIViewRepresentable {
-    var label: String
-    var dimmed: Bool
-    var selected: Bool
-    var onSettings: () -> Void
-
-    func makeUIView(context: Context) -> Element {
-        let element = Element()
-        element.isUserInteractionEnabled = false
-        return element
-    }
-
-    func updateUIView(_ element: Element, context: Context) {
-        element.label = label
-        element.dimmed = dimmed
-        element.selected = selected
-        element.onSettings = onSettings
-        element.refresh()
-    }
-
-    final class Element: UIView {
-        var label = ""
-        var dimmed = false
-        var selected = false
-        var onSettings: () -> Void = {}
-
-        override var isAccessibilityElement: Bool {
-            get { true }
-            set {}
-        }
-
-        func refresh() {
-            accessibilityLabel = label
-            var traits: UIAccessibilityTraits = .button
-            if dimmed { traits.insert(.notEnabled) }
-            if selected { traits.insert(.selected) }
-            accessibilityTraits = traits
-            let settings = onSettings
-            accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: "Read Aloud Settings") { _ in
-                    settings()
-                    return true
-                }
-            ]
-        }
-    }
-}
 
 /// One label either way, so the button is not rebuilt when `isEnabled` changes.
 /// `ButtonStyle`, not `PrimitiveButtonStyle`: a primitive style that returns only the label

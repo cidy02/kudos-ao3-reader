@@ -427,10 +427,12 @@ extension ReaderPhoneChromeTests {
         #expect(ReaderPhoneFanMenu.widths(roundCount: 3, available: .infinity).pill == 250)
     }
 
-    /// T-649: an unavailable Read Aloud is dimmed, and VoiceOver's "Read Aloud Settings" still runs.
-    /// Deleting `.button` or the `.notEnabled` insert in `ReaderFanReadAloudElement.refresh` fails
-    /// the trait checks. Deleting the "Read Aloud Settings" action there leaves it unreachable.
-    /// Restoring the "Unavailable" hint fails the hint check.
+    /// T-649: an unavailable Read Aloud is a dimmed button the same size as its siblings, and
+    /// VoiceOver's "Read Aloud Settings" still runs. Deleting `.disabled(!action.isEnabled)` on
+    /// the `Button` in `LongPressableRoundAction.body` drops `.notEnabled`. Deleting the
+    /// "Read Aloud Settings" button in `roundActionButton` leaves it unreachable. Restoring the
+    /// "Unavailable" hint fails the hint check. A `ZStack` in place of that button's overlay
+    /// makes this frame differ from "Lock rotation".
     @Test func anUnavailableReadAloudInTheFanIsDimmedAndItsSettingsStayReachable() async throws {
         final class Flags { var spoke = false; var openedSettings = false }
         let flags = Flags()
@@ -470,6 +472,7 @@ extension ReaderPhoneChromeTests {
         let given = ReaderEndCopy.kudosButtonTitle(given: true)
         #expect(fan.traits[given]?.contains(.notEnabled) == true)
         #expect(fan.traits["Lock rotation"]?.contains(.notEnabled) == false)
+        try Self.expectSameFanButtonSize("Read aloud", as: "Lock rotation", in: fan)
 
         let settings = try await host.activate("Read Aloud Settings")
         #expect(settings)
@@ -478,6 +481,40 @@ extension ReaderPhoneChromeTests {
 
         _ = try await host.activate("Read aloud")
         #expect(!flags.spoke)
+    }
+
+    /// T-649: an enabled Read Aloud is the SwiftUI button, so assistive tech can start it, and
+    /// disabling it keeps that same element. Deleting `action.action()` in `performTap` leaves
+    /// the tap uncounted. Branching `LongPressableRoundAction.body` on `isEnabled` builds a new
+    /// element and fails the identity check. Unrun — build-check does not execute tests.
+    @Test func anEnabledReadAloudInTheFanActivatesAndStaysTheSameButton() async throws {
+        let flags = FanReadAloudFlags()
+        let host = try SweepWindow(
+            root: AnyView(FanReadAloudEnablementHost(flags: flags)),
+            size: CGSize(width: 390, height: 844)
+        )
+        defer { host.close() }
+
+        let before = try await host.read(until: "Read aloud", attempts: 12)
+        let element = try #require(before.named["Read aloud"]?.first)
+        let id = ObjectIdentifier(element)
+        #expect(before.traits["Read aloud"]?.contains(.button) == true)
+        #expect(before.traits["Read aloud"]?.contains(.notEnabled) == false)
+        try Self.expectSameFanButtonSize("Read aloud", as: "Lock rotation", in: before)
+
+        let started = try await host.activate("Read aloud")
+        #expect(started)
+        #expect(flags.spoke == 1)
+        #expect(flags.openedSettings == 0)
+
+        let after = try await host.read(until: "Read aloud", attempts: 12)
+        let alive = after.named.values.joined().contains { ObjectIdentifier($0) == id }
+        #expect(alive)
+        #expect(after.traits["Read aloud"]?.contains(.notEnabled) == true)
+        let stopped = try await host.activate("Read aloud")
+        #expect(!stopped)
+        #expect(flags.spoke == 1)
+        try Self.expectSameFanButtonSize("Read aloud", as: "Lock rotation", in: after)
     }
 
     /// T-649: Give Kudos disables itself while the fan stays open. The button has to be the same
@@ -598,6 +635,17 @@ extension ReaderPhoneChromeTests {
         }
     }
 
+    /// `frames(of:)` skips `.notEnabled`, so a dimmed Read Aloud is only in `named`.
+    private static func expectSameFanButtonSize(
+        _ label: String, as sibling: String, in surface: SweepSurface
+    ) throws {
+        let button = try #require(surface.named[label]?.first?.accessibilityFrame)
+        let other = try #require(surface.named[sibling]?.first?.accessibilityFrame)
+        #expect(!button.isEmpty && !other.isEmpty)
+        #expect(abs(button.width - other.width) <= 1)
+        #expect(abs(button.height - other.height) <= 1)
+    }
+
     private static func expectFullWidthSlider(in surface: SweepSurface, merged: Bool) throws {
         let label = try #require(surface.named.keys.first { $0.hasPrefix("Contents") })
         let contents = try #require(surface.named[label]?.first?.accessibilityFrame)
@@ -684,6 +732,44 @@ extension ReaderPhoneChromeTests {
 @MainActor
 private final class FanTapCount {
     var count = 0
+}
+
+/// Read Aloud flips from available to unavailable without leaving the fan.
+@MainActor
+private final class FanReadAloudFlags {
+    var spoke = 0
+    var openedSettings = 0
+}
+
+@MainActor
+private struct FanReadAloudEnablementHost: View {
+    let flags: FanReadAloudFlags
+    @State private var enabled = true
+
+    var body: some View {
+        let readAloud = ReaderFanRoundAction(
+            id: "readAloud", systemImage: "waveform", accessibilityLabel: "Read aloud",
+            isEnabled: enabled,
+            action: {
+                flags.spoke += 1
+                enabled = false
+            }
+        ).withSettingsAction { flags.openedSettings += 1 }
+        let rotation = ReaderFanRoundAction(
+            id: "rotationLock", systemImage: "lock.open.rotation", accessibilityLabel: "Lock rotation",
+            action: {}
+        )
+        ReaderPhoneFanMenu(
+            isOpen: .constant(true),
+            menu: ReaderFanMenu(
+                pills: [], shareURL: nil, roundActions: [readAloud, rotation], accentColor: .red
+            ),
+            reduceMotion: true,
+            availableWidth: 320
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .padding(24)
+    }
 }
 
 @MainActor
