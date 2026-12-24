@@ -13,6 +13,7 @@ import io.github.cidy02.kudos.network.ao3.AO3Result
 import io.github.cidy02.kudos.network.ao3.work.AO3EpubDownloader
 import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadataRepository
 import java.nio.file.Files
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -175,7 +176,7 @@ class LocalImportOutcomeTest {
     @Test fun twoWindowsImportingTheSameFileMakeOneWork() = runBlocking {
         val bytes = sampleEpub()
         val results = listOf("left.epub", "right.epub").map { name ->
-            kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+            async(kotlinx.coroutines.Dispatchers.IO) {
                 ExternalFileImport.exclusive { import(name, bytes) }
             }
         }.map { it.await() }
