@@ -82,6 +82,11 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// or that was cancelled before the new spread exists, must not keep writing
     /// and must not leave the presented page cleared.
     private var openGeneration = 0
+    /// The navigator whose spreads are loading, and the `openGeneration` it was
+    /// attached under. A settle is applied only while that pair is still current,
+    /// so the open it replaced cannot write the book.
+    private var callbackNavigator: EPUBNavigatorViewController?
+    private var locatorCallbackGeneration = 0
     /// Forward edge tap or key. The view sets this to the same end-card decision
     /// as the swipe. Nil turns the page.
     var consumeForwardPageTurn: (() -> Bool)?
@@ -784,7 +789,12 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
                 _ = stopOpenIfSupersededOrCancelled(snapshot, forceCancel: true)
                 return
             }
-            if stopOpenIfSupersededOrCancelled(snapshot) { return }
+            if stopOpenIfSupersededOrCancelled(snapshot) {
+                // The spreads may already be loading. Drop the delegate so a
+                // late settle cannot write the book this open no longer owns.
+                detachUnusedNavigator(opened.navigator)
+                return
+            }
             publishOpenedOutline(opened, presentationGeneration: presentationGeneration)
         } catch {
             // A cancelled recreate is not a broken book. Setting the page presented
@@ -822,8 +832,11 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     }
 
     /// Fetches the publication, navigator and position list without writing them
-    /// onto the book. The view stays unloaded: Readium's first location arrives
-    /// from `viewDidLoad`, and that must not run for an open that will be discarded.
+    /// onto the book. The view starts loading before the position fetch so a jump
+    /// in the moment `open` returns is not racing a navigator that has not built
+    /// its spreads yet. The delegate is set first, or that load misses
+    /// `setupUserScripts` and the first location. Book fields stay unpublished
+    /// until `open` has checked this open is still current.
     private func loadOpenedOutline(
         _ request: OpenRequest, snapshot: OpenSnapshot
     ) async throws -> OpenedOutline? {
@@ -848,8 +861,19 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         // The spoken-word mark is on the page being read for a moment: it must not
         // empty the page-turn cache on every utterance (BUG-14).
         navigator.transientDecorationGroups = [Self.speechDecorationGroup]
+        // Overlaps Readium's own position load and the first spread with the
+        // fetches below. Starting the view only at publish left a jump made as
+        // soon as `open` returned racing that first spread, so the opening
+        // place was the one that settled.
+        callbackNavigator = navigator
+        locatorCallbackGeneration = snapshot.generation
+        navigator.delegate = self
+        _ = navigator.view
         let tocLinks = await (try? publication.tableOfContents().get()) ?? []
-        if stopOpenIfSupersededOrCancelled(snapshot) { return nil }
+        if stopOpenIfSupersededOrCancelled(snapshot) {
+            detachUnusedNavigator(navigator)
+            return nil
+        }
         let positions = await (try? publication.positionsByReadingOrder().get()) ?? []
         return OpenedOutline(
             publication: publication,
@@ -863,9 +887,10 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         )
     }
 
-    /// Commits a loaded outline. The view loads here, after `sections` is set, so
-    /// the first viewport can already be a chapter end. Nothing in this function
-    /// runs for a superseded or cancelled open.
+    /// Commits a loaded outline. The view is already loading; `sections` is set
+    /// here, before the viewport is applied, so a chapter end reached during
+    /// the fetch is not resolved against an empty outline. Nothing in this
+    /// function runs for a superseded or cancelled open.
     private func publishOpenedOutline(_ opened: OpenedOutline, presentationGeneration: Int) {
         if let publication = opened.publication {
             self.publication = publication
@@ -879,8 +904,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         positionsByReadingOrder = opened.positions
         highlightTapsInstalled = false
         if let navigator = opened.navigator {
-            // Delegate before the view loads, or the first location is missed
-            // (`paginationViewDidUpdateViews`).
+            // Already set before the view loaded. Kept here so a publish that
+            // follows a path which did not attach it still receives locations.
             navigator.delegate = self
             self.navigator = navigator
             // After the navigator exists. The legacy tap callback is already
@@ -921,6 +946,24 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         }
         #endif
         Log.epub.info("Opened EPUB (Readium): \(self.toc.count) TOC entries")
+        if let navigator = opened.navigator {
+            applyOpenedViewport(navigator.viewport)
+        }
+    }
+
+    /// Stops a navigator this open did not publish from delivering settles.
+    /// A newer open may already have attached its own navigator; that one stays.
+    private func detachUnusedNavigator(_ navigator: EPUBNavigatorViewController?) {
+        navigator?.delegate = nil
+        if navigator === callbackNavigator {
+            callbackNavigator = nil
+        }
+    }
+
+    /// True when `nav` is the navigator attached for the open that still owns the book.
+    private func acceptsCallback(from nav: AnyObject) -> Bool {
+        guard let callbackNavigator, nav === callbackNavigator else { return false }
+        return locatorCallbackGeneration == openGeneration
     }
 
     /// Page that was on screen when `open` started. Restored if that open is
@@ -1156,6 +1199,10 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     // MARK: EPUBNavigatorDelegate
 
     func navigator(_ nav: Navigator, locationDidChange locator: Locator) {
+        // The spreads start loading before this open publishes. A newer open
+        // bumps `openGeneration`; a settle from the one it replaced must not
+        // write the book.
+        guard acceptsCallback(from: nav) else { return }
         // Belt-and-braces sweep after a page settles. Creation-time wrap
         // is the setter hook in ReaderWebIsolation.
         if let view = navigator?.view {
@@ -1527,9 +1574,17 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     }
 
     /// Arrival offers the tab. Only the exact publication end may finish a work.
-    func navigator(_: any ViewportObservingNavigator, viewportDidChange viewport: NavigatorViewport?) {
+    func navigator(_ nav: any ViewportObservingNavigator, viewportDidChange viewport: NavigatorViewport?) {
+        guard acceptsCallback(from: nav) else { return }
         // Same freeze/exit gate as locator — dismiss must not flip completion.
         guard !isLocatorIngestionBlocked else { return }
+        applyOpenedViewport(viewport)
+    }
+
+    /// The first viewport can arrive while `open` is still fetching positions,
+    /// before `sections` exists. That one is applied again from `publishOpenedOutline`.
+    private func applyOpenedViewport(_ viewport: NavigatorViewport?) {
+        guard !sections.isEmpty || !readingOrder.isEmpty else { return }
         let atEnd = ReadiumReaderCompletion.isAtEnd(viewport: viewport, readingOrder: readingOrder)
         let boundary = ReaderEndState.Boundary.resolve(
             atPublicationEnd: atEnd,
@@ -1561,7 +1616,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     }
 
     /// The only delegate method without a default implementation.
-    func navigator(_: Navigator, presentError error: NavigatorError) {
+    func navigator(_ nav: Navigator, presentError error: NavigatorError) {
+        guard acceptsCallback(from: nav) else { return }
         phase = .failed(error.localizedDescription)
     }
 
