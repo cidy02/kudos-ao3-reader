@@ -39,22 +39,34 @@ extension SkeletonHandoffTests {
     /// The first thing drawn is inside the heading's first line, not a row below it.
     @MainActor @Test(arguments: [DynamicTypeSize.large, .accessibility5])
     func theSkeletonStartsOnThePagesFirstLineAndTheWaitingLineMovesNoRow(size: DynamicTypeSize) throws {
-        let plain = try drawnRows(waiting: 0, size: size)
-        let held = try drawnRows(waiting: 1, size: size)
-        let slot = height(WorkDetailSkeletonKicker(), size: size)
-        let top = WorkDetailPresentation.headingTopInset
+        // Everything here is in pixels of one renderer. `ScaledMetric` rounds to the
+        // display scale, so a slot measured at another scale is another height.
+        let plain = try pixelRows(WorkDetailSkeleton(), waiting: 0, size: size)
+        let held = try pixelRows(WorkDetailSkeleton(), waiting: 1, size: size)
+        let slot = try pixelRows(WorkDetailSkeletonKicker(), waiting: 0, size: size).count
+        let line = try pixelRows(
+            Text("Waiting on AO3…").font(.footnote).lineLimit(1), waiting: 0, size: size
+        ).count
+        let top = Int(WorkDetailPresentation.headingTopInset * renderScale)
 
-        let first = try #require(plain.firstIndex { row in row.contains { $0 > 8 } })
-        #expect(CGFloat(first) >= top)
-        #expect(CGFloat(first) < top + slot / 2)
+        let first = try #require(plain.firstIndex(where: isDrawn))
+        #expect(first >= top)
+        #expect(first < top + slot / 2)
 
-        // The line is drawn, it stays inside its slot, and every row under it is
-        // the same pixels.
+        // The line is drawn and stays inside its slot: nothing shows between the
+        // slot and the title, with or without it. From the title down, every row
+        // is the same pixels. (Bools, so a failure does not print the images.)
+        let slotEnd = top + slot
+        let title = try #require(plain.indices.dropFirst(slotEnd).first { isDrawn(plain[$0]) })
+        let lineShows = plain.prefix(slotEnd) != held.prefix(slotEnd)
+        let lineLeavesSlot = held[slotEnd ..< title].contains(where: isDrawn)
+        let rowsBelowMatch = plain.dropFirst(title) == held.dropFirst(title)
         #expect(plain.count == held.count)
-        let slotEnd = Int((top + slot).rounded(.up))
-        #expect(plain.prefix(slotEnd) != held.prefix(slotEnd))
-        #expect(plain.dropFirst(slotEnd) == held.dropFirst(slotEnd))
-        #expect(height(Text("Waiting on AO3…").font(.footnote).lineLimit(1), size: size) <= slot)
+        #expect(title > slotEnd)
+        #expect(lineShows)
+        #expect(!lineLeavesSlot)
+        #expect(rowsBelowMatch)
+        #expect(line <= slot)
     }
 
     /// Each block is as tall as what replaces it, so the next one starts in place too.
@@ -108,8 +120,11 @@ extension SkeletonHandoffTests {
         #expect(abs(placeholder - page) <= 1, "\(name) at \(size): \(placeholder) against \(page)")
     }
 
+    /// The height a `List` row or a scroll view gives the view: its own. Neither
+    /// offers a height, and the stats card's column rules fill any that is offered.
     @MainActor private func height(_ view: some View, size: DynamicTypeSize, width: CGFloat? = nil) -> CGFloat {
         let host = UIHostingController(rootView: view
+            .fixedSize(horizontal: false, vertical: true)
             .environment(ThemeManager())
             .environment(AppRouter())
             .environment(DownloadQueue())
@@ -117,10 +132,20 @@ extension SkeletonHandoffTests {
         return host.sizeThatFits(in: CGSize(width: width ?? contentWidth, height: 10_000)).height
     }
 
-    /// The skeleton's alpha, one array per point row, with the pulse held at rest.
-    @MainActor private func drawnRows(waiting: Double, size: DynamicTypeSize) throws -> [[UInt8]] {
+    /// A phone's own scale.
+    private var renderScale: CGFloat { 3 }
+
+    /// Any pixel past the faint edge antialiasing leaves beside a rounded bar.
+    private func isDrawn(_ row: Data) -> Bool {
+        stride(from: row.startIndex + 3, to: row.endIndex, by: 4).contains { row[$0] > 8 }
+    }
+
+    /// The view's RGBA pixels, one `Data` per pixel row, with the pulse held at rest.
+    @MainActor private func pixelRows(
+        _ view: some View, waiting: Double, size: DynamicTypeSize
+    ) throws -> [Data] {
         let now = Date(timeIntervalSinceReferenceDate: 10_000)
-        let content = WorkDetailSkeleton()
+        let content = view
             .frame(width: contentWidth)
             .environment(\.skeletonWaitingLine, SkeletonWaitingLineState(opacity: waiting, fadeDuration: nil))
             .environment(\.skeletonPulseClock, SkeletonPulseClock(
@@ -129,7 +154,7 @@ extension SkeletonHandoffTests {
             .environment(ThemeManager())
             .dynamicTypeSize(size)
         let renderer = ImageRenderer(content: content)
-        renderer.scale = 1
+        renderer.scale = renderScale
         // ImageRenderer's first pass can be blank.
         _ = renderer.cgImage
         let image = try #require(renderer.cgImage)
@@ -143,9 +168,8 @@ extension SkeletonHandoffTests {
             ))
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }
-        return (0..<image.height).map { row in
-            (0..<image.width).map { bytes[(row * image.width + $0) * 4 + 3] }
-        }
+        let rowLength = image.width * 4
+        return (0..<image.height).map { Data(bytes[$0 * rowLength ..< ($0 + 1) * rowLength]) }
     }
 }
 
