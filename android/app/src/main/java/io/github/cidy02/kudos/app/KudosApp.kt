@@ -322,23 +322,19 @@ fun KudosApp(
                 container.workRepository.observeWork(id).collect { value = it }
             }
             val reveal by container.privacyGate.state.collectAsState()
-            val work = noticeWork
-            ExternalImportResultSheet(
+            ExternalImportResultHost(
                 notice = notice,
-                work = work,
-                concealed = work != null && ExternalImportNotices.conceals(work, settings.privacy, reveal),
-                onReveal = { work?.let { container.privacyGate.reveal(it.id, activity) } },
+                work = noticeWork,
+                privacy = settings.privacy,
+                reveal = reveal,
+                currentWork = { noticeWork },
+                currentReveal = { container.privacyGate.state.value },
+                onReveal = { workId -> container.privacyGate.reveal(workId, activity) },
                 onDone = { importNotice = null },
-                onRead = { workId ->
-                    // Checked again at the tap, as iOS `readNow`: never a covered or deleted work.
-                    val current = noticeWork
-                    if (current != null && current.id == workId && !current.isDeleted &&
-                        !ExternalImportNotices.conceals(current, settings.privacy, container.privacyGate.state.value)
-                    ) {
-                        importNotice = null
-                        nextReaderToken += 1
-                        readerRequest = ImportedReaderRequest(workId, nextReaderToken)
-                    }
+                onReadNow = { workId ->
+                    importNotice = null
+                    nextReaderToken += 1
+                    readerRequest = ImportedReaderRequest(workId, nextReaderToken)
                 }
             )
         }

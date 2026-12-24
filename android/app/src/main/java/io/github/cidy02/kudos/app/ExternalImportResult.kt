@@ -178,6 +178,19 @@ internal object ExternalImportNotices {
     }
 
     /**
+     * The work Read Now may open at the tap, or null (iOS `readNow`): checked again with the work
+     * and the reveals as they are at that moment, never a covered, deleted or different work.
+     */
+    fun readNowTarget(
+        workId: String,
+        current: SavedWork?,
+        privacy: PrivacySettings,
+        reveal: PrivacyRevealState
+    ): String? = workId.takeIf {
+        current != null && current.id == workId && !current.isDeleted && !conceals(current, privacy, reveal)
+    }
+
+    /**
      * Whether Hide Mature covers [work] on the result sheet: the Library's rule
      * ([LibraryPrivacy.isConcealed]), and also iOS's `isPrivacyUndetermined`: an AO3-backed copy
      * with no rating stays covered until revealed (`ConcealedWorkSweepTests.unratedFeedbackStaysCovered`).

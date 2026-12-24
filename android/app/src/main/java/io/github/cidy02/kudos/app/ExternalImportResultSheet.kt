@@ -47,6 +47,36 @@ import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 
 /**
+ * The result sheet as the shell shows it (SHELL-13 fix round 1, review P3-4): decides from the
+ * privacy settings and the reveals whether [work] is covered, and checks Read Now again at the
+ * tap against [currentWork] and [currentReveal], read at that moment (iOS `readNow`). Split out of
+ * `KudosApp` so a test can drive the rule the shell uses rather than a precomputed flag.
+ */
+@Composable
+internal fun ExternalImportResultHost(
+    notice: ExternalImportNotice,
+    work: SavedWork?,
+    privacy: io.github.cidy02.kudos.core.model.PrivacySettings,
+    reveal: PrivacyRevealState,
+    currentWork: () -> SavedWork?,
+    currentReveal: () -> PrivacyRevealState,
+    onReveal: (workId: String) -> Unit,
+    onDone: () -> Unit,
+    onReadNow: (workId: String) -> Unit
+) {
+    ExternalImportResultSheet(
+        notice = notice,
+        work = work,
+        concealed = work != null && ExternalImportNotices.conceals(work, privacy, reveal),
+        onReveal = { work?.let { onReveal(it.id) } },
+        onDone = onDone,
+        onRead = { workId ->
+            ExternalImportNotices.readNowTarget(workId, currentWork(), privacy, currentReveal())?.let(onReadNow)
+        }
+    )
+}
+
+/**
  * SHELL-13, iOS `ExternalImportResultView` (App/ExternalImportResultView.swift): what an import
  * did, the work it brought in, Done, and Read Now.
  *

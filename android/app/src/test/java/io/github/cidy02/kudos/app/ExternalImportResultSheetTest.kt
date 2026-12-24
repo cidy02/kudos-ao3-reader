@@ -116,6 +116,78 @@ class ExternalImportResultSheetTest {
         assertTrue(compose.onAllNodes(androidx.compose.ui.test.hasTestTag(READ_NOW_TAG)).fetchSemanticsNodes().isEmpty())
     }
 
+    // Fix round 1, review P3-4: the rule the shell itself uses (ExternalImportResultHost, which
+    // KudosApp composes), so a broken covered computation or a dropped tap re-check fails here.
+    private val hideOn = io.github.cidy02.kudos.core.model.PrivacySettings(hideMatureContent = true)
+    private val off = io.github.cidy02.kudos.core.model.PrivacySettings(hideMatureContent = false)
+    private val revealed = PrivacyRevealState(revealedIds = setOf(work.id))
+    private var revealedIds: List<String> = emptyList()
+
+    private fun host(
+        privacy: io.github.cidy02.kudos.core.model.PrivacySettings,
+        reveal: PrivacyRevealState,
+        currentWork: () -> SavedWork? = { work },
+        currentReveal: () -> PrivacyRevealState = { reveal }
+    ) {
+        compose.setContent {
+            KudosTheme(KudosThemeMode.Light) {
+                ExternalImportResultHost(
+                    notice = notice,
+                    work = work,
+                    privacy = privacy,
+                    reveal = reveal,
+                    currentWork = currentWork,
+                    currentReveal = currentReveal,
+                    onReveal = { revealedIds = revealedIds + it },
+                    onDone = { done += 1 },
+                    onReadNow = { read = it }
+                )
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasTestTag(DONE_TAG)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun readNowShown() =
+        compose.onAllNodes(androidx.compose.ui.test.hasTestTag(READ_NOW_TAG)).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun theShellCoversAMatureWorkWithHideMatureOnAndRevealsItThroughTheGate() {
+        host(hideOn, PrivacyRevealState())
+        compose.onNodeWithText("Hidden mature work").assertExists()
+        assertTrue(nodesWithText(title).isEmpty())
+        assertTrue(!readNowShown())
+        compose.onNodeWithTag(CONCEALED_ROW_TAG).performClick()
+        compose.runOnIdle { assertEquals(listOf(work.id), revealedIds) }
+    }
+
+    @Test fun theShellShowsTheWorkWhenHideMatureIsOff() {
+        host(off, PrivacyRevealState())
+        compose.onNodeWithText(title).assertExists()
+        assertTrue(readNowShown())
+    }
+
+    @Test fun theShellShowsARevealedWork() {
+        host(hideOn, revealed)
+        compose.onNodeWithText(title).assertExists()
+        compose.onNodeWithTag(READ_NOW_TAG).performClick()
+        compose.runOnIdle { assertEquals(work.id, read) }
+    }
+
+    @Test fun readNowChecksTheRevealAgainAtTheTap() {
+        // Drawn while revealed; the reveal is gone by the tap (the app went to the background).
+        host(hideOn, revealed, currentReveal = { PrivacyRevealState() })
+        compose.onNodeWithTag(READ_NOW_TAG).performClick()
+        compose.onNodeWithTag(WORK_ROW_TAG).performClick()
+        compose.runOnIdle { assertNull(read) }
+    }
+
+    @Test fun readNowChecksTheWorkAgainAtTheTap() {
+        host(off, PrivacyRevealState(), currentWork = { work.copy(isDeleted = true) })
+        compose.onNodeWithTag(READ_NOW_TAG).performClick()
+        compose.runOnIdle { assertNull(read) }
+    }
+
     private fun nodesWithText(text: String) = compose.onAllNodes(
         androidx.compose.ui.test.hasText(text, substring = true), useUnmergedTree = true
     ).fetchSemanticsNodes()
