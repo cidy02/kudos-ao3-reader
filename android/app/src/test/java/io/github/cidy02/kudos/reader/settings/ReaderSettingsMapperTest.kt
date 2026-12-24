@@ -172,9 +172,34 @@ class ReaderSettingsMapperTest {
         assertEquals("serif", mapper.map(ReaderSettings(readerFontId = "nyserif"), AppSettings()).fontFamily)
         assertEquals("sans-serif", mapper.map(ReaderSettings(readerFontId = "avenir"), AppSettings()).fontFamily)
         assertEquals("monospace", mapper.map(ReaderSettings(readerFontId = "menlo"), AppSettings()).fontFamily)
-        io.github.cidy02.kudos.core.model.ReaderFontCatalog.builtIns.forEach { option ->
-            assertTrue(mapper.map(ReaderSettings(readerFontId = option.id), AppSettings())
+        io.github.cidy02.kudos.core.model.ReaderFontCatalog.builtInIds.forEach { id ->
+            assertTrue(mapper.map(ReaderSettings(readerFontId = id), AppSettings())
                 .fontDeclarations.all { it.fontPath != null })
+        }
+    }
+
+    // READ-14, iOS ReadiumReaderTests: `fontFamily(for: system) == "-apple-system"`. iOS always
+    // applies the chosen family, System included (its system UI font, sans-serif), and falls back
+    // to System for an id it doesn't have (`ReaderFontOption.current`). Android's System is its
+    // system sans-serif, so the page shows what the picker names instead of the book's own font.
+    @Test fun systemAndUnknownIdsReadAsTheSystemSansSerif() {
+        for (id in listOf("system", "default", "", "comic-sans", "SYSTEM")) {
+            assertEquals(id, "sans-serif", mapper.map(ReaderSettings(readerFontId = id), AppSettings()).fontFamily)
+        }
+        // An imported font whose file is gone reads as System too, not as a family with no face.
+        assertEquals("sans-serif", mapper.map(ReaderSettings(readerFontId = "custom:gone.ttf"), AppSettings(),
+            fontPathResolver = { null }).fontFamily)
+    }
+
+    // READ-14: every iOS id reads as exactly the family its picker row names.
+    @Test fun everyStoredIdReadsAsTheFamilyOfTheRowThatCoversIt() {
+        val rowFamily = mapOf("System" to "sans-serif", "Serif" to "serif",
+            "Sans Serif" to "sans-serif", "Monospace" to "monospace")
+        io.github.cidy02.kudos.core.model.ReaderFontCatalog.builtInIds.forEach { id ->
+            val row = io.github.cidy02.kudos.core.model.ReaderFontCatalog.builtIns.single { it.isChosen(id) }
+            assertEquals(id, rowFamily.getValue(row.name),
+                mapper.map(ReaderSettings(readerFontId = id), AppSettings()).fontFamily)
+            assertEquals(id, rowFamily.getValue(row.name), ReaderSettingsMapper.builtInFamily(id))
         }
     }
 
@@ -185,10 +210,10 @@ class ReaderSettingsMapperTest {
             app = AppSettings()
         )
 
-        assertEquals(null, prefs.fontFamily)
-        io.github.cidy02.kudos.core.model.ReaderFontCatalog.builtIns.forEach { option ->
+        assertEquals("sans-serif", prefs.fontFamily)
+        io.github.cidy02.kudos.core.model.ReaderFontCatalog.builtInIds.forEach { id ->
             assertEquals(prefs.fontDeclarations,
-                mapper.map(ReaderSettings(readerFontId = option.id), AppSettings()).fontDeclarations)
+                mapper.map(ReaderSettings(readerFontId = id), AppSettings()).fontDeclarations)
         }
     }
 }

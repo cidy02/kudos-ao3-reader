@@ -1375,7 +1375,10 @@ internal fun ReaderDisplaySheet(
     // iOS offers the two-page spread on iPad and Mac, never on a phone. It also shows here while
     // it is on, so a phone that has it on can turn it off.
     val wide = LocalConfiguration.current.screenWidthDp >= 600
-    val currentFontId = preferences.fontFamily ?: "system"
+    // The stored id, as iOS writes it: the page's family ("serif") no longer names the row once
+    // the settings flow has mapped it (READ-14).
+    val storedSettings by settingsRepository.settings.collectAsState(initial = null)
+    val currentFontId = storedSettings?.reader?.readerFontId ?: preferences.fontFamily ?: "system"
     CompositionLocalProvider(LocalSettingsFormGround provides (tokens.theme != ReaderTheme.Light)) {
     listeningContent { speechContent ->
         Column(
@@ -1505,15 +1508,19 @@ internal fun ReaderDisplaySheet(
                         if (index > 0) SubjectRowSeparator()
                         SubjectFormRow(
                             label = option.name,
-                            onClick = { onFontFamilyChange(if (option.id == "system") null else option.id) },
+                            onClick = {
+                                val id = option.idToStore(currentFontId)
+                                onFontFamilyChange(if (id == "system") null else id)
+                            },
                             trailing = {
-                                if (currentFontId == option.id) {
+                                if (option.isChosen(currentFontId)) {
                                     Icon(Icons.Filled.Check, contentDescription = "Selected", tint = tokens.accentInk)
                                 }
                             }
                         )
                     }
                 }
+                io.github.cidy02.kudos.settings.ReaderFontsFootnote()
             }
         }
     }

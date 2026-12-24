@@ -12,7 +12,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -25,11 +27,15 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.cidy02.kudos.core.model.KudosSettings
+import io.github.cidy02.kudos.core.model.ReaderFontCatalog
 import io.github.cidy02.kudos.data.local.KudosDatabase
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.CustomFontRepository
 import io.github.cidy02.kudos.files.FontFileStore
 import io.github.cidy02.kudos.reader.settings.ReaderPreferences
+import io.github.cidy02.kudos.reader.settings.ReaderSettingsMapper
+import io.github.cidy02.kudos.testing.IdlingRoomExecutor
+import io.github.cidy02.kudos.testing.onExecutor
 import java.io.File
 import java.nio.file.Files
 import java.time.temporal.ChronoUnit
@@ -53,6 +59,8 @@ class ReaderFontSectionTest {
     private lateinit var root: File
     private lateinit var fonts: CustomFontRepository
     private lateinit var context: Context
+    private val roomExecutor = IdlingRoomExecutor()
+    private val fontChanges = mutableListOf<String?>()
     private val dataStore = object : DataStore<Preferences> {
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
@@ -71,17 +79,23 @@ class ReaderFontSectionTest {
 
     @Before fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).allowMainThreadQueries().build()
+        // Prefer the v2 rule with the test database on its own idling executor (LESSONS, TEST-FLAKES-2).
+        database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).allowMainThreadQueries()
+            .onExecutor(roomExecutor).build()
+        compose.registerIdlingResource(roomExecutor)
         root = Files.createTempDirectory("reader-font-section").toFile()
         fonts = CustomFontRepository(database.customFontDao(), FontFileStore(root.toPath()), settings)
     }
 
     @After fun tearDown() {
+        compose.unregisterIdlingResource(roomExecutor)
         database.close()
+        roomExecutor.shutdown()
         root.deleteRecursively()
     }
 
-    private fun showReaderFonts() {
+    /** [mapped]: the page's preferences as the app gives them, whose font is a family, not an id. */
+    private fun showReaderFonts(withFontRepository: Boolean = true, mapped: Boolean = false) {
         compose.setContent {
             val saved by settings.settings.collectAsState(initial = KudosSettings.Defaults)
             val scope = rememberCoroutineScope()
@@ -89,11 +103,16 @@ class ReaderFontSectionTest {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                 MaterialTheme {
                     ReaderDisplaySheet(
-                        preferences = ReaderPreferences(fontFamily = saved.reader.readerFontId),
-                        settingsRepository = settings, customFontRepository = fonts,
+                        preferences = if (mapped) ReaderSettingsMapper().map(saved.reader, saved.app)
+                            else ReaderPreferences(fontFamily = saved.reader.readerFontId),
+                        settingsRepository = settings,
+                        customFontRepository = fonts.takeIf { withFontRepository },
                         listeningContent = { frame -> frame {} },
                         keepScreenAwake = false, onFontSizeChange = {}, onThemeChange = {},
-                        onFontFamilyChange = { id -> scope.launch { settings.updateReaderFontId(id ?: "system") } }
+                        onFontFamilyChange = { id ->
+                            fontChanges += id
+                            scope.launch { settings.updateReaderFontId(id ?: "system") }
+                        }
                     )
                 }
             }
@@ -145,5 +164,50 @@ class ReaderFontSectionTest {
         }
         compose.onNodeWithText("Imported 1 fonts", substring = true).performScrollTo().assertExists()
         compose.onNodeWithText("Keeping it would stop your library backup from restoring.", substring = true).assertExists()
+    }
+
+    private fun storedFontId() = runBlocking { settings.snapshot().reader.readerFontId }
+
+    /**
+     * READ-14: the list names the families Android has, never an Apple font it doesn't render;
+     * an iPhone's Palatino shows as Serif and a tap on Serif keeps "palatino" as iOS wrote it.
+     */
+    @Test fun settingsFontListShowsAndroidFamiliesAndKeepsTheIdAnIphoneStored() =
+        checkAndroidFamilies(withFontRepository = true)
+
+    /** The same for the reader's own list, shown when it has no font store. */
+    @Test fun readerBuiltInFontListShowsAndroidFamiliesAndKeepsTheIdAnIphoneStored() =
+        checkAndroidFamilies(withFontRepository = false)
+
+    private fun checkAndroidFamilies(withFontRepository: Boolean) {
+        runBlocking { settings.updateReaderFontId("palatino") }
+        showReaderFonts(withFontRepository = withFontRepository, mapped = true)
+        for (label in listOf("System", "Serif", "Sans Serif", "Monospace")) {
+            compose.onNodeWithText(label).performScrollTo().assertExists()
+        }
+        for (apple in listOf("New York", "Georgia", "Palatino", "Times New Roman", "Helvetica Neue", "Avenir", "Menlo")) {
+            assertTrue("$apple listed", compose.onAllNodesWithText(apple).fetchSemanticsNodes().isEmpty())
+        }
+        compose.onNodeWithText(ReaderFontCatalog.ANDROID_FONTS_FOOTNOTE).performScrollTo().assertExists()
+        if (withFontRepository) {
+            // The chosen row follows the stored id; the page's preferences say "serif", not the id.
+            compose.onNodeWithText("Serif").assertIsSelected()
+            compose.onNodeWithText("System").assertIsNotSelected()
+        }
+        compose.onNodeWithText("Serif").performScrollTo().performClick()
+        compose.waitUntil(5_000) { fontChanges.isNotEmpty() }
+        assertEquals(listOf<String?>("palatino"), fontChanges.toList())
+        assertEquals("palatino", storedFontId())
+
+        compose.onNodeWithText("Sans Serif").performScrollTo().performClick()
+        compose.waitUntil(5_000) { storedFontId() == "helvetica" }
+        if (withFontRepository) compose.onNodeWithText("Sans Serif").assertIsSelected()
+        compose.onNodeWithText("Serif").performScrollTo().performClick()
+        compose.waitUntil(5_000) { storedFontId() == "nyserif" }
+        compose.onNodeWithText("Monospace").performScrollTo().performClick()
+        compose.waitUntil(5_000) { storedFontId() == "menlo" }
+        compose.onNodeWithText("System").performScrollTo().performClick()
+        compose.waitUntil(5_000) { storedFontId() == "system" }
+        assertEquals(listOf("palatino", "helvetica", "nyserif", "menlo", null), fontChanges.toList())
     }
 }

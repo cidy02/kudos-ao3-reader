@@ -3,6 +3,7 @@ package io.github.cidy02.kudos.reader.settings
 import io.github.cidy02.kudos.core.model.AppSettings
 import io.github.cidy02.kudos.core.model.AppThemeSetting
 import io.github.cidy02.kudos.core.model.CustomFont
+import io.github.cidy02.kudos.core.model.ReaderFontCatalog
 import io.github.cidy02.kudos.core.model.ReaderMode
 import io.github.cidy02.kudos.core.model.ReaderSettings
 import io.github.cidy02.kudos.core.model.ReaderThemeSetting
@@ -14,8 +15,12 @@ import kotlin.math.roundToInt
  * - `appTheme = System` resolves to Light (Readium has no "follow system" EPUB theme here).
  * - `readerFontPt` becomes a percentage of an 18pt base.
  * - `readerMargin` becomes a multiplier of a 28pt base, covering the iOS 8–64pt range.
- * - Custom font ids other than system/default are passed through by name and registered
- *   with disk font paths via [CustomFontDeclaration]s for Readium font loading.
+ * - Custom font ids are passed through by name and registered with disk font paths via
+ *   [CustomFontDeclaration]s for Readium font loading.
+ * - iOS's built-in fonts are not on Android: each reads as the generic family Android has
+ *   ([ReaderFontCatalog.androidFamilyById], READ-14). Like iOS, which always applies the chosen
+ *   family (System included), every id resolves to a family; an unknown id or a custom font with
+ *   no file reads as System, as iOS `ReaderFontOption.current` falls back to System.
  */
 class ReaderSettingsMapper(private val baseFontPt: Double = DEFAULT_BASE_FONT_PT) {
 
@@ -78,19 +83,14 @@ class ReaderSettingsMapper(private val baseFontPt: Double = DEFAULT_BASE_FONT_PT
     /**
      * A custom font id is only requested from Readium if [fontDeclarations] actually
      * registered an @font-face for it - otherwise Readium would be asked for a family
-     * with no matching face and silently fall back to the default font anyway, which
-     * is harder to debug than just not requesting a family at all.
+     * with no matching face. A custom font with no file reads as System instead, as iOS
+     * falls back to System for a font it no longer has.
      */
-    private fun fontFamily(fontId: String, fontDeclarations: List<CustomFontDeclaration>): String? {
-        if (fontId.isBlank() || fontId.equals("system", true) || fontId.equals("default", true)) {
-            return null
+    private fun fontFamily(fontId: String, fontDeclarations: List<CustomFontDeclaration>): String {
+        if (fontId.startsWith("custom:") && fontDeclarations.any { it.fontFamily == fontId }) {
+            return fontId
         }
-        if (fontId.startsWith("custom:")) {
-            return fontId.takeIf { id -> fontDeclarations.any { it.fontFamily == id } }
-        }
-        // iOS's built-ins (New York, Georgia, …) are not on Android: each reads as the generic
-        // family it belongs to, which Readium writes into the page's CSS as is.
-        return BUILT_IN_GENERIC_FAMILY[fontId.lowercase()] ?: fontId
+        return builtInFamily(fontId)
     }
 
     private fun buildFontDeclarations(
@@ -136,10 +136,14 @@ class ReaderSettingsMapper(private val baseFontPt: Double = DEFAULT_BASE_FONT_PT
 
     companion object {
         const val DEFAULT_BASE_FONT_PT = 18.0
-        val BUILT_IN_GENERIC_FAMILY = mapOf(
-            "nyserif" to "serif", "georgia" to "serif", "palatino" to "serif", "times" to "serif",
-            "helvetica" to "sans-serif", "avenir" to "sans-serif", "menlo" to "monospace"
-        )
+        val BUILT_IN_GENERIC_FAMILY: Map<String, String> = ReaderFontCatalog.androidFamilyById
+
+        /**
+         * The family Android renders for a non-custom font id: its generic family, or System's
+         * for an id Android doesn't know (iOS `ReaderFontOption.current` falls back to System).
+         */
+        fun builtInFamily(fontId: String): String =
+            BUILT_IN_GENERIC_FAMILY[fontId.lowercase()] ?: BUILT_IN_GENERIC_FAMILY.getValue("system")
         const val DEFAULT_MARGIN_PT = 28.0
         const val MIN_FONT_PERCENT = 50
         const val MAX_FONT_PERCENT = 250

@@ -9,11 +9,9 @@ import io.github.cidy02.kudos.reader.settings.textColor
 /** Local sample from iOS CustomizeThemeView, using the reader's resolved layout values. */
 internal fun readerThemePreviewHTML(settings: KudosSettings, fontData: String? = null): String {
     val prefs = ReaderSettingsMapper().map(settings.reader, settings.app)
-    val family = if (fontData != null) "preview-custom" else when (settings.reader.readerFontId) {
-        "nyserif", "georgia", "palatino", "times" -> "serif"
-        "menlo" -> "monospace"
-        else -> "sans-serif"
-    }
+    // The family the reader shows for this id (READ-14); an imported font without its data here
+    // reads as System, as in the reader.
+    val family = if (fontData != null) "preview-custom" else ReaderSettingsMapper.builtInFamily(settings.reader.readerFontId)
     fun hex(color: androidx.compose.ui.graphics.Color) = "#%06X".format(color.toArgb() and 0xFFFFFF)
     val face = fontData?.let { "@font-face { font-family: preview-custom; src: url('$it'); }" }.orEmpty()
     val reader = settings.reader
