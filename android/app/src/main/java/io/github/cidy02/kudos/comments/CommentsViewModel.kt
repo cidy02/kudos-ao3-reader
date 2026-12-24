@@ -81,13 +81,16 @@ class CommentsViewModel(
     private val submissions: CommentSubmissionStore = CommentSubmissionStore.shared,
     private val chapterIndexRepository: AO3ChapterIndexRepository? = null,
     /**
+     * Sends "Mute <name>" (WORK-6). Null: no row offers Mute. Before [currentUsername], which
+     * callers pass as a trailing lambda.
+     */
+    writeRepository: io.github.cidy02.kudos.network.ao3.writes.AO3WriteRepository? = null,
+    /**
      * Read at each save and load, never kept: the screen's first frame did not yet know who
      * was signed in, the name was captured then, and every signed-in reader's drafts were
      * stored as the guest's, where the next account found them (audit A18-2).
      */
-    private val currentUsername: () -> String? = { null },
-    /** Sends "Mute <name>" (WORK-6). Null: no row offers Mute. */
-    writeRepository: io.github.cidy02.kudos.network.ao3.writes.AO3WriteRepository? = null
+    private val currentUsername: () -> String? = { null }
 ) : ViewModel() {
     private val _state = MutableStateFlow<CommentsUiState>(CommentsUiState.Loading)
     val state: StateFlow<CommentsUiState> = _state.asStateFlow()
