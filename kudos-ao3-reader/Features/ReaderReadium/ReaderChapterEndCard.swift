@@ -108,7 +108,7 @@ struct ReaderEndPanel<Controls: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var atTop = true
     @State private var panelDragSession = ReaderEndPanelDrag()
-    /// True while `panelDrag` is active. Resets when the drag ends or the scroll view cancels it.
+    /// True once a drag sample has been rendered. False on the first sample, so that sample latches the top.
     @GestureState private var panelDragLive = false
     @State private var contentHeight: CGFloat = 0
 
@@ -166,19 +166,16 @@ struct ReaderEndPanel<Controls: View>: View {
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.y <= -geometry.contentInsets.top + 1
         } action: { _, new in atTop = new }
-        .onChange(of: panelDragLive) { _, live in
-            // GestureState also resets on cancellation, which skips onEnded.
-            if !live { panelDragSession.stopped() }
-        }
         .animation(reduceMotion ? nil : ReaderChromeAutoHide.fade, value: showsControls)
     }
 
     private var panelDrag: some Gesture {
         DragGesture()
-            .updating($panelDragLive) { _, live, _ in live = true }
             .onChanged { _ in
-                panelDragSession.changed(atTop: atTop)
+                // Before updating, so this sample sees the last rendered drag.
+                panelDragSession.changed(atTop: atTop, continuing: panelDragLive)
             }
+            .updating($panelDragLive) { _, live, _ in live = true }
             .onEnded { drag in
                 switch panelDragSession.stopped(
                     translation: drag.translation,
@@ -194,7 +191,7 @@ struct ReaderEndPanel<Controls: View>: View {
 }
 
 /// Downward dismiss only counts when the drag began at the top of the panel.
-/// The scroll view can cancel the drag without `onEnded`; `stopped()` drops the latch then.
+/// A scroll cancel skips `onEnded`. The next drag is not continuing, so its first sample latches the top again.
 struct ReaderEndPanelDrag: Equatable {
     private(set) var startedAtTop: Bool?
 
@@ -203,11 +200,13 @@ struct ReaderEndPanelDrag: Equatable {
         case forward
     }
 
-    mutating func changed(atTop: Bool) {
-        if startedAtTop == nil { startedAtTop = atTop }
+    /// `continuing` is the last rendered drag state. A new drag, including one
+    /// after a cancel that never updated the view, has it false.
+    mutating func changed(atTop: Bool, continuing: Bool) {
+        if !continuing || startedAtTop == nil { startedAtTop = atTop }
     }
 
-    /// The drag ended or was cancelled. The next drag has to sample the top again.
+    /// The drag ended. The next drag samples the top again even without this.
     mutating func stopped() {
         startedAtTop = nil
     }
