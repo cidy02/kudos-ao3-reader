@@ -131,7 +131,7 @@ object ExternalFileImport {
 
     const val CHECKING_DOWNLOAD_DATES = "Checking download dates…"
 
-    /** Takes the queued URIs and clears the queue, outside any pass (tests reset with it). */
+    /** Takes the queued URIs and clears the queue without starting a pass (KudosApp uses [startPass]). */
     fun consume(): List<Uri> = synchronized(lock) {
         val current = _pending.value
         if (current.isNotEmpty()) _pending.value = emptyList()
