@@ -105,7 +105,7 @@ private fun List<io.github.cidy02.kudos.works.DocumentImportFailure>.asFileResul
     map { ExternalImportFileResult.Failed(it.fileName, it.message) }
 
 /** SHELL-13: Read Now on the import result sheet, handed to the shell once (iOS `ExternalImportReaderRequest`). */
-internal data class ImportedReaderRequest(val workId: String, val token: Long)
+data class ImportedReaderRequest(val workId: String, val token: Long)
 
 @Composable
 fun KudosApp(
