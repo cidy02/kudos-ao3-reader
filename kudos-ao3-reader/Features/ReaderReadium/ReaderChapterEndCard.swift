@@ -107,7 +107,9 @@ struct ReaderEndPanel<Controls: View>: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var atTop = true
-    @State private var startedAtTop: Bool?
+    @State private var panelDragSession = ReaderEndPanelDrag()
+    /// True while `panelDrag` is active. Resets when the drag ends or the scroll view cancels it.
+    @GestureState private var panelDragLive = false
     @State private var contentHeight: CGFloat = 0
 
     var body: some View {
@@ -164,25 +166,64 @@ struct ReaderEndPanel<Controls: View>: View {
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.y <= -geometry.contentInsets.top + 1
         } action: { _, new in atTop = new }
+        .onChange(of: panelDragLive) { _, live in
+            // GestureState also resets on cancellation, which skips onEnded.
+            if !live { panelDragSession.stopped() }
+        }
         .animation(reduceMotion ? nil : ReaderChromeAutoHide.fade, value: showsControls)
     }
 
     private var panelDrag: some Gesture {
         DragGesture()
+            .updating($panelDragLive) { _, live, _ in live = true }
             .onChanged { _ in
-                if startedAtTop == nil { startedAtTop = atTop }
+                panelDragSession.changed(atTop: atTop)
             }
             .onEnded { drag in
-                defer { startedAtTop = nil }
-                let offset = drag.translation
-                if startedAtTop == true, offset.height > max(40, abs(offset.width)) {
-                    close()
-                } else if ReaderEndState.isForward(
-                    offset, rightToLeft: rightToLeft, scrolling: scrolling && contentHeight <= maxHeight - 26
+                switch panelDragSession.stopped(
+                    translation: drag.translation,
+                    rightToLeft: rightToLeft,
+                    scrolling: scrolling && contentHeight <= maxHeight - 26
                 ) {
-                    forward()
+                case .close: close()
+                case .forward: forward()
+                case nil: break
                 }
             }
+    }
+}
+
+/// Downward dismiss only counts when the drag began at the top of the panel.
+/// The scroll view can cancel the drag without `onEnded`; `stopped()` drops the latch then.
+struct ReaderEndPanelDrag: Equatable {
+    private(set) var startedAtTop: Bool?
+
+    enum Action: Equatable {
+        case close
+        case forward
+    }
+
+    mutating func changed(atTop: Bool) {
+        if startedAtTop == nil { startedAtTop = atTop }
+    }
+
+    /// The drag ended or was cancelled. The next drag has to sample the top again.
+    mutating func stopped() {
+        startedAtTop = nil
+    }
+
+    mutating func stopped(
+        translation: CGSize, rightToLeft: Bool, scrolling: Bool
+    ) -> Action? {
+        let started = startedAtTop == true
+        stopped()
+        if started, translation.height > max(40, abs(translation.width)) {
+            return .close
+        }
+        if ReaderEndState.isForward(translation, rightToLeft: rightToLeft, scrolling: scrolling) {
+            return .forward
+        }
+        return nil
     }
 }
 #endif

@@ -217,6 +217,45 @@ struct ReaderEndStateTests {
     }
 
     #if os(iOS)
+    /// A scroll that takes the panel drag never delivers `onEnded`. `stopped()` is
+    /// that path. Deleting `startedAtTop = nil` in `ReaderEndPanelDrag.stopped()`
+    /// leaves the latch set, so the next drag still sees the cancelled one.
+    /// `ReaderEndPanel` calls `stopped()` from the drag's `@GestureState` reset
+    /// and `stopped(translation:)` from `onEnded`. This test does not host the
+    /// gesture, so deleting only that `onChange` stays green.
+    @Test func aScrollThatCancelsThePanelDragClearsTheTopLatch() {
+        var drag = ReaderEndPanelDrag()
+        let down = CGSize(width: 0, height: 80)
+
+        drag.changed(atTop: true)
+        drag.stopped()
+        #expect(drag.startedAtTop == nil)
+        drag.changed(atTop: false)
+        #expect(drag.stopped(
+            translation: down, rightToLeft: false, scrolling: true
+        ) == nil)
+
+        drag.changed(atTop: false)
+        drag.stopped()
+        drag.changed(atTop: true)
+        #expect(drag.stopped(
+            translation: down, rightToLeft: false, scrolling: false
+        ) == .close)
+        #expect(drag.startedAtTop == nil)
+
+        // A later sample must not replace the top latched on the first change.
+        drag.changed(atTop: true)
+        drag.changed(atTop: false)
+        #expect(drag.stopped(
+            translation: down, rightToLeft: false, scrolling: false
+        ) == .close)
+
+        drag.changed(atTop: false)
+        #expect(drag.stopped(
+            translation: CGSize(width: -80, height: 10), rightToLeft: false, scrolling: false
+        ) == .forward)
+    }
+
     /// A forward key at The End follows privacy changed after the closure was built.
     /// Deleting the `book.endCardAllowed` read in `ReaderEndCardKey.claim` leaves
     /// the key on the value from `install`. `openBook` calls `install`.
