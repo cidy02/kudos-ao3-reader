@@ -69,7 +69,7 @@ extension WorkDetailPresentation {
     }
 
     private static func readablePane(_ pane: CGRect) -> CGRect {
-        let width = min(720, pane.width)
+        let width = min(readablePaneWidth, pane.width)
         return CGRect(x: pane.midX - width / 2, y: pane.minY, width: width, height: pane.height)
     }
 }

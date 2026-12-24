@@ -94,6 +94,15 @@ enum WorkDetailPresentation {
     /// Above the page's heading. `WorkDetailSkeleton` starts at the same place.
     static let headingTopInset: CGFloat = 20
 
+    /// Widest single column. `readablePane` centres a region no wider than this.
+    static let readablePaneWidth: CGFloat = 720
+
+    /// Skeleton blocks under the handoff's gutter. That gutter sits inside the
+    /// pane, so the column is the pane minus one gutter on each side.
+    static var skeletonColumnMaxWidth: CGFloat {
+        readablePaneWidth - 2 * SubjectMetrics.gutter
+    }
+
     /// Read never says it downloads (owner, 2026-10-01): a copy fetched to
     /// read is bookkeeping, and "Download" means keeping a work.
     static func readAction(working: Bool, continueReading: Bool = false) -> (title: String, systemImage: String) {
