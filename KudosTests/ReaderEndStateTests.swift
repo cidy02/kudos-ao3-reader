@@ -286,9 +286,10 @@ struct ReaderEndStateTests {
 
     /// The end tab can open a chapter card while "Card at chapter ends" is off.
     /// A forward key then continues that card instead of turning the page.
-    /// Deleting the `presented != nil` return in `consumesForwardTurn` lets the
-    /// key reach `goForward`. `openBook` calls `ReaderEndCardKey.install`; the
-    /// tab calls `handle(.tab)`.
+    /// The next key, with the card down, turns: the setting still skips an
+    /// unpresented chapter. Deleting the `presented != nil` return in
+    /// `consumesForwardTurn` lets the first key reach `goForward`. `openBook`
+    /// calls `ReaderEndCardKey.install`; the tab calls `handle(.tab)`.
     @Test func forwardKeyContinuesAChapterCardOpenedWhileTheSettingIsOff() async throws {
         let book = ReadiumBook()
         book.seedChaptersForTests(
