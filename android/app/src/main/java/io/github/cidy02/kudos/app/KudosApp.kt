@@ -216,26 +216,20 @@ fun KudosApp(
         pendingImports.isNotEmpty() || pendingBackups.isNotEmpty()
     val passOwner = remember { Any() }
     val intakeChanges by io.github.cidy02.kudos.works.ExternalFileImport.changes.collectAsState()
-    // Only a started screen takes the queue, so a file goes to the instance the person can see
-    // rather than one stopped behind it in another task.
-    val lifecycleState by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-        .currentStateAsState()
-    val started = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-    androidx.compose.runtime.DisposableEffect(passOwner) {
-        io.github.cidy02.kudos.works.ExternalFileImport.join(passOwner)
-        // A screen that goes away mid-pass (its coroutines are cancelled with it) lets go of its
-        // files, and a file picked in it goes to any window.
-        onDispose { io.github.cidy02.kudos.works.ExternalFileImport.leave(passOwner) }
-    }
+    // Joins the window, and marks it started or stopped from the activity's lifecycle (fix round
+    // 3, review N5): only a started window takes the queue, so a file goes to the instance the
+    // person can see rather than one stopped behind it in another task. A start or stop changes
+    // intakeChanges, which runs the effect below again once this window composes.
+    io.github.cidy02.kudos.works.TrackImportWindow(passOwner)
     androidx.compose.runtime.LaunchedEffect(
-        offeredImports, intakeChanges, effectiveCompletedOnboarding, importBusy, started
+        offeredImports, intakeChanges, effectiveCompletedOnboarding, importBusy
     ) {
         val intake = io.github.cidy02.kudos.works.ExternalFileImport
-        intake.setStarted(passOwner, started)
         if (importBusy) return@LaunchedEffect
         // This screen's pass, if it had one, is over: the sheet was closed or the pass cancelled.
         intake.release(passOwner)
-        if (offeredImports.isEmpty() || effectiveCompletedOnboarding != true || !started) return@LaunchedEffect
+        if (offeredImports.isEmpty() || effectiveCompletedOnboarding != true) return@LaunchedEffect
+        // Null when this window is not started (see TrackImportWindow) or has nothing to take.
         val uris = intake.take(passOwner) ?: return@LaunchedEffect
         preparingImports = true
         // take() empties the queue, which changes this effect's key and cancels it, so

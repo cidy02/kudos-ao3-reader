@@ -20,6 +20,40 @@ import kotlinx.coroutines.sync.withLock
 val LocalImportWindow = androidx.compose.runtime.staticCompositionLocalOf<Any?> { null }
 
 /**
+ * Keeps [window]'s place in [ExternalFileImport] for as long as this composition lives: it joins
+ * when composed, leaves when disposed, and is marked started or not from the lifecycle of the
+ * hosting activity (`ON_START` / `ON_STOP`).
+ *
+ * Fix round 3 (review N5): the flag follows the lifecycle itself, not recomposed lifecycle state.
+ * Compose pauses a window's recomposer while its activity is stopped, so an effect keyed on
+ * `currentStateAsState()` never ran on `ON_STOP`, and a window sent to the background stayed
+ * "started" for good. A lifecycle observer is called on the event itself.
+ */
+@androidx.compose.runtime.Composable
+fun TrackImportWindow(window: Any) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(window) {
+        ExternalFileImport.join(window)
+        // A screen that goes away mid-pass (its coroutines are cancelled with it) lets go of its
+        // files, and a file picked in it goes to any window.
+        onDispose { ExternalFileImport.leave(window) }
+    }
+    androidx.compose.runtime.DisposableEffect(window, lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            ExternalFileImport.setStarted(
+                window, event.targetState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+            )
+        }
+        // addObserver replays the events up to the current state, so the flag is set at once.
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            ExternalFileImport.setStarted(window, false)
+        }
+    }
+}
+
+/**
  * "Open with Kudos" / "Share to Kudos" handling (iOS `ExternalFileImport`).
  *
  * `MainActivity`'s manifest entry advertises `ACTION_VIEW`/`ACTION_SEND` for the
@@ -38,8 +72,9 @@ val LocalImportWindow = androidx.compose.runtime.staticCompositionLocalOf<Any?> 
  *  - The checking and importing steps run one at a time for the whole process ([exclusive]), so
  *    no two passes ever import at once, the same file or not, and a second import of a file
  *    finds the first and reports "Already in Your Library" rather than adding a second work.
- *  - A file already on screen in a started window is not taken again by another; a file held by
- *    a window that is not started is kept in the queue and shown in the window the person is in.
+ *  - A file already on screen in a started window is not taken again by another (it joins the
+ *    pass shown there); a file held by a window that is not started (its activity is stopped,
+ *    [TrackImportWindow]) is kept in the queue and shown in the window the person is in.
  *
  * A file the person picks with the in-app picker (Settings > Import, Library > Import Files) is
  * offered with the picking window ([LocalImportWindow]) and only that window takes it, so it is
@@ -88,8 +123,9 @@ object ExternalFileImport {
      *
      * A file offered again before it is taken is queued once (two quick "Open with" taps, or a
      * share that lists it twice). One a started window's pass holds is on screen there and is not
-     * queued again. One held by a window that is not started is kept (fix round 2, review N2), so
-     * it is shown in the window the person is in; [exclusive] keeps it from being imported twice.
+     * queued again. One held by a window that is not started is kept (fix round 2, review N2;
+     * round 3, N5: "started" follows the activity's lifecycle), so it is shown in the window the
+     * person is in, and the importer's identity check under [exclusive] keeps it to one work.
      */
     fun offer(uris: List<Uri>, window: Any? = null): Unit = synchronized(lock) {
         var next = queue
@@ -127,9 +163,13 @@ object ExternalFileImport {
         windows.getOrPut(window) { Window() }
     }
 
-    /** Whether [window] is started (on screen); only a started window takes files. */
+    /**
+     * Whether [window] is started (on screen); only a started window takes files. [TrackImportWindow]
+     * calls it from the window's lifecycle. A window that has not joined, or has left, is ignored,
+     * so a late call never brings back a window that went away.
+     */
     fun setStarted(window: Any, started: Boolean): Unit = synchronized(lock) {
-        val state = windows.getOrPut(window) { Window() }
+        val state = windows[window] ?: return
         if (state.started != started) {
             state.started = started
             changed()
