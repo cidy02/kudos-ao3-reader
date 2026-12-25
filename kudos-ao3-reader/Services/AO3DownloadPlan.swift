@@ -31,6 +31,8 @@ nonisolated enum AO3DownloadPlan {
         /// AO3 sent its sign-in page: the work is for registered users.
         case loginRequired
         case refused(AO3DownloadGuard.Failure)
+        /// Update asked for the EPUB only, and the menu offers HTML alone.
+        case epubNotOffered
 
         var errorDescription: String? {
             switch self {
@@ -42,6 +44,8 @@ nonisolated enum AO3DownloadPlan {
                 "This work is for registered AO3 users. Sign in and open it again."
             case .refused:
                 "AO3's download didn't look like this work, so nothing was saved."
+            case .epubNotOffered:
+                "AO3 offers only an HTML download of this work right now, so your EPUB wasn't updated."
             }
         }
     }
@@ -179,10 +183,17 @@ nonisolated enum AO3DownloadPlan {
         fetchWorkPage: WorkPageFetch? = nil,
         downloadHTML: HTMLDownload? = nil,
         downloadEPUB: EPUBDownload? = nil,
+        epubOnly: Bool = false,
         onTrustedRating: ((String) -> Void)? = nil
     ) async throws -> Acquired {
         let workPageRequest = auth.flatMap { auth in
             URL(string: "https://\(archiveHost)/works/\(workID)").flatMap { try? auth.authenticatedRequest(for: $0) }
+        }
+        // Signing out (or in as someone else) mid-download ends it: the next GET would
+        // go out without the session and report a restricted work as an expired one.
+        let generation = auth?.sessionGeneration
+        func requireSameSession() throws {
+            if let auth, auth.sessionGeneration != generation { throw CancellationError() }
         }
         func fetchMenu(_ url: URL) async throws -> (menu: Menu, htmlLink: URL?, finalURL: URL?, rating: String) {
             let page = if let fetchWorkPage {
@@ -191,6 +202,7 @@ nonisolated enum AO3DownloadPlan {
                 try await AO3Client.shared.workPageForDownload(url: url, request: workPageRequest)
             }
             try Task.checkCancellation()
+            try requireSameSession()
             guard isThisWorksPage(page.finalURL, workID: workID) else {
                 throw isLoginPage(page.finalURL) ? PlanError.loginRequired : PlanError.notAWorkPage
             }
@@ -204,12 +216,14 @@ nonisolated enum AO3DownloadPlan {
             return (read.0.menu, read.0.htmlLink, page.finalURL, read.1)
         }
         func fetchHTML(_ link: URL) async throws -> Acquired {
+            try requireSameSession()
             let downloadRequest = auth.flatMap { try? $0.authenticatedRequest(for: link) }
             let result = if let downloadHTML {
                 try await downloadHTML(link, workID, downloadRequest)
             } else {
                 try await AO3Client.shared.downloadHTML(from: link, workID: workID, request: downloadRequest)
             }
+            try requireSameSession()
             if let failure = result.assessment.failure { throw PlanError.refused(failure) }
             return .html(result.data, updatedAt: result.assessment.downloadUpdatedAt ?? 0)
         }
@@ -242,6 +256,8 @@ nonisolated enum AO3DownloadPlan {
                 }
                 return .epub(temp)
             } catch {
+                // Update replaces an EPUB with an EPUB: no HTML GET it would throw away.
+                guard !epubOnly else { throw error }
                 // AO3 may list EPUB and still refuse it (EPUB downloads off since
                 // 2026-12-04 answer with a redirect to /404). One HTML GET then.
                 // The EPUB GET carries no session, so a signed-in reader's restricted
@@ -251,6 +267,7 @@ nonisolated enum AO3DownloadPlan {
                 return try await fetchHTML(htmlLink)
             }
         case let .html(link):
+            guard !epubOnly else { throw PlanError.epubNotOffered }
             return try await fetchHTML(link)
         }
     }

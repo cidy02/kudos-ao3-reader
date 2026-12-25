@@ -1291,7 +1291,12 @@ nonisolated enum AO3Error: LocalizedError, Sendable, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .rateLimited: "AO3 is rate-limiting requests. Wait a moment and try again."
+        case let .rateLimited(retryAfter):
+            if let retryAfter, retryAfter > 90 {
+                "AO3 asked the app to slow down. Try again in about \(Int((retryAfter / 60).rounded(.up))) minutes."
+            } else {
+                "AO3 is rate-limiting requests. Wait a minute and try again."
+            }
         case .maintenance: "AO3 is down for maintenance. Check status.archiveofourown.org."
         case .forbidden: "AO3 refused the request (HTTP 403). Wait a while before trying again."
         case .notFound: "That work or page couldn't be found (it may be restricted)."

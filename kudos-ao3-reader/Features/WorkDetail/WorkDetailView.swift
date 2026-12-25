@@ -159,6 +159,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @State private var readerInitialSpineIndex: Int?
     /// The speaker button's push: the reader starts Read Aloud once the book is ready.
     @State private var readerStartsReadAloud = false
+    /// The HTML reader (phone test build) opens on its Contents for the Contents button.
+    @State private var readerOpensContents = false
     @State var queuingSeries = false
     @State var showingAddToQueue = false
     @State private var pendingDelete: SavedWork?
@@ -296,7 +298,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         // conceal itself rather than tearing the pushed reader down.
         .navigationDestination(item: $readerWork) { work in
             if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
-                HTMLReaderView(work: work, remote: privacyRemote, requestedReadAloud: readerStartsReadAloud)
+                HTMLReaderView(
+                    work: work, remote: privacyRemote, requestedReadAloud: readerStartsReadAloud,
+                    opensContents: readerOpensContents
+                )
             } else {
                 BookReaderView(
                     work: work, startsReadAloud: readerStartsReadAloud, initialSpineIndex: readerInitialSpineIndex,
@@ -586,11 +591,13 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         case .saved(let work): work.generatedCoverRecipe
         case .remote(let work): localWork?.generatedCoverRecipe ?? work.generatedCoverRecipe
         }
-        let opened = localWork?.lastReadDate?.formatted(.relative(presentation: .named))
+        let opened = localWork?.shelfLastReadDate?.formatted(.relative(presentation: .named))
         // An HTML copy's place has no EPUB locator; an old one would name the wrong chapter.
+        let htmlPlace = localWork?.htmlResumePlace
         let epubPlace = localWork.flatMap { $0.usesHTMLPlace ? nil : $0.readiumLocator }
-        let chapterProgress = epubPlace.flatMap { WorkReadingPosition.chapterProgress(from: $0) }
-        let chapterName = epubPlace.flatMap { WorkReadingPosition.title(from: $0) }
+        let chapterProgress: Double? = htmlPlace != nil
+            ? htmlPlace?.chapterProgress : epubPlace.flatMap { WorkReadingPosition.chapterProgress(from: $0) }
+        let chapterName = htmlPlace?.chapterName ?? epubPlace.flatMap { WorkReadingPosition.title(from: $0) }
         let freshChapters = localWork.map {
             max(0, $0.postedChapterCount - $0.knownChapterCount)
         } ?? 0
@@ -1206,7 +1213,12 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             return "This work is in a Reading Queue. Its copy stays on your device if one of its "
                 + "queues has Keep works offline turned on."
         }
-        if work.isSaved { return "Downloaded. Its copy stays on this device." }
+        if work.isSaved {
+            // A copy saved as HTML on another device doesn't sync (phone test build).
+            return work.hasLocalCopy
+                ? "Downloaded. Its copy stays on this device."
+                : "Downloaded, but its copy isn't on this device. Download it again to read without internet."
+        }
         if work.ao3WorkID == nil, WorkTags.ao3WorkID(from: work.sourceURL) == nil {
             return "Imported work. Its copy stays on this device for reading without internet."
         }
@@ -1667,6 +1679,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     private func read(openingContents: Bool, startsReadAloud: Bool = false) {
         guard !isWorkConcealed else { return }
         readerStartsReadAloud = startsReadAloud
+        readerOpensContents = openingContents
         if openedFromReader {
             // Already reading this exact work one screen down — reopening it
             // here would stack a second reader over the live one (A2).

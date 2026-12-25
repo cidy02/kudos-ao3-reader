@@ -173,10 +173,6 @@ enum WorkDownload {
         }
         isRunningBulk = true
         defer { isRunningBulk = false }
-        let toFetch = works.count { work in
-            allowsWork(work) && work.modelContext != nil && !work.isPendingDeletion
-                && !WorkReaderPreparation.hasReadableCopy(for: work)
-        }
         let outcome = await runDownloadCopies(
             works, in: context, queue: queue, marksSaved: marksSaved, allowsWork: allowsWork
         )
@@ -184,25 +180,39 @@ enum WorkDownload {
             let reason = (stop as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: stop)
             let done = outcome.saved == 1 ? "1 copy" : "\(outcome.saved) copies"
             report?.showNotice("Downloads stopped after \(done). \(reason)")
-        } else if outcome.stoppedBy == nil, outcome.saved < toFetch {
+        } else if outcome.stoppedBy == nil, outcome.failed > 0 {
             // Works skipped one by one (restricted, downloads off, a cut-off copy) are
-            // otherwise silent.
-            let skipped = toFetch - outcome.saved
-            report?.showNotice(
-                "Saved \(outcome.saved) of \(toFetch) copies. "
-                    + (skipped == 1 ? "1 work couldn't be downloaded." : "\(skipped) works couldn't be downloaded.")
-            )
+            // otherwise silent. Works deleted, hidden or already downloading on their
+            // own aren't counted as failures.
+            let tried = outcome.saved + outcome.failed
+            let failures = outcome.failed == 1
+                ? "1 work couldn't be downloaded." : "\(outcome.failed) works couldn't be downloaded."
+            var notice = "Saved \(outcome.saved) of \(tried) copies. " + failures
+            if outcome.signInOnly {
+                notice += " Works for registered users download one at a time, from Work Details."
+            }
+            report?.showNotice(notice)
         }
-        return outcome
+        return (outcome.saved, outcome.stoppedBy)
     }
+
+    /// Past this many refused downloads in a row, the run stops: AO3 is likely sending
+    /// a challenge page for every download, and each work costs two GETs.
+    nonisolated static let bulkRefusalsInARowLimit = 2
 
     @MainActor
     private static func runDownloadCopies(
         _ works: [SavedWork], in context: ModelContext, queue: DownloadQueue?,
         marksSaved: Bool, allowsWork: @escaping (SavedWork) -> Bool
-    ) async -> (saved: Int, stoppedBy: Error?) {
+    ) async -> (saved: Int, failed: Int, signInOnly: Bool, stoppedBy: Error?) {
         var saved = 0
+        var failed = 0
+        var signInFailures = 0
+        var refusalsInARow = 0
         var isFirst = true
+        func outcome(_ stop: Error?) -> (saved: Int, failed: Int, signInOnly: Bool, stoppedBy: Error?) {
+            (saved, failed, failed > 0 && signInFailures == failed, stop)
+        }
         for work in works {
             guard allowsWork(work), work.modelContext != nil, !work.isPendingDeletion,
                   !WorkReaderPreparation.hasReadableCopy(for: work) else { continue }
@@ -210,7 +220,7 @@ enum WorkDownload {
                 do {
                     try await Task.sleep(nanoseconds: ReadingQueueService.preservationRequestPauseNanos)
                 } catch {
-                    return (saved, CancellationError())
+                    return outcome(CancellationError())
                 }
             }
             isFirst = false
@@ -223,14 +233,26 @@ enum WorkDownload {
                     allowsWork: allowsWork
                 )
                 if WorkReaderPreparation.hasReadableCopy(for: work) { saved += 1 }
+                refusalsInARow = 0
             } catch is CancellationError {
                 // One work deleted or hidden mid-download skips that work only.
-                if Task.isCancelled { return (saved, CancellationError()) }
+                if Task.isCancelled { return outcome(CancellationError()) }
             } catch {
-                guard bulkDownloadContinues(after: error) else { return (saved, error) }
+                guard bulkDownloadContinues(after: error) else { return outcome(error) }
+                failed += 1
+                if (error as? AO3Error) == .authenticationRequired
+                    || (error as? AO3DownloadPlan.PlanError) == .loginRequired {
+                    signInFailures += 1
+                }
+                if case .refused? = error as? AO3DownloadPlan.PlanError {
+                    refusalsInARow += 1
+                    if refusalsInARow >= bulkRefusalsInARowLimit { return outcome(error) }
+                } else {
+                    refusalsInARow = 0
+                }
             }
         }
-        return (saved, nil)
+        return outcome(nil)
     }
 
     /// A problem with one work skips that work, including a restricted work that AO3

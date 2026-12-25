@@ -135,6 +135,11 @@ struct ContentView: View {
             .environment(inboxModel)
             .environment(downloadQueue)
             .environment(actionToast)
+            // A queue run AO3 or the network stopped says why, once.
+            .onChange(of: downloadQueue.stopNotice) { _, notice in
+                guard notice != nil, let message = downloadQueue.takeStopNotice() else { return }
+                actionToast.showNotice(message)
+            }
             .environment(subscriptionScan)
             .environment(followedTagUpdates)
             #if os(iOS)

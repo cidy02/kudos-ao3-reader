@@ -31,6 +31,10 @@ final class DownloadQueue {
 
     private(set) var items: [Item] = []
     private(set) var isRunning = false
+    /// Why the last run stopped early (pushback, offline), for one notice.
+    private(set) var stopNotice: String?
+    /// While the run waits out AO3's 429 hold, when the hold ends.
+    private(set) var holdingUntil: Date?
     /// Transfer ticks must not invalidate observers of the queue's items or activity.
     private var reportedFraction: Double?
     private var currentPrivacyTarget: WorkPrivacyTarget?
@@ -147,6 +151,12 @@ final class DownloadQueue {
         }
     }
 
+    /// The stop notice, once: the app shows it and it is cleared.
+    func takeStopNotice() -> String? {
+        defer { stopNotice = nil }
+        return stopNotice
+    }
+
     func feedback(gate: PrivacyGate, privacyEnabled: Bool) -> Feedback? {
         let visible = visibleItems
         let finished = visible.count { $0.status != .queued && $0.status != .downloading }
@@ -156,6 +166,16 @@ final class DownloadQueue {
             guard let target = currentPrivacyTarget,
                   WorkPresentationPrivacy.allows(target, gate: gate, enabled: privacyEnabled) else { return nil }
             return "\(item.title) · paced for AO3"
+        }
+        if current == nil, let holdingUntil {
+            let minutes = max(1, Int((holdingUntil.timeIntervalSinceNow / 60).rounded(.up)))
+            return Feedback(
+                title: "Waiting for AO3",
+                subtitle: minutes == 1 ? "About 1 minute" : "About \(minutes) minutes",
+                finishedCount: finished,
+                totalCount: visible.count,
+                hasVisibleTransfer: false
+            )
         }
         return Feedback(
             title: "Downloading \(finished + 1) of \(visible.count)",
@@ -364,7 +384,16 @@ final class DownloadQueue {
             // A 429 holds every request for a while. Wait it out rather than fail
             // each item that is left. The list can change while waiting (a cancel),
             // so the next item is looked up after the wait.
-            do { try await AO3Client.shared.waitOutRateLimitHold() } catch { break }
+            if let remaining = await AO3Client.shared.rateLimitHoldRemaining {
+                holdingUntil = Date().addingTimeInterval(remaining)
+            }
+            do {
+                try await AO3Client.shared.waitOutRateLimitHold()
+                holdingUntil = nil
+            } catch {
+                holdingUntil = nil
+                break
+            }
             guard let index = items.firstIndex(where: { $0.status == .queued }) else { break }
             let id = items[index].id
             guard canStartDownload(at: index, using: batch, in: context) else { continue }
@@ -508,8 +537,15 @@ final class DownloadQueue {
                 // is offline, as every run over many works does (DESIGN.md).
                 if usesDownloadMenu, !(error is CancellationError),
                    !WorkDownload.bulkDownloadContinues(after: error) {
+                    var left = 0
                     for index in items.indices where items[index].status == .queued {
                         items[index].status = .skipped
+                        left += 1
+                    }
+                    if left > 0 {
+                        let reason = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
+                        let rest = left == 1 ? "1 work wasn't downloaded." : "\(left) works weren't downloaded."
+                        stopNotice = "Downloads stopped. \(rest) \(reason)"
                     }
                     break
                 }

@@ -28,7 +28,7 @@ nonisolated struct AO3SubscriptionsIndex: Sendable {
 /// backoff only when transient, coalesced when identical, and status-checked into
 /// typed errors — one place owns the politeness rules.
 actor AO3Client { // swiftlint:disable:this type_body_length
-    static let shared = AO3Client()
+    static let shared = AO3Client(persistsRateLimitHold: true)
     private static let queueSourceCoordinator = AO3RequestCoordinator(limit: 1)
     static let followedTagCoordinator = AO3RequestCoordinator(limit: 1)
 
@@ -44,8 +44,18 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         session: URLSession? = nil,
         nextAllowedRequestAt: Date = .distantPast,
         paceSleep: (@Sendable (TimeInterval) async throws -> Void)? = nil,
-        clock: (@Sendable () -> Date)? = nil
+        clock: (@Sendable () -> Date)? = nil,
+        persistsRateLimitHold: Bool = false
     ) {
+        self.persistsRateLimitHold = persistsRateLimitHold
+        if persistsRateLimitHold {
+            let stored = UserDefaults.standard.double(forKey: Self.rateLimitHoldKey)
+            let until = Date(timeIntervalSince1970: stored)
+            // Never more than the longest hold from now, whatever the stored value says.
+            if stored > 0, until > Date() {
+                self.rateLimitHoldUntil = min(until, Date().addingTimeInterval(Self.maxRateLimitHold))
+            }
+        }
         self.session = session ?? URLSession(
             configuration: Self.makeAnonymousSessionConfiguration()
         )
@@ -231,6 +241,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// every caller of this client. Kept separate from the maintenance hold, and not
     /// cleared by a pull to refresh: AO3 asked us to wait.
     private var rateLimitHoldUntil: Date?
+    /// The app's own client keeps the 429 hold across a relaunch, so quitting and
+    /// reopening doesn't send AO3 a request it asked us not to send yet.
+    private let persistsRateLimitHold: Bool
+    private static let rateLimitHoldKey = "ao3.rateLimitHoldUntil"
     /// Hold when a 429's Retry-After is missing, unparsable or not positive (DESIGN.md:
     /// the floor Rank Top 100 already uses), and the most this hold will honour (a
     /// longer Retry-After is still passed to the caller in the error).
@@ -384,6 +398,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         let until = clock().addingTimeInterval(seconds)
         if let current = rateLimitHoldUntil, current >= until { return }
         rateLimitHoldUntil = until
+        if persistsRateLimitHold {
+            UserDefaults.standard.set(until.timeIntervalSince1970, forKey: Self.rateLimitHoldKey)
+        }
         Log.network.notice("AO3 answered 429; holding requests for \(seconds, privacy: .public)s")
     }
 

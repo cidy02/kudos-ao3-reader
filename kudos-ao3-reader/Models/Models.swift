@@ -771,6 +771,17 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         return lastScrollFraction > 0 ? lastScrollFraction : nil
     }
 
+    /// Phone test build: the resume card's chapter for an HTML place, named by its
+    /// number. Working it out from the story fraction would count against AO3's latest
+    /// chapter count, not the chapters in the copy, and drift once a work in progress
+    /// gains chapters.
+    var htmlResumePlace: (chapterName: String, chapterProgress: Double?)? {
+        guard usesHTMLPlace, let place = AO3HTMLLibraryStore.progress(forWorkID: id),
+              let number = place.displayChapter else { return nil }
+        let inChapter = place.chapterNumber != nil ? min(max(place.fraction, 0), 1) : nil
+        return ("Chapter \(number)", inChapter)
+    }
+
     /// Short progress label for the Reading Now / Recently Opened cards: the legacy
     /// reader's chapter, else the Readium reader's overall percent.
     var readingProgressLabel: String? {

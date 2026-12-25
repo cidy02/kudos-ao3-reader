@@ -65,7 +65,8 @@ nonisolated enum AO3HTMLDownloadCommit {
         updatedAt: Int64,
         previousUpdatedAt: Int64 = 0,
         rawSourceToDiscard: URL? = nil,
-        attributeSibling: URL? = nil
+        attributeSibling: URL? = nil,
+        computesDigest: Bool = true
     ) throws -> CommitOutcome {
         let sanitizedData = try AO3HTMLDownloadSanitizer.sanitize(rawHTMLData)
         let decision = try decide(sanitizedData: sanitizedData)
@@ -80,7 +81,9 @@ nonisolated enum AO3HTMLDownloadCommit {
                rawSourceToDiscard.standardizedFileURL != destinationURL.standardizedFileURL {
                 try? FileManager.default.removeItem(at: rawSourceToDiscard)
             }
-            let digest = Storage.fileDigest(at: destinationURL) ?? ""
+            // Reading the whole file back costs time on a big work; the phone build's
+            // install doesn't use the digest.
+            let digest = computesDigest ? Storage.fileDigest(at: destinationURL) ?? "" : ""
             return .committed(CommittedFile(
                 updatedAt: updatedAt,
                 chapterIndex: accepted.chapterIndex,

@@ -26,11 +26,23 @@ nonisolated enum HTMLReaderDocument {
         case rule
     }
 
+    /// The author's `align`, or `<center>`. Natural follows the text's direction.
+    enum Alignment: Equatable, Sendable {
+        case natural, left, center, right, justified
+    }
+
     struct Block: Equatable, Sendable {
         var kind: BlockKind
         var indent: Int
         var prefix: String
         var runs: [Run]
+        var alignment: Alignment = .natural
+        /// The author's `dir`: true for right to left, false for left to right, nil
+        /// to let the text's first strong character decide.
+        var rightToLeft: Bool? = nil
+        /// A later paragraph of a list item: it lines up with the item's text, past
+        /// the marker.
+        var continuesListItem = false
 
         var isBlank: Bool {
             kind != .rule && runs.allSatisfy { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -59,12 +71,69 @@ nonisolated enum HTMLReaderDocument {
 
     static func load(_ url: URL) throws -> [Section] {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard data.count <= AO3HTMLDownloadSanitizer.maxDocumentBytes,
-              String(data: data, encoding: .utf8) != nil
-        else { throw LoadError.unreadable }
+        // Bytes that aren't UTF-8 read as replacement characters, as everywhere else
+        // this file is decoded; a whole-file String copy just to check costs too much.
+        guard data.count <= AO3HTMLDownloadSanitizer.maxDocumentBytes else { throw LoadError.unreadable }
         let sections = try sections(fromBytes: Array(data))
         guard sections.contains(where: { $0.blocks.contains { !$0.isBlank } }) else { throw LoadError.noText }
         return sections
+    }
+
+    /// A long section is shown a part at a time, so one text view never lays out a
+    /// whole long one-shot on the main thread. Parts break between blocks; a single
+    /// block longer than the limit is a part of its own.
+    struct Parts: Equatable, Sendable {
+        var ranges: [Range<Int>]
+        /// Characters in each part, to turn a place in a part into a place in the
+        /// section and back.
+        var sizes: [Int]
+
+        var total: Int { max(sizes.reduce(0, +), 1) }
+
+        /// The place in the whole section for a place in one part.
+        func sectionFraction(part: Int, fraction: Double) -> Double {
+            guard sizes.indices.contains(part) else { return min(max(fraction, 0), 1) }
+            let before = sizes[..<part].reduce(0, +)
+            let within = Double(sizes[part]) * min(max(fraction, 0), 1)
+            return min(max((Double(before) + within) / Double(total), 0), 1)
+        }
+
+        /// The part, and the place in it, for a place in the whole section.
+        func place(forSectionFraction value: Double) -> (part: Int, fraction: Double) {
+            guard sizes.count > 1 else { return (0, min(max(value, 0), 1)) }
+            let target = Double(total) * min(max(value, 0), 1)
+            var before = 0.0
+            for (part, size) in sizes.enumerated() {
+                let end = before + Double(size)
+                if target < end || part == sizes.count - 1 {
+                    return (part, size > 0 ? min(max((target - before) / Double(size), 0), 1) : 0)
+                }
+                before = end
+            }
+            return (0, 0)
+        }
+    }
+
+    static let partCharacterLimit = 24_000
+
+    static func parts(of section: Section, limit: Int = partCharacterLimit) -> Parts {
+        var ranges: [Range<Int>] = []
+        var sizes: [Int] = []
+        var start = 0
+        var size = 0
+        for (position, block) in section.blocks.enumerated() {
+            let length = block.prefix.utf16.count + block.runs.reduce(0) { $0 + $1.text.utf16.count } + 1
+            if size > 0, size + length > limit {
+                ranges.append(start..<position)
+                sizes.append(size)
+                start = position
+                size = 0
+            }
+            size += length
+        }
+        ranges.append(start..<section.blocks.count)
+        sizes.append(size)
+        return Parts(ranges: ranges, sizes: sizes)
     }
 
     static func sections(fromHTML html: String) throws -> [Section] {
@@ -95,6 +164,8 @@ nonisolated enum HTMLReaderDocument {
 
         var chapters = ChapterCollector()
         for region in layout.chapterRegions {
+            // Leaving the reader stops a long work's parse between chapters.
+            if Task.isCancelled { throw CancellationError() }
             switch region {
             case let .postedChapter(header, body), let .singleChapter(header, body):
                 guard let headerElement = rootElement(of: bytes, range: header.range) else { continue }
@@ -215,11 +286,54 @@ nonisolated enum HTMLReaderDocument {
         var superscript = false
         var subscriptText = false
         var preformatted = false
+        var quoteDepth = 0
     }
 
     private struct ListFrame {
         var ordered: Bool
         var next: Int
+        /// `ol type`: "1", "a", "A", "i" or "I".
+        var marker: Character = "1"
+
+        func label(_ number: Int) -> String {
+            switch marker {
+            case "a": HTMLReaderDocument.letters(number, uppercase: false)
+            case "A": HTMLReaderDocument.letters(number, uppercase: true)
+            case "i": HTMLReaderDocument.roman(number)?.lowercased() ?? "\(number)"
+            case "I": HTMLReaderDocument.roman(number) ?? "\(number)"
+            default: "\(number)"
+            }
+        }
+    }
+
+    static func letters(_ number: Int, uppercase: Bool) -> String {
+        guard number > 0 else { return "\(number)" }
+        var value = number
+        var output = ""
+        while value > 0 {
+            value -= 1
+            let scalar = UnicodeScalar(UInt8((uppercase ? 65 : 97) + value % 26))
+            output = String(Character(scalar)) + output
+            value /= 26
+        }
+        return output
+    }
+
+    static func roman(_ number: Int) -> String? {
+        guard (1...3999).contains(number) else { return nil }
+        let table: [(Int, String)] = [
+            (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+            (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")
+        ]
+        var value = number
+        var output = ""
+        for (amount, symbol) in table {
+            while value >= amount {
+                output += symbol
+                value -= amount
+            }
+        }
+        return output
     }
 
     private final class Builder {
@@ -228,14 +342,38 @@ nonisolated enum HTMLReaderDocument {
         var indent = 0
         var lists: [ListFrame] = []
         var skipHeadingOnce: Bool
+        var alignment: Alignment = .natural
+        var rightToLeft: Bool?
+        /// A list item's marker, waiting for the item's first text, so
+        /// `<li><p>…</p></li>` keeps the marker on the line with the text.
+        var pendingPrefix: String?
+        var openListItems = 0
 
         init(skipHeadingOnce: Bool) {
             self.skipHeadingOnce = skipHeadingOnce
         }
 
-        func open(_ kind: BlockKind, prefix: String = "") {
+        func newBlock(_ kind: BlockKind) -> Block {
+            let prefix = pendingPrefix ?? ""
+            pendingPrefix = nil
+            return Block(
+                kind: kind, indent: indent, prefix: prefix, runs: [],
+                alignment: alignment, rightToLeft: rightToLeft,
+                continuesListItem: prefix.isEmpty && openListItems > 0
+            )
+        }
+
+        func open(_ kind: BlockKind) {
             flush()
-            current = Block(kind: kind, indent: indent, prefix: prefix, runs: [])
+            current = newBlock(kind)
+        }
+
+        /// A list item with no text of its own before a nested list keeps its marker.
+        func emitPendingPrefix() {
+            guard pendingPrefix != nil else { return }
+            flush()
+            current = newBlock(.paragraph)
+            flush()
         }
 
         func flush() {
@@ -244,11 +382,16 @@ nonisolated enum HTMLReaderDocument {
             // `<p>&nbsp;</p>` and `<p><br></p>` are how AO3's editor spaces scenes apart.
             let isSpacer = block.kind == .paragraph && block.prefix.isEmpty
                 && block.runs.contains { $0.text.contains("\u{00A0}") || $0.text.contains("\u{2028}") }
-            if block.kind != .preformatted, var last = block.runs.last {
-                last.text = String(
-                    last.text.reversed().drop(while: { $0 == " " || $0 == "\n" || $0 == "\u{2028}" }).reversed()
-                )
+            if var last = block.runs.last {
+                let preformatted = block.kind == .preformatted
+                last.text = String(last.text.reversed().drop(while: {
+                    $0 == "\u{2028}" || (!preformatted && ($0 == " " || $0 == "\n"))
+                }).reversed())
                 block.runs[block.runs.count - 1] = last
+            }
+            if block.kind == .preformatted, var first = block.runs.first {
+                first.text = String(first.text.drop(while: { $0 == "\u{2028}" }))
+                block.runs[0] = first
             }
             if block.isBlank, block.prefix.isEmpty {
                 guard isSpacer, var spacer = block.runs.first else { return }
@@ -259,16 +402,20 @@ nonisolated enum HTMLReaderDocument {
         }
 
         func append(_ text: String, style: Style) {
-            if current == nil {
-                current = Block(kind: .paragraph, indent: indent, prefix: "", runs: [])
-            }
-            var piece = style.preformatted ? text : HTMLReaderDocument.collapseWhitespace(text)
+            // Preformatted line ends are line separators, not paragraph breaks, so a
+            // `<pre>` keeps single spacing (as `<br>` does).
+            var piece = style.preformatted
+                ? text.replacingOccurrences(of: "\r\n", with: "\u{2028}")
+                    .replacingOccurrences(of: "\n", with: "\u{2028}")
+                    .replacingOccurrences(of: "\r", with: "\u{2028}")
+                : HTMLReaderDocument.collapseWhitespace(text)
             if !style.preformatted {
                 let endsInSpace = current?.runs.last?.text.last
                     .map { $0 == " " || $0 == "\n" || $0 == "\u{2028}" } ?? true
                 if endsInSpace { piece = String(piece.drop(while: { $0 == " " })) }
             }
             guard !piece.isEmpty else { return }
+            if current == nil { current = newBlock(.paragraph) }
             let run = Run(
                 text: piece, bold: style.bold, italic: style.italic, underline: style.underline,
                 strike: style.strike, monospace: style.monospace, link: style.link,
@@ -325,6 +472,22 @@ nonisolated enum HTMLReaderDocument {
         func walkChildren() {
             for child in children { walk(child, style: style, depth: depth + 1, builder: builder) }
         }
+        // A block's `align`, `<center>` and `dir` hold for the blocks inside it.
+        let outerAlignment = builder.alignment
+        let outerDirection = builder.rightToLeft
+        if alignedTags.contains(tag) {
+            if tag == "center" { builder.alignment = .center }
+            if let align = alignment(named: (try? element.attr("align")) ?? "") { builder.alignment = align }
+            switch ((try? element.attr("dir")) ?? "").lowercased() {
+            case "rtl": builder.rightToLeft = true
+            case "ltr": builder.rightToLeft = false
+            default: break
+            }
+        }
+        defer {
+            builder.alignment = outerAlignment
+            builder.rightToLeft = outerDirection
+        }
 
         switch tag {
         case "br":
@@ -355,9 +518,12 @@ nonisolated enum HTMLReaderDocument {
             builder.flush()
             builder.indent -= 1
         case "ul", "ol":
+            builder.emitPendingPrefix()
             builder.flush()
             let start = min(max(Int((try? element.attr("start")) ?? "") ?? 1, -1_000_000), 1_000_000)
-            builder.lists.append(ListFrame(ordered: tag == "ol", next: start))
+            let type = ((try? element.attr("type")) ?? "").trimmingCharacters(in: .whitespaces)
+            let marker: Character = ["a", "A", "i", "I"].contains(type) ? Character(type) : "1"
+            builder.lists.append(ListFrame(ordered: tag == "ol", next: start, marker: marker))
             builder.indent += 1
             walkChildren()
             builder.flush()
@@ -366,11 +532,17 @@ nonisolated enum HTMLReaderDocument {
         case "li":
             var prefix = "\u{2022} "
             if let frame = builder.lists.last, frame.ordered {
-                prefix = "\(frame.next). "
+                prefix = "\(frame.label(frame.next)). "
                 builder.lists[builder.lists.count - 1].next &+= 1
             }
-            builder.open(.paragraph, prefix: prefix)
+            builder.emitPendingPrefix()
+            builder.flush()
+            builder.pendingPrefix = prefix
+            builder.openListItems += 1
             walkChildren()
+            builder.openListItems -= 1
+            // An empty item still shows its marker.
+            builder.emitPendingPrefix()
             builder.flush()
         case "td", "th":
             if builder.current?.runs.isEmpty == false {
@@ -378,6 +550,13 @@ nonisolated enum HTMLReaderDocument {
             }
             if tag == "th" { style.bold = true }
             walkChildren()
+        case "q":
+            let outer = style.quoteDepth.isMultiple(of: 2)
+            builder.append(outer ? "\u{201C}" : "\u{2018}", style: style)
+            style.quoteDepth += 1
+            walkChildren()
+            style.quoteDepth -= 1
+            builder.append(outer ? "\u{201D}" : "\u{2019}", style: style)
         case "rp":
             return
         case "rt":
@@ -387,7 +566,8 @@ nonisolated enum HTMLReaderDocument {
         case "span" where element.hasClass("kudos-missing-image"):
             var image = style
             image.italic = true
-            builder.append("[Image: " + collapseWhitespace((try? element.text()) ?? "") + "]", style: image)
+            let alt = collapseWhitespace((try? element.text()) ?? "").trimmingCharacters(in: .whitespaces)
+            builder.append(alt.isEmpty ? "[Image]" : "[Image: " + alt + "]", style: image)
         default:
             style = inlineStyle(for: tag, inside: style)
             if blockTags.contains(tag) {
@@ -397,6 +577,21 @@ nonisolated enum HTMLReaderDocument {
             } else {
                 walkChildren()
             }
+        }
+    }
+
+    /// Elements whose `align` and `dir` this reader follows.
+    private static let alignedTags: Set<String> = blockTags.union([
+        "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "ul", "ol", "li"
+    ])
+
+    private static func alignment(named value: String) -> Alignment? {
+        switch value.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "center", "middle": .center
+        case "right": .right
+        case "left": .left
+        case "justify": .justified
+        default: nil
         }
     }
 

@@ -62,8 +62,13 @@ struct ResumeCardModel {
         kudos = work.kudos > 0 ? work.kudos : nil
         chapters = work.chapters
         progress = work.readingProgress.map { min(max($0, 0), 1) }
-        chapterProgress = WorkReadingPosition.chapterProgress(from: work.readiumLocator)
-        chapterName = WorkReadingPosition.title(from: work.readiumLocator)
+        if let htmlPlace = work.htmlResumePlace {
+            chapterProgress = htmlPlace.chapterProgress
+            chapterName = htmlPlace.chapterName
+        } else {
+            chapterProgress = WorkReadingPosition.chapterProgress(from: work.readiumLocator)
+            chapterName = WorkReadingPosition.title(from: work.readiumLocator)
+        }
         published = work.datePublished
         updated = work.dateUpdated
         newChapterCount = max(0, work.postedChapterCount - work.knownChapterCount)
@@ -74,7 +79,7 @@ struct ResumeCardModel {
         hitCount = work.hits
         statKudos = work.kudos
         isFavorite = work.isFavorite
-        lastReadLabel = work.lastReadDate?.formatted(.relative(presentation: .named))
+        lastReadLabel = work.shelfLastReadDate?.formatted(.relative(presentation: .named))
         let named = work.workFandoms.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         extraFandomCount = max(0, named.count - 1)
         primaryFandomFull = named.first

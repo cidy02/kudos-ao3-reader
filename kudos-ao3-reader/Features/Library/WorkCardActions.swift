@@ -410,9 +410,10 @@ enum WorkReaderPreparation {
                 // Download (not Read) leaves Finished as it is.
                 if forReading { work.isFinished = false }
                 // The queue's preservation status stays as it is: it describes the
-                // EPUB, and this build adds no HTML state to the store.
+                // EPUB, and this build adds no HTML state to the store. The copy is in
+                // place, so a failed save (a full disk) doesn't make the download fail.
                 work.markModified()
-                try context.save()
+                context.saveBestEffort(reason: "Saving after an HTML download failed")
             }
             // A trusted download menu means the work is on AO3.
             WorkAvailability.record(.present, on: work, in: context)
@@ -480,7 +481,9 @@ enum WorkReaderPreparation {
         if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
             // Phone test build: the EPUB link alone answers /404, so read the menu.
             // An HTML-only answer leaves the EPUB as it is.
-            switch try await AO3DownloadPlan.acquire(workID: id, auth: AO3AuthWindows.shared.anySignedIn()) {
+            switch try await AO3DownloadPlan.acquire(
+                workID: id, auth: AO3AuthWindows.shared.anySignedIn(), epubOnly: true
+            ) {
             case let .epub(url): temp = url
             case .html: throw WorkUpdateError.onlyHTMLOffered
             }
@@ -1316,9 +1319,9 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
     private func save() {
         performRemoteAction(requireEPUB: true) { saved in
             if !WorkReaderPreparation.hasReadableCopy(for: saved) {
-                try await WorkReaderPreparation.restoreReadableEPUB(for: saved, in: context, allowsWork: {
-                    allowsAction(on: $0)
-                })
+                // Download, not Read: a Finished work stays Finished.
+                try await WorkReaderPreparation.restoreReadableEPUB(for: saved, in: context, forReading: false,
+                                                                     allowsWork: { allowsAction(on: $0) })
             }
             guard allowsAction(on: saved) else { return }
             WorkLifecycle.setSaved(saved, true, in: context)

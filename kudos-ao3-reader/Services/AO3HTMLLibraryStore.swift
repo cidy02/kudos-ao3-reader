@@ -103,7 +103,8 @@ enum AO3HTMLLibraryStore {
         let hadCopy = FileManager.default.fileExists(atPath: destination.path)
         let outcome = try await Task.detached(priority: .userInitiated) {
             try AO3HTMLDownloadCommit.commit(
-                rawHTMLData: data, destinationURL: destination, updatedAt: updatedAt, attributeSibling: sibling
+                rawHTMLData: data, destinationURL: destination, updatedAt: updatedAt, attributeSibling: sibling,
+                computesDigest: false
             )
         }.value
         if case .rejected = outcome { throw InstallError.noReadableChapters }
@@ -199,6 +200,7 @@ enum AO3HTMLLibraryStore {
     }
 
     static func setProgress(_ progress: Progress?, forWorkID id: UUID) {
+        let previous = cachedProgress(id)
         if let progress, let data = try? JSONEncoder().encode(progress) {
             UserDefaults.standard.set(data, forKey: progressKey(id))
             cacheProgress(progress, for: id)
@@ -206,7 +208,24 @@ enum AO3HTMLLibraryStore {
             UserDefaults.standard.removeObject(forKey: progressKey(id))
             cacheProgress(nil, for: id)
         }
-        AO3HTMLLibraryActivity.shared.noteChange()
+        // Shelves re-sort on a change, so a save that moves only the scroll place (each
+        // chapter turn, each app switch) doesn't redraw them; the reader notes one
+        // more change when it closes.
+        if Self.changesShelves(from: previous, to: progress) { AO3HTMLLibraryActivity.shared.noteChange() }
+    }
+
+    nonisolated static func changesShelves(from old: Progress?, to new: Progress?) -> Bool {
+        guard let old, let new else { return (old == nil) != (new == nil) }
+        if old.chapter != new.chapter || old.chapterNumber != new.chapterNumber
+            || old.chapterCount != new.chapterCount || old.chaptersBefore != new.chaptersBefore
+            || (old.fraction > 0) != (new.fraction > 0) {
+            return true
+        }
+        switch (old.readAt, new.readAt) {
+        case let (before?, after?): return abs(after.timeIntervalSince(before)) > 300
+        case (nil, nil): return false
+        default: return true
+        }
     }
 
     /// Clear Reading Positions: forget the place but keep when it was read, as the

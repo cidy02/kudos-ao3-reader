@@ -191,8 +191,10 @@ extension WorkDetailView {
             savedForLaterRow(for: work)
             // No retry for an HTML copy (phone test build): the work is already offline.
             // A queued or "preserving" work with no live run was stopped (pushback, or the
-            // app was closed), so it gets Retry too.
+            // app was closed), so it gets Retry too, but only where a queue keeps it
+            // offline: a work in a queue that doesn't is "queued" with nothing to fetch.
             if work.isQueuedForLater, !work.hasLocalCopy, !preservingStatusIsBusy,
+               work.isInSavedForLaterQueue || work.isKeptOffline,
                [.failed, .missingFile, .queued, .preserving].contains(work.epubPreservationStatus) {
                 Button {
                     retryPreservation(work)

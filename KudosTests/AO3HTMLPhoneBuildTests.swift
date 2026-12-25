@@ -412,12 +412,82 @@ struct AO3HTMLPhoneBuildTests {
         """
         let sections = try HTMLReaderDocument.sections(fromHTML: html)
         let chapter = try #require(sections.first(where: \.isChapter))
-        let texts = chapter.blocks.map { $0.runs.map(\.text).joined() }
+        let texts = chapter.blocks.filter { $0.kind == .paragraph }.map { $0.runs.map(\.text).joined() }
         // Two spacer paragraphs between the scenes, and the full-width indent kept.
         #expect(texts.count == 4)
         #expect(texts[1] == "\u{00A0}" && texts[2] == "\u{00A0}")
         #expect(texts.last?.hasPrefix("\u{3000}\u{3000}Morning") == true)
         #expect(HTMLReaderDocument.collapseWhitespace("a\u{2003}\u{2003}b \n c") == "a\u{2003}\u{2003}b c")
+    }
+
+    private func chapterBlocks(_ inner: String) throws -> [HTMLReaderDocument.Block] {
+        let html = """
+        <html><body><div id="chapters" class="userstuff"><h2 class="toc-heading">One</h2>
+        <div class="userstuff">\(inner)</div></div></body></html>
+        """
+        let sections = try HTMLReaderDocument.sections(fromHTML: html)
+        let chapter = try #require(sections.first(where: \.isChapter))
+        return chapter.blocks.filter { $0.kind != .heading(2) }
+    }
+
+    private func text(_ block: HTMLReaderDocument.Block) -> String {
+        block.prefix + block.runs.map(\.text).joined()
+    }
+
+    // Round 15 (unrun): what an author writes in AO3's editor shows as written.
+    @Test func alignmentDirectionListsQuotesAndPreformattedTextShowAsWritten() throws {
+        let aligned = try chapterBlocks("""
+        <p align="center">* * *</p><center><p>The End</p></center><p align="right">Signed, M.</p>
+        <p dir="rtl">\u{05E9}\u{05DC}\u{05D5}\u{05DD}</p><p>Plain.</p>
+        """)
+        #expect(aligned.map(\.alignment) == [.center, .center, .right, .natural, .natural])
+        #expect(aligned[3].rightToLeft == true && aligned[4].rightToLeft == nil)
+
+        let items = try chapterBlocks("<ul><li><p>First</p><p>More of it</p></li><li>Second</li></ul>")
+        #expect(items.map(text) == ["\u{2022} First", "More of it", "\u{2022} Second"])
+        #expect(items[1].continuesListItem && !items[0].continuesListItem)
+
+        let lettered = try chapterBlocks(
+            "<ol type=\"a\"><li>x</li><li>y</li></ol><ol type=\"I\" start=\"4\"><li>z</li></ol>"
+        )
+        #expect(lettered.map(text) == ["a. x", "b. y", "IV. z"])
+
+        let quoted = try chapterBlocks("<p>She said <q>he said <q>no</q></q>.</p>")
+        #expect(quoted.map(text) == ["She said \u{201C}he said \u{2018}no\u{2019}\u{201D}."])
+
+        let pre = try chapterBlocks("<pre>line one\nline two\n</pre>")
+        #expect(pre.map(text) == ["line one\u{2028}line two"])
+    }
+
+    @Test func aLongSectionSplitsIntoPartsAndThePlaceMapsBothWays() {
+        let block = HTMLReaderDocument.Block(
+            kind: .paragraph, indent: 0, prefix: "", runs: [.init(text: String(repeating: "a", count: 999))]
+        )
+        let section = HTMLReaderDocument.Section(
+            title: "One", isChapter: true, blocks: Array(repeating: block, count: 10)
+        )
+        let parts = HTMLReaderDocument.parts(of: section, limit: 3_000)
+        #expect(parts.ranges == [0..<3, 3..<6, 6..<9, 9..<10])
+        let place = parts.place(forSectionFraction: parts.sectionFraction(part: 2, fraction: 0.5))
+        #expect(place.part == 2 && abs(place.fraction - 0.5) < 0.001)
+        #expect(parts.place(forSectionFraction: 1).part == 3)
+        #expect(HTMLReaderDocument.parts(of: section).ranges == [0..<10])
+    }
+
+    @Test func aScrollOnlySaveDoesNotRedrawTheShelves() {
+        let now = Date()
+        let place = AO3HTMLLibraryStore.Progress(
+            chapter: 2, fraction: 0.2, readAt: now, chapterNumber: 2, chapterCount: 5
+        )
+        var scrolled = place
+        scrolled.fraction = 0.6
+        scrolled.readAt = now.addingTimeInterval(20)
+        #expect(!AO3HTMLLibraryStore.changesShelves(from: place, to: scrolled))
+        var turned = scrolled
+        turned.chapter = 3
+        turned.chapterNumber = 3
+        #expect(AO3HTMLLibraryStore.changesShelves(from: scrolled, to: turned))
+        #expect(AO3HTMLLibraryStore.changesShelves(from: nil, to: place))
     }
 
     @Test func deepMarkupIsReadAsTextWithoutUnboundedRecursion() throws {
