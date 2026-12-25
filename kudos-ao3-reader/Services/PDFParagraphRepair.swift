@@ -471,7 +471,8 @@ nonisolated enum PDFParagraphRepair {
         return ornamentChars.count >= 3 || (ornamentChars.count >= 2 && symbolCount >= 2)
     }
 
-    private static func endsWithTerminalPunctuation(_ text: String) -> Bool {
+    /// Internal for `PDFWorkConverter.ocrParagraphs`, which asks it of the prose before a line.
+    static func endsWithTerminalPunctuation(_ text: String) -> Bool {
         var slice = text[...]
         var strippedClosingQuote = false
         while let last = slice.last, closingDelimiters.contains(last) {

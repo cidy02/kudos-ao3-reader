@@ -652,11 +652,31 @@ struct PDFWorkConverterTests {
         #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She left.", "* * *", sceneStart]])
     }
 
-    @Test(arguments: ["* * *", "***", "** *", "~~~", "---", "❦", "⁂", "**", "~~", "§", "★"])
+    @Test(arguments: ["* * *", "***", "** *", "~~~", "---", "❦", "❧", "⁂", "**", "~~", "§", "★★", "❖ ❖"])
     func anOCRdBreakIsItsOwnParagraph(_ line: String) {
         // The prose lines fill the measure, so nothing but the break itself ends the paragraph before it.
         let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, line, sceneStart]).filter { !$0.isEmpty }
         #expect(joined == [sceneEnd, "* * *", sceneStart])
+    }
+
+    @Test(arguments: ["*", "❖", "◆", "★", "✦", "~", "#"])
+    func aLoneBulletOrFootnoteMarkIsNotABreak(_ mark: String) {
+        // Vision returns a list bullet, a footnote mark or a speck as a line of its own.
+        let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, mark, sceneStart]).filter { !$0.isEmpty }
+        #expect(joined == [sceneEnd + " " + mark, sceneStart])
+    }
+
+    @Test(arguments: ["xXx", "o0o", "-x-x-x-", "~o0o~"])
+    func aLetterOrnamentAfterAFullWidthSentenceIsABreak(_ ornament: String) {
+        // `sceneEnd` fills the measure, so only its full stop says the paragraph has ended.
+        let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, ornament, sceneStart]).filter { !$0.isEmpty }
+        #expect(joined == [sceneEnd, "* * *", sceneStart])
+    }
+
+    @Test func aLetterOrnamentAfterALineEndingInALetterStaysProse() {
+        let start = "The first scene ends with the door closing behind her and"
+        let joined = PDFWorkConverter.ocrParagraphs([start, "xXx", sceneStart]).filter { !$0.isEmpty }
+        #expect(joined == [start + " xXx", sceneStart])
     }
 
     @Test(arguments: [
