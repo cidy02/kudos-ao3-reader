@@ -526,6 +526,23 @@ struct FolderSyncTests {
         #expect(!FileManager.default.fileExists(atPath: remote.path))
     }
 
+    /// The date a device keeps for the manifest it has just written must be the new one, though
+    /// the same `URL` was asked for the date before the write.
+    @Test func theManifestsDateIsReadAfreshAfterAWrite() throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent(FolderSyncService.manifestFileName)
+        try Data("one".utf8).write(to: file)
+        let old = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+        #expect(FolderSyncService.modificationDateNow(of: file) == old)
+        _ = try file.resourceValues(forKeys: [.contentModificationDateKey])
+
+        let new = old.addingTimeInterval(60)
+        try FileManager.default.setAttributes([.modificationDate: new], ofItemAtPath: file.path)
+        #expect(FolderSyncService.modificationDateNow(of: file) == new)
+    }
+
     @Test func theLiveManifestsFontRecordWinsOverAConflictCopys() async throws {
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -148,6 +148,15 @@ enum FolderSyncService {
         }
     }
 
+    /// The file's date as it is now. A `URL` keeps the values it has read for a while, so the date
+    /// read after a write could be the one from before it. The device then took its own manifest
+    /// for another's at the next sync, and read back in what the reader had removed meanwhile.
+    nonisolated static func modificationDateNow(of url: URL) -> Date? {
+        var url = url
+        url.removeAllCachedResourceValues()
+        return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+
     /// Reads file bytes only when `url` is not a symlink. Internal so the
     /// regression test can invert the original `Data(contentsOf:)` follow.
     nonisolated static func readRegularFileData(from url: URL) throws -> Data {
@@ -515,9 +524,7 @@ enum FolderSyncService {
                 // from an informed device clears them, and leftover bytes are not
                 // a data loss.
                 let storedStamp = defaults.object(forKey: lastRestoredRemoteStampKey) as? Date
-                let remoteStampBeforeWrite = try? manifestURL.resourceValues(
-                    forKeys: [.contentModificationDateKey]
-                ).contentModificationDate
+                let remoteStampBeforeWrite = modificationDateNow(of: manifestURL)
                 // Only a folder with nothing in it is a first write. One that holds
                 // files and no manifest is not: older Android builds rename the
                 // manifest away for a moment while they replace it, a manifest that
@@ -550,8 +557,7 @@ enum FolderSyncService {
                 // Stamp our own manifest write so the next sync-down can skip it
                 // once all asset fetches finish.
                 if writeOmissions.isEmpty, !defaults.bool(forKey: pendingRemoteAssetsKey),
-                   let stamp = try? manifestURL.resourceValues(forKeys: [.contentModificationDateKey])
-                       .contentModificationDate {
+                   let stamp = modificationDateNow(of: manifestURL) {
                     defaults.set(stamp, forKey: lastRestoredRemoteStampKey)
                 } else if !writeOmissions.isEmpty {
                     defaults.removeObject(forKey: lastRestoredRemoteStampKey)
