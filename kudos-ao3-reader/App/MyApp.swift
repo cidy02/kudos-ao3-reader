@@ -13,8 +13,9 @@ import SwiftUI
     /// `FolderSyncBackgroundTask.register(container:)`, which — per Apple's
     /// documented requirement — must happen during `init()`, before the scene
     /// attaches, not from inside `body`. A store this build cannot read stays
-    /// closed: the window shows `LibraryNewerVersionScreen` and nothing registers
-    /// a task that would write the library.
+    /// closed: the window shows `LibraryNewerVersionScreen` or
+    /// `LibraryNotOpenedScreen` and nothing registers a task that would write the
+    /// library.
     ///
     /// `libraryLaunch` is `openLaunchStore()` on the default file. Tests call
     /// `openLaunchStore` with a temporary URL, so putting `fatalError` back
@@ -26,7 +27,20 @@ import SwiftUI
         LibraryStoreOpener.open(storeURL: storeURL, inMemory: inMemory)
     }
 
-    static let libraryLaunch = openLaunchStore()
+    private(set) static var libraryLaunch = openLaunchStore()
+
+    /// What the window shows. Changes only when a failed open is tried again.
+    @State private var launch: LibraryStoreOpenOutcome
+
+    /// A library another window already opened is reused, never opened twice.
+    /// Folder Sync's background task registers only while the app launches, so
+    /// after a retry it waits for the next launch.
+    private func retryLaunch() {
+        if case .notOpened = Self.libraryLaunch {
+            Self.libraryLaunch = Self.openLaunchStore()
+        }
+        launch = Self.libraryLaunch
+    }
 
     static var sharedModelContainer: ModelContainer {
         if case .opened(let container) = libraryLaunch {
@@ -50,11 +64,12 @@ import SwiftUI
         // Keychain access in-process — see `TombstoneTrustStore.iCloudStore`.
         TombstoneTrustStore.iCloudStore = NSUbiquitousKeyValueStore.default
         #endif
+        _launch = State(initialValue: Self.libraryLaunch)
     }
 
     var body: some Scene {
         WindowGroup {
-            LibraryStoreOpener.root(Self.libraryLaunch)
+            LibraryStoreOpener.root(launch, retry: retryLaunch)
         }
     }
 }

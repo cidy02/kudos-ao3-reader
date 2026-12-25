@@ -5,13 +5,15 @@ import SQLite3
 import SwiftData
 import SwiftUI
 
-/// What `MyApp` does with the on-disk library. `.newerVersion` is a store this
-/// build will not open: one a newer Kudos wrote, or a file that cannot be
-/// read. An older store opens, and SwiftData may lightweight-migrate it.
-/// A newer store is not opened, so its bytes stay as they are.
+/// What `MyApp` does with the on-disk library. `.newerVersion` is a store a newer
+/// Kudos wrote. `.notOpened` says nothing about who wrote it: the check or the open
+/// failed (no space, a copy that failed, a file that cannot be read), and trying
+/// again can work. An older store opens, and SwiftData may lightweight-migrate it.
+/// A store that was not checked is never handed to the migrator.
 enum LibraryStoreOpenOutcome {
     case opened(ModelContainer)
     case newerVersion
+    case notOpened
 }
 
 /// The one store open. `MyApp`, the SwiftUI preview, and tests all call `open`
@@ -29,32 +31,41 @@ enum LibraryStoreOpener {
     static let schema = Schema(modelTypes)
 
     /// `storeURL == nil` is the app's default library file. `inMemory` is the
-    /// preview and any caller that must not touch a file. A newer or unreadable
-    /// store returns `.newerVersion` before `ModelContainer` opens that file.
+    /// preview and any caller that must not touch a file. A newer store returns
+    /// `.newerVersion`, and one that could not be checked `.notOpened`, before
+    /// `ModelContainer` opens that file.
     /// An older store is opened, which lightweight-migrates it.
-    static func open(storeURL: URL? = nil, inMemory: Bool = false) -> LibraryStoreOpenOutcome {
+    /// `copyStore` is for tests: it stands in for a full disk.
+    static func open(
+        storeURL: URL? = nil,
+        inMemory: Bool = false,
+        copyStore: ((URL, URL) throws -> Void)? = nil
+    ) -> LibraryStoreOpenOutcome {
         let configuration = configuration(storeURL: storeURL, inMemory: inMemory)
-        if refusesExistingStore(configuration) {
-            return refused()
-        }
         do {
+            if try refusesExistingStore(configuration, copyStore: copyStore ?? copyStoreFiles) {
+                return refused()
+            }
             let container = try ModelContainer(for: schema, configurations: [configuration])
             return .opened(container)
         } catch {
-            return refused()
+            Log.library.error("Library store could not be checked or opened.")
+            return .notOpened
         }
     }
 
-    /// The window contents for `outcome`. The newer-version screen is not given
-    /// a container, so it cannot read or write the library.
+    /// The window contents for `outcome`. The two closed screens are not given
+    /// a container, so they cannot read or write the library.
     @ViewBuilder
-    static func root(_ outcome: LibraryStoreOpenOutcome) -> some View {
+    static func root(_ outcome: LibraryStoreOpenOutcome, retry: @escaping () -> Void = {}) -> some View {
         switch outcome {
         case .opened(let container):
             ContentView()
                 .modelContainer(container)
         case .newerVersion:
             LibraryNewerVersionScreen()
+        case .notOpened:
+            LibraryNotOpenedScreen(retry: retry)
         }
     }
 
@@ -81,8 +92,11 @@ enum LibraryStoreOpener {
 
     /// True when a file is already at the store URL and this schema must not
     /// open it. A missing file is a first launch, not a refusal. An older
-    /// store is not a refusal: SwiftData lightweight-migrates it.
-    private static func refusesExistingStore(_ configuration: ModelConfiguration) -> Bool {
+    /// store is not a refusal: SwiftData lightweight-migrates it. Throws when it
+    /// cannot tell.
+    private static func refusesExistingStore(
+        _ configuration: ModelConfiguration, copyStore: (URL, URL) throws -> Void
+    ) throws -> Bool {
         guard !configuration.isStoredInMemoryOnly else { return false }
         let url = configuration.url
         var isDirectory: ObjCBool = false
@@ -90,32 +104,29 @@ enum LibraryStoreOpener {
             return false
         }
         // A directory is not a store file. Opening it would create one inside.
-        if isDirectory.boolValue { return true }
+        if isDirectory.boolValue { throw CocoaError(.fileReadCorruptFile) }
         guard let model = NSManagedObjectModel.makeManagedObjectModel(for: schema) else {
-            return true
+            throw CocoaError(.fileReadUnknown)
         }
-        // Opening the live sqlite rewrites its `-shm` when a WAL frame is still
-        // uncheckpointed, including a read-only metadata read. Inspect a copy.
-        // `open` is what touches the live file, and only after this returns false.
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("kudos-store-probe-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let copyURL = directory.appendingPathComponent(url.lastPathComponent)
-        do {
+        // Opening the live sqlite rewrites its `-shm` when a WAL frame is still
+        // uncheckpointed, including a read-only metadata read. Inspect a copy.
+        // `open` is what touches the live file, and only after this returns false.
+        func makeCopy() throws {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try copyStoreFiles(from: url, to: copyURL)
-        } catch {
-            return true
+            try copyStore(url, copyURL)
         }
-        let metadata: [String: Any]
-        do {
-            metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
-                ofType: NSSQLiteStoreType, at: copyURL
-            )
-        } catch {
-            // Unreadable metadata. Do not hand the file to the migrator.
-            return true
-        }
+        // A library is only copied when it has to be migrated, or when its metadata
+        // cannot be read without a write. Every other answer comes from this.
+        let uncopied = metadataWithoutCopy(of: url, in: directory)
+        if uncopied == nil { try makeCopy() }
+        // Unreadable metadata throws. Do not hand the file to the migrator.
+        let metadata = try uncopied ?? NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: NSSQLiteStoreType, at: copyURL
+        )
         // A higher schema version was written by a newer Kudos, even when the
         // entity hashes happen to match.
         if metadataHasNewerSchemaVersion(metadata) {
@@ -127,7 +138,7 @@ enum LibraryStoreOpener {
             return false
         }
         guard let storeHashes = metadata[NSStoreModelVersionHashesKey] as? [String: Any] else {
-            return true
+            throw CocoaError(.fileReadCorruptFile)
         }
         let modelHashes = model.entityVersionHashesByName
         // An entity this schema does not have was written by a newer model.
@@ -142,7 +153,53 @@ enum LibraryStoreOpener {
         // lightweight migration drops it. Compare a copy with this schema, and
         // migrate that copy only when every table and column is already here or
         // is one an older Kudos is known to have written.
-        return !copyKeepsRows(copyURL, in: directory)
+        if uncopied != nil { try makeCopy() }
+        return try !copyKeepsRows(copyURL, in: directory)
+    }
+
+    /// What Core Data wrote about the store, read without copying the library and
+    /// without a write beside it. `immutable` makes SQLite ignore the WAL and touch
+    /// no other file, so it is used only when the WAL is empty. The app is usually
+    /// stopped with one that is not: then a hard link to the store is read together
+    /// with a copy of the WAL alone, and SQLite's `-shm` lands beside the link. The
+    /// connection is read-only, so it cannot checkpoint into the store. Nil when
+    /// neither works, or a rollback journal is waiting; the caller then copies.
+    private static func metadataWithoutCopy(of url: URL, in directory: URL) -> [String: Any]? {
+        let manager = FileManager.default
+        func isEmpty(_ suffix: String) -> Bool {
+            let path = url.path + suffix
+            guard manager.fileExists(atPath: path) else { return true }
+            return (try? manager.attributesOfItem(atPath: path)[.size] as? Int) == 0
+        }
+        guard isEmpty("-journal") else { return nil }
+        if isEmpty("-wal") { return storedMetadata(url.absoluteString + "?immutable=1") }
+        let linkDirectory = directory.appendingPathComponent("link", isDirectory: true)
+        let link = linkDirectory.appendingPathComponent(url.lastPathComponent)
+        do {
+            try manager.createDirectory(at: linkDirectory, withIntermediateDirectories: true)
+            try manager.linkItem(at: url, to: link)
+            try manager.copyItem(atPath: url.path + "-wal", toPath: link.path + "-wal")
+        } catch {
+            return nil
+        }
+        return storedMetadata(link.absoluteString)
+    }
+
+    private static func storedMetadata(_ uri: String) -> [String: Any]? {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else {
+            return nil
+        }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, "SELECT Z_PLIST FROM Z_METADATA", -1, &statement, nil) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW, let bytes = sqlite3_column_blob(statement, 0) else {
+            return nil
+        }
+        let plist = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0)))
+        let metadata = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any]
+        return metadata?[NSStoreModelVersionHashesKey] == nil ? nil : metadata
     }
 
     /// True when `NSStoreModelVersionIdentifiers` contains a `Schema.Version`
@@ -191,20 +248,19 @@ enum LibraryStoreOpener {
     }
 
     /// `copyURL` is the copy `refusesExistingStore` already made. This never
-    /// opens the live store.
-    private static func copyKeepsRows(_ copyURL: URL, in directory: URL) -> Bool {
+    /// opens the live store. False means a newer Kudos wrote the store. A migration
+    /// that fails or loses rows on the copy throws, and is not tried on the store.
+    private static func copyKeepsRows(_ copyURL: URL, in directory: URL) throws -> Bool {
         // A table or column this schema lacks would be dropped by the migration
         // below. Refuse before that, unless an older Kudos is what wrote it.
-        if storeAddsStructure(copyURL, in: directory) {
+        if try storeAddsStructure(copyURL, in: directory) {
             return false
         }
-        guard let before = sqliteEntityRowCount(at: copyURL) else { return false }
-        do {
-            try migrateCopy(at: copyURL)
-        } catch {
-            return false
+        guard let before = sqliteEntityRowCount(at: copyURL) else { throw CocoaError(.fileReadUnknown) }
+        try migrateCopy(at: copyURL)
+        guard let after = sqliteEntityRowCount(at: copyURL), after >= before else {
+            throw CocoaError(.fileReadUnknown)
         }
-        guard let after = sqliteEntityRowCount(at: copyURL), after >= before else { return false }
         return true
     }
 
@@ -243,20 +299,14 @@ enum LibraryStoreOpener {
     /// True when `copyURL` has an entity table, many-to-many table or column that
     /// an empty store of this schema does not, or a shared column whose declared type differs,
     /// unless it is one of `retiredColumns`.
-    /// Unreadable sqlite is treated as newer so the live file stays closed.
-    private static func storeAddsStructure(_ copyURL: URL, in directory: URL) -> Bool {
+    /// Throws on unreadable sqlite, so the live file stays closed.
+    private static func storeAddsStructure(_ copyURL: URL, in directory: URL) throws -> Bool {
         let referenceURL = directory.appendingPathComponent("Reference.store")
-        do {
-            try writeEmptyReference(at: referenceURL)
-        } catch {
-            return true
-        }
-        guard let store = sqliteColumns(at: copyURL), let reference = sqliteColumns(at: referenceURL) else {
-            return true
-        }
-        guard let joins = sqliteJoinTables(at: copyURL),
+        try writeEmptyReference(at: referenceURL)
+        guard let store = sqliteColumns(at: copyURL), let reference = sqliteColumns(at: referenceURL),
+              let joins = sqliteJoinTables(at: copyURL),
               let referenceJoins = sqliteJoinTables(at: referenceURL) else {
-            return true
+            throw CocoaError(.fileReadUnknown)
         }
         if !joins.isSubset(of: referenceJoins) { return true }
         for (table, columns) in store {
@@ -416,10 +466,9 @@ enum LibraryStoreOpener {
         !name.isEmpty && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
     }
 
-    /// The replacement for `fatalError` in `MyApp`. Returns; it does not trap,
-    /// delete, or migrate.
+    /// Returns; it does not trap, delete, or migrate.
     private static func refused() -> LibraryStoreOpenOutcome {
-        Log.library.error("Library store did not open. Leaving it unchanged.")
+        Log.library.error("Library store was written by a newer Kudos. Leaving it unchanged.")
         return .newerVersion
     }
 }
@@ -433,19 +482,50 @@ struct LibraryNewerVersionScreen: View {
     Open the newer version of Kudos that wrote this library.
     """
 
+    var body: some View {
+        LibraryClosedScreen(title: Self.title, explanation: Self.explanation)
+    }
+}
+
+/// The library could not be checked or opened, which says nothing about its
+/// version. `retry` runs the whole launch check again.
+struct LibraryNotOpenedScreen: View {
+    static let title = "Kudos couldn’t open your library"
+    static let explanation = """
+    Your library is still on this device. If storage is almost full, \
+    free up some space, then try again.
+    """
+    static let retryTitle = "Try Again"
+
+    var retry: () -> Void
+
+    var body: some View {
+        LibraryClosedScreen(title: Self.title, explanation: Self.explanation, retry: retry)
+    }
+}
+
+private struct LibraryClosedScreen: View {
+    var title: String
+    var explanation: String
+    var retry: (() -> Void)?
+
     @State private var theme = ThemeManager()
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text(Self.title)
+                Text(title)
                     .font(.title2.bold())
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Text(Self.explanation)
+                Text(explanation)
                     .font(.body)
                     .foregroundStyle(.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
+                if let retry {
+                    Button(LibraryNotOpenedScreen.retryTitle, action: retry)
+                        .buttonStyle(.kudosSecondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(24)
