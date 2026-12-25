@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WebKit
 @testable import Kudos
 
 /// The duplicate-post prevention state machine: a POST can begin at most once
@@ -599,5 +600,248 @@ struct CommentSubmissionTests {
         store.clearVariants(for: all, identity: "alice")
         #expect(store.draft(for: chapter, identity: "alice").isEmpty)
         #expect(store.draft(for: chapter, identity: "bob") == "Bob")
+    }
+}
+
+/// T-692: builds before drafts had an owner filed them as `w<work>-c<chapter>-p<parent>`.
+/// Everything goes through `CommentsModel`, as the composer does.
+extension CommentSubmissionTests {
+    private static let draftsKey = "ao3CommentDrafts"
+
+    private struct OldDraftFixture {
+        let defaults: UserDefaults
+        let suiteName: String
+        let workID: Int
+        var oldKey: String { "w\(workID)-c0-p0" }
+
+        init(workID: Int, drafts: [String: String]) {
+            self.workID = workID
+            suiteName = "CommentSubmissionTests-old-\(UUID().uuidString)"
+            defaults = UserDefaults(suiteName: suiteName)!
+            defaults.set(drafts, forKey: CommentSubmissionTests.draftsKey)
+        }
+
+        var stored: [String: String] {
+            defaults.dictionary(forKey: CommentSubmissionTests.draftsKey) as? [String: String] ?? [:]
+        }
+
+        @MainActor func model(
+            guardStore: UnresolvedCommentSubmissionStore = .init(),
+            submitter: @escaping CommentsModel.CommentSubmitter = { _, _, _, _, _, _ in },
+            verifier: @escaping CommentsModel.CommentVerifier = { _, _, _, _, _, _ in .unknown }
+        ) -> CommentsModel {
+            CommentsModel(
+                workID: workID,
+                workContext: AO3CommentsWorkContext(title: "Work", authors: ["Creator"]),
+                pageLoader: { _, _, _, _ in AO3CommentsPage() },
+                commentSubmitter: submitter,
+                commentVerifier: verifier,
+                submissionGuard: CommentSubmissionGuard(store: guardStore),
+                draftStore: CommentDraftStore(defaults: defaults),
+                pageCache: CommentsPageCache()
+            )
+        }
+    }
+
+    private static func oldDraftAuth(unnamed: Bool = false) -> AO3AuthService {
+        AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: NamesTheSessionValidator(),
+            loginPerformer: unnamed ? NamelessLoginPerformer() : DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+    }
+
+    @Test func anOldDraftOpensForAnAccountAndIsThenItsAlone() async {
+        let fixture = OldDraftFixture(workID: 94_001, drafts: ["w94001-c0-p0": "typed before the update"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let auth = Self.oldDraftAuth()
+        let model = fixture.model()
+
+        await auth.login(username: "alice", password: "password")
+        model.startComposer(auth: auth)
+        #expect(model.composerText == "typed before the update")
+        model.composerText = "typed before the update, and after"
+        model.saveDraft()
+        #expect(fixture.stored == ["alice|\(fixture.oldKey)": "typed before the update, and after"])
+
+        await auth.logout()
+        await auth.login(username: "bob", password: "password")
+        model.startComposer(auth: auth)
+        #expect(model.composerText.isEmpty)
+    }
+
+    @Test func anOldDraftClearedByOneAccountIsGoneForEveryone() async {
+        let fixture = OldDraftFixture(workID: 94_002, drafts: ["w94002-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let auth = Self.oldDraftAuth()
+        let model = fixture.model()
+        await auth.login(username: "alice", password: "password")
+        model.startComposer(auth: auth)
+        model.composerText = ""
+        model.saveDraft()
+        #expect(fixture.stored.isEmpty)
+    }
+
+    /// The account's own draft wins, and clearing or retyping it must not take the old one,
+    /// which was never on screen.
+    @Test func anAccountsOwnDraftWinsAndTheOldOneIsKept() async {
+        let fixture = OldDraftFixture(
+            workID: 94_003, drafts: ["w94003-c0-p0": "old", "alice|w94003-c0-p0": "alice's own"]
+        )
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let auth = Self.oldDraftAuth()
+        let model = fixture.model()
+        await auth.login(username: "alice", password: "password")
+        model.startComposer(auth: auth)
+        #expect(model.composerText == "alice's own")
+        model.composerText = ""
+        model.saveDraft()
+        model.composerText = "started over"
+        model.saveDraft()
+        #expect(fixture.stored[fixture.oldKey] == "old")
+        #expect(fixture.stored["alice|\(fixture.oldKey)"] == "started over")
+
+        // Posting her own leaves the old one, which says something else, to be opened next.
+        await model.submit(auth: auth)
+        #expect(fixture.stored == [fixture.oldKey: "old"])
+        model.startComposer(auth: auth)
+        #expect(model.composerText == "old")
+    }
+
+    @Test func openingAnOldDraftSignedOutOrUnnamedDoesNotStrandIt() async {
+        let fixture = OldDraftFixture(workID: 94_004, drafts: ["w94004-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+
+        let signedOut = Self.oldDraftAuth()
+        let model = fixture.model()
+        model.startComposer(auth: signedOut)
+        #expect(model.composerText == "old")
+        model.composerText = "old, edited signed out"
+        model.saveDraft()
+        model.closeComposer()
+
+        let nameless = Self.oldDraftAuth(unnamed: true)
+        await nameless.login(username: "alice", password: "password")
+        let namelessModel = fixture.model()
+        namelessModel.startComposer(auth: nameless)
+        #expect(namelessModel.composerText == "old, edited signed out")
+        namelessModel.saveDraft()
+        namelessModel.closeComposer()
+
+        let auth = Self.oldDraftAuth()
+        await auth.login(username: "bob", password: "password")
+        let named = fixture.model()
+        named.startComposer(auth: auth)
+        #expect(named.composerText == "old, edited signed out")
+    }
+
+    /// Edited before the session had a name: the edits and the original both go to the
+    /// account that verification then names, and nobody else is shown either meanwhile.
+    @Test func anOldDraftEditedByAnUnnamedSessionFollowsItsName() async {
+        let fixture = OldDraftFixture(workID: 94_005, drafts: ["w94005-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let nameless = Self.oldDraftAuth(unnamed: true)
+        await nameless.login(username: "alice", password: "password")
+        let model = fixture.model()
+        model.startComposer(auth: nameless)
+        model.composerText = "old, and more"
+        model.saveDraft()
+        #expect(fixture.stored[fixture.oldKey] == "old")
+
+        let auth = Self.oldDraftAuth()
+        await auth.login(username: "bob", password: "password")
+        let bobs = fixture.model()
+        bobs.startComposer(auth: auth)
+        #expect(bobs.composerText.isEmpty)
+
+        await nameless.verifySession()
+        #expect(nameless.username == "alice")
+        model.startComposer(auth: nameless)
+        #expect(model.composerText == "old, and more")
+        #expect(fixture.stored == ["alice|\(fixture.oldKey)": "old, and more"])
+    }
+
+    /// If that session never gets a name, the hold ends with the launch.
+    @Test func anEarlierLaunchsHoldFreesTheOldDraft() async {
+        let fixture = OldDraftFixture(workID: 94_006, drafts: ["w94006-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        fixture.defaults.set(
+            [fixture.oldKey: "unknown-session:earlier-launch:3"], forKey: "ao3CommentDraftsHeldForSession"
+        )
+        let auth = Self.oldDraftAuth()
+        await auth.login(username: "alice", password: "password")
+        let model = fixture.model()
+        model.startComposer(auth: auth)
+        #expect(model.composerText == "old")
+    }
+
+    /// Posted without an edit, so no save ran first.
+    @Test func postingAnOldDraftUnchangedClearsIt() async {
+        let fixture = OldDraftFixture(
+            workID: 94_007, drafts: ["w94007-c0-p0": "old", "w94007-c7-p0": " old\n", "w94007-c8-p0": "other"]
+        )
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let auth = Self.oldDraftAuth()
+        await auth.login(username: "alice", password: "password")
+        let model = fixture.model()
+        model.startComposer(auth: auth)
+        await model.submit(auth: auth)
+        // The same text under another chapter would be the same comment again; other text is kept.
+        #expect(fixture.stored == ["w94007-c8-p0": "other"])
+    }
+
+    /// An unconfirmed post keeps its draft, for that account only, and stays blocked.
+    @Test func anUnconfirmedPostOfAnOldDraftStaysBlockedAndBelongsToItsAccount() async {
+        let fixture = OldDraftFixture(workID: 94_008, drafts: ["w94008-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let guardStore = UnresolvedCommentSubmissionStore()
+        var posts = 0
+        let submitter: CommentsModel.CommentSubmitter = { _, _, _, _, _, _ in
+            posts += 1
+            throw AO3WriteError.unconfirmed
+        }
+        let auth = Self.oldDraftAuth()
+        await auth.login(username: "alice", password: "password")
+        let first = fixture.model(guardStore: guardStore, submitter: submitter)
+        first.startComposer(auth: auth)
+        await first.submit(auth: auth)
+        #expect(posts == 1)
+        #expect(fixture.stored == ["alice|\(fixture.oldKey)": "old"])
+
+        let second = fixture.model(guardStore: guardStore, submitter: submitter)
+        second.startComposer(auth: auth)
+        #expect(second.composerText == "old")
+        guard case .ambiguous = second.submissionGuard.phase else {
+            Issue.record("expected the unconfirmed post to stay blocked")
+            return
+        }
+        await second.submit(auth: auth)
+        #expect(posts == 1)
+
+        await auth.logout()
+        await auth.login(username: "bob", password: "password")
+        let bobs = fixture.model(guardStore: guardStore, submitter: submitter)
+        bobs.startComposer(auth: auth)
+        #expect(bobs.composerText.isEmpty)
+    }
+}
+
+/// Validation names a session that signed in without one.
+private struct NamesTheSessionValidator: AO3SessionValidating {
+    func validate(_ session: AO3Session) async throws -> AO3SessionValidation {
+        .valid(AO3Session(username: session.username.isEmpty ? "alice" : session.username, cookies: session.cookies))
+    }
+}
+
+@MainActor
+private final class NamelessLoginPerformer: AO3LoginPerforming {
+    lazy var webView = WKWebView()
+
+    func login(username: String, password: String) async throws -> AO3Session {
+        AO3Session(username: "", cookies: [
+            AO3StoredCookie(name: "_otwarchive_session", value: "session-\(username)")
+        ])
     }
 }

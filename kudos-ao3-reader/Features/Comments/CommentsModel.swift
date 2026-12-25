@@ -166,6 +166,9 @@ final class CommentsModel {
     /// When set, the composer is editing this existing comment (PUT, not POST).
     var composerEditTarget: AO3Comment?
     var composerText = ""
+    /// The composer was opened on a draft with no owner, saved before drafts had one
+    /// (`CommentDraftStore.showsOldDraft`): saving it from here gives it to this account.
+    @ObservationIgnored private var composerTakesOldDraft = false
     // Shares the process-lifetime unresolved-submission store across every
     // CommentsModel instance (a fresh one is created whenever the Comments
     // screen or its Reply target changes), so an ambiguous submission stays
@@ -248,7 +251,10 @@ final class CommentsModel {
         guard current != authContext else { return false }
         let hadContext = authContext.generation >= 0
         if hadContext, let composerContext, composerEditTarget == nil {
-            drafts.save(composerText, for: composerContext, identity: authContext.identity)
+            drafts.save(
+                composerText, for: composerContext, identity: authContext.identity,
+                takingOld: composerTakesOldDraft
+            )
         }
         // A session restored offline has no name yet, and its drafts are filed under the
         // session. While this screen is open the session can move on a step and then get its
@@ -999,6 +1005,7 @@ final class CommentsModel {
         composerEditTarget = nil
         composerContext = context
         composerText = drafts.draft(for: context, identity: authContext.identity)
+        composerTakesOldDraft = drafts.showsOldDraft(for: context, identity: authContext.identity)
         // Unconditional: rehydrates an unresolved earlier attempt for this
         // exact draft (context + text + identity) as blocked again — even
         // from a brand-new guard — instead of resetting to idle.
@@ -1069,7 +1076,10 @@ final class CommentsModel {
         // overwrite a newer comment revision.
         guard let composerContext, composerEditTarget == nil else { return }
         // A's draft must never appear when B opens the same work/comment target.
-        drafts.save(composerText, for: composerContext, identity: authContext.identity)
+        drafts.save(
+            composerText, for: composerContext, identity: authContext.identity,
+            takingOld: composerTakesOldDraft
+        )
     }
 
     /// The full defensive submit flow (see COMMENTS_HANDOFF.md):
@@ -1087,6 +1097,11 @@ final class CommentsModel {
             identity: editTarget.map { "\(expected.identity)#edit\($0.id)" } ?? expected.identity
         )
         guard submissionGuard.begin(key) else { return }
+        // Posting an old draft takes it before the request leaves: whatever comes of the
+        // POST, no other account may be shown the same text to post again.
+        if editTarget == nil, composerTakesOldDraft {
+            drafts.save(body, for: context, identity: expected.identity, takingOld: true, sending: true)
+        }
         var commentMayBeHidden = false
 
         do {
@@ -1098,7 +1113,7 @@ final class CommentsModel {
             guard isCurrent(expected, auth), submissionGuard.pendingKey == key else { return }
             submissionGuard.succeed()
             if editTarget == nil {
-                drafts.clearVariants(for: context, identity: expected.identity)
+                drafts.clearVariants(for: context, identity: expected.identity, sentBody: body)
             }
         } catch {
             guard isCurrent(expected, auth), submissionGuard.pendingKey == key else { return }
@@ -1184,7 +1199,7 @@ final class CommentsModel {
         }
         guard isCurrent(expected, auth), submissionGuard.pendingKey == pendingKey else { return }
         if case .found = verification {
-            drafts.clearVariants(for: target.context, identity: pendingKey.identity)
+            drafts.clearVariants(for: target.context, identity: pendingKey.identity, sentBody: target.body)
         }
         submissionGuard.resolveAmbiguity(verification)
     }

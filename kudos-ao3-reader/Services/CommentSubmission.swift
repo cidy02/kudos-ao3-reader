@@ -360,6 +360,11 @@ enum CommentDraftIdentity {
     static func unnamedSession(_ generation: Int) -> String {
         "\(unnamedSessionPrefix)\(launch):\(generation)"
     }
+
+    static func isUnnamed(_ identity: String) -> Bool { identity.hasPrefix(unnamedSessionPrefix) }
+    static func isUnnamedInThisLaunch(_ identity: String) -> Bool {
+        identity.hasPrefix("\(unnamedSessionPrefix)\(launch):")
+    }
 }
 
 /// Per-context comment drafts, persisted so nothing typed is lost to a dismissal,
@@ -367,21 +372,54 @@ enum CommentDraftIdentity {
 /// One exception, chosen over handing a draft to the wrong account: a draft typed while
 /// the session had no account name, in a launch that ended before it got one, is kept
 /// on disk but not shown again (`CommentDraftIdentity`).
+///
+/// **Old drafts (T-692).** Builds before drafts had an owner filed them by place alone
+/// (`w1-c0-p0`). Such a draft is shown to whoever opens that place and has no draft of their
+/// own there, until one account takes it: a save, an edit, a send or a clear by a named
+/// account moves it to that account. A session with no name yet cannot be given it for good,
+/// so its edits go under the session and the original is only held for it (`heldKey`): it
+/// goes with the edits when the session gets its name, and is free again at the next launch
+/// if it never does. Opening one there without changing it takes nothing.
 @MainActor
 final class CommentDraftStore {
     private let defaults: UserDefaults
     private let storageKey = "ao3CommentDrafts"
+    /// Old key → the unnamed session that edited or sent that draft. Device-local.
+    private let heldKey = "ao3CommentDraftsHeldForSession"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
+    private func oldKey(for context: AO3CommentContext) -> String {
+        "w\(context.workID)-c\(context.chapterID ?? 0)-p\(context.parentCommentID ?? 0)"
+    }
+
     private func key(for context: AO3CommentContext, identity: String) -> String {
-        "\(identity)|w\(context.workID)-c\(context.chapterID ?? 0)-p\(context.parentCommentID ?? 0)"
+        "\(identity)|\(oldKey(for: context))"
     }
 
     func draft(for context: AO3CommentContext, identity: String = "") -> String {
-        drafts()[key(for: context, identity: identity)] ?? ""
+        let all = drafts()
+        if let own = all[key(for: context, identity: identity)] { return own }
+        let old = oldKey(for: context)
+        return isOldDraftFree(old, for: identity) ? all[old] ?? "" : ""
+    }
+
+    /// Whether what `draft(for:identity:)` returns is, or came from, a draft with no owner.
+    /// The composer passes this back when it saves, so an old draft that was never on screen
+    /// (the account had its own) is never taken for one the reader edited or cleared.
+    func showsOldDraft(for context: AO3CommentContext, identity: String) -> Bool {
+        let all = drafts()
+        let old = oldKey(for: context)
+        guard all[old] != nil else { return false }
+        if held()[old] == identity { return true }
+        return all[key(for: context, identity: identity)] == nil && isOldDraftFree(old, for: identity)
+    }
+
+    private func isOldDraftFree(_ old: String, for identity: String) -> Bool {
+        guard let holder = held()[old], holder != identity else { return true }
+        return !CommentDraftIdentity.isUnnamedInThisLaunch(holder)
     }
 
     /// Hands every draft filed under one identity to another. Where the other already has a
@@ -402,30 +440,84 @@ final class CommentDraftStore {
             all.removeValue(forKey: key)
             changed = true
         }
-        if changed { defaults.set(all, forKey: storageKey) }
+        // The originals of the old drafts this session edited follow their edits.
+        var holders = held()
+        for (place, holder) in holders where holder == old {
+            if CommentDraftIdentity.isUnnamed(new) {
+                holders[place] = new
+            } else {
+                holders[place] = nil
+                all[place] = nil
+            }
+            changed = true
+        }
+        if changed {
+            defaults.set(all, forKey: storageKey)
+            setHeld(holders)
+        }
     }
 
-    func save(_ text: String, for context: AO3CommentContext, identity: String = "") {
+    /// `takingOld`: the text on screen came from an old draft (`showsOldDraft`).
+    /// `sending`: it is about to be posted, which takes the draft even if it was not changed.
+    func save(
+        _ text: String, for context: AO3CommentContext, identity: String = "",
+        takingOld: Bool = false, sending: Bool = false
+    ) {
         var all = drafts()
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            all.removeValue(forKey: key(for: context, identity: identity))
-        } else {
-            all[key(for: context, identity: identity)] = text
+        let own = key(for: context, identity: identity)
+        let old = oldKey(for: context)
+        let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if takingOld, identity.isEmpty {
+            // Signed out: there is no account to give it to, so it stays where any will find it.
+            all[old] = isEmpty ? nil : text
+            defaults.set(all, forKey: storageKey)
+            return
         }
+        if takingOld, let original = all[old] {
+            var holders = held()
+            if CommentDraftIdentity.isUnnamed(identity), !isEmpty {
+                guard sending || all[own] != nil || text != original else { return }
+                holders[old] = identity
+            } else {
+                all[old] = nil
+                holders[old] = nil
+            }
+            setHeld(holders)
+        }
+        all[own] = isEmpty ? nil : text
         defaults.set(all, forKey: storageKey)
     }
 
     /// A verified post is work/parent-scoped on AO3, so clear every chapter
     /// variant of that same account's draft rather than leaving a stale sibling.
-    func clearVariants(for context: AO3CommentContext, identity: String) {
+    /// An old draft goes too when this identity had taken it, or when it is the very text
+    /// that was posted; one that says something else is kept.
+    func clearVariants(for context: AO3CommentContext, identity: String, sentBody: String? = nil) {
         var all = drafts()
-        let prefix = "\(identity)|w\(context.workID)-"
+        var holders = held()
+        let place = "w\(context.workID)-"
         let suffix = "-p\(context.parentCommentID ?? 0)"
-        all.keys.filter { $0.hasPrefix(prefix) && $0.hasSuffix(suffix) }.forEach {
-            all.removeValue(forKey: $0)
+        let sent = sentBody.map(CommentSubmissionKey.normalize)
+        for (key, text) in all where key.hasSuffix(suffix) {
+            let isOwn = key.hasPrefix("\(identity)|\(place)")
+            let isTakenOld = key.hasPrefix(place) && (holders[key] == identity
+                || (isOldDraftFree(key, for: identity) && CommentSubmissionKey.normalize(text) == sent))
+            guard isOwn || isTakenOld else { continue }
+            all[key] = nil
+            holders[key] = nil
         }
         defaults.set(all, forKey: storageKey)
+        setHeld(holders)
+    }
+
+    private func held() -> [String: String] {
+        defaults.dictionary(forKey: heldKey) as? [String: String] ?? [:]
+    }
+
+    /// Writes only a change: most saves have none, and every write wakes the settings observer.
+    private func setHeld(_ holders: [String: String]) {
+        guard holders != held() else { return }
+        defaults.set(holders, forKey: heldKey)
     }
 
     private func drafts() -> [String: String] {
