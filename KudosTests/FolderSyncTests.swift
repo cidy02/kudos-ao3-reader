@@ -1412,8 +1412,13 @@ struct FolderSyncTests {
 
     /// The first sync after an upgrade: the old build's package holds "sepia" and one
     /// pronunciation, and both were changed here since, before edits were stamped.
-    /// `storedStamp` is given the package's date and returns what the old build left behind.
-    private func foldLegacyPackage(storedStamp: (Date) -> Date?) async throws -> LegacyFoldOutcome {
+    /// `storedStamp` is given the package's date and returns what the old build left behind, under
+    /// `key`; `otherStamps` are what it left under other keys.
+    private func foldLegacyPackage(
+        under key: String = "folderSyncLastRestoredRemoteStamp",
+        besides otherStamps: [String: Date] = [:],
+        storedStamp: (Date) -> Date?
+    ) async throws -> LegacyFoldOutcome {
         let restoreStorage = try CrossPlatformFixtureFields.isolateStorage()
         defer { restoreStorage() }
         let folder = try temporaryDirectory()
@@ -1437,7 +1442,8 @@ struct FolderSyncTests {
         let date = try #require(
             try legacyURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         )
-        defaults.set(storedStamp(date), forKey: "folderSyncLastRestoredRemoteStamp")
+        defaults.set(storedStamp(date), forKey: key)
+        for (otherKey, stamp) in otherStamps { defaults.set(stamp, forKey: otherKey) }
         let targetContainer = try container()
         try FolderSyncService.connect(to: folder, defaults: defaults)
 
@@ -1462,6 +1468,28 @@ struct FolderSyncTests {
         #expect(outcome.titles == ["In The Old File"])
         #expect(outcome.theme == "sepia")
         #expect(outcome.pronunciation == "old")
+    }
+
+    /// Builds from Jul 23 to Nov 28 kept the legacy package's date under its own key, and the plain
+    /// directory manifest's date under the key the builds before them used for the package.
+    @Test func theDevicesOwnOldSyncFileReadByABuildWithBothLayoutsLeavesSettingsAlone() async throws {
+        let outcome = try await foldLegacyPackage(
+            under: "folderSyncLastRestoredLegacyStamp",
+            besides: ["folderSyncLastRestoredRemoteStamp": Date(timeIntervalSince1970: 1_700_000_000)]
+        ) { $0 }
+        #expect(outcome.titles == ["In The Old File"])
+        #expect(outcome.theme == "dark")
+        #expect(outcome.pronunciation == "new")
+    }
+
+    @Test func disconnectingForgetsTheOldBuildsStamps() throws {
+        let defaults = try testDefaults()
+        for key in ["folderSyncLastRestoredRemoteStamp", "folderSyncLastRestoredLegacyStamp"] {
+            defaults.set(Date(timeIntervalSince1970: 1_700_000_000), forKey: key)
+        }
+        FolderSyncService.disconnect(defaults: defaults)
+        #expect(defaults.object(forKey: "folderSyncLastRestoredRemoteStamp") == nil)
+        #expect(defaults.object(forKey: "folderSyncLastRestoredLegacyStamp") == nil)
     }
 
     /// A folder connected for the first time on this device has no stamp, so nothing is its own.

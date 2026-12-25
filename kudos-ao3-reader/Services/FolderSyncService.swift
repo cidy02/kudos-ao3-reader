@@ -180,6 +180,9 @@ enum FolderSyncService {
     /// The legacy package's date when a build from before the plain-directory layout last wrote
     /// or read it. Never written now: it says whose settings that package holds.
     private static let oldBuildStampKey = "folderSyncLastRestoredRemoteStamp"
+    /// Where builds from Jul 23 to Nov 28 kept the legacy package's date when they last read it.
+    /// They kept the plain directory's date under `oldBuildStampKey`. Never written now either.
+    private static let oldBuildLegacyStampKey = "folderSyncLastRestoredLegacyStamp"
     /// Set when a sync-down couldn't fetch every asset the remote manifest
     /// references (typically not-yet-uploaded iCloud files). This forces the
     /// next sync-down to retry even when the manifest stamp still matches.
@@ -254,6 +257,7 @@ enum FolderSyncService {
         defaults.removeObject(forKey: lastRestoredRemoteStampKey)
         defaults.removeObject(forKey: lastRestoredLegacyStampKey)
         defaults.removeObject(forKey: oldBuildStampKey)
+        defaults.removeObject(forKey: oldBuildLegacyStampKey)
         defaults.removeObject(forKey: pendingRemoteAssetsKey)
         defaults.removeObject(forKey: conflictFontRecordsKey)
     }
@@ -649,8 +653,9 @@ enum FolderSyncService {
             // device's own from then, and anything chosen here since has no stamp to beat them
             // with. The library content is read again all the same (corrected originals). A
             // file another device wrote later has another date, and its settings apply.
-            let isAlreadyKnown = legacyStamp != nil
-                && legacyStamp == defaults.object(forKey: oldBuildStampKey) as? Date
+            let isAlreadyKnown = legacyStamp != nil && [oldBuildStampKey, oldBuildLegacyStampKey].contains {
+                legacyStamp == defaults.object(forKey: $0) as? Date
+            }
             let summary = try KudosBackupService.restore(
                 contents, into: context, defaults: defaults, fromSync: true, keepsLocalSettings: isAlreadyKnown
             )
