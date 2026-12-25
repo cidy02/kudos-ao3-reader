@@ -293,3 +293,10 @@ own private files through a `file:` path), then FIX (an encoded authority slippe
 own-provider check; a sheet in another window blocked imports), then FIX (a stopped window still
 counted as on screen; one lock held across other apps' reads), then LAND. P3s are rows A-F23 to
 A-F25. One clean auto-merge in `SettingsPages2.kt`, no conflicts.
+
+Combined run 51691235715 on 9b3a54b0: "Build and unit tests" passed with no failures (lint 0 errors,
+release built). The Kokoro job failed only flaky-list tests: attempt 1 `AO3ResultsParityComposeTest`
+and `SettingsSet1ParityTest` (the Downloads footprint wait, A-F12); attempt 2 a Maven download outage
+for Robolectric (infrastructure); attempt 3 `AO3ResultsParityComposeTest` again (5,655 tests, 1
+failed). By the gate rule in LESSONS.md this passes, but that test failing twice in one run is why
+TEST-FLAKES-3 (row A-060) now fixes it.
