@@ -2783,26 +2783,30 @@ struct KudosBackupTests {
         #expect(try context.fetch(FetchDescriptor<Bookmark>()).map(\.title) == ["Beta"])
     }
 
-    /// Renumbered here, then its title and date changed. An older archive lists it alone
-    /// with the shared id and a deletion of that id, which must not reach it.
+    /// Renumbered here. An older archive lists it alone, with the shared id, another title
+    /// and a deletion of the shared id, which must not reach it. Whether the archive's link
+    /// is the same one is not known, so it is added: one too many is the safe side.
     @Test func aChangedLinkIsStillKnownToAnOlderArchive() throws {
         let defaults = try testDefaults()
         let peer = TombstoneSigning.makePrivateKey()
         #expect(TombstoneTrustStore.add(TombstoneSigning.publicKeyHex(of: peer), defaults: defaults))
         let context = try coverContext()
         let shared = UUID()
-        let local = link("1", id: ownID("1", shared))
-        local.title = "Changed"
-        local.dateAdded = Date(timeIntervalSince1970: 200)
-        context.insert(local)
+        context.insert(link("1", id: ownID("1", shared)))
         try context.save()
+        let older = link("1", id: shared)
+        older.title = "Older"
         let deletion = SyncTombstone(
             recordID: shared, recordType: .bookmark, createdAt: Date(timeIntervalSince1970: 400)
         )
         TombstoneSigning.sign(deletion, key: peer)
-        let archive = try linkArchive([link("1", id: shared)], tombstones: [deletion], defaults: defaults)
-        _ = try KudosBackupService.restore(archive, into: context, defaults: defaults, mode: .merge)
-        #expect(try context.fetch(FetchDescriptor<Bookmark>()).map(\.id) == [ownID("1", shared)])
+        let archive = try linkArchive([older], tombstones: [deletion], defaults: defaults)
+        for _ in 1...2 {
+            _ = try KudosBackupService.restore(archive, into: context, defaults: defaults, mode: .merge)
+            let found = try context.fetch(FetchDescriptor<Bookmark>())
+            #expect(found.map(\.title).sorted() == ["1", "Older"])
+            #expect(found.first { $0.title == "1" }?.id == ownID("1", shared))
+        }
     }
 
     private func linkArchive(
