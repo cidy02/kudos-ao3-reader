@@ -169,6 +169,8 @@ final class CommentsModel {
     /// The composer was opened on a draft with no owner, saved before drafts had one
     /// (`CommentDraftStore.showsOldDraft`): saving it from here gives it to this account.
     @ObservationIgnored private var composerTakesOldDraft = false
+    /// The text this composer last loaded or saved; the same text again is nothing newly typed.
+    @ObservationIgnored private var composerSavedText = ""
     // Shares the process-lifetime unresolved-submission store across every
     // CommentsModel instance (a fresh one is created whenever the Comments
     // screen or its Reply target changes), so an ambiguous submission stays
@@ -250,12 +252,8 @@ final class CommentsModel {
         let current = AuthContext.current(auth)
         guard current != authContext else { return false }
         let hadContext = authContext.generation >= 0
-        if hadContext, let composerContext, composerEditTarget == nil {
-            drafts.save(
-                composerText, for: composerContext, identity: authContext.identity,
-                takingOld: composerTakesOldDraft
-            )
-        }
+        // Under the identity it was typed as, not the new one.
+        if hadContext { saveDraft() }
         // A session restored offline has no name yet, and its drafts are filed under the
         // session. While this screen is open the session can move on a step and then get its
         // name (Verify Session publishes the two apart): the drafts follow it each time, or
@@ -973,6 +971,7 @@ final class CommentsModel {
         composerEditTarget = nil
         composerContext = context
         composerText = drafts.draft(for: context, identity: authContext.identity)
+        composerSavedText = composerText
         composerTakesOldDraft = drafts.showsOldDraft(for: context, identity: authContext.identity)
         // Unconditional: rehydrates an unresolved earlier attempt for this
         // exact draft (context + text + identity) as blocked again — even
@@ -1039,15 +1038,23 @@ final class CommentsModel {
         composerEditTarget = nil
     }
 
-    func saveDraft() {
+    /// Another composer on the same place may have edited, posted or taken this draft since.
+    /// Text not touched here since it was loaded or saved is then only an old copy, and is not
+    /// written anywhere. Text really typed here is always kept, under the identity it was typed
+    /// as: the last one saved wins, and what was typed signed out is shown signed out only.
+    func saveDraft(sending: Bool = false) {
         // Edits don't use the draft store — a stale edit draft could silently
         // overwrite a newer comment revision.
         guard let composerContext, composerEditTarget == nil else { return }
         // A's draft must never appear when B opens the same work/comment target.
+        let identity = authContext.identity
+        guard composerText != composerSavedText
+            || composerText == drafts.draft(for: composerContext, identity: identity) else { return }
         drafts.save(
-            composerText, for: composerContext, identity: authContext.identity,
-            takingOld: composerTakesOldDraft
+            composerText, for: composerContext, identity: identity,
+            takingOld: composerTakesOldDraft, sending: sending
         )
+        composerSavedText = composerText
     }
 
     /// The full defensive submit flow (see COMMENTS_HANDOFF.md):
@@ -1067,9 +1074,7 @@ final class CommentsModel {
         guard submissionGuard.begin(key) else { return }
         // Posting an old draft takes it before the request leaves: whatever comes of the
         // POST, no other account may be shown the same text to post again.
-        if editTarget == nil, composerTakesOldDraft {
-            drafts.save(body, for: context, identity: expected.identity, takingOld: true, sending: true)
-        }
+        if composerTakesOldDraft { saveDraft(sending: true) }
         var commentMayBeHidden = false
 
         do {

@@ -698,9 +698,41 @@ extension CommentSubmissionTests {
         second.saveDraft()
         await second.submit(auth: auth)
         #expect(posts == 0)
-        #expect(Array(fixture.stored.keys) == ["alice|\(fixture.oldKey)"])
+        #expect(fixture.stored == ["alice|\(fixture.oldKey)": "old, and more"])
         second.startComposer(auth: auth)
         #expect(second.composerText.isEmpty)
+    }
+
+    /// Two composers open for one account. The one left untouched never writes its old copy over
+    /// what was typed in the other, or back after a clear; text typed in it is saved, the last
+    /// save winning.
+    @Test func onlyTextTypedInAComposerReplacesANewerDraft() async {
+        let fixture = OldDraftFixture(workID: 94_011, drafts: ["alice|w94011-c0-p0": "first"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let own = "alice|\(fixture.oldKey)"
+        let auth = Self.oldDraftAuth()
+        await auth.login(username: "alice", password: "password")
+        let first = fixture.model()
+        let second = fixture.model()
+        first.startComposer(auth: auth)
+        second.startComposer(auth: auth)
+
+        first.composerText = "first, and more"
+        first.saveDraft()
+        second.saveDraft()
+        #expect(fixture.stored == [own: "first, and more"])
+
+        second.composerText = "first, typed elsewhere"
+        second.saveDraft()
+        #expect(fixture.stored == [own: "first, typed elsewhere"])
+        // Now the first one holds the old copy, though it was the one typed in before.
+        first.saveDraft()
+        #expect(fixture.stored == [own: "first, typed elsewhere"])
+
+        second.composerText = ""
+        second.saveDraft()
+        first.saveDraft()
+        #expect(fixture.stored.isEmpty)
     }
 
     /// The same with the second composer opened signed out: closing it must not put the draft
@@ -718,7 +750,35 @@ extension CommentSubmissionTests {
         alices.startComposer(auth: auth)
         alices.saveDraft()
         signedOut.syncAuthenticationContext(auth: auth)
-        #expect(fixture.stored[fixture.oldKey] == nil)
+        #expect(fixture.stored == ["alice|\(fixture.oldKey)": "old"])
+
+        await auth.logout()
+        let later = fixture.model()
+        later.startComposer(auth: auth)
+        #expect(later.composerText.isEmpty)
+        await auth.login(username: "bob", password: "password")
+        let bobs = fixture.model()
+        bobs.startComposer(auth: auth)
+        #expect(bobs.composerText.isEmpty)
+    }
+
+    /// What the reader went on to type there is theirs: it is kept, for signed-out use only.
+    @Test func textTypedSignedOutOnATakenOldDraftIsKeptSignedOutOnly() async {
+        let fixture = OldDraftFixture(workID: 94_012, drafts: ["w94012-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let auth = Self.oldDraftAuth()
+        let signedOut = fixture.model()
+        signedOut.startComposer(auth: auth)
+        signedOut.composerText = "old, typed signed out"
+
+        await auth.login(username: "alice", password: "password")
+        let alices = fixture.model()
+        alices.startComposer(auth: auth)
+        alices.saveDraft()
+        signedOut.syncAuthenticationContext(auth: auth)
+        #expect(fixture.stored == [
+            "alice|\(fixture.oldKey)": "old", "|\(fixture.oldKey)": "old, typed signed out"
+        ])
 
         await auth.logout()
         await auth.login(username: "bob", password: "password")

@@ -1156,7 +1156,14 @@ nonisolated private func writeSyncDirectoryContents(
     }
     let omittedOriginals = try writeSyncOriginals(contents, to: originalsDirectory)
 
-    try contents.manifestData().write(
+    // A font file that stays keeps its record. Without it the next device, which may read the
+    // font well, would take the file for one the reader had removed, and prune it.
+    let ownFonts = Set(contents.manifest.fonts.map { $0.fileName.lowercased() })
+    let keptFonts = fontsToKeep(in: fontsDirectory, notIn: ownFonts, pruning: pruneOrphans)
+    var published = contents
+    published.manifest.fonts += fontRecords(in: directoryURL, for: keptFonts)
+
+    try published.manifestData().write(
         to: directoryURL.appendingPathComponent(FolderSyncService.manifestFileName),
         options: .atomic
     )
@@ -1179,32 +1186,47 @@ nonisolated private func writeSyncDirectoryContents(
                 keepingWorkIDs: Set(contents.manifest.works.map { $0.id.uuidString.lowercased() })
             )
         }
-        let listedFonts = Set(contents.manifest.fonts.map(\.fileName))
-        removeOrphans(
-            in: fontsDirectory,
-            keeping: listedFonts.union(unusableFonts(in: fontsDirectory, notIn: listedFonts))
-        )
+        removeOrphans(in: fontsDirectory, keeping: ownFonts.union(keptFonts))
     }
     return omittedOriginals
 }
 
-/// Fonts another device put in the folder that this app will not install. This device's manifest
-/// cannot list them, which is not the same as the reader having removed them. Only files the
-/// manifest leaves out (`notIn`) are examined, and one whose bytes aren't on this device yet
-/// counts as unusable: nothing can be said about it, so nothing is deleted.
-nonisolated private func unusableFonts(in directory: URL, notIn listed: Set<String>) -> [String] {
-    let foldedListed = Set(listed.map { $0.lowercased() })
+/// The font files in the folder that this device does not list and yet must leave there, in lower
+/// case. When it prunes, those are the fonts another device put there that this app will not
+/// install: not listing one is not the same as the reader having removed it. One whose bytes
+/// aren't on this device yet counts too: nothing can be said about it, so nothing is deleted.
+/// A font it could install and does not have is one the reader removed. When it doesn't prune,
+/// every file stays.
+nonisolated private func fontsToKeep(
+    in directory: URL, notIn ownFonts: Set<String>, pruning: Bool
+) -> Set<String> {
     let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-    return names.compactMap { name in
-        guard let realName = remoteAssetName(name), !foldedListed.contains(realName.lowercased())
+    return Set(names.compactMap { name -> String? in
+        guard let realName = remoteAssetName(name), !ownFonts.contains(realName.lowercased())
         else { return nil }
         let url = directory.appendingPathComponent(name)
         let status = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
             .ubiquitousItemDownloadingStatus
-        if realName == name, status != .notDownloaded,
+        if pruning, realName == name, status != .notDownloaded,
            case .usable = KudosBackupContents.installedFont(fileName: name, at: url) { return nil }
-        return realName
+        return realName.lowercased()
+    })
+}
+
+/// The records the manifest now in the folder has for these files, exactly as they were read.
+/// Called inside the coordinated write, so it reads without coordinating again.
+nonisolated private func fontRecords(in directoryURL: URL, for fileNames: Set<String>) -> [KudosBackupFont] {
+    guard !fileNames.isEmpty else { return [] }
+    func manifest(_ name: String) -> KudosBackupManifest? {
+        let url = directoryURL.appendingPathComponent(name)
+        guard let data = try? FolderSyncService.readRegularFileData(from: url) else { return nil }
+        return try? KudosBackupContents.decodeManifest(data)
     }
+    let previous = manifest(FolderSyncService.manifestFileName)
+        ?? manifest(FolderSyncService.manifestBackupFileName)
+    // One record a name: a restore rejects a manifest that lists two.
+    var wanted = fileNames
+    return (previous?.fonts ?? []).filter { wanted.remove($0.fileName.lowercased()) != nil }
 }
 
 nonisolated private func writeSyncOriginals(_ contents: KudosBackupContents, to directory: URL) throws -> [String] {

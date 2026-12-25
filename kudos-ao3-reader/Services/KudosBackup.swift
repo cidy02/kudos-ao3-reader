@@ -33,7 +33,7 @@ nonisolated struct KudosBackupContents {
     static let maxFontEntryBytes = 4 * 1024 * 1024
     static let maxTotalFontBytes = 32 * 1024 * 1024
 
-    let manifest: KudosBackupManifest
+    var manifest: KudosBackupManifest
     let epubFiles: [UUID: Data]
     let fontFiles: [String: Data]
     /// Fonts found in the source and refused without keeping their bytes (`KudosBackupFonts`).
@@ -554,7 +554,7 @@ nonisolated struct KudosBackupManifest: Codable, Equatable {
     let exportedAt: Date
     let works: [KudosBackupWork]
     let bookmarks: [KudosBackupBookmark]
-    let fonts: [KudosBackupFont]
+    var fonts: [KudosBackupFont]
     let collections: [KudosBackupCollection]
     let readingQueues: [KudosBackupReadingQueue]
     let readingQueueMemberships: [KudosBackupReadingQueueMembership]

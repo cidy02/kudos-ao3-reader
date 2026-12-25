@@ -373,6 +373,71 @@ struct FolderSyncTests {
         #expect(!FileManager.default.fileExists(atPath: removed.path), "Pruning ran, and took only the readable font.")
     }
 
+    /// Three devices, one folder: A adds a font, B can't read it (its font system refuses the
+    /// bytes, or iCloud has not brought them down) and syncs, C can. C must get it, not prune
+    /// it. Then C's reader removes it, and it goes for good, B's next sync included.
+    @Test(arguments: [false, true])
+    func aFontOneDeviceCannotReadReachesTheNextAndStillGoesWhenRemoved(notDownloaded: Bool) async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let directory = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+        let (bytes, ext) = try validFontData()
+        let fileName = "three-devices-\(UUID().uuidString).\(ext)"
+        let remote = directory.appendingPathComponent(FolderSyncService.fontsSubdirectoryName)
+            .appendingPathComponent(fileName)
+        let placeholder = remote.deletingLastPathComponent().appendingPathComponent(".\(fileName).icloud")
+        // The three share this process's fonts folder, so it is emptied between them.
+        let installed = Storage.fontsDirectory.appendingPathComponent(fileName)
+        defer { try? FileManager.default.removeItem(at: installed) }
+        func listed() throws -> [KudosBackupFont] {
+            try KudosBackupContents.decodeManifest(
+                Data(contentsOf: directory.appendingPathComponent(FolderSyncService.manifestFileName))
+            ).fonts
+        }
+        let devices = try (0..<3).map { _ in (container: try container(), defaults: try testDefaults()) }
+        defer { devices.forEach { FolderSyncService.disconnect(defaults: $0.defaults) } }
+        for device in devices { try FolderSyncService.connect(to: folder, defaults: device.defaults) }
+        func sync(_ index: Int) async throws {
+            let device = devices[index]
+            _ = try await FolderSyncService.syncUp(in: device.container.mainContext, defaults: device.defaults)
+        }
+
+        try bytes.write(to: installed)
+        devices[0].container.mainContext.insert(CustomFont(name: "Shared", fileName: fileName))
+        try devices[0].container.mainContext.save()
+        try await sync(0)
+        let record = try listed()
+        #expect(record.map(\.fileName) == [fileName])
+        try FileManager.default.removeItem(at: installed)
+
+        if notDownloaded {
+            try FileManager.default.moveItem(at: remote, to: placeholder)
+        } else {
+            try Data("not a font".utf8).write(to: remote)
+        }
+        try await sync(1)
+        #expect(try listed() == record, "B passes on A's record as it was.")
+        if notDownloaded { try FileManager.default.moveItem(at: placeholder, to: remote) }
+        try bytes.write(to: remote)
+
+        try await sync(2)
+        #expect(try Data(contentsOf: remote) == bytes)
+        #expect(try listed().map(\.fileName) == [fileName])
+        let context = devices[2].container.mainContext
+        let fonts = try context.fetch(FetchDescriptor<CustomFont>())
+        #expect(fonts.map(\.fileName) == [fileName])
+
+        fonts.forEach(context.delete)
+        try context.save()
+        try FileManager.default.removeItem(at: installed)
+        try await sync(2)
+        #expect(!FileManager.default.fileExists(atPath: remote.path))
+        #expect(try listed().isEmpty)
+        try await sync(1)
+        #expect(try listed().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: remote.path))
+    }
+
     @Test func syncDownSkipsOversizedFontAndRestoresUnrelatedState() async throws {
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
