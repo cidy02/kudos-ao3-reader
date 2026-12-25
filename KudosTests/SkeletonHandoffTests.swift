@@ -525,6 +525,9 @@ struct SkeletonHandoffTests {
             },
             clock: { now }
         )
+        // `fetchDataWithURL` registers the screen that starts the fetch as well.
+        AO3PacingWaitHub.shared.watch(key, token: primary.id)
+        defer { AO3PacingWaitHub.shared.unwatch(key, token: primary.id) }
         AO3PacingWaitHub.shared.watch(key, token: joiner.id)
         defer { AO3PacingWaitHub.shared.unwatch(key, token: joiner.id) }
         try await AO3PacingFetchKey.$current.withValue(key) {

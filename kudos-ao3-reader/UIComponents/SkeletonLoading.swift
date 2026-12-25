@@ -84,16 +84,39 @@ struct SkeletonTextLine: View {
     }
 }
 
+/// A placeholder bar centred in the line box of the text it stands for, so the
+/// skeleton is as tall as the real line at every text size.
+struct SkeletonLineBox: View {
+    let font: Font
+    let height: CGFloat
+    var width: CGFloat?
+    var alignment: Alignment = .leading
+
+    var body: some View {
+        Text(verbatim: "A")
+            .font(font)
+            .lineLimit(1)
+            .hidden()
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: alignment) { SkeletonTextLine(height: height, width: width) }
+    }
+}
+
 // MARK: - Shimmer (Reduce-Motion aware)
 
 private struct SkeletonShimmer: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.skeletonPulseClock) private var sharedClock
+    @Environment(\.skeletonPulseClock) private var pageClock
+    @Environment(\.skeletonPulseSource) private var pulseSource
     @State private var dim = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if let sharedClock {
+        // Inside a list handoff the block asks the model itself, so the pulse
+        // redraws this block and not the list.
+        if let sharedClock = pageClock ?? pulseSource?.pulseClock(
+            frozen: pulseSource?.resolvedAt != nil, reduceMotion: reduceMotion
+        ) {
             // One clock for every block inside a handoff. The pulse stops when
             // that handoff freezes the clock. Screens not on a handoff keep the
             // per-view animation below until they move over.
