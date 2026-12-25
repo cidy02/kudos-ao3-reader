@@ -35,7 +35,7 @@ enum GeneratedCoverTitleFit {
         tracking: CGFloat = 0
     ) -> CGFloat {
         guard designedSize > 0, columnWidth > 0 else { return designedSize }
-        let key = "\(style)|\(designedSize)|\(columnWidth)|\(tracking)|\(title)" as NSString
+        let key = "\(style)|\(designedSize)|\(columnWidth)|\(tracking)|\(boldTextKey)|\(title)" as NSString
         if let cached = cache.object(forKey: key) { return CGFloat(cached.doubleValue) }
 
         let text = style == 2 ? title.uppercased() : title
@@ -134,8 +134,14 @@ enum GeneratedCoverTitleFit {
     }()
 
     #if canImport(UIKit)
+    /// SwiftUI draws the system font a step heavier when Bold Text is on, so the
+    /// measurement follows it and a cached size never outlives the setting.
+    private static var boldTextKey: Bool { UIAccessibility.isBoldTextEnabled }
+
     private static func titleFont(size: CGFloat, style: Int) -> UIFont {
-        let base = UIFont.systemFont(ofSize: size, weight: style == 2 ? .bold : .semibold)
+        let bold = UIAccessibility.isBoldTextEnabled
+        let weight: UIFont.Weight = style == 2 ? (bold ? .heavy : .bold) : (bold ? .bold : .semibold)
+        let base = UIFont.systemFont(ofSize: size, weight: weight)
         guard style != 2 else { return base }
         var descriptor = base.fontDescriptor
         if let serif = descriptor.withDesign(.serif) { descriptor = serif }
@@ -145,12 +151,14 @@ enum GeneratedCoverTitleFit {
             // italic trait and the weight together instead.
             var traits = descriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any] ?? [:]
             traits[.symbolic] = descriptor.symbolicTraits.union(.traitItalic).rawValue
-            traits[.weight] = UIFont.Weight.semibold.rawValue
+            traits[.weight] = weight.rawValue
             descriptor = descriptor.addingAttributes([.traits: traits])
         }
         return UIFont(descriptor: descriptor, size: size)
     }
     #elseif canImport(AppKit)
+    private static var boldTextKey: Bool { false }
+
     private static func titleFont(size: CGFloat, style: Int) -> NSFont {
         let base = NSFont.systemFont(ofSize: size, weight: style == 2 ? .bold : .semibold)
         guard style != 2 else { return base }

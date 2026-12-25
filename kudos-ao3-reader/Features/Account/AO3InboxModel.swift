@@ -728,7 +728,10 @@ final class AO3InboxModel {
                 return true
             } catch {
                 // A server error or no connection: work pages would meet the same
-                // answer, so none go out behind it. The next pass asks again.
+                // answer, so none go out behind it, and, as in the per-work loop,
+                // nothing more is asked until the Inbox changes.
+                guard isCurrent(expected, auth) else { return false }
+                stoppedMetadataRevision = metadataRevision
                 return false
             }
         }
