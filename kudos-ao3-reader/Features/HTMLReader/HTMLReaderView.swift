@@ -563,18 +563,18 @@ struct HTMLReaderView: View {
             sectionParts = loadedParts
             sections = loaded
             if opensContents { showingContents = true }
-            if startChapter != nil, linked == nil {
-                toastCenter?.showNotice("That chapter isn't in your downloaded copy yet. Update the work to get it.")
-            }
             saveProgress()
             returnToHistory()
             openReadingSession()
             // Settings' "Keep works you read", as the EPUB reader applies it.
             if let context = work.modelContext { WorkLifecycle.keepIfKeepingWorksYouRead(work, in: context) }
-            if requestedReadAloud {
+            // One notice: a second would replace the first at once.
+            if startChapter != nil, linked == nil {
+                toastCenter?.showNotice("That chapter isn't in your downloaded copy yet.")
+            } else if requestedReadAloud {
                 toastCenter?.showNotice(
-                "Read Aloud isn't available for this work yet. AO3 sent it in a format Kudos can't read aloud."
-            )
+                    "Read Aloud isn't available for this work yet. AO3 sent it in a format Kudos can't read aloud."
+                )
             }
         case let .failure(error):
             loadError = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)

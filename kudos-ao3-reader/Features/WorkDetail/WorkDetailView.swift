@@ -1863,6 +1863,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     try await WorkReaderPreparation.updateHTMLCopy(for: work, in: context)
                     queue.noteUpdateDownloadProgress(1, for: workID)
                 } else {
+                    let wasHTML = AO3HTMLLibraryStore.opensHTML(forWorkID: workID)
                     try await WorkReaderPreparation.updateDownloadedEPUB(
                         for: work,
                         in: context,
@@ -1872,6 +1873,12 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                             }
                         }
                     )
+                    if !wasHTML, AO3HTMLLibraryStore.opensHTML(forWorkID: workID) {
+                        toastCenter?.showNotice(
+                            "New chapters saved. AO3 sent them as HTML, so this work now opens in the HTML "
+                                + "reader, which has no highlights or Read Aloud yet."
+                        )
+                    }
                 }
             } catch is CancellationError {
                 // Left or deleted while it downloaded: nothing to report.

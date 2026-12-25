@@ -316,8 +316,10 @@ enum WorkActionLabels {
 
 enum WorkReaderPreparation {
     @MainActor
+    /// False for a work whose reader opens its HTML copy instead (its EPUB stays).
     static func hasReadableEPUB(for work: SavedWork) -> Bool {
         work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)
+            && !AO3HTMLLibraryStore.opensHTML(forWorkID: work.id)
     }
 
     /// An EPUB, or (phone test build, gate on) a saved HTML download.
@@ -501,12 +503,14 @@ enum WorkReaderPreparation {
         let temp: URL
         if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
             // Phone test build: the EPUB link alone answers /404, so read the menu.
-            // An HTML-only answer leaves the EPUB as it is.
-            switch try await AO3DownloadPlan.acquire(
-                workID: id, auth: AO3AuthWindows.shared.anySignedIn(), epubOnly: true
-            ) {
+            // An HTML-only answer brings the new chapters as an HTML copy, which the
+            // reader opens from then on; the EPUB and its highlights stay (owner, Dec 25).
+            switch try await AO3DownloadPlan.acquire(workID: id, auth: AO3AuthWindows.shared.anySignedIn()) {
             case let .epub(url): temp = url
-            case .html: throw WorkUpdateError.onlyHTMLOffered
+            case let .html(data, updatedAt):
+                onProgress?(1)
+                try await switchToHTMLCopy(data, updatedAt: updatedAt, for: work, ao3ID: id, in: context)
+                return
             }
             onProgress?(1)
         } else {
@@ -540,6 +544,37 @@ enum WorkReaderPreparation {
         await AO3EPUBChapterWordCounter.populate(for: work, force: true)
         work.markModified()
         try context.save()
+        if let observationWorkID {
+            InsightsEventStore.recordChapters(
+                ao3WorkID: id, workID: observationWorkID, previous: previous,
+                posted: posted, detectedAt: Date(), postedDate: nil, in: context.container
+            )
+        }
+    }
+
+    /// Phone test build: an EPUB work's Update that AO3 answered with HTML. The copy
+    /// is installed beside the EPUB, its first place carried over from the EPUB's.
+    @MainActor
+    private static func switchToHTMLCopy(
+        _ data: Data, updatedAt: Int64, for work: SavedWork, ao3ID id: Int, in context: ModelContext
+    ) async throws {
+        guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
+        let workUUID = work.id
+        let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
+        let chapterCount = try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
+        guard work.modelContext != nil, !work.isPendingDeletion else {
+            if !hadCopy || work.modelContext == nil { AO3HTMLLibraryStore.removeCopy(forWorkID: workUUID) }
+            throw CancellationError()
+        }
+        AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID)
+        AO3HTMLLibraryActivity.shared.noteChange()
+        let observationWorkID = InsightsEventIdentity.ao3ID(for: work) == id ? work.id : nil
+        let previous = work.knownChapterCount
+        let posted = max(work.postedChapterCount, chapterCount)
+        work.knownChapterCount = posted
+        work.markModified()
+        context.saveBestEffort(reason: "Saving after switching to an HTML copy failed")
+        WorkAvailability.record(.present, on: work, in: context)
         if let observationWorkID {
             InsightsEventStore.recordChapters(
                 ao3WorkID: id, workID: observationWorkID, previous: previous,

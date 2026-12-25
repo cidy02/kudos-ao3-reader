@@ -184,6 +184,7 @@ enum AO3HTMLLibraryStore {
         try? FileManager.default.removeItem(at: htmlURL(forWorkID: id))
         setIndexed(id, false)
         UserDefaults.standard.removeObject(forKey: progressKey(id))
+        UserDefaults.standard.removeObject(forKey: opensHTMLKey(id))
         cacheProgress(nil, for: id)
         Task { @MainActor in AO3HTMLLibraryActivity.shared.noteChange() }
     }
@@ -218,6 +219,22 @@ enum AO3HTMLLibraryStore {
     // MARK: Reading place
 
     nonisolated private static func progressKey(_ id: UUID) -> String { "htmlReader.progress.\(id.uuidString)" }
+    nonisolated private static func opensHTMLKey(_ id: UUID) -> String { "htmlReader.opensHTML.\(id.uuidString)" }
+
+    /// True when the reader opens this work's HTML copy though an EPUB is there too:
+    /// Update got its new chapters as HTML while AO3 refused EPUBs (owner, Dec 25).
+    /// The EPUB file stays. Off with the gate or without the copy.
+    nonisolated static func opensHTML(forWorkID id: UUID) -> Bool {
+        hasCopy(forWorkID: id) && UserDefaults.standard.bool(forKey: opensHTMLKey(id))
+    }
+
+    nonisolated static func setOpensHTML(_ opens: Bool, forWorkID id: UUID) {
+        if opens {
+            UserDefaults.standard.set(true, forKey: opensHTMLKey(id))
+        } else {
+            UserDefaults.standard.removeObject(forKey: opensHTMLKey(id))
+        }
+    }
     static let fontScaleKey = "htmlReader.fontScale"
 
     /// Places read once from `UserDefaults` and kept in step by `setProgress`, so the
