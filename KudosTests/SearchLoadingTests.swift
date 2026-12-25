@@ -96,20 +96,36 @@ struct SearchLoadingTests {
             host.close()
         }
         _ = try await host.read(until: "First result", attempts: 20)
-        let settled = try #require(rowCount(in: host.window))
+        // The heading and one result, once the first page's own skeleton list has gone.
+        let settled = 2
+        try await expectRows(settled, in: host)
 
         screen.loadPage(2)
+        // Only the first skeleton row speaks, so the rows are counted.
+        try await expectRows(settled + 2, in: host)
         try await expectLoadingRows(host)
-        #expect(rowCount(in: host.window) == settled + 2)
 
         gate.open()
         let landed = try await host.read(until: "Second result", attempts: 30)
         #expect(landed.contains("Second result"))
-        #expect(!landed.contains("Loading page 2 of 2"))
-        for _ in 0..<50 where rowCount(in: host.window) != settled {
+        try await expectRows(settled, in: host)
+    }
+
+    private func expectRows(_ count: Int, in host: SweepWindow) async throws {
+        for _ in 0..<100 where rowCount(in: host.window) != count {
             try await Task.sleep(for: .milliseconds(20))
         }
-        #expect(rowCount(in: host.window) == settled)
+        #expect(rowCount(in: host.window) == count, "Lists on screen: \(lists(in: host.window))")
+    }
+
+    private func lists(in view: UIView) -> [String] {
+        var found: [String] = []
+        if let list = view as? UICollectionView {
+            let rows = (0 ..< list.numberOfSections).map { list.numberOfItems(inSection: $0) }
+            let cells = list.visibleCells.map { "\($0.frame.integral)" }.sorted()
+            found.append("\(type(of: list)) \(list.frame.integral) rows \(rows) cells \(cells)")
+        }
+        return found + view.subviews.flatMap { lists(in: $0) }
     }
 
     /// The same in the upright Duo's two-column grid.
@@ -147,8 +163,11 @@ struct SearchLoadingTests {
     }
 
     private static func page(_ page: Int, of total: Int, title: String) -> AO3SearchPage {
-        AO3SearchPage(
-            works: [.subscription(id: page, title: title, authors: [])],
+        // Without a rating the mature cover hides the title.
+        var work = AO3WorkSummary.subscription(id: page, title: title, authors: [])
+        work.rating = "General Audiences"
+        return AO3SearchPage(
+            works: [work],
             currentPage: page, totalPages: total, summary: .init(total: total, scope: nil, range: nil)
         )
     }

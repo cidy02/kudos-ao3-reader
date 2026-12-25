@@ -203,7 +203,7 @@ struct SearchResultsSkeleton: View {
                     SearchHeroSkeleton().pageBodyRow(top: 8, gutter: 0)
                 }
                 Section {
-                    rows.cardRow(chrome: .plain)
+                    rows.skeletonListRows()
                 }
             }
             .cardList()

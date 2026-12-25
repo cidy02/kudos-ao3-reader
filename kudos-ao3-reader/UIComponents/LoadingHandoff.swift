@@ -372,7 +372,7 @@ struct LoadingHandoffDriver: ViewModifier {
 ///
 ///     LoadingHandoff(phase: phase, sectionName: "Bookmarks", layout: .list,
 ///                    countKey: "account.bookmarks", rowCount: works.count, …) {
-///         List { SkeletonRows(rowHeight: 220) { _ in AO3WorkRowSkeleton() }.cardRow(chrome: .plain) }.cardList()
+///         List { SkeletonRows(rowHeight: 220) { _ in AO3WorkRowSkeleton() }.skeletonListRows() }.cardList()
 ///     } content: { BookmarksList(…) } failure: { … } empty: { … }
 ///
 /// **One section, or a few rows, inside a `List`.** The screen keeps
