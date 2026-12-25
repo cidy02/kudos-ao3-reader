@@ -60,6 +60,22 @@ struct AuthorOverviewHandoffs {
     let popular = LoadingHandoffModel()
     let series = LoadingHandoffModel()
     let bookmarks = LoadingHandoffModel()
+    /// Each section reads its own page, so each knows whether that read is queued.
+    let popularWait = AO3PacingWaitToken()
+    let seriesWait = AO3PacingWaitToken()
+    let bookmarksWait = AO3PacingWaitToken()
+
+    /// Runs `start`, which sends one section's request, under that section's wait.
+    func request(_ section: AuthorProfileOverviewSection, _ start: () -> Void) {
+        let wait: AO3PacingWaitToken? = switch section {
+        case .about: nil
+        case .popular: popularWait
+        case .series: seriesWait
+        case .bookmarks: bookmarksWait
+        }
+        guard let wait else { return start() }
+        AO3PacingWaitScope.$tokenID.withValue(wait.id) { start() }
+    }
 }
 
 /// Fades a row in over a tab's skeleton. Nil leaves the row alone: Account shows
@@ -185,14 +201,32 @@ private struct AuthorAboutSkeleton: View {
 
 /// The Most Kudos shelf while its page is read.
 struct AuthorPopularShelfSkeleton: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.skeletonWaitingLine) private var line
+
     var body: some View {
+        // The covers have no line as wide as "Waiting on AO3…", so it takes a whole
+        // cover's place, and two at the accessibility sizes.
+        let waiting = dynamicTypeSize.isAccessibilitySize ? 2 : 1
+        let opacity = line?.opacity ?? 0
+        let fade = line?.fadeDuration.map { Animation.easeOut(duration: $0) }
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 12) {
-                ForEach(0..<4, id: \.self) { _ in WorkCoverCardSkeleton() }
+                covers(waiting)
+                    .animation(fade) { $0.opacity(1 - opacity) }
+                    // Around nothing: the covers shimmer themselves.
+                    .overlay { SkeletonWaitingSlot { Color.clear } }
+                covers(4 - waiting)
             }
             .padding(.horizontal, SubjectMetrics.accountGutter)
         }
         .scrollDisabled(true)
+    }
+
+    private func covers(_ count: Int) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            ForEach(0..<count, id: \.self) { _ in WorkCoverCardSkeleton() }
+        }
     }
 }
 
@@ -207,22 +241,23 @@ struct AuthorSeriesCardsSkeleton: View {
             ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
         layout {
             card
-            card
+            card.environment(\.skeletonWaitingLine, nil)
         }
     }
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SkeletonBlock(height: 54, cornerRadius: 5)
+            SkeletonBlock(height: 54, cornerRadius: 5).skeletonShimmer()
             VStack(alignment: .leading, spacing: 1) {
-                SkeletonLineBox(font: .caption2.weight(.semibold), height: 10, width: 70)
-                SkeletonLineBox(
-                    font: .system(size: titleSize, weight: .semibold, design: .serif), height: 14, width: 120
-                )
-                SkeletonLineBox(font: .caption, height: 10, width: 90)
+                SkeletonLineBox(font: .caption2.weight(.semibold), height: 10, width: 70).skeletonShimmer()
+                SkeletonWaitingSlot {
+                    SkeletonLineBox(
+                        font: .system(size: titleSize, weight: .semibold, design: .serif), height: 14, width: 120
+                    )
+                }
+                SkeletonLineBox(font: .caption, height: 10, width: 90).skeletonShimmer()
             }
         }
-        .skeletonShimmer()
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .subjectPanel()
@@ -238,7 +273,7 @@ struct AuthorBookmarkCardsSkeleton: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 12) {
                 card
-                card
+                card.environment(\.skeletonWaitingLine, nil)
             }
             .padding(.horizontal, SubjectMetrics.accountGutter)
         }
@@ -249,8 +284,8 @@ struct AuthorBookmarkCardsSkeleton: View {
         let note = Font.system(size: noteSize, design: .serif)
         return VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                SkeletonLineBox(font: note, height: 13)
-                SkeletonLineBox(font: note, height: 13, width: 150)
+                SkeletonWaitingSlot { SkeletonLineBox(font: note, height: 13) }
+                SkeletonLineBox(font: note, height: 13, width: 150).skeletonShimmer()
             }
             HStack(spacing: 10) {
                 SkeletonBlock(height: 38, width: 28, cornerRadius: 4)
@@ -260,8 +295,8 @@ struct AuthorBookmarkCardsSkeleton: View {
                 }
             }
             .padding(.top, 10)
+            .skeletonShimmer()
         }
-        .skeletonShimmer()
         .padding(14)
         .frame(width: cardWidth, alignment: .leading)
         .subjectPanel()
@@ -351,7 +386,8 @@ struct AO3AuthorProfileSkeleton: View {
             SkeletonLineBox(font: .headline, height: 15, width: 120)
                 .skeletonShimmer()
                 .pageBodyRow(top: 24, gutter: SubjectMetrics.accountGutter)
-            AuthorPopularShelfSkeleton()
+            // The author's own line above carries "Waiting on AO3…".
+            AuthorPopularShelfSkeleton().environment(\.skeletonWaitingLine, nil)
                 .pageBodyRow(top: 10, gutter: 0)
         }
     }

@@ -64,6 +64,38 @@ struct AuthorProfileLoadingTests {
         #expect(AuthorProfileLoading.refreshFailure(model.headerPhase, hasContent: model.header != nil) != nil)
     }
 
+    /// "Waiting on AO3…" shows over the section whose own request is queued, so that
+    /// request has to carry that section's token, on a retry too.
+    @Test func eachOverviewSectionsRequestCarriesItsOwnWait() async throws {
+        struct Offline: Error {}
+        let dashboard = try fixture("ao3_author_dashboard")
+        let about = try fixture("ao3_author_profile")
+        var tokens: [UInt64?] = []
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
+        let model = AO3AuthorProfileModel(route: route, overviewMode: true) { url, _, _ in
+            if url.path.hasSuffix("/works") {
+                tokens.append(AO3PacingWaitScope.tokenID)
+                throw Offline()
+            }
+            return .init(html: url.path.hasSuffix("/profile") ? about : dashboard, isStale: false)
+        }
+        let auth = AO3AuthService()
+        let handoffs = AuthorOverviewHandoffs()
+        model.activate(auth: auth)
+        await model.waitForActiveLoad()
+
+        handoffs.request(.popular) { model.ensureSectionVisible(.popular, auth: auth) }
+        await model.waitForActiveLoad()
+        handoffs.request(.popular) { model.retrySection(.popular, auth: auth) }
+        await model.waitForActiveLoad()
+        #expect(tokens == [handoffs.popularWait.id, handoffs.popularWait.id])
+
+        var others: [UInt64?] = []
+        handoffs.request(.series) { others.append(AO3PacingWaitScope.tokenID) }
+        handoffs.request(.bookmarks) { others.append(AO3PacingWaitScope.tokenID) }
+        #expect(others == [handoffs.seriesWait.id, handoffs.bookmarksWait.id])
+    }
+
     private final class BundleAnchor {}
 
     private func fixture(_ name: String) throws -> String {

@@ -49,10 +49,9 @@ struct AuthorProfileOverviewHeader: View {
                         }
                     } else if case let .failed(message) = model.contentPhase {
                         AuthorProfileOverviewFailure(
-                            model: model,
-                            section: .about,
                             title: "Couldn't load About",
-                            message: message
+                            message: message,
+                            onRetry: { model.retrySection(.about, auth: auth) }
                         )
                     }
                     if showsAccountActions {
@@ -353,12 +352,9 @@ struct AuthorProfileCountStrip: View {
 }
 
 private struct AuthorProfileOverviewFailure: View {
-    var model: AO3AuthorProfileModel
-    let section: AuthorProfileOverviewSection
     let title: String
     let message: String
-
-    @Environment(AO3AuthService.self) private var auth
+    let onRetry: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -367,7 +363,7 @@ private struct AuthorProfileOverviewFailure: View {
             Text(message)
                 .font(.subheadline)
                 .foregroundStyle(.secondaryInk)
-            Button("Retry") { model.retrySection(section, auth: auth) }
+            Button("Retry", action: onRetry)
                 .buttonStyle(.kudosSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -538,10 +534,9 @@ struct AuthorProfileOverviewSections: View {
                 case .failed:
                     if case let .failed(message) = model.popularPhase {
                         fading(AuthorProfileOverviewFailure(
-                            model: model,
-                            section: .popular,
                             title: "Couldn't load Most Kudos",
-                            message: message
+                            message: message,
+                            onRetry: { retry(.popular) }
                         ), in: handoffs.popular, phase: phase) { AuthorPopularShelfSkeleton() }
                             .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
                         // The dashboard's recent works stand in, under the failure.
@@ -567,7 +562,7 @@ struct AuthorProfileOverviewSections: View {
                 ) { _ in AuthorPopularShelfSkeleton() }
                     .pageBodyRow(top: 10, gutter: 0)
             }
-            .onAppear { model.ensureSectionVisible(.popular, auth: auth) }
+            .onAppear { load(.popular) }
         }
     }
 
@@ -602,9 +597,17 @@ struct AuthorProfileOverviewSections: View {
         _ phase: AO3AuthorProfileModel.Phase, section: AuthorProfileOverviewSection
     ) -> some View {
         if let message = AuthorProfileLoading.refreshFailure(phase, hasContent: true) {
-            RefreshFailedNotice(message: message) { model.retrySection(section, auth: auth) }
+            RefreshFailedNotice(message: message) { retry(section) }
                 .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
         }
+    }
+
+    private func load(_ section: AuthorProfileOverviewSection) {
+        handoffs.request(section) { model.ensureSectionVisible(section, auth: auth) }
+    }
+
+    private func retry(_ section: AuthorProfileOverviewSection) {
+        handoffs.request(section) { model.retrySection(section, auth: auth) }
     }
 
     private func popularShelf(_ works: [AO3WorkSummary], remainingCount: Int?) -> some View {
@@ -669,10 +672,9 @@ struct AuthorProfileOverviewSections: View {
                 case .failed:
                     if case let .failed(message) = model.seriesPhase {
                         fading(AuthorProfileOverviewFailure(
-                            model: model,
-                            section: .series,
                             title: "Couldn't load Series",
-                            message: message
+                            message: message,
+                            onRetry: { retry(.series) }
                         ), in: handoffs.series, phase: phase) { AuthorSeriesCardsSkeleton() }
                             .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
                     }
@@ -711,7 +713,7 @@ struct AuthorProfileOverviewSections: View {
                 ) { _ in AuthorSeriesCardsSkeleton() }
                     .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
             }
-            .onAppear { model.ensureSectionVisible(.series, auth: auth) }
+            .onAppear { load(.series) }
         }
     }
 
@@ -740,10 +742,9 @@ struct AuthorProfileOverviewSections: View {
                 case .failed:
                     if case let .failed(message) = model.bookmarksPhase {
                         fading(AuthorProfileOverviewFailure(
-                            model: model,
-                            section: .bookmarks,
                             title: "Couldn't load Bookmarks",
-                            message: message
+                            message: message,
+                            onRetry: { retry(.bookmarks) }
                         ), in: handoffs.bookmarks, phase: phase) { AuthorBookmarkCardsSkeleton() }
                             .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
                     }
@@ -770,7 +771,7 @@ struct AuthorProfileOverviewSections: View {
                 ) { _ in AuthorBookmarkCardsSkeleton() }
                     .pageBodyRow(top: 10, gutter: 0)
             }
-            .onAppear { model.ensureSectionVisible(.bookmarks, auth: auth) }
+            .onAppear { load(.bookmarks) }
         }
     }
 

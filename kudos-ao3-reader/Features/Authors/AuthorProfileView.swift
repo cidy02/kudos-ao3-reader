@@ -1387,21 +1387,30 @@ private struct AuthorContentHandoffs: ViewModifier {
                     phase: AuthorProfileLoading.driven(
                         AuthorProfileOverviewSections.popularPhase(model), by: model.popularPhase
                     ),
-                    sectionName: "Most Kudos", announces: false
+                    sectionName: "Most Kudos",
+                    waitingOnAO3: overview.popularWait.isWaiting,
+                    announces: false,
+                    refreshWaiting: { overview.popularWait.refresh() }
                 )
                 .loadingHandoff(
                     overview.series,
                     phase: AuthorProfileLoading.driven(
                         AuthorProfileOverviewSections.seriesPhase(model), by: model.seriesPhase
                     ),
-                    sectionName: "Series", announces: false
+                    sectionName: "Series",
+                    waitingOnAO3: overview.seriesWait.isWaiting,
+                    announces: false,
+                    refreshWaiting: { overview.seriesWait.refresh() }
                 )
                 .loadingHandoff(
                     overview.bookmarks,
                     phase: AuthorProfileLoading.driven(
                         AuthorProfileOverviewSections.bookmarksPhase(model), by: model.bookmarksPhase
                     ),
-                    sectionName: "Bookmarks", announces: false
+                    sectionName: "Bookmarks",
+                    waitingOnAO3: overview.bookmarksWait.isWaiting,
+                    announces: false,
+                    refreshWaiting: { overview.bookmarksWait.refresh() }
                 )
         } else {
             rows
