@@ -56,6 +56,28 @@ struct LibraryStoreOpenerTests {
         }
     }
 
+    /// Same models, so every entity hash matches. Only the version says newer.
+    @Test func higherVersionOfTheSameModelsIsRefusedWithBytesUnchanged() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeHigherVersionStore(at: storeURL)
+        let model = try #require(NSManagedObjectModel.makeManagedObjectModel(for: LibraryStoreOpener.schema))
+        let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: NSSQLiteStoreType, at: storeURL
+        )
+        #expect(model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata))
+        try expectRefusedUnchanged(storeURL, in: directory)
+    }
+
+    private func writeHigherVersionStore(at url: URL) throws {
+        let schema = Schema(LibraryStoreOpener.modelTypes, version: Schema.Version(2, 0, 0))
+        let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        let context = try ModelContext(ModelContainer(for: schema, configurations: [configuration]))
+        context.insert(SavedWork(title: "Kept", author: "A"))
+        try context.save()
+    }
+
     /// Release B adds defaulted attributes on existing entities and no new
     /// entity. This store is Release A's schema plus one such column on
     /// `SavedWork`. The pre-fix opener lightweight-migrates that column away.
