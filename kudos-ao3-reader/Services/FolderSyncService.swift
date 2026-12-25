@@ -1205,6 +1205,8 @@ nonisolated private func fontsToKeep(
         guard let realName = remoteAssetName(name), !ownFonts.contains(realName.lowercased())
         else { return nil }
         let url = directory.appendingPathComponent(name)
+        // Never read through a link (M12). It is no font, so pruning drops the link itself.
+        if FolderSyncService.isSymbolicLink(at: url) { return pruning ? nil : realName.lowercased() }
         let status = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
             .ubiquitousItemDownloadingStatus
         if pruning, realName == name, status != .notDownloaded,

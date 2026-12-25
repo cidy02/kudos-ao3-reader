@@ -373,6 +373,39 @@ struct FolderSyncTests {
         #expect(!FileManager.default.fileExists(atPath: removed.path), "Pruning ran, and took only the readable font.")
     }
 
+    /// A link in the fonts folder is not another device's font: pruning drops it, whatever it
+    /// points at, and leaves the target alone.
+    @Test func syncUpDropsOrphanFontLinksAndLeavesTheirTargets() async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let outside = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let target = try container()
+        let defaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaults) }
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+        _ = try await FolderSyncService.syncUp(in: target.mainContext, defaults: defaults)
+
+        let fonts = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+            .appendingPathComponent(FolderSyncService.fontsSubdirectoryName)
+        let secret = outside.appendingPathComponent("secret.ttf")
+        try Data("not a font".utf8).write(to: secret)
+        let font = outside.appendingPathComponent("font.ttf")
+        let fontBytes = try validFontData().0
+        try fontBytes.write(to: font)
+        let missing = outside.appendingPathComponent("missing.ttf")
+        for (name, destination) in [("a.ttf", secret), ("b.ttf", font), ("c.ttf", missing)] {
+            try FileManager.default.createSymbolicLink(
+                at: fonts.appendingPathComponent(name), withDestinationURL: destination
+            )
+        }
+        _ = try await FolderSyncService.syncUp(in: target.mainContext, defaults: defaults)
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fonts.path).isEmpty)
+        #expect(try Data(contentsOf: secret) == Data("not a font".utf8))
+        #expect(try Data(contentsOf: font) == fontBytes)
+    }
+
     /// Three devices, one folder: A adds a font, B can't read it (its font system refuses the
     /// bytes, or iCloud has not brought them down) and syncs, C can. C must get it, not prune
     /// it. Then C's reader removes it, and it goes for good, B's next sync included.
