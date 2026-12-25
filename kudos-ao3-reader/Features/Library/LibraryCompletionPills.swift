@@ -9,14 +9,17 @@ struct LibraryCompletionPills: View {
 
     @Binding var filters: LibraryFilters
     let works: [SavedWork]
-    let palette: SubjectPalette
     var safeFilters: LibraryFilters?
 
     var body: some View {
         let selection = safeFilters ?? filters.keepingUncoveredWorkFacets(in: works, gate: gate, hideMature: hideMature)
         let counts = selection.completionPillCounts(in: works, gate: gate, hideMature: hideMature)
-        pill("All \(counts.all)", .any)
-        pill("WIP \(counts.wip)", .inProgress)
+        // The rail's own spacing. A stack, so the two share one glide.
+        HStack(spacing: 7) {
+            pill("All \(counts.all)", .any)
+            pill("WIP \(counts.wip)", .inProgress)
+        }
+        .pillGlideRow(selection: filters.completion)
     }
 
     private func pill(_ text: String, _ completion: AO3SearchFilters.Completion) -> some View {
@@ -24,7 +27,7 @@ struct LibraryCompletionPills: View {
         return Button {
             filters.completion = completion
         } label: {
-            SubjectChip(text: text, style: .pill(isSelected: isSelected), palette: palette)
+            LibraryGlidePill(text: text, isSelected: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)

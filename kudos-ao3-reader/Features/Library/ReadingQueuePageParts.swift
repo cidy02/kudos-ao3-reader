@@ -826,8 +826,7 @@ struct QueueHeaderDetails<FilterRail: View>: View {
             SubjectPillRail(
                 options: QueueQuickFilter.allCases,
                 title: { "\($0.title) \((counts[$0] ?? 0).compactCount)" },
-                selection: $quickFilter,
-                palette: palette
+                selection: $quickFilter
             )
             .padding(.horizontal, SubjectMetrics.gutter)
             filterRail()

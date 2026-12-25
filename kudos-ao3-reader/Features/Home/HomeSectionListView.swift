@@ -426,7 +426,6 @@ struct HomeSectionListView: View {
                 LibraryCompletionPills(
                     filters: $filters,
                     works: snapshot.items,
-                    palette: scopePalette,
                     safeFilters: snapshot.safeFilters
                 )
             } else if kind == .recentlyUpdated {
