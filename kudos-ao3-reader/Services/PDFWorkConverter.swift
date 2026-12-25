@@ -181,8 +181,7 @@ nonisolated enum PDFWorkConverter {
             )
         }
         for index in budgeted {
-            guard let page = document.page(at: index), let image = render(page) else { continue }
-            let recognized = recognizeText(in: image)
+            let recognized = ocrLines(onPage: index, of: document)
             guard !recognized.isEmpty else { continue }
             Log.library.info("Recovered page \(index + 1) of the PDF by OCR")
             filled[index] = ocrParagraphs(recognized).map { PDFStyledBlock(text: $0) }
@@ -228,15 +227,18 @@ nonisolated enum PDFWorkConverter {
             )
         }
 
-        var pages: [[String]] = []
-        for index in 0..<pageCount {
-            guard let page = document.page(at: index), let image = render(page) else {
-                pages.append([])
-                continue
-            }
-            pages.append(recognizeText(in: image))
+        return (0..<pageCount).map { ocrLines(onPage: $0, of: document) }
+    }
+
+    /// One page's lines, or none when it cannot be drawn. Each page drains its own
+    /// pool: up to 60 page images of up to 64 MB would otherwise pile up until the end.
+    ///
+    /// Internal for tests.
+    static func ocrLines(onPage index: Int, of document: PDFDocument) -> [String] {
+        autoreleasepool {
+            guard let page = document.page(at: index), let image = render(page) else { return [] }
+            return recognizeText(in: image)
         }
-        return pages
     }
 
     /// Rasterizes a page through CoreGraphics rather than `PDFPage.thumbnail`,
@@ -246,9 +248,7 @@ nonisolated enum PDFWorkConverter {
         guard let pageRef = page.pageRef else { return nil }
         let box = page.bounds(for: .mediaBox)
         let scale = ocrScale(for: box.size)
-        let width = Int(box.width * scale)
-        let height = Int(box.height * scale)
-        guard width > 0, height > 0,
+        guard let (width, height) = ocrPixelSize(for: box.size),
               let context = CGContext(
                   data: nil,
                   width: width,
@@ -276,6 +276,17 @@ nonisolated enum PDFWorkConverter {
     /// printed as one very tall page has to stay legible.
     static func ocrScale(for size: CGSize) -> CGFloat {
         min(3, (64_000_000 / max(size.width * size.height, 1)).squareRoot())
+    }
+
+    /// The bitmap size for a page, or nil when its box is corrupt. Checked before `Int`,
+    /// which traps on NaN, infinity and anything too large; NaN fails both ranges.
+    static func ocrPixelSize(for size: CGSize) -> (width: Int, height: Int)? {
+        let scale = ocrScale(for: size)
+        let width = size.width * scale
+        let height = size.height * scale
+        let allowed: ClosedRange<CGFloat> = 1...64_000_000
+        guard allowed.contains(width), allowed.contains(height) else { return nil }
+        return (Int(width), Int(height))
     }
 
     private static func recognizeText(in image: CGImage) -> [String] {
@@ -345,8 +356,8 @@ nonisolated enum PDFWorkConverter {
                 flush()
                 continue
             }
-            // A scene break is its own paragraph, however it is drawn. The heading rule
-            // below matches three asterisks only, so `~~~` or `o0o` joined the prose.
+            // A line of symbols is a scene break and its own paragraph. The heading rule
+            // below matches three asterisks only, so `~~~` or `---` joined the prose.
             if isSeparatorLine(line) {
                 flush()
                 current = PDFParagraphRepair.normalizedSeparator
@@ -374,16 +385,14 @@ nonisolated enum PDFWorkConverter {
         return result
     }
 
-    /// Whether one OCR'd line can only be a scene break. `isSeparator` judges whole
-    /// paragraphs, so it also accepts text that a sentence can wrap to: "line break",
-    /// a cut-off `—` or `--`, `xxx` under a message, "Oooo". Those stay in the prose here;
-    /// `PDFParagraphRepair` still turns them into a break when they stand alone.
+    /// Whether one OCR'd line can only be a scene break: three or more symbols, no letter or
+    /// digit. `isSeparator` judges whole paragraphs, so it also accepts what can sit inside a
+    /// sentence: `Oooo—`, "line break", a cut-off `—` or `--`, a bullet or speck read as `•`.
+    /// Those stay in the prose here; standing alone, `PDFParagraphRepair` makes them a break.
     private static func isSeparatorLine(_ line: String) -> Bool {
-        guard PDFParagraphRepair.isSeparator(line), !line.lowercased().hasPrefix("line") else { return false }
-        if line.count <= 2, line.allSatisfy({ "-–—".contains($0) }) { return false }
-        // Mixed case (`xXx`, `oOo`) is an ornament; `xxx`, `XXX` and `Oooo` are spelled like words.
-        let wordSpellings = [line.lowercased(), line.uppercased(), line.capitalized]
-        return !(line.allSatisfy(\.isLetter) && wordSpellings.contains(line))
+        PDFParagraphRepair.isSeparator(line)
+            && !line.contains { $0.isLetter || $0.isNumber }
+            && line.filter { !$0.isWhitespace }.count >= 3
     }
 
     // MARK: - Chapters

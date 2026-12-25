@@ -633,20 +633,24 @@ struct PDFWorkConverterTests {
     private let sceneEnd = "The first scene ends with the door closing behind her."
     private let sceneStart = "The second scene opens on the morning after the storm."
 
-    @Test(arguments: ["line break", "Line break", "—", "--", "xxx", "Oooo"])
-    func wordsThatCanAlsoBeABreakStayInAWrappedSentence(_ lastLine: String) {
+    @Test(arguments: [
+        "line break", "Line break", "—", "--", "xxx", "Oooo", "Oooo—", "xxx xxx", "o0o", "xXx", "x x x",
+        "•", "·"
+    ])
+    func aLineThatCanBePartOfASentenceStaysInIt(_ lastLine: String) {
         let start = "She read the message twice, and at the end of it was a"
         let page = PDFWorkConverter.ocrParagraphs([start, lastLine, sceneStart])
         #expect(PDFParagraphRepair.repair([page]) == [[start + " " + lastLine, sceneStart]])
     }
 
-    @Test func anOCRdLineBreakLabelOnItsOwnIsStillABreak() {
+    @Test(arguments: ["Line Break", "o0o", "xXx", "x x x"])
+    func anOCRdBreakWithLettersOnItsOwnIsStillABreak(_ label: String) {
         // "She left." is short, so it ends its paragraph and the label stands alone.
-        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She left.", "Line Break", sceneStart])
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She left.", label, sceneStart])
         #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She left.", "* * *", sceneStart]])
     }
 
-    @Test(arguments: ["* * *", "***", "** *", "~~~", "o0o", "xXx", "---", "x x x"])
+    @Test(arguments: ["* * *", "***", "** *", "~~~", "---"])
     func anOCRdBreakIsItsOwnParagraph(_ line: String) {
         // The prose lines fill the measure, so nothing but the break itself ends the paragraph before it.
         let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, line, sceneStart]).filter { !$0.isEmpty }
@@ -677,6 +681,69 @@ struct PDFWorkConverterTests {
         #expect(abs(huge * 14_400 - 8000) < 1)
         // A story printed as one tall page keeps at least the old scale.
         #expect(PDFWorkConverter.ocrScale(for: CGSize(width: 612, height: 20_000)) > 2)
+    }
+
+    @Test(arguments: [
+        CGSize(width: 4e18, height: 0),
+        CGSize(width: 1e25, height: 1e-6),
+        CGSize(width: 1e200, height: 1e200),
+        CGSize(width: CGFloat.infinity, height: 792),
+        CGSize(width: CGFloat.nan, height: 792)
+    ])
+    func aCorruptPageSizeHasNoBitmap(_ size: CGSize) {
+        #expect(PDFWorkConverter.ocrPixelSize(for: size) == nil)
+    }
+
+    @Test func aPDFWithACorruptMediaBoxFailsInsteadOfCrashing() throws {
+        let width = "1" + String(repeating: "0", count: 25)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("box-\(UUID().uuidString).pdf")
+        try Data("""
+        %PDF-1.4
+        1 0 obj
+        << /Type /Catalog /Pages 2 0 R >>
+        endobj
+        2 0 obj
+        << /Type /Pages /Kids [3 0 R] /Count 1 >>
+        endobj
+        3 0 obj
+        << /Type /Page /Parent 2 0 R /MediaBox [0 0 \(width).0 0.000001] >>
+        endobj
+        trailer
+        << /Size 4 /Root 1 0 R >>
+        %%EOF
+        """.utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        // The box has to reach the converter as written, or this proves nothing.
+        let page = try #require(PDFDocument(url: url)?.page(at: 0))
+        let box = page.bounds(for: .mediaBox)
+        #expect(box.width > 1e24 && box.height < 0.001, "PDFKit reports \(box)")
+        #expect(throws: ImportedDocumentConverter.ConversionError.noReadableText) {
+            _ = try convert(url)
+        }
+    }
+
+    @Test func eachOCRPageReleasesWhatItAutoreleased() throws {
+        let url = try makeImageOnlyPDF()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let document = try #require(AutoreleasingDocument(url: url))
+        _ = PDFWorkConverter.ocrLines(onPage: 0, of: document)
+        #expect(document.pagesRead == 1)
+        #expect(document.lastAutoreleased == nil)
+    }
+
+    /// Leaves an object in the current autorelease pool each time a page is read.
+    private nonisolated final class AutoreleasingDocument: PDFDocument {
+        weak var lastAutoreleased: NSObject?
+        var pagesRead = 0
+
+        override func page(at index: Int) -> PDFPage? {
+            let object = NSObject()
+            lastAutoreleased = object
+            pagesRead += 1
+            _ = Unmanaged.passRetained(object).autorelease()
+            return super.page(at: index)
+        }
     }
 
     @Test func aPDFWithNoTextLayerTakesTheOCRPathAndFailsHonestlyWhenThereIsNothingToRead() throws {

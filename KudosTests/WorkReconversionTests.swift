@@ -81,6 +81,12 @@ struct WorkReconversionTests {
 
     // MARK: - Staleness
 
+    @Test func aScanConvertedBeforeSceneBreaksSurvivedOCRIsStale() {
+        // Version 11 lost scene breaks in scanned PDFs, so its works must be offered a rebuild.
+        let record = WorkConversionRecord(converterVersion: 11, format: "pdf", originalFileName: "scan.pdf")
+        #expect(record.isStale)
+    }
+
     @Test func anOlderVersionIsReportedAsStaleAndOffersARebuild() async throws {
         let context = try makeContext()
         let source = try write("Chapter 1: One\n\nFirst.\n\nChapter 2: Two\n\nSecond.", "txt")
