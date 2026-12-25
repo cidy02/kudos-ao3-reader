@@ -82,6 +82,14 @@ final class LoadingHandoffModel {
         resolvedAt = phase.flatMap { LoadingHandoffState.initialResolvedAt(phase: $0, now: opened) }
     }
 
+    /// A model that remembers nothing of the load, for a screen that starts another
+    /// one. The viewport is still the same, and nothing would report it again.
+    func fresh() -> LoadingHandoffModel {
+        let model = LoadingHandoffModel()
+        model.viewportHeight = viewportHeight
+        return model
+    }
+
     // MARK: What to draw
 
     func stage(for phase: LoadingHandoffPhase) -> LoadingHandoffStage {
@@ -308,8 +316,9 @@ struct LoadingHandoffDriver: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: phase, initial: true) { _, newValue in
-                handoff.phaseBecame(newValue, waitingOnAO3: waitingOnAO3)
+            // Keyed on the model too: a screen can hand over a fresh one mid-load.
+            .onChange(of: clockID, initial: true) { _, _ in
+                handoff.phaseBecame(phase, waitingOnAO3: waitingOnAO3)
             }
             .onChange(of: loadingWaitingMemory, initial: true) { _, waiting in
                 if let waiting { handoff.noteWaiting(waiting) }
@@ -339,7 +348,7 @@ struct LoadingHandoffDriver: ViewModifier {
     }
 
     private var clockID: String {
-        "\(phase)-\(reduceMotion)"
+        "\(phase)-\(reduceMotion)-\(ObjectIdentifier(handoff).hashValue)"
     }
 
     private var visual: LoadingHandoffVisual {

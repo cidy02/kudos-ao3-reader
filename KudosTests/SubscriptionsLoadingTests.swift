@@ -169,15 +169,62 @@ struct SubscriptionsLoadingTests {
         #expect(index.requests == settled)
     }
 
+    /// Back from a page that unsubscribed, and page 1 fails: the old rows stay, and
+    /// Load more waits until page 1 is in again.
+    @Test(arguments: [SubscriptionsView.FollowingKind.series, .authors])
+    func loadMoreIsOffAfterAFailedReload(kind: SubscriptionsView.FollowingKind) async throws {
+        let list: AO3SubscriptionListType = kind == .series ? .series : .users
+        let row = kind == .series ? "Followed series" : "Wren"
+        let button = kind == .series ? "Load more series" : "Load more authors"
+        let index = FollowingIndexFake()
+        index.totalPages = 2
+        let path = FollowingTestPath()
+        let (host, fixture) = try await following(kind, index: index, path: path)
+        defer {
+            host.close()
+            fixture.cleanUp()
+        }
+        let first = try await host.read(until: button, attempts: 30)
+        #expect(first.contains(button))
+
+        path.pushed = [1]
+        _ = try await host.read(until: "Pushed page", attempts: 30)
+        index.failures[list] = 9
+        AO3SubscriptionWrites.note()
+        path.pushed = []
+        let failed = try await host.read(until: "Couldn't refresh", attempts: 40)
+        #expect(failed.contains("Couldn't refresh"))
+        #expect(failed.contains(row))
+        #expect(failed.contains(button))
+        try await Task.sleep(for: .milliseconds(200))
+        index.failures[list] = 0
+
+        let before = index.count(list)
+        _ = try await host.activate(button)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(index.count(list) == before)
+
+        // The same press does ask once page 1 is in.
+        let retried = try await host.activate("Try Again")
+        #expect(retried)
+        await index.reaches(before + 1, of: list)
+        try await Task.sleep(for: .milliseconds(300))
+        let pressed = try await host.activate(button)
+        #expect(pressed)
+        await index.reaches(before + 2, of: list)
+        #expect(index.count(list) == before + 2)
+    }
+
     private func following(
-        _ kind: SubscriptionsView.FollowingKind, index: FollowingIndexFake
+        _ kind: SubscriptionsView.FollowingKind, index: FollowingIndexFake, path: FollowingTestPath? = nil
     ) async throws -> (SweepWindow, ConcealedWorkSweepFixture) {
         let fixture = try ConcealedWorkSweepFixture(screen: .waiting)
         await fixture.auth.login(username: "privacy-sweep-fixture", password: "fixture")
         try #require(fixture.auth.isLoggedIn)
         var screen = SubscriptionsView(initialTab: .following, initialKind: kind)
         screen.fetchIndex = { kind, _ in try await index.fetch(kind) }
-        return (try SweepWindow(root: fixture.root(hosting: NavigationStack { screen })), fixture)
+        let stack = FollowingTestStack(path: path ?? FollowingTestPath(), screen: screen)
+        return (try SweepWindow(root: fixture.root(hosting: stack)), fixture)
     }
     #endif
 
@@ -199,6 +246,23 @@ struct SubscriptionsLoadingTests {
     }
 }
 
+@MainActor
+@Observable
+private final class FollowingTestPath {
+    var pushed: [Int] = []
+}
+
+private struct FollowingTestStack: View {
+    @Bindable var path: FollowingTestPath
+    let screen: SubscriptionsView
+
+    var body: some View {
+        NavigationStack(path: $path.pushed) {
+            screen.navigationDestination(for: Int.self) { _ in Text("Pushed page") }
+        }
+    }
+}
+
 /// Counts what Following asks for and answers from memory.
 @MainActor
 private final class FollowingIndexFake {
@@ -207,6 +271,7 @@ private final class FollowingIndexFake {
     var failures: [AO3SubscriptionListType: Int] = [:]
     /// Kinds whose requests, from now on, wait for `release()`.
     var held: Set<AO3SubscriptionListType> = []
+    var totalPages = 1
     private(set) var waiting = 0
     private var isReleased = false
 
@@ -238,7 +303,7 @@ private final class FollowingIndexFake {
                 subscriptionID: 1, title: "Followed series", creatorNames: ["Wren"], creatorIdentities: []
             )] : [],
             authors: kind == .users ? [AO3FollowedAuthor(subscriptionID: 2, name: "Wren", route: nil)] : [],
-            currentPage: 1, totalPages: 1
+            currentPage: 1, totalPages: totalPages
         )
     }
 }

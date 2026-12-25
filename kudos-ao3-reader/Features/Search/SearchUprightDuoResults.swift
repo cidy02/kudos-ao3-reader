@@ -61,8 +61,11 @@ extension SearchView {
         )
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                refreshFailedNotice
-                    .padding(.horizontal, SubjectMetrics.gutter)
+                // Padding makes even an empty notice an item of the stack, with 16 pt after it.
+                if refreshFailedTitle != nil {
+                    refreshFailedNotice
+                        .padding(.horizontal, SubjectMetrics.gutter)
+                }
 
                 if hasLibrarySections {
                     uprightLibrarySections

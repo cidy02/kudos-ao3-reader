@@ -155,6 +155,96 @@ struct SearchLoadingTests {
         #expect(!landed.contains("Loading page 2 of 2"))
     }
 
+    /// A search under library matches is left while its skeleton is up. A saved search
+    /// that opens from memory is simply there: no fade, and nothing is said.
+    @Test func aCachedSearchAfterAnAbandonedOneNeitherFadesNorSpeaks() async throws {
+        let gate = SearchPageGate()
+        let heard = SearchHeard()
+        let router = AppRouter()
+        let saved = SavedSearch(name: "Kept", filters: AO3SearchFilters(query: "Qxkept"))
+        var requests = 0
+        let (host, screen) = try await searched(router: router, saved: saved, heard: heard) { page in
+            requests += 1
+            if requests > 1 { try await gate.wait() }
+            return Self.page(page, of: 1, title: "First result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        try await holdASearch(on: screen, underLibraryMatch: true)
+        try await becomes { screen.ao3Section.skeletonDidShow }
+
+        screen.goBack()
+        #expect(screen.phase == .idle)
+        #expect(!screen.ao3Section.skeletonDidShow)
+        // Hold one again, so the saved search itself takes over from a skeleton.
+        try await holdASearch(on: screen, underLibraryMatch: true)
+        try await becomes { screen.ao3Section.skeletonDidShow }
+        heard.texts = []
+        router.pendingQueueSearch = QueueSearchRoute(
+            searchID: saved.id, queueID: UUID(), page: Self.page(1, of: 1, title: "Cached result")
+        )
+        try await becomes { screen.results.first?.title == "Cached result" }
+        #expect(!screen.ao3Section.skeletonDidShow)
+        #expect(screen.ao3Section.stage(for: screen.ao3SectionPhase) == .settled)
+        #expect(!screen.nextPage.skeletonDidShow)
+        let surface = try await host.read(until: "Cached result", attempts: 30)
+        #expect(surface.contains("Cached result"))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(heard.texts.isEmpty)
+    }
+
+    /// Library matches turn up while AO3 is still out, so the screen's own skeleton
+    /// ends early. Only AO3's answer is announced.
+    @Test func nothingIsAnnouncedBeforeAO3Answers() async throws {
+        let gate = SearchPageGate()
+        let heard = SearchHeard()
+        var requests = 0
+        let (host, screen) = try await searched(heard: heard) { page in
+            requests += 1
+            if requests > 1 { try await gate.wait() }
+            return Self.page(page, of: 1, title: "First result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        try await holdASearch(on: screen, underLibraryMatch: false)
+        let loading = try await host.read(until: "Loading Search", attempts: 30)
+        #expect(loading.contains("Loading Search"))
+        heard.texts = []
+
+        screen.localMatches.ao3Fandoms = [Self.fandom]
+        try await becomes { screen.ao3Section.skeletonDidShow }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(screen.phase == .loading)
+        #expect(heard.texts.isEmpty)
+
+        gate.open()
+        try await becomes { !heard.texts.isEmpty }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(heard.texts == ["1 result"])
+    }
+
+    private static let fandom = AO3Fandom(name: "Qxheld fandom", workCount: 1)
+
+    /// Starts a search the fake holds. A library match is put in by hand, after the
+    /// screen's own pass over the library for this query has run.
+    private func holdASearch(on screen: SearchView, underLibraryMatch: Bool) async throws {
+        screen.filters = AO3SearchFilters(query: "Qxheld")
+        try await Task.sleep(for: .milliseconds(400))
+        screen.runSearch()
+        if underLibraryMatch { screen.localMatches.ao3Fandoms = [Self.fandom] }
+        #expect(screen.phase == .loading)
+        #expect(screen.hasLibrarySections == underLibraryMatch)
+    }
+
+    private func becomes(_ condition: () -> Bool) async throws {
+        for _ in 0..<150 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(condition())
+    }
+
     private func expectLoadingRows(_ host: SweepWindow) async throws {
         let loading = try await host.read(until: "Loading page 2 of 2", attempts: 30)
         #expect(loading.contains("Loading page 2 of 2"))
@@ -175,13 +265,18 @@ struct SearchLoadingTests {
     /// Search with its first page on screen, answered by `fetch` (given the page number).
     private func searched(
         duoLayout: DuoLayoutSignal = DuoLayoutSignal(), size: CGSize? = nil,
+        router: AppRouter? = nil, saved: SavedSearch? = nil, heard: SearchHeard? = nil,
         fetch: @escaping @MainActor (Int) async throws -> AO3SearchPage
     ) async throws -> (SweepWindow, SearchView) {
         let schema = Schema([SavedWork.self, Tag.self, WorkCollection.self, SavedSearch.self])
         let container = try ModelContainer(
             for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
         )
-        let router = AppRouter()
+        if let saved {
+            container.mainContext.insert(saved)
+            try container.mainContext.save()
+        }
+        let router = router ?? AppRouter()
         router.searchAO3(.freeform, "Time Travel")
         var mounted: SearchView?
         var search = SearchView()
@@ -197,6 +292,7 @@ struct SearchLoadingTests {
                 .environment(DownloadQueue())
                 .environment(ActionToastCenter())
                 .environment(\.duoLayout, duoLayout)
+                .environment(\.loadingHandoffAnnouncer) { heard?.texts.append($0) }
                 .modelContainer(container)
         ), size: size)
         for _ in 0..<150 where mounted?.loadTask == nil {
@@ -227,6 +323,12 @@ struct SearchLoadingTests {
         let inside = scrolls || view is UIScrollView
         return view.subviews.contains { hasSpinnerAmongRows($0, scrolls: inside) }
     }
+}
+
+/// What the handoffs would have VoiceOver say.
+@MainActor
+private final class SearchHeard {
+    var texts: [String] = []
 }
 
 /// Holds a page request until the test lets it finish.

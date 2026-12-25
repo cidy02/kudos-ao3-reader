@@ -1084,6 +1084,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             filterHistory.removeAll()
             results = []
             phase = .idle
+            startFreshHandoffs()
             forgetSearch()
         }
     }
@@ -1109,6 +1110,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         } else {
             results = []
             phase = .idle
+            startFreshHandoffs()
             forgetSearch()
             router.panel = .none
         }
@@ -1229,6 +1231,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             totalPages = previous.totalPages
             resultSummary = previous.summary
             phase = .loaded
+            startFreshHandoffs()
         } else if phase == .idle {
             router.exitSearch()
         } else {
@@ -1251,6 +1254,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         resultSummary = nil
         expandAllCards = false
         phase = .idle
+        startFreshHandoffs()
         forgetSearch()
     }
 
@@ -1299,6 +1303,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         // on apply; this was the one left open after running the search.
         router.panel = .none
         phase = .loading
+        startFreshHandoffs()
         results = []
         loadedFilters = nil
         lastAppendError = nil
@@ -1483,6 +1488,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             failedPage = nil
             lastAppendError = nil
             phase = .loaded
+            startFreshHandoffs()
         } else {
             pendingSavedSearchOpen = (saved.id, saved.filters)
             runSearch(recordingOpenOf: saved.id)

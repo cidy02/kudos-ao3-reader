@@ -691,8 +691,13 @@ struct SubscriptionsView: View {
         )
     }
 
+    /// Load more adds only to this load's page 1. While that page is on its way, or
+    /// after it failed, the rows on screen are the ones from before it.
+    private func hasCurrentPages(_ list: FollowedListLoad) -> Bool {
+        list.phase == .loaded && list.loadedFor == followedListsSession
+    }
+
     private func followedLists(scope: FollowingListView.Scope, refreshError: String?) -> some View {
-        // While page 1 is on its way again, a page added would leave a gap after it.
         FollowingListView(
             works: [],
             scope: scope,
@@ -703,8 +708,8 @@ struct SubscriptionsView: View {
             authorsHasMore: followed.authorsPage < followed.authorsTotal,
             isLoadingMoreSeries: followed.loadingMoreSeries,
             isLoadingMoreAuthors: followed.loadingMoreAuthors,
-            onLoadMoreSeries: seriesLoad.phase == .loading ? nil : { Task { await loadMore(.series) } },
-            onLoadMoreAuthors: authorsLoad.phase == .loading ? nil : { Task { await loadMore(.users) } },
+            onLoadMoreSeries: hasCurrentPages(seriesLoad) ? { Task { await loadMore(.series) } } : nil,
+            onLoadMoreAuthors: hasCurrentPages(authorsLoad) ? { Task { await loadMore(.users) } } : nil,
             refreshError: refreshError,
             onRetryRefresh: { retry(scope) }
         )
