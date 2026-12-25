@@ -1,0 +1,86 @@
+name: Speed build
+
+# Compiles the speed-test build of the app (release settings plus the KUDOS_SPEED flag) for the simulator.
+# Runs only on the speed-work branches, reads the repository, and publishes nothing.
+# See Scripts/speed/README.md.
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - 'claude/rd-speed**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build for the simulator
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Which Xcode and simulators
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          ls /Applications | grep -i '^Xcode' || true
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphone || true
+          xcrun simctl list runtimes
+          xcrun simctl list devices available | grep -i iphone | head -20
+          df -h / | tail -1
+
+      - name: Cache MuPDF xcframework
+        id: mupdf-cache
+        uses: actions/cache@v4
+        with:
+          path: Vendor/MuPDF.xcframework
+          key: speed-mupdf-${{ hashFiles('Scripts/build-mupdf.sh') }}
+
+      - name: Build MuPDF
+        if: steps.mupdf-cache.outputs.cache-hit != 'true'
+        run: |
+          Scripts/build-mupdf.sh > mupdf.log 2>&1 || { tail -60 mupdf.log; tail -40 build-mupdf/*.log; exit 1; }
+          mkdir -p Vendor
+          rm -rf Vendor/MuPDF.xcframework
+          cp -R build-mupdf/MuPDF.xcframework Vendor/
+
+      - name: Fetch FluidAudio
+        run: Scripts/fetch-fluidaudio.sh
+
+      - name: Cache KudosMail xcframework
+        id: mail-cache
+        uses: actions/cache@v4
+        with:
+          path: build/KudosMail.xcframework
+          key: speed-kudosmail-${{ hashFiles('kudos-mail-core/**', 'Scripts/build-mail-xcframework.sh') }}
+
+      - name: Build KudosMail xcframework
+        if: steps.mail-cache.outputs.cache-hit != 'true'
+        run: |
+          Scripts/build-mail-xcframework.sh > mail.log 2>&1 || { tail -60 mail.log; exit 1; }
+          git checkout -- kudos-ao3-reader/Generated/KudosMail
+
+      - name: Cache packages
+        uses: actions/cache@v4
+        with:
+          path: .build/speed-spm
+          key: speed-spm-${{ hashFiles('AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
+      - name: Build the app
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project AO3_App_OpenSource.xcodeproj -scheme AO3_App_OpenSource \
+            -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath .build/speed-derived -clonedSourcePackagesDirPath .build/speed-spm \
+            -skipPackagePluginValidation -skipMacroValidation \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO KUDOS_BUNDLE_ID=com.cidy02.Kudos.speed \
+            > build.log 2>&1 || { grep -E "error:|\*\* BUILD" build.log | sort -u | head -80; tail -30 build.log; exit 1; }
+          tail -3 build.log
