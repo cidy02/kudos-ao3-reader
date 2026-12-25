@@ -61,6 +61,70 @@ struct InboxLoadingTests {
         #expect(!model.isChangingFilter)
     }
 
+    /// Each skeleton row is a row of the list, and none is left behind: a row
+    /// modifier around the group made one of them all, and a blank one after.
+    @Test func skeletonRowsAreListRowsAndNoneIsLeftBehind() async throws {
+        let key = "inbox.all"
+        let defaultsKey = SkeletonRowCount.keyPrefix + key
+        let saved = UserDefaults.standard.object(forKey: defaultsKey)
+        defer { UserDefaults.standard.set(saved, forKey: defaultsKey) }
+        SkeletonRowCount.remember(3, key: key)
+
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "alice", password: "password")
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        defer { open.finish() }
+        let model = AO3InboxModel(pageLoader: { _, _, _, _, _ in
+            for await _ in gate {}
+            return AO3AuthorProfileFetcher.Page(html: Self.html(replied: false), isStale: false)
+        })
+        let screen = NavigationStack {
+            AccountInboxScreen(
+                model: model, onOpen: { _ in }, onReply: { _ in }, onOpenChapter: { _ in },
+                workContext: { AO3CommentsWorkContext(title: $0.workTitle, authors: []) },
+                metadataTaskID: "", onEnrichVisible: {}
+            )
+        }
+        let host = try SweepWindow(
+            root: AnyView(screen
+                .environment(ThemeManager())
+                .environment(auth)
+                .environment(AppRouter())
+                .environment(PrivacyGate())),
+            size: CGSize(width: 393, height: 800)
+        )
+        defer { host.close() }
+
+        model.activate(auth: auth)
+        // The counts line's place, and three skeleton rows.
+        try await expectRows(4, in: host)
+        // Past the show delay, so the rows fade.
+        try await Task.sleep(for: .milliseconds(300))
+        open.finish()
+        // The counts line and the one message.
+        try await expectRows(2, in: host)
+    }
+
+    private func expectRows(_ count: Int, in host: SweepWindow) async throws {
+        for _ in 0..<100 where rowCount(in: host.window) != count {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(rowCount(in: host.window) == count)
+    }
+
+    private func rowCount(in view: UIView) -> Int? {
+        if let list = view as? UICollectionView {
+            return (0 ..< list.numberOfSections).reduce(0) { $0 + list.numberOfItems(inSection: $1) }
+        }
+        return view.subviews.lazy.compactMap { rowCount(in: $0) }.first
+    }
+
     /// The row the owner reads, against the one that stands in for it.
     @Test(arguments: [DynamicTypeSize.large, .accessibility5])
     func theSkeletonIsAsTallAsAMessage(size: DynamicTypeSize) {

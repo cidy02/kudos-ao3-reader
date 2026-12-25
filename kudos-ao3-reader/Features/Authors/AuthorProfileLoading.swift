@@ -88,8 +88,40 @@ struct AuthorTabSkeletonRows: View {
         LoadingHandoffSkeletonRows(
             handoff.model, phase: handoff.phase, sectionName: handoff.tab.rawValue,
             count: handoff.count, landed: landed
-        ) { _ in AuthorTabRowSkeleton(tab: handoff.tab) }
-            .cardRow(chrome: AuthorTabRowSkeleton.chrome(for: handoff.tab))
+        ) { _ in AuthorTabRowSkeleton(tab: handoff.tab).authorTabSkeletonCard(for: handoff.tab) }
+            .skeletonListRows()
+    }
+}
+
+private extension View {
+    /// `cardRow()`'s card and insets, drawn by the row itself: `cardRow` around a
+    /// group of skeleton rows makes one list row of them all, and a blank one when
+    /// there are none. Drawn here, the card also waits and fades with its bars.
+    @ViewBuilder
+    func authorTabSkeletonCard(for tab: AO3AuthorProfileTab) -> some View {
+        if AuthorTabRowSkeleton.chrome(for: tab) == .card {
+            modifier(AuthorTabSkeletonCard())
+        } else {
+            self
+        }
+    }
+}
+
+private struct AuthorTabSkeletonCard: ViewModifier {
+    @Environment(ThemeManager.self) private var theme
+
+    func body(content: Content) -> some View {
+        let spacing = CardListMetrics.interCardSpacing
+        let shape = RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
+        content
+            .padding(CardListMetrics.rowInsets(
+                verticalPadding: CardListMetrics.innerVertical, interCardSpacing: spacing
+            ))
+            .background {
+                shape.fill(theme.appTheme.cardSurface)
+                    .overlay(shape.strokeBorder(theme.appTheme.cardBorder, lineWidth: 0.5))
+                    .padding(CardListMetrics.cardInsets(interCardSpacing: spacing))
+            }
     }
 }
 
@@ -369,8 +401,9 @@ struct AO3AuthorProfileSkeleton: View {
             SkeletonRows(rowHeight: AuthorTabRowSkeleton.rowHeight(for: tab)) { _ in
                 // The author's own line above carries "Waiting on AO3…".
                 AuthorTabRowSkeleton(tab: tab).environment(\.skeletonWaitingLine, nil)
+                    .authorTabSkeletonCard(for: tab)
             }
-            .cardRow(chrome: AuthorTabRowSkeleton.chrome(for: tab))
+            .skeletonListRows()
         }
     }
 }

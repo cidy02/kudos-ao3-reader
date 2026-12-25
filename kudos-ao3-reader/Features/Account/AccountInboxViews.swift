@@ -585,7 +585,10 @@ struct AccountInboxSkeletonRows: View {
         LoadingHandoffSkeletonRows(
             handoff.model, phase: handoff.phase, sectionName: "Inbox", count: handoff.count, landed: landed
         ) { _ in InboxMessageRowSkeleton() }
-            .modifier(InboxPlainRow())
+            // Not `InboxPlainRow`: around the group it makes one list row of them all,
+            // and a blank one when there are none (see `skeletonListRows`).
+            .listRowInsets(InboxPlainRow.insets)
+            .listRowBackground(Color.clear)
             // Nothing is drawn before the show delay, its hairlines included.
             .listRowSeparator(isDrawn ? .visible : .hidden, edges: .bottom)
     }
@@ -833,9 +836,11 @@ struct AccountInboxSeeAllRow: View {
 /// Board 40's plain row: no card, the List's hairline between rows, a 10pt
 /// leading gutter (the unread dot's) and 16pt trailing.
 private struct InboxPlainRow: ViewModifier {
+    static let insets = EdgeInsets(top: 12, leading: 10, bottom: 12, trailing: 16)
+
     func body(content: Content) -> some View {
         content
-            .swipeLiftRow(insets: EdgeInsets(top: 12, leading: 10, bottom: 12, trailing: 16)) { _ in Color.clear }
+            .swipeLiftRow(insets: Self.insets) { _ in Color.clear }
             .listRowSeparator(.visible, edges: .bottom)
     }
 }
