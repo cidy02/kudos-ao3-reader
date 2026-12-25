@@ -471,6 +471,82 @@ struct FolderSyncTests {
         #expect(!FileManager.default.fileExists(atPath: remote.path))
     }
 
+    /// A's font is listed only by a conflict copy of the manifest; the live one was written by a
+    /// device that had not seen it. B, which can't read the font, merges the copy and syncs. C
+    /// must get the font. Once C's reader removes it, B merging the same copy again must not
+    /// bring it back.
+    @Test func aFontListedOnlyByAMergedConflictCopyReachesTheNextDevice() async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let directory = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+        let manifestURL = directory.appendingPathComponent(FolderSyncService.manifestFileName)
+        let (bytes, ext) = try validFontData()
+        let fileName = "conflict-\(UUID().uuidString).\(ext)"
+        let remote = directory.appendingPathComponent(FolderSyncService.fontsSubdirectoryName)
+            .appendingPathComponent(fileName)
+        let installed = Storage.fontsDirectory.appendingPathComponent(fileName)
+        defer { try? FileManager.default.removeItem(at: installed) }
+        func listed() throws -> [KudosBackupFont] {
+            try KudosBackupContents.decodeManifest(Data(contentsOf: manifestURL)).fonts
+        }
+        let copy = try fontManifest(fileName: fileName, readerFontID: "system")
+        var live = copy
+        live.fonts = []
+        try writeRemoteFont(manifest: live, fileName: fileName, data: Data("not a font".utf8), to: folder)
+        let (b, c) = (try container(), try container())
+        let (bDefaults, cDefaults) = (try testDefaults(), try testDefaults())
+        defer { [bDefaults, cDefaults].forEach { FolderSyncService.disconnect(defaults: $0) } }
+        try FolderSyncService.connect(to: folder, defaults: bDefaults)
+        try FolderSyncService.connect(to: folder, defaults: cDefaults)
+        let conflict = KudosBackupContents(manifest: copy, unusableFontFiles: [fileName])
+
+        _ = try FolderSyncService.foldConflictContents([conflict], into: b.mainContext, defaults: bDefaults)
+        // The app syncs down alone on opening; the records must outlast that.
+        _ = try await FolderSyncService.syncDown(in: b.mainContext, defaults: bDefaults)
+        _ = try await FolderSyncService.syncUp(in: b.mainContext, defaults: bDefaults)
+        #expect(try listed() == copy.fonts)
+
+        try bytes.write(to: remote)
+        _ = try await FolderSyncService.syncUp(in: c.mainContext, defaults: cDefaults)
+        let fonts = try c.mainContext.fetch(FetchDescriptor<CustomFont>())
+        #expect(fonts.map(\.fileName) == [fileName])
+        #expect(try Data(contentsOf: remote) == bytes)
+
+        fonts.forEach(c.mainContext.delete)
+        try c.mainContext.save()
+        try FileManager.default.removeItem(at: installed)
+        _ = try await FolderSyncService.syncUp(in: c.mainContext, defaults: cDefaults)
+        #expect(!FileManager.default.fileExists(atPath: remote.path))
+        _ = try FolderSyncService.foldConflictContents([conflict], into: b.mainContext, defaults: bDefaults)
+        _ = try await FolderSyncService.syncUp(in: b.mainContext, defaults: bDefaults)
+        #expect(try listed().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: remote.path))
+    }
+
+    @Test func theLiveManifestsFontRecordWinsOverAConflictCopys() async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fileName = "both-\(UUID().uuidString).ttf"
+        let live = try fontManifest(fileName: fileName, readerFontID: "system")
+        var copy = live
+        copy.fonts = [KudosBackupFont(font: CustomFont(name: "Older name", fileName: fileName.uppercased()))]
+        try writeRemoteFont(manifest: live, fileName: fileName, data: Data("not a font".utf8), to: folder)
+        let target = try container()
+        let defaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaults) }
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+
+        _ = try FolderSyncService.foldConflictContents(
+            [KudosBackupContents(manifest: copy)], into: target.mainContext, defaults: defaults
+        )
+        _ = try await FolderSyncService.syncUp(in: target.mainContext, defaults: defaults)
+        let written = try KudosBackupContents.decodeManifest(Data(contentsOf: folder
+            .appendingPathComponent(FolderSyncService.syncDirectoryName)
+            .appendingPathComponent(FolderSyncService.manifestFileName)))
+        #expect(written.fonts.map(\.name) == ["Remote"])
+        #expect(written.fonts.map(\.fileName) == [fileName])
+    }
+
     @Test func syncDownSkipsOversizedFontAndRestoresUnrelatedState() async throws {
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }

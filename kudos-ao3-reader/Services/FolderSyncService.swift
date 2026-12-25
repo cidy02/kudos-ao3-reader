@@ -175,6 +175,9 @@ enum FolderSyncService {
     /// references (typically not-yet-uploaded iCloud files). This forces the
     /// next sync-down to retry even when the manifest stamp still matches.
     private static let pendingRemoteAssetsKey = "folderSyncPendingRemoteAssets"
+    /// Font records read from conflict copies of the manifest, which are removed once merged.
+    /// Kept until a sync-up has written them on: the app also syncs down alone.
+    private static let conflictFontRecordsKey = "folderSyncConflictFontRecords"
 
     static func snapshot(defaults: UserDefaults = .standard) -> FolderSyncSnapshot {
         let bookmarkData = defaults.data(forKey: bookmarkDataKey)
@@ -243,6 +246,12 @@ enum FolderSyncService {
         defaults.removeObject(forKey: lastRestoredLegacyStampKey)
         defaults.removeObject(forKey: oldBuildStampKey)
         defaults.removeObject(forKey: pendingRemoteAssetsKey)
+        defaults.removeObject(forKey: conflictFontRecordsKey)
+    }
+
+    private static func conflictFontRecords(defaults: UserDefaults) -> [KudosBackupFont] {
+        defaults.data(forKey: conflictFontRecordsKey)
+            .flatMap { try? JSONDecoder().decode([KudosBackupFont].self, from: $0) } ?? []
     }
 
     @discardableResult
@@ -304,6 +313,14 @@ enum FolderSyncService {
             let summary = try KudosBackupService.restore(contents, into: context, defaults: defaults, fromSync: true)
             result.absorb(summary)
             result.foldedConflicts += 1
+            let fonts = contents.manifest.fonts
+            if !fonts.isEmpty {
+                let known = conflictFontRecords(defaults: defaults)
+                defaults.set(
+                    try JSONEncoder().encode(known + fonts.filter { !known.contains($0) }),
+                    forKey: conflictFontRecordsKey
+                )
+            }
         }
         return result
     }
@@ -515,13 +532,16 @@ enum FolderSyncService {
                     : syncDirectoryHoldsNothing(syncDirectoryURL)
 
                 beforeSyncUpWriteForTesting?()
+                let conflictFonts = conflictFontRecords(defaults: defaults)
                 let writeOmissions = try await Task.detached {
                     try coordinatedWriteSyncDirectory(
                         contents,
                         to: syncDirectoryURL,
+                        conflictFonts: conflictFonts,
                         pruneOrphans: viewIsCurrent
                     )
                 }.value
+                defaults.removeObject(forKey: conflictFontRecordsKey)
                 result.didWriteRemoteFile = true
                 result.omittedOriginalTitles = (contents.omittedOriginalTitles + writeOmissions).sorted()
                 // Not dirty for a font: a later sync cannot carry it either.
@@ -687,17 +707,11 @@ enum FolderSyncService {
             let readResult = try await Task.detached {
                 try read(conflictURL)
             }.value
-            let summary = try KudosBackupService.restore(
-                readResult.contents,
-                into: context,
-                defaults: defaults,
-                fromSync: true
-            )
-            outcome.result.absorb(summary)
-            outcome.result.foldedConflicts += 1
+            let folded = try foldConflictContents([readResult.contents], into: context, defaults: defaults)
+            outcome.result.absorb(folded)
             outcome.missingAssetCount += readResult.missingAssetCount
             outcome.result.pendingOriginalIDs.formUnion(readResult.pendingOriginalIDs)
-            if readResult.missingAssetCount == 0, readResult.pendingOriginalIDs.isEmpty, summary.failedOriginals == 0 {
+            if readResult.missingAssetCount == 0, readResult.pendingOriginalIDs.isEmpty, !folded.hasPendingOriginals {
                 version.isResolved = true
             }
         }
@@ -1098,6 +1112,7 @@ nonisolated private func remoteAssetExists(_ url: URL) -> Bool {
 nonisolated private func coordinatedWriteSyncDirectory(
     _ contents: KudosBackupContents,
     to directoryURL: URL,
+    conflictFonts: [KudosBackupFont],
     pruneOrphans: Bool = true
 ) throws -> [String] {
     let coordinator = NSFileCoordinator(filePresenter: nil)
@@ -1110,7 +1125,7 @@ nonisolated private func coordinatedWriteSyncDirectory(
     ) { coordinatedURL in
         writeResult = Result {
             try writeSyncDirectoryContents(
-                contents, at: coordinatedURL, pruneOrphans: pruneOrphans
+                contents, at: coordinatedURL, conflictFonts: conflictFonts, pruneOrphans: pruneOrphans
             )
         }
     }
@@ -1122,6 +1137,7 @@ nonisolated private func coordinatedWriteSyncDirectory(
 nonisolated private func writeSyncDirectoryContents(
     _ contents: KudosBackupContents,
     at directoryURL: URL,
+    conflictFonts: [KudosBackupFont],
     pruneOrphans: Bool
 ) throws -> [String] {
     let fileManager = FileManager.default
@@ -1161,7 +1177,7 @@ nonisolated private func writeSyncDirectoryContents(
     let ownFonts = Set(contents.manifest.fonts.map { $0.fileName.lowercased() })
     let keptFonts = fontsToKeep(in: fontsDirectory, notIn: ownFonts, pruning: pruneOrphans)
     var published = contents
-    published.manifest.fonts += fontRecords(in: directoryURL, for: keptFonts)
+    published.manifest.fonts += fontRecords(in: directoryURL, for: keptFonts, orFrom: conflictFonts)
 
     try published.manifestData().write(
         to: directoryURL.appendingPathComponent(FolderSyncService.manifestFileName),
@@ -1215,9 +1231,12 @@ nonisolated private func fontsToKeep(
     })
 }
 
-/// The records the manifest now in the folder has for these files, exactly as they were read.
-/// Called inside the coordinated write, so it reads without coordinating again.
-nonisolated private func fontRecords(in directoryURL: URL, for fileNames: Set<String>) -> [KudosBackupFont] {
+/// The records the manifest now in the folder has for these files, exactly as they were read, or
+/// else those a merged conflict copy of it had. Called inside the coordinated write, so it reads
+/// without coordinating again.
+nonisolated private func fontRecords(
+    in directoryURL: URL, for fileNames: Set<String>, orFrom conflictFonts: [KudosBackupFont]
+) -> [KudosBackupFont] {
     guard !fileNames.isEmpty else { return [] }
     func manifest(_ name: String) -> KudosBackupManifest? {
         let url = directoryURL.appendingPathComponent(name)
@@ -1226,9 +1245,9 @@ nonisolated private func fontRecords(in directoryURL: URL, for fileNames: Set<St
     }
     let previous = manifest(FolderSyncService.manifestFileName)
         ?? manifest(FolderSyncService.manifestBackupFileName)
-    // One record a name: a restore rejects a manifest that lists two.
+    // One record a name, the live manifest's first: a restore rejects a manifest that lists two.
     var wanted = fileNames
-    return (previous?.fonts ?? []).filter { wanted.remove($0.fileName.lowercased()) != nil }
+    return ((previous?.fonts ?? []) + conflictFonts).filter { wanted.remove($0.fileName.lowercased()) != nil }
 }
 
 nonisolated private func writeSyncOriginals(_ contents: KudosBackupContents, to directory: URL) throws -> [String] {
