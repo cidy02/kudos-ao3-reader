@@ -102,16 +102,16 @@ struct SettingsPrivacyPage: View {
             guard !Task.isCancelled else { return }
             downloadMeasurement = (downloadURLs, bytes)
         }
-        .modifier(LocalDataClearDialogs(
-            works: works,
-            confirmHistory: $confirmClearHistory,
-            confirmDownloads: $confirmClearDownloads,
-            confirmPositions: $confirmClearPositions,
-            confirmBrowseCache: $confirmClearBrowseCache,
-            browseCacheCleared: $browseCacheCleared,
-            cacheLabel: cacheLabel,
+    }
+
+    private func clearDialog(
+        _ question: LocalDataClearQuestion, isPresented: Binding<Bool>
+    ) -> LocalDataClearDialogs {
+        LocalDataClearDialogs(
+            question: question, works: works, isPresented: isPresented,
+            browseCacheCleared: $browseCacheCleared, cacheLabel: cacheLabel,
             onMeasure: { Task { await measureCache() } }
-        ))
+        )
     }
 
     nonisolated static func workCount(_ count: Int) -> String { "\(count) work\(count == 1 ? "" : "s")" }
@@ -179,29 +179,37 @@ struct SettingsPrivacyPage: View {
                     title: "Browse cache",
                     detail: cacheLabel,
                     button: browseCacheCleared ? "Cleared" : "Clear",
-                    disabled: browseCacheCleared
-                ) { confirmClearBrowseCache = true }
+                    disabled: browseCacheCleared,
+                    clears: .browseCache,
+                    asks: $confirmClearBrowseCache
+                )
                 SubjectRowSeparator(inset: 0)
                 dataRow(
                     title: "Reading history",
                     detail: Self.workCount(freedHistory.count),
                     button: "Clear…",
-                    disabled: freedHistory.isEmpty
-                ) { confirmClearHistory = true }
+                    disabled: freedHistory.isEmpty,
+                    clears: .history,
+                    asks: $confirmClearHistory
+                )
                 SubjectRowSeparator(inset: 0)
                 dataRow(
                     title: "Reading positions",
                     detail: Self.workCount(positionedWorks.count),
                     button: "Clear…",
-                    disabled: positionedWorks.isEmpty
-                ) { confirmClearPositions = true }
+                    disabled: positionedWorks.isEmpty,
+                    clears: .positions,
+                    asks: $confirmClearPositions
+                )
                 SubjectRowSeparator(inset: 0)
                 dataRow(
                     title: "Downloads of finished works",
                     detail: SystemPrivacyBoardCopy.downloadDetail(count: downloadURLs.count, bytes: downloadBytes),
                     button: "Free…",
-                    disabled: downloadURLs.isEmpty
-                ) { confirmClearDownloads = true }
+                    disabled: downloadURLs.isEmpty,
+                    clears: .downloads,
+                    asks: $confirmClearDownloads
+                )
             }
             .background(themeManager.appTheme.cardSurface, in: cardShape)
             panelFooter("Kudos keeps your reading on this device. Your AO3 sign-in stays in the "
@@ -250,7 +258,8 @@ struct SettingsPrivacyPage: View {
     /// right. The button is the only control: the row itself does nothing, so a
     /// stray tap on the text cannot start a clear.
     private func dataRow(
-        title: String, detail: String, button: String, disabled: Bool, action: @escaping () -> Void
+        title: String, detail: String, button: String, disabled: Bool,
+        clears question: LocalDataClearQuestion, asks isAsking: Binding<Bool>
     ) -> some View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -266,12 +275,13 @@ struct SettingsPrivacyPage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button(button, role: .destructive, action: action)
+            Button(button, role: .destructive) { isAsking.wrappedValue = true }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
                 .disabled(disabled)
                 .accessibilityLabel("\(button) \(title)")
+                .modifier(clearDialog(question, isPresented: isAsking))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)

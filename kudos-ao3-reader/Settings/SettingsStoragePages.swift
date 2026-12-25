@@ -391,6 +391,24 @@ struct SettingsReadingQueuesPage: View {
                         }
                     }
                     .disabled(isMigratingSavedWorks)
+                    .confirmationDialog(
+                        "Add saved works to Want to Read?",
+                        isPresented: $showSavedWorkMigrationConfirmation,
+                        titleVisibility: .visible
+                    ) {
+                        Button(savedWorkMigrationButtonTitle) {
+                            startSavedWorkMigration()
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        // Split out of the ViewBuilder so the type checker can finish
+                        // (the surrounding modifier chain otherwise times out).
+                        let migrationMessage =
+                            "Kudos will add your existing saved works to Want to Read without changing "
+                            + "whether they are saved. It makes each one available offline, one at a time, "
+                            + "with a pause between visits to AO3."
+                        Text(migrationMessage)
+                    }
                 }
 
                 if isMigratingSavedWorks {
@@ -418,24 +436,6 @@ struct SettingsReadingQueuesPage: View {
             }
         }
         .settingsNoticeAlert($notice)
-        .confirmationDialog(
-            "Add saved works to Want to Read?",
-            isPresented: $showSavedWorkMigrationConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button(savedWorkMigrationButtonTitle) {
-                startSavedWorkMigration()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            // Split out of the ViewBuilder so the type checker can finish
-            // (the surrounding modifier chain otherwise times out).
-            let migrationMessage =
-                "Kudos will add your existing saved works to Want to Read without changing "
-                + "whether they are saved. It makes each one available offline, one at a time, "
-                + "with a pause between visits to AO3."
-            Text(migrationMessage)
-        }
         #if DEBUG
         .task {
             guard DebugLaunchRoute.takePush("queuestorage") else { return }

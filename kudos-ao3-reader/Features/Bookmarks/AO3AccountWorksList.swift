@@ -359,7 +359,16 @@ struct AO3AccountWorksList: View {
                                     Label("Open on AO3", systemImage: "safari")
                                 }
                             }
-                        })
+                        }
+                        // On the menu's button: Clear History's row is gone once it asks.
+                        .destructiveConfirmation(
+                            isPresented: $confirmClearHistory,
+                            title: "Clear your entire history?",
+                            confirmLabel: "Clear History",
+                            message: "This clears your AO3 reading history. "
+                                + "It doesn't delete the works and can't be undone.",
+                            perform: { Task { await clearHistory() } }
+                        ))
                     ].compactMap { $0 })
                 }
             }
@@ -434,13 +443,6 @@ struct AO3AccountWorksList: View {
                         + "The work stays on AO3."
                 },
                 perform: { entry in Task { await deleteHistoryEntry(entry) } }
-            )
-            .destructiveConfirmation(
-                isPresented: $confirmClearHistory,
-                title: "Clear your entire history?",
-                confirmLabel: "Clear History",
-                message: "This clears your AO3 reading history. It doesn't delete the works and can't be undone.",
-                perform: { Task { await clearHistory() } }
             )
             .alert(
                 "Couldn't update history",

@@ -116,16 +116,16 @@ struct PrivacyDataView: View {
         .subjectScreenWash(title: "Privacy", palette: accountPalette)
         .task { await measureIfNeeded() }
         .refreshable { await measure() }
-        .modifier(LocalDataClearDialogs(
-            works: works,
-            confirmHistory: $confirmClearHistory,
-            confirmDownloads: $confirmClearDownloads,
-            confirmPositions: $confirmClearPositions,
-            confirmBrowseCache: $confirmClearBrowseCache,
-            browseCacheCleared: $browseCacheCleared,
-            cacheLabel: byteLabel(footprint.cacheBytes),
+    }
+
+    private func clearDialog(
+        _ question: LocalDataClearQuestion, isPresented: Binding<Bool>
+    ) -> LocalDataClearDialogs {
+        LocalDataClearDialogs(
+            question: question, works: works, isPresented: isPresented,
+            browseCacheCleared: $browseCacheCleared, cacheLabel: byteLabel(footprint.cacheBytes),
             onMeasure: { Task { await measure() } }
-        ))
+        )
     }
 
     /// The account's own hue, not a work's — every account surface is scoped to
@@ -276,6 +276,7 @@ struct PrivacyDataView: View {
                 isMonospaced: true,
                 action: { confirmClearDownloads = true }
             )
+            .modifier(clearDialog(.downloads, isPresented: $confirmClearDownloads))
             SubjectRowSeparator()
             SubjectFormRow(
                 label: "Clear Reading Positions",
@@ -286,6 +287,7 @@ struct PrivacyDataView: View {
                 isMonospaced: true,
                 action: { confirmClearPositions = true }
             )
+            .modifier(clearDialog(.positions, isPresented: $confirmClearPositions))
             SubjectRowSeparator()
             SubjectFormRow(
                 label: "Clear Reading History",
@@ -296,6 +298,7 @@ struct PrivacyDataView: View {
                 isMonospaced: true,
                 action: { confirmClearHistory = true }
             )
+            .modifier(clearDialog(.history, isPresented: $confirmClearHistory))
             SubjectRowSeparator()
             SubjectFormRow(
                 label: browseCacheCleared ? "Browse Cache Cleared" : "Clear Browse Cache",
@@ -309,6 +312,7 @@ struct PrivacyDataView: View {
                 // touch". Three rows kept that promise; the fourth broke it.
                 action: { confirmClearBrowseCache = true }
             )
+            .modifier(clearDialog(.browseCache, isPresented: $confirmClearBrowseCache))
         }
         .subjectPanel()
     }

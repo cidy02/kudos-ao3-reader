@@ -130,20 +130,6 @@ struct ChallengeSignUpView: View {
         .task { await openPromptTagsIfRequested() }
         #endif
         .refreshable { await loadSignUp() }
-        .confirmationDialog(
-            "Withdraw this sign-up?",
-            isPresented: $confirmWithdraw,
-            titleVisibility: .visible
-        ) {
-            Button("Withdraw Sign-Up", role: .destructive) {
-                Task { await performWithdraw() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            // Withdrawing after close is a different AO3 write (a default on the
-            // assignment) that this screen does not make yet, so it isn't promised.
-            Text("Withdrawing removes your requests and offers from \(effectiveTitle).")
-        }
         .sheet(item: $editingPrompt) { editing in
             promptTagsEditor(editing)
         }
@@ -561,6 +547,20 @@ extension ChallengeSignUpView {
                 .buttonStyle(.plain)
                 .disabled(isWithdrawing)
                 .accessibilityLabel("Withdraw Sign-Up")
+                .confirmationDialog(
+                    "Withdraw this sign-up?",
+                    isPresented: $confirmWithdraw,
+                    titleVisibility: .visible
+                ) {
+                    Button("Withdraw Sign-Up", role: .destructive) {
+                        Task { await performWithdraw() }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    // Withdrawing after close is a different AO3 write (a default on the
+                    // assignment) that this screen does not make yet, so it isn't promised.
+                    Text("Withdrawing removes your requests and offers from \(effectiveTitle).")
+                }
             }
         }
         .challengeBoardCard()

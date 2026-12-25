@@ -149,21 +149,6 @@ struct CollectionMaintainersView: View {
         } message: {
             Text("You're the last owner. Appoint another owner before you step down.")
         }
-        .confirmationDialog(
-            isCurrentUserOwner ? "Step down as owner?" : "Leave collection?",
-            isPresented: $confirmLeave,
-            titleVisibility: .visible
-        ) {
-            Button(isCurrentUserOwner ? "Step Down" : "Leave", role: .destructive) {
-                Task { await performLeave() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(isCurrentUserOwner
-                ? "You will relinquish owner privileges for \(effectiveTitle). "
-                    + "Another owner must maintain the collection."
-                : "You will no longer be a moderator for \(effectiveTitle).")
-        }
             .screenTint(palette)
     }
 
@@ -498,6 +483,21 @@ struct CollectionMaintainersView: View {
             }
             .buttonStyle(.plain)
             .disabled(isLeaving)
+            .confirmationDialog(
+                isCurrentUserOwner ? "Step down as owner?" : "Leave collection?",
+                isPresented: $confirmLeave,
+                titleVisibility: .visible
+            ) {
+                Button(isCurrentUserOwner ? "Step Down" : "Leave", role: .destructive) {
+                    Task { await performLeave() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(isCurrentUserOwner
+                    ? "You will relinquish owner privileges for \(effectiveTitle). "
+                        + "Another owner must maintain the collection."
+                    : "You will no longer be a moderator for \(effectiveTitle).")
+            }
         }
         .subjectPanel()
     }
