@@ -126,6 +126,49 @@ struct SubscriptionsLoadingTests {
         #expect(index.count(.users) == 1)
     }
 
+    /// Try Again is still out when the reader signs out and in again. The new session
+    /// loads its lists; the old answer, arriving after that, asks for nothing.
+    @Test(arguments: [SubscriptionsView.FollowingKind.works, .series, .authors])
+    func aRetryFromAnOldSessionAsksForNothing(kind: SubscriptionsView.FollowingKind) async throws {
+        let list: AO3SubscriptionListType = switch kind {
+        case .works: .works
+        case .series: .series
+        default: .users
+        }
+        let index = FollowingIndexFake()
+        index.failures[list] = 1
+        let (host, fixture) = try await following(kind, index: index)
+        defer {
+            index.release()
+            host.close()
+            fixture.cleanUp()
+        }
+        _ = try await host.read(until: "Couldn't load subscriptions", attempts: 30)
+        await index.reaches(1, of: .users)
+        index.held = [list]
+        let pressed = try await host.activate("Try Again")
+        #expect(pressed)
+        await index.reaches(2, of: list)
+        #expect(index.count(list) == 2)
+        // The retry stays held; what the new session asks for is answered at once.
+        index.held = []
+
+        await fixture.auth.logout()
+        try await Task.sleep(for: .milliseconds(200))
+        await fixture.auth.login(username: "privacy-sweep-fixture", password: "fixture")
+        try #require(fixture.auth.isLoggedIn)
+        await index.reaches(3, of: list)
+        try await Task.sleep(for: .milliseconds(300))
+        let settled = index.requests
+        #expect(index.count(list) == 3)
+
+        #expect(index.waiting == 1)
+        index.release()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(index.waiting == 0)
+        #expect(index.requests == settled)
+    }
+
     private func following(
         _ kind: SubscriptionsView.FollowingKind, index: FollowingIndexFake
     ) async throws -> (SweepWindow, ConcealedWorkSweepFixture) {
@@ -162,16 +205,30 @@ private final class FollowingIndexFake {
     private(set) var requests: [AO3SubscriptionListType] = []
     /// How many requests of a kind fail before one succeeds.
     var failures: [AO3SubscriptionListType: Int] = [:]
-    /// Kinds that wait for `release()`.
+    /// Kinds whose requests, from now on, wait for `release()`.
     var held: Set<AO3SubscriptionListType> = []
+    private(set) var waiting = 0
+    private var isReleased = false
 
-    func release() { held = [] }
+    func release() {
+        held = []
+        isReleased = true
+    }
 
     func count(_ kind: AO3SubscriptionListType) -> Int { requests.filter { $0 == kind }.count }
 
+    func reaches(_ total: Int, of kind: AO3SubscriptionListType) async {
+        for _ in 0..<150 where count(kind) < total { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
     func fetch(_ kind: AO3SubscriptionListType) async throws -> AO3SubscriptionIndexPage {
         requests.append(kind)
-        while held.contains(kind) { try await Task.sleep(for: .milliseconds(10)) }
+        if held.contains(kind) {
+            waiting += 1
+            // Outside the caller's task: a cancelled request's answer can still arrive.
+            while !isReleased { await Task.detached { try? await Task.sleep(for: .milliseconds(10)) }.value }
+            waiting -= 1
+        }
         if let left = failures[kind], left > 0 {
             failures[kind] = left - 1
             throw AO3Error.notFound
