@@ -787,6 +787,57 @@ extension CommentSubmissionTests {
         #expect(bobs.composerText.isEmpty)
     }
 
+    /// Alice has taken the old draft and is still typing when a sync brings another one to the
+    /// same place. She never saw it, so nothing she saves or clears may remove it.
+    @Test func anOldDraftSyncedInAfterTheFirstWasTakenIsKept() async {
+        let fixture = OldDraftFixture(workID: 94_013, drafts: ["w94013-c0-p0": "from phone"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let own = "alice|\(fixture.oldKey)"
+        let auth = Self.oldDraftAuth()
+        await auth.login(username: "alice", password: "password")
+        let model = fixture.model()
+        model.startComposer(auth: auth)
+        model.composerText = "from phone, edited"
+        model.saveDraft()
+        fixture.defaults.set(
+            fixture.stored.merging([fixture.oldKey: "from ipad"]) { $1 }, forKey: Self.draftsKey
+        )
+
+        model.composerText = "from phone, edited twice"
+        model.saveDraft()
+        #expect(fixture.stored == [own: "from phone, edited twice", fixture.oldKey: "from ipad"])
+        model.composerText = ""
+        model.saveDraft()
+        model.composerText = "again"
+        model.saveDraft()
+        #expect(fixture.stored == [own: "again", fixture.oldKey: "from ipad"])
+    }
+
+    /// Where no account has taken it, the composer goes on working on the old draft itself.
+    @Test func signedOutAndUnnamedComposersKeepTheirHoldOnAnOldDraft() async {
+        let fixture = OldDraftFixture(workID: 94_014, drafts: ["w94014-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let signedOut = fixture.model()
+        signedOut.startComposer(auth: Self.oldDraftAuth())
+        for text in ["old, one", "old, two"] {
+            signedOut.composerText = text
+            signedOut.saveDraft()
+            #expect(fixture.stored == [fixture.oldKey: text])
+        }
+
+        let nameless = Self.oldDraftAuth(unnamed: true)
+        await nameless.login(username: "alice", password: "password")
+        let unnamed = fixture.model()
+        unnamed.startComposer(auth: nameless)
+        unnamed.composerText = "old, three"
+        unnamed.saveDraft()
+        #expect(fixture.stored[fixture.oldKey] == "old, two")
+        // Clearing the edits clears what they were made from.
+        unnamed.composerText = ""
+        unnamed.saveDraft()
+        #expect(fixture.stored.isEmpty)
+    }
+
     @Test func anOldDraftClearedByOneAccountIsGoneForEveryone() async {
         let fixture = OldDraftFixture(workID: 94_002, drafts: ["w94002-c0-p0": "old"])
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }

@@ -1055,6 +1055,11 @@ final class CommentsModel {
             takingOld: composerTakesOldDraft, sending: sending
         )
         composerSavedText = composerText
+        // Once an account has taken the old draft, one that turns up in its place (a sync) is
+        // another. Never turned on here: with this account's own draft cleared, the store would
+        // offer an old one that was not on screen.
+        composerTakesOldDraft = composerTakesOldDraft
+            && drafts.showsOldDraft(for: composerContext, identity: identity)
     }
 
     /// The full defensive submit flow (see COMMENTS_HANDOFF.md):
