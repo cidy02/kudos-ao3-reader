@@ -140,10 +140,16 @@ struct ReaderView: View {
         router.readerPanelBinding(includesFind: false, suppressed: readerPanelSuppressed)
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var showsOpeningSkeleton: Bool {
+        isLoading || (document != nil && chapterCount > 0 && !controller.hasLaidOutPage)
+    }
+
     var body: some View {
-        Group {
+        ZStack {
             if isLoading {
-                ReaderPageSkeleton()
+                EmptyView()
             } else if document != nil, readRoot != nil, chapterCount > 0 {
                 WebView(webView: controller.webView)
                     .overlay(alignment: .bottom) { bottomControls }
@@ -161,7 +167,15 @@ struct ReaderView: View {
                     description: Text(openError ?? "The file may be missing or in an unsupported format.")
                 )
             }
+            // Over the page and its bottom controls until the chapter is laid out, so they
+            // arrive in one fade and the unstyled web page is never seen.
+            if showsOpeningSkeleton {
+                ReaderPageSkeleton()
+                    .background(pageColors.background)
+                    .transition(ReaderOpeningFade.cover)
+            }
         }
+        .animation(ReaderOpeningFade.animation(reduceMotion: reduceMotion), value: showsOpeningSkeleton)
         .background(pageColors.background)
         .background { widthReader }
         // The reader's own theme drives its chrome/Liquid Glass appearance (and the
@@ -388,14 +402,17 @@ struct ReaderView: View {
 
     private var endOfWorkCard: some View {
         let ao3ID = WorkTags.ao3WorkID(from: work.sourceURL)
+        let kudos = ao3ID.map {
+            workActions.kudosPhase(workID: $0, auth: auth, saved: work.hasGivenKudos)
+        } ?? .notGiven
         return ReaderEndCard(
             title: work.title,
             isComplete: work.isComplete,
             log: .init(durationSeconds: endCardDuration),
             isFinished: work.isFinished,
             showsAO3Actions: ao3ID != nil,
-            kudosGiven: work.hasGivenKudos,
-            kudosEnabled: !workActions.isWorking && !work.hasGivenKudos,
+            kudos: kudos,
+            kudosEnabled: workActions.kudosEnabled(kudos),
             isBookmarked: ao3ID.map { workActions.isBookmarked(workID: $0, auth: auth) } ?? false,
             bookmarkEnabled: !workActions.isWorking,
             upNext: ReaderEndOfWorkFacts.findUpNext(
@@ -620,6 +637,7 @@ struct ReaderView: View {
 
     private func load() async {
         isLoading = true
+        controller.hasLaidOutPage = false
         openError = nil
         let directory = Storage.readerDirectory(for: work.id)
         let fileURL = work.fileURL

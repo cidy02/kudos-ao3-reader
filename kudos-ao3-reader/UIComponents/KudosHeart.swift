@@ -1,0 +1,143 @@
+import SwiftUI
+
+/// Where one work's kudos stands for the reader looking at it (owner-approved, Dec 22): the
+/// heart fills on the tap, and only AO3's answer makes it count.
+nonisolated enum KudosPhase: Equatable, Sendable {
+    case notGiven
+    /// Sent, not answered. The heart is filled, but nothing says "given" yet.
+    case pending
+    case given
+    /// AO3 or the network said no; the message is what the reader is told.
+    case failed(String)
+
+    var isFilled: Bool { self == .pending || self == .given }
+
+    var failureMessage: String? {
+        if case let .failed(message) = self { message } else { nil }
+    }
+
+    /// Short title under or beside a heart button.
+    var title: String {
+        switch self {
+        case .notGiven, .pending: "Kudos"
+        case .given: "Kudos Given"
+        case .failed: "Try Again"
+        }
+    }
+
+    /// The full title, and what VoiceOver reads.
+    var actionLabel: String {
+        switch self {
+        case .notGiven: "Give Kudos"
+        case .pending: "Sending kudos"
+        case .given: "Kudos Given"
+        case .failed: "Kudos not sent, try again"
+        }
+    }
+}
+
+/// Every kudos this app session has sent, by work. One for the whole app rather than one per
+/// screen: Work Detail and the reader opened from it show the same heart, and leaving a screen
+/// while AO3 answers neither loses the answer nor lets a second tap send again. In memory only;
+/// `SavedWork.hasGivenKudos` is what lasts, and it is written after AO3 confirms.
+@MainActor
+@Observable
+final class KudosLedger {
+    static let shared = KudosLedger()
+
+    private struct Entry {
+        let generation: Int
+        let account: String?
+        var phase: KudosPhase = .pending
+        /// The count on screen when the reader tapped.
+        let countBefore: Int?
+        /// AO3 took it now, rather than saying it already had one.
+        var isNew = false
+    }
+
+    private var entries: [Int: Entry] = [:]
+    /// The last count a screen showed, so a confirmation knows what to add one to.
+    @ObservationIgnored private var shownCounts: [Int: Int] = [:]
+
+    /// A pending or failed heart belongs to the sign-in that sent it and a given one to its
+    /// account, so signing out or switching never shows someone else's.
+    func phase(workID: Int, auth: AO3AuthService) -> KudosPhase {
+        guard let entry = entries[workID] else { return .notGiven }
+        let isCurrent = entry.phase == .given
+            ? auth.isLoggedIn && entry.account == auth.username
+            : entry.generation == auth.sessionGeneration
+        return isCurrent ? entry.phase : .notGiven
+    }
+
+    /// False when there is nothing to send: one is on its way, or already given.
+    func begin(workID: Int, auth: AO3AuthService) -> Bool {
+        guard !phase(workID: workID, auth: auth).isFilled else { return false }
+        entries[workID] = Entry(
+            generation: auth.sessionGeneration, account: auth.username, countBefore: shownCounts[workID]
+        )
+        return true
+    }
+
+    func confirm(workID: Int, generation: Int, isNew: Bool) {
+        update(workID, generation) {
+            $0.phase = .given
+            $0.isNew = isNew
+        }
+    }
+
+    func fail(workID: Int, generation: Int, message: String) {
+        update(workID, generation) { $0.phase = .failed(message) }
+    }
+
+    /// Ends a request that finished without an answer (cancelled, or the session went away).
+    func dropPending(workID: Int, generation: Int) {
+        guard let entry = entries[workID], entry.generation == generation, entry.phase == .pending else { return }
+        entries[workID] = nil
+    }
+
+    private func update(_ workID: Int, _ generation: Int, _ change: (inout Entry) -> Void) {
+        // An older session's answer must not touch the heart that replaced it.
+        guard var entry = entries[workID], entry.generation == generation, entry.phase == .pending else { return }
+        change(&entry)
+        entries[workID] = entry
+    }
+
+    func noteShownCount(_ count: Int?, workID: Int) {
+        shownCounts[workID] = count
+    }
+
+    /// `fetched`, plus the reader's own kudos until AO3's number has caught up with it.
+    func count(fetched: Int?, workID: Int) -> Int? {
+        guard let fetched, let entry = entries[workID], entry.isNew, let before = entry.countBefore
+        else { return fetched }
+        return max(fetched, before + 1)
+    }
+}
+
+/// The kudos heart, wherever the app draws one: an outline, a filled heart that pulses while AO3
+/// answers, and one bounce when AO3 confirms. Native symbol effects only. Under Reduce Motion the
+/// pending heart is dimmed instead and nothing moves. Font and colour come from the caller.
+struct KudosHeart: View {
+    let phase: KudosPhase
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var blooms = 0
+
+    var body: some View {
+        Image(systemName: phase.isFilled ? "heart.fill" : "heart")
+            .contentTransition(.symbolEffect(.replace))
+            .symbolEffect(.pulse, options: .repeating, isActive: phase == .pending && !reduceMotion)
+            .symbolEffect(.bounce.up, value: blooms)
+            .opacity(phase == .pending && reduceMotion ? 0.6 : 1)
+            .animation(unlessReduced: .snappy, value: phase.isFilled)
+            .onChange(of: phase) { old, new in
+                if Self.blooms(from: old, to: new), !reduceMotion { blooms += 1 }
+            }
+            .accessibilityHidden(true)
+    }
+
+    /// Only AO3's answer to a tap: a synced or already-saved kudos just shows filled.
+    static func blooms(from old: KudosPhase, to new: KudosPhase) -> Bool {
+        old == .pending && new == .given
+    }
+}

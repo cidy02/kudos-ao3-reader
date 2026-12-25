@@ -138,20 +138,7 @@ extension WorkDetailView {
     }
 
     private var uprightHeroSection: some View {
-        let givenNow = ao3WorkID.map { workActions.kudosGivenWorkID == $0 } ?? false
-        let cells = WorkDetailStats.cells(
-            words: displayWords,
-            chapters: displayChapters,
-            kudos: displayKudos,
-            kudosGiven: (localWork?.hasGivenKudos ?? false) || givenNow,
-            hits: displayHits,
-            comments: displayComments,
-            bookmarks: displayBookmarks,
-            published: displayPublishedDate,
-            updated: displayUpdatedDate,
-            language: displayLanguage
-        )
-        return Section {
+        Section {
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     WorkDetailIdentityHeader(
@@ -172,7 +159,7 @@ extension WorkDetailView {
                     )
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, SubjectMetrics.gutter)
-                    WorkDetailStatsCard(cells: cells)
+                    kudosStatsCard
                         .padding(.horizontal, SubjectMetrics.gutter)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

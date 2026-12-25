@@ -92,19 +92,46 @@ struct ReaderPositionCard: View {
         return "Page \(page) of \(pageCount)"
     }
 
-    /// Slider binding that snaps onto the origin `|` as soon as the preview
-    /// page matches the origin page (not a tight track-distance threshold).
+    /// Slider binding that snaps onto the origin `|` as soon as the preview page matches the
+    /// origin page (not a tight track-distance threshold), and onto the chapter's start and end.
     private var snappingSliderValue: Binding<Double> {
         Binding(
             get: { sliderValue },
             set: { newValue in
-                sliderValue = ReaderChapterScrub.snapped(
+                sliderValue = ReaderChapterScrub.settled(
                     value: newValue,
-                    toOrigin: scrubOrigin,
+                    origin: scrubOrigin,
                     pageCount: pageCount
                 )
             }
         )
+    }
+
+    /// A VoiceOver swipe: a whole drag in one step, without the snapping.
+    private func adjust(forward: Bool) {
+        let target = ReaderChapterScrub.adjusted(value: sliderValue, forward: forward, pageCount: pageCount)
+        guard sliderEnabled, target != sliderValue else { return }
+        onEditingChanged(true)
+        sliderValue = target
+        onEditingChanged(false)
+    }
+
+    /// The slider as VoiceOver meets it. Its own steps ran through the snapping, which in a
+    /// short chapter put every step back on the page it started from.
+    private var accessibleSlider: some View {
+        scrubSlider
+            .disabled(!sliderEnabled)
+            .animation(nil, value: sliderValue)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Seek within chapter")
+            .accessibilityValue(pageAccessibilityLabel)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: adjust(forward: true)
+                case .decrement: adjust(forward: false)
+                @unknown default: break
+                }
+            }
     }
 
     var body: some View {
@@ -165,11 +192,7 @@ struct ReaderPositionCard: View {
                 }
             }
 
-            scrubSlider
-                .disabled(!sliderEnabled)
-                .animation(nil, value: sliderValue)
-                .accessibilityLabel("Seek within chapter")
-                .accessibilityValue(pageAccessibilityLabel)
+            accessibleSlider
 
             Text(workLine)
                 .font(.footnote)
@@ -195,11 +218,7 @@ struct ReaderPositionCard: View {
                 compactTitleRow(compact)
                     .padding(.horizontal, 10)
             }
-            scrubSlider
-                .disabled(!sliderEnabled)
-                .animation(nil, value: sliderValue)
-                .accessibilityLabel("Seek within chapter")
-                .accessibilityValue(pageAccessibilityLabel)
+            accessibleSlider
                 .padding(.horizontal, display == .speech ? 0 : 10)
 
             if let actions, !dynamicTypeSize.isAccessibilitySize {
@@ -251,6 +270,7 @@ struct ReaderPositionCard: View {
         .accessibilityAddTraits(item.isOn ? [.isSelected] : [])
         // Fixed-size glyphs, as in the Duo group: the large content viewer stands in for Dynamic Type.
         .accessibilityShowsLargeContentViewer()
+        .readerSheetControl(ReaderSheetOrigin(itemID: item.id))
     }
 
     @ViewBuilder
