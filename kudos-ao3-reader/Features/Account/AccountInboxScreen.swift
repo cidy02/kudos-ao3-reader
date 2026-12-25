@@ -156,7 +156,6 @@ struct AccountInboxScreen: View {
             phase: handoff.phase,
             sectionName: "Inbox",
             waitingOnAO3: model.pacingWait.isWaiting,
-            resultCount: model.items.count,
             countKey: countKey,
             rowCount: model.items.count,
             refreshWaiting: { model.pacingWait.refresh() }
