@@ -1029,7 +1029,7 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
             readerOpen: speech.isReaderOpen && !readerCoverIsUp,
             commentAccessoryTab: router.commentAccessoryTab,
             selectedTab: router.selection,
-            downloadsActive: downloadQueue.isRunning
+            downloadsActive: downloadQueue.showsAccessory
         )
         TabView(selection: tabSelectionBinding()) {
             ForEach(router.mainTabs) { tab in
