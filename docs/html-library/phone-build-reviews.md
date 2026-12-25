@@ -1069,6 +1069,35 @@ aren't exclusive app-wide; a waiting Read re-fetches after the first fetch faile
 hold banner can go stale and Cancel doesn't end the hold wait; a notice can replace an Undo;
 the orphan gap is kept after works it didn't fetch; some tests are slow or weak.
 
+## Round 22 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 21 | 0 | 1 (a test that would fail) | 0 |
+| First hour on a phone with an old library | 0 | 2 | 5 |
+| AO3 rules as code | 0 | 0 | 5 |
+| Wording and accessibility | 0 | 1 | 11 |
+
+Fixed in e192202: the failing depth-cap test; download failures no longer tell a signed-in
+reader to sign in; a chapter link to a missing chapter says so; the launch session check
+waits out a 429 hold; "Section" for parts of a long chapter; the chapter announcement keeps
+VoiceOver's focus; Text Size has a value; text size is capped; image placeholders; footer
+and notice wording.
+
+Waiting on the owner (P1):
+
+- An EPUB copy of a work in progress can't get new chapters while AO3 refuses EPUBs: Update
+  fails and nothing fetches HTML beside the EPUB. Proposed: on that failure, get the new
+  chapters as an HTML copy and open that, keeping the EPUB file.
+- Which reading place wins depends on which file exists, not which place is newer (a synced
+  EPUB place is ignored once an HTML copy exists; a restored EPUB hides the HTML place).
+
+Left (P2): orphaning several works runs signed in (the owner's own works); the EPUB GET has no
+hop guard (anonymous); a work page is read twice in some queue runs; the download page GET
+takes no coordinator slot; seeding by percentage ignores chapter lengths; Free Up Space
+skips HTML copies; an unreadable HTML copy's page has no way forward; a failed open from a
+search result can leave an empty record; scene breaks read as bullets.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
