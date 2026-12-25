@@ -143,7 +143,9 @@ struct InboxLoadingTests {
 
     /// Deleting the only message on page 2 leaves a page with a way back, and asks
     /// AO3 for nothing more than the reload every delete already makes.
+    /// A failed request from there takes neither the page controls nor the retry.
     @Test func anEmptiedLaterPageKeepsItsWayBack() async throws {
+        struct Offline: Error {}
         let auth = AO3AuthService(
             vault: MemoryAO3SessionVault(),
             validator: InboxTestSessionValidator(),
@@ -161,12 +163,14 @@ struct InboxLoadingTests {
         ))
         let emptied = full.replacingCharacters(in: list, with: "<ol class=\"comment index group\"></ol>")
         var isDeleted = false
+        var isOffline = false
         var pages: [Int] = []
         let model = AO3InboxModel(
             pageLoader: { url, _, _, _, _ in
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 let page = items.first { $0.name == "page" }.flatMap { Int($0.value ?? "") } ?? 1
                 pages.append(page)
+                if isOffline { throw Offline() }
                 return AO3AuthorProfileFetcher.Page(
                     html: page == 2 && isDeleted ? emptied : full, isStale: false
                 )
@@ -187,10 +191,21 @@ struct InboxLoadingTests {
         await model.startItemAction(.delete, item: item, auth: auth)?.value
         #expect(model.items.isEmpty)
         #expect(pages == [1, 2, 2])
+
+        isOffline = true
+        #expect(try await host.activate("Previous page"))
+        for _ in 0..<150 {
+            if case .failed = model.phase { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(pages == [1, 2, 2, 1])
+        #expect(try await host.read(until: "Try Again", attempts: 40).contains("Try Again"))
+
+        isOffline = false
         #expect(try await host.activate("Previous page"))
         for _ in 0..<150 where model.items.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         #expect(model.currentPage == 1)
-        #expect(pages == [1, 2, 2, 1])
+        #expect(pages == [1, 2, 2, 1, 1])
     }
 
     private final class BundleAnchor {}
