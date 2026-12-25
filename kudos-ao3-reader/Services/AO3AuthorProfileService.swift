@@ -785,36 +785,6 @@ final class AO3AuthorProfileModel {
         }
     }
 
-    private func reloadRequestedOverviewSections(
-        auth: AO3AuthService,
-        bypassCache: Bool = false
-    ) async {
-        if requestedOverviewSections.contains(.popular) {
-            await underOwnWait(.popular) {
-                await self.loadPopular(auth: auth, bypassCache: bypassCache)
-            }
-        }
-        if requestedOverviewSections.contains(.series) {
-            await underOwnWait(.series) {
-                await self.loadSeries(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
-            }
-        }
-        if requestedOverviewSections.contains(.bookmarks) {
-            await underOwnWait(.bookmarks) {
-                await self.loadBookmarks(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
-            }
-        }
-    }
-
-    /// One task reloads every section, so each read is handed its section's token here.
-    private func underOwnWait(
-        _ section: AuthorProfileOverviewSection, _ load: () async -> Void
-    ) async {
-        await AO3PacingWaitScope.$tokenID.withValue(
-            overviewWaitIDs[section] ?? AO3PacingWaitScope.tokenID, operation: load
-        )
-    }
-
     private func startSection(
         _ section: AuthorProfileOverviewSection,
         operation: @escaping @MainActor () async -> Void
@@ -1226,6 +1196,36 @@ final class AO3AuthorProfileModel {
 }
 
 private extension AO3AuthorProfileModel {
+    func reloadRequestedOverviewSections(
+        auth: AO3AuthService,
+        bypassCache: Bool = false
+    ) async {
+        if requestedOverviewSections.contains(.popular) {
+            await underOwnWait(.popular) {
+                await self.loadPopular(auth: auth, bypassCache: bypassCache)
+            }
+        }
+        if requestedOverviewSections.contains(.series) {
+            await underOwnWait(.series) {
+                await self.loadSeries(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
+            }
+        }
+        if requestedOverviewSections.contains(.bookmarks) {
+            await underOwnWait(.bookmarks) {
+                await self.loadBookmarks(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
+            }
+        }
+    }
+
+    /// One task reloads every section, so each read is handed its section's token here.
+    func underOwnWait(
+        _ section: AuthorProfileOverviewSection, _ load: () async -> Void
+    ) async {
+        await AO3PacingWaitScope.$tokenID.withValue(
+            overviewWaitIDs[section] ?? AO3PacingWaitScope.tokenID, operation: load
+        )
+    }
+
     static func appendingUnique<Value, ID: Hashable>(
         _ current: [Value],
         _ incoming: [Value],
