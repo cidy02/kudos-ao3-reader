@@ -109,7 +109,9 @@ enum AO3HTMLLibraryStore {
     /// Sanitises and atomically installs `data` as this work's copy. The sanitiser
     /// and the readable-chapter check run off the main actor. A download with no
     /// readable chapter writes nothing and keeps any earlier copy.
-    static func install(_ data: Data, updatedAt: Int64, for work: SavedWork) async throws {
+    /// Returns how many chapters the new copy holds.
+    @discardableResult
+    static func install(_ data: Data, updatedAt: Int64, for work: SavedWork) async throws -> Int {
         // Read the model before the wait: the work can be deleted while the file is written.
         let workUUID = work.id
         let destination = htmlURL(for: work)
@@ -139,6 +141,7 @@ enum AO3HTMLLibraryStore {
             setProgress(place, forWorkID: workUUID)
         }
         AO3HTMLLibraryActivity.shared.noteChange()
+        return file.chapterIndex.count
     }
 
     /// The HTML place for a work's EPUB place, by chapter number, or nil when it has

@@ -280,9 +280,11 @@ nonisolated enum AO3DownloadPlan {
                 } else {
                     try await AO3Client.shared.downloadEPUB(workID: workID)
                 }
+                if downloadEPUB == nil { epubRefusedAt = nil }
                 return .epub(temp)
             } catch {
-                if downloadEPUB == nil, Self.mayFallBackToHTML(after: error) { epubRefusedAt = Date() }
+                // EPUB off answers /404; another refusal may be this work's alone.
+                if downloadEPUB == nil, (error as? AO3Error) == .notFound { epubRefusedAt = Date() }
                 // Update replaces an EPUB with an EPUB: no HTML GET it would throw away.
                 // An EPUB AO3 lists but won't send (EPUB off) means only HTML is offered.
                 if epubOnly {

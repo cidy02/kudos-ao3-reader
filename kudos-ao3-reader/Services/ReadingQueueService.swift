@@ -952,7 +952,9 @@ enum ReadingQueueService {
         case .noLongerOnAO3:
             "This work is no longer on AO3."
         case .preserved, .notQueued, .failed:
-            "The EPUB couldn't be preserved right now."
+            AO3HTMLLibraryGate.isEnabled
+                ? "The work couldn't be downloaded right now. If it's for registered users, sign in and try again."
+                : "The EPUB couldn't be preserved right now."
         }
     }
 
@@ -1094,6 +1096,10 @@ enum ReadingQueueService {
             )
             work.epubPreservationStatus = .failed
             try context.save()
+            // The work page loaded, but AO3 offers no download for it (phone test build).
+            if let plan = error as? AO3DownloadPlan.PlanError, plan == .downloadsOff || plan == .epubNotOffered {
+                return .downloadUnavailable
+            }
             // A run over many works asks for AO3's pushback (403, 5xx, maintenance,
             // offline) so it can stop instead of trying every work that is left.
             if throwsPushback, !WorkDownload.bulkDownloadContinues(after: error) { throw error }
@@ -1186,12 +1192,6 @@ enum ReadingQueueService {
                 progress?(result)
                 break
             }
-            if isLive, await AO3Client.shared.rateLimitHoldRemaining != nil {
-                result.failed += max(0, result.total - result.completed)
-                progress?(result)
-                break
-            }
-
             if targetQueues.isEmpty {
                 result.skipped += 1
                 progress?(result)
@@ -1211,6 +1211,12 @@ enum ReadingQueueService {
                 // A page that loads clears the flag (`WorkAvailability.record(.present…)`)
                 // and the work is processed as normal; a 404 or no answer keeps the skip.
                 if existing.ao3Unavailable {
+                    // AO3 asked the app to wait: no request until the hold ends.
+                    if isLive, await AO3Client.shared.rateLimitHoldRemaining != nil {
+                        result.failed += max(0, result.total - result.completed)
+                        progress?(result)
+                        break
+                    }
                     let verdict = await WorkAvailability.confirm(
                         existing, in: context, fetchMetadata: fetchMetadata ?? WorkAvailability.anonymousFetch
                     )
@@ -1248,6 +1254,14 @@ enum ReadingQueueService {
                     progress?(result)
                     continue
                 }
+            }
+
+            // Checked only before a request, so works skipped or already offline
+            // still count as such while AO3's hold runs.
+            if isLive, await AO3Client.shared.rateLimitHoldRemaining != nil {
+                result.failed += max(0, result.total - result.completed)
+                progress?(result)
+                break
             }
 
             do {
@@ -1477,6 +1491,9 @@ enum ReadingQueueService {
               !AO3HTMLLibraryStore.hasReadableHTML(for: work),
               work.queueMemberships.isEmpty,
               work.collections.isEmpty,
+              // Added by the user while the first download ran: theirs to keep.
+              work.tags.isEmpty,
+              !work.hasGivenKudos,
               work.lastReadDate == nil,
               work.readiumLocator.isEmpty,
               work.lastSpineIndex == 0,

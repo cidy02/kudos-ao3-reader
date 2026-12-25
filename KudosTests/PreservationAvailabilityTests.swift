@@ -289,6 +289,7 @@ struct PreservationAvailabilityTests {
         fullyPopulated(work)
         work.ao3Unavailable = true
         let temp = try copySampleEPUB()
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
 
         let outcome = try await ReadingQueueService.preserve(
             work, in: context,

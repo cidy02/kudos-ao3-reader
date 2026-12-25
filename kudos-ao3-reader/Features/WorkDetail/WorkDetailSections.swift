@@ -170,7 +170,8 @@ extension WorkDetailView {
             : work.publicationProgress ?? (work.hasEPUB || !work.hasStartedReading ? nil : work.readingProgress)
         let progress = fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
         let size = copy.flatMap { WorkDetailPresentation.fileSizeLabel(forFileAt: $0.url) } ?? "—"
-        let kept = hasFile && work.isProtected
+        // An HTML copy (phone test build) is never freed on finishing.
+        let kept = hasFile && (work.isProtected || copy?.kind == "HTML")
         return Group {
             SubjectStatStrip(
                 cells: [
@@ -373,6 +374,11 @@ extension WorkDetailView {
                 )
             }
             myCopyValueRow("Source", work.origin.displayName)
+            // What happens to the copy (kept, waiting, freed after finishing).
+            Text(statusFooter)
+                .font(.footnote)
+                .foregroundStyle(.secondaryInk)
+                .myCopyRow()
         }
     }
 

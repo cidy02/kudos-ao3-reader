@@ -1083,10 +1083,11 @@ extension WorkResumeCard {
 
     /// The HTML reader (phone test build) has no Read Aloud yet, so an HTML-only
     /// work offers none.
+    /// With no copy, a download would come back as HTML while AO3 refuses EPUBs.
     private var offersReadAloud: Bool {
-        guard let localWork else { return true }
-        return WorkReaderPreparation.hasReadableEPUB(for: localWork)
-            || !AO3HTMLLibraryStore.hasReadableHTML(for: localWork)
+        if let localWork, WorkReaderPreparation.hasReadableEPUB(for: localWork) { return true }
+        if let localWork, AO3HTMLLibraryStore.hasReadableHTML(for: localWork) { return false }
+        return !(AO3HTMLLibraryGate.isEnabled && AO3DownloadPlan.epubLikelyRefused)
     }
 
     #if os(iOS)

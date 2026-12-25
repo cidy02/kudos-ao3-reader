@@ -392,7 +392,7 @@ struct AO3HTMLPhoneBuildTests {
         <div id="afterword"></div></body></html>
         """
         let sections = try HTMLReaderDocument.sections(fromHTML: html)
-        let chapter = try #require(sections.first(where: \.isChapter))
+        let chapter = try #require(sections.first { $0.isChapter })
         let runs = chapter.blocks.flatMap(\.runs)
         let text = runs.map(\.text).joined()
         #expect(text.contains("<script>alert(1)</script>"))
@@ -411,7 +411,7 @@ struct AO3HTMLPhoneBuildTests {
         <div id="afterword"></div></body></html>
         """
         let sections = try HTMLReaderDocument.sections(fromHTML: html)
-        let chapter = try #require(sections.first(where: \.isChapter))
+        let chapter = try #require(sections.first { $0.isChapter })
         let texts = chapter.blocks.filter { $0.kind == .paragraph }.map { $0.runs.map(\.text).joined() }
         // Two spacer paragraphs between the scenes, and the full-width indent kept.
         #expect(texts.count == 4)
@@ -426,7 +426,7 @@ struct AO3HTMLPhoneBuildTests {
         <div class="userstuff">\(inner)</div></div></body></html>
         """
         let sections = try HTMLReaderDocument.sections(fromHTML: html)
-        let chapter = try #require(sections.first(where: \.isChapter))
+        let chapter = try #require(sections.first { $0.isChapter })
         return chapter.blocks.filter { $0.kind != .heading(2) }
     }
 
@@ -493,11 +493,13 @@ struct AO3HTMLPhoneBuildTests {
     @Test func deepMarkupIsReadAsTextWithoutUnboundedRecursion() throws {
         let depth = 1_000
         let html = "<html><body><div id=\"chapters\"><h2 class=\"toc-heading\">Deep</h2><div class=\"userstuff\">"
-            + String(repeating: "<span>", count: depth) + "bottom" + String(repeating: "</span>", count: depth)
+            + String(repeating: "<span>", count: depth) + "<b>bottom</b>" + String(repeating: "</span>", count: depth)
             + "</div></div></body></html>"
         let sections = try HTMLReaderDocument.sections(fromHTML: html)
-        let text = sections.flatMap(\.blocks).flatMap(\.runs).map(\.text).joined()
-        #expect(text.contains("bottom"))
+        let runs = sections.flatMap(\.blocks).flatMap(\.runs)
+        #expect(runs.map(\.text).joined().contains("bottom"))
+        // Past the depth cap a subtree is read for its text alone, so its bold is gone.
+        #expect(!runs.contains { $0.bold })
     }
 }
 

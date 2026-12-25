@@ -51,13 +51,18 @@ struct HTMLReaderView: View {
     #endif
     private var privacy = WorkPresentationPrivacy()
 
+    /// A chapter link's chapter (its number on AO3), opened at its top instead of the saved place.
+    let startChapter: Int?
+
     init(
-        work: SavedWork, remote: AO3WorkSummary? = nil, requestedReadAloud: Bool = false, opensContents: Bool = false
+        work: SavedWork, remote: AO3WorkSummary? = nil, requestedReadAloud: Bool = false, opensContents: Bool = false,
+        startChapter: Int? = nil
     ) {
         self.work = work
         self.remote = remote
         self.requestedReadAloud = requestedReadAloud
         self.opensContents = opensContents
+        self.startChapter = startChapter
     }
 
     private var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: remote)) }
@@ -515,7 +520,10 @@ struct HTMLReaderView: View {
         case let .success((loaded, loadedParts)):
             // A place that Clear Reading Positions emptied (chapter 0, top) opens at the
             // first chapter, not the front matter.
-            let saved = AO3HTMLLibraryStore.progress(forWorkID: workUUID).flatMap { place in
+            let linked = startChapter.flatMap {
+                Self.sectionIndex(for: .init(chapter: 0, fraction: 0, readAt: nil, chapterNumber: $0), in: loaded)
+            }
+            let saved = linked != nil ? nil : AO3HTMLLibraryStore.progress(forWorkID: workUUID).flatMap { place in
                 // The top of About This Work is a place too (it counts no chapters before it).
                 place.chapter > 0 || place.fraction > 0 || place.chaptersBefore != nil ? place : nil
             }
@@ -531,7 +539,7 @@ struct HTMLReaderView: View {
             let next = located == nil && namesChapters
                 ? saved.flatMap { Self.nextChapterIndex(after: $0, in: loaded) } : nil
             let moved = next?.index
-            let start = located ?? moved
+            let start = linked ?? located ?? moved
                 ?? (namesChapters ? nil : saved.map(\.chapter).flatMap { loaded.indices.contains($0) ? $0 : nil })
                 ?? firstChapter
             index = start

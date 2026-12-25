@@ -416,7 +416,7 @@ enum WorkReaderPreparation {
                 try await installRestoredEPUB(temp, for: work, in: context, forReading: forReading)
             case let .html(data, updatedAt):
                 let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
-                try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
+                let chapterCount = try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
                 // Deleted or hidden while the file was written: take a new copy back out.
                 // A copy that was already there (Update) stays with a work in Recently
                 // Deleted, as any copy does, so Restore brings it back.
@@ -426,6 +426,8 @@ enum WorkReaderPreparation {
                 }
                 // Download (not Read) leaves Finished as it is.
                 if forReading { work.isFinished = false }
+                // The copy holds the chapters it has: no "new chapters" for those.
+                if work.knownChapterCount > 0 { work.knownChapterCount = max(work.knownChapterCount, chapterCount) }
                 // As an EPUB import does: the first copy's date.
                 if work.downloadedAt == nil { work.downloadedAt = Date() }
                 // The queue's preservation status stays as it is: it describes the

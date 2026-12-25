@@ -157,6 +157,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     #endif
     @State private var readerWork: SavedWork? // non-nil → push the reader
     @State private var readerInitialSpineIndex: Int?
+    /// A chapter link's chapter number, for the HTML reader (phone test build).
+    @State private var readerInitialHTMLChapter: Int?
     /// The speaker button's push: the reader starts Read Aloud once the book is ready.
     @State private var readerStartsReadAloud = false
     /// The HTML reader (phone test build) opens on its Contents for the Contents button.
@@ -300,7 +302,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
                 HTMLReaderView(
                     work: work, remote: privacyRemote, requestedReadAloud: readerStartsReadAloud,
-                    opensContents: readerOpensContents
+                    opensContents: readerOpensContents, startChapter: readerInitialHTMLChapter
                 )
             } else {
                 BookReaderView(
@@ -1184,6 +1186,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     var statusFooter: String {
         guard let work = localWork else {
+            if AO3HTMLLibraryGate.isEnabled {
+                return "Reading keeps a copy on your device. An HTML copy stays until you delete the work; "
+                    + "an EPUB copy is removed after you finish unless you download, favorite, or queue it."
+            }
             return "Reading keeps a copy on your device for now. After you finish, it's removed "
                 + "unless you download, favorite, or queue the work."
         }
@@ -1374,10 +1380,22 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             // the work's download menu (the EPUB-only path fails while AO3 has EPUB off).
             // Only a record this tap made is dropped on failure; one revived from
             // Recently Deleted is not deleted for good.
-            let isNew = remote.map { ReadingQueueService.existingWork(for: $0, in: context) == nil } ?? false
+            let existing = remote.flatMap { ReadingQueueService.existingWork(for: $0, in: context) }
+            let isNew = remote != nil && existing == nil
+            // One in Recently Deleted goes back there, with its own dates, if no copy comes.
+            let priorDeletion: (Date?, Date?)? = existing.flatMap {
+                $0.isPendingDeletion ? ($0.deletedAt, $0.permanentDeletionScheduledAt) : nil
+            }
             withLocalWork(requireEPUB: false) { saved in
                 Task {
                     guard !(await performDownload(.download, on: saved)) else { return }
+                    if let priorDeletion, saved.modelContext != nil, !saved.isPendingDeletion,
+                       !WorkReaderPreparation.hasReadableCopy(for: saved) {
+                        PreservedWorkService.softDelete(
+                            saved, priorDates: (priorDeletion.0, priorDeletion.1), in: context
+                        )
+                        return
+                    }
                     guard isNew else { return }
                     // The stub made just now for this tap is not saved; don't leave
                     // it behind when nothing was downloaded.
@@ -1698,9 +1716,14 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             dismiss()
             return
         }
+        readerInitialHTMLChapter = nil
         withLocalWork { work in
             if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
-                readerWork = work
+                if linkedChapterID != nil {
+                    Task { await openLinkedHTMLChapter(in: work) }
+                } else {
+                    readerWork = work
+                }
                 return
             }
             if WorkReaderPreparation.hasReadableEPUB(for: work) {
@@ -1722,6 +1745,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     working = false
                     if linkedChapterID != nil, WorkReaderPreparation.hasReadableEPUB(for: work) {
                         await openLinkedChapter(in: work, openingContents: openingContents)
+                    } else if linkedChapterID != nil, AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+                        await openLinkedHTMLChapter(in: work)
                     } else {
                         // The HTML reader (phone test build) has no chapter sheet to arm.
                         if openingContents, WorkReaderPreparation.hasReadableEPUB(for: work) {
@@ -1778,6 +1803,35 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             }
             readerInitialSpineIndex = spineIndex
             if openingContents { router.panel = .readerChapters }
+            readerWork = work
+        } catch is CancellationError {
+            return
+        } catch {
+            loadError = WorkMetadataRefresh.message(for: error)
+        }
+    }
+
+    /// Phone test build: a chapter link into an HTML copy. AO3's chapter list gives the
+    /// linked chapter's number, and the HTML reader opens at its top.
+    private func openLinkedHTMLChapter(in work: SavedWork) async {
+        guard let linkedChapterID, let workID = ao3WorkID else { return }
+        working = true
+        loadError = nil
+        defer { working = false }
+        do {
+            let generation = auth.sessionGeneration
+            let request = auth.isLoggedIn
+                ? try auth.authenticatedRequest(for: AO3Client.chapterIndexURL(workID: workID)) : nil
+            let chapters = try await AO3RequestCoordinator.shared.withSlot {
+                try await AO3Client.shared.chapterIndex(workID: workID, request: request)
+            }
+            guard auth.sessionGeneration == generation, !Task.isCancelled else { throw CancellationError() }
+            guard let position = chapters.first(where: { $0.id == linkedChapterID })?.position,
+                  position <= (AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterCount ?? Int.max) else {
+                loadError = "This chapter is not in the downloaded work."
+                return
+            }
+            readerInitialHTMLChapter = position
             readerWork = work
         } catch is CancellationError {
             return
