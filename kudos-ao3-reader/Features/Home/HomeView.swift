@@ -1365,6 +1365,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             && AO3HTMLLibraryStore.hasReadableHTML(for: work)) {
             let held = AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterCount ?? 0
             guard held >= work.postedChapterCount else { return }
+        } else if WorkReaderPreparation.hasReadableEPUB(for: work) {
+            // The same for an EPUB whose chapters are counted: Update can still fetch them.
+            let held = work.chapterWordCounts.count
+            guard held == 0 || held >= work.postedChapterCount else { return }
         }
         work.knownChapterCount = work.postedChapterCount
         try? context.save()

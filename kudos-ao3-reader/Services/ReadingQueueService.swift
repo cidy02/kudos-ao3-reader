@@ -802,7 +802,8 @@ enum ReadingQueueService {
     static func preserveMany(
         _ works: [SavedWork], in context: ModelContext, allowsWork: (SavedWork) -> Bool = { _ in true }
     ) async {
-        var waiting = works.map(\.id)
+        // Only works that will go to AO3 wait; one already offline is handled at once.
+        var waiting = works.filter { !WorkReaderPreparation.hasReadableCopy(for: $0) }.map(\.id)
         noteWaiting(waiting)
         defer { waiting.forEach(noteDoneWaiting) }
         // The gap comes only after a work that went to AO3: one already offline sends nothing.

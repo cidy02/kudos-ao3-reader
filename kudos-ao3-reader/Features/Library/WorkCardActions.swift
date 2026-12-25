@@ -613,11 +613,13 @@ enum WorkReaderPreparation {
         let before = copyDate()
         try await restoreReadableEPUB(for: work, in: context, forReading: false, replacesHTMLCopy: true)
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
-        // Only a copy that was actually written counts the new chapters as seen.
-        // An EPUB that came instead sits beside the HTML copy, in the copy menu.
-        guard copyDate() != before
-                || (work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)) else { return }
-        let posted = work.postedChapterCount
+        // Only an HTML copy actually written counts its chapters as seen: an EPUB that
+        // came instead sits beside it, in the copy menu, and the copy that opens is
+        // still behind.
+        guard copyDate() != before else { return }
+        // The chapters the copy holds, which AO3's last count may trail or lead.
+        let held = AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterCount ?? work.postedChapterCount
+        let posted = max(previous, held)
         work.knownChapterCount = posted
         work.markModified()
         context.saveBestEffort(reason: "Saving an updated HTML copy failed")
