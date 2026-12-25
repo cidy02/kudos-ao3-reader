@@ -972,6 +972,46 @@ fetching; a deleted work's page is fetched twice in preserve runs; a series run 
 still reads "complete"; session rows keep EPUB spine fields for HTML sittings; a copy behind
 AO3 counts progress against its own chapter count.
 
+## Round 19 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 18 | 1 | 0 | 2 |
+| EPUB-only regressions | 0 | 1 | 9 |
+| The HTML reader's state logic | 0 | 0 | 10 |
+| Every new user-facing string | 0 | 3 | 9 |
+
+- P0, fixed in 476e92f before the Mac build: an `if let` on a non-optional in `go(to:)`
+  would not have compiled. The end-of-work arming was also tightened there (arms below 98%,
+  a short last part restored at its end doesn't finish again, text size keeps a short
+  chapter's place, no finish for a work being deleted).
+- Merged `claude/rd-html-chapter-lengths` (db7d4f0) as d4dee62: chapter bars for HTML
+  downloads.
+
+Fixed in d6425c3:
+
+- P1: a first HTML copy dropped the work's EPUB place (synced or from a freed EPUB). It now
+  takes it over by chapter.
+- P1: runs stopped by a non-work page or refused downloads gave single-work advice ("sign in
+  and try again"). They now say AO3 may be checking traffic.
+- P1: the registered-users hint was shown signed out, where it can't help. It now fits the
+  sign-in state.
+- P1: Work Details said a stopped download was "waiting". It now says it didn't finish and
+  points to Retry.
+- P2: wording and plurals across run results, sign-in errors, the rating hide, sanitiser
+  errors, the backup note, the storage label and footers; the reader's title shortens beside
+  a part; Previous and Next name non-chapter sections; a place at the top of About This
+  Work is kept; an Afterword place whose end notes are gone reopens at the last chapter's
+  end; `forReading` passes through the EPUB-only path; no false "already running"; the
+  launch sweep skips when there's nothing to sweep.
+
+Left (P2): Update on an EPUB work spends four counted requests before saying only HTML is
+offered; a 429 is no longer retried in place; the orphan flow saves each work signed in with
+no gap; `preserveMany` waits 2 s even for works it doesn't fetch; a notice can replace an
+Undo toast; DownloadQueue tests read the real hold; a one-frame flash of the old offset on a
+chapter turn is likely; Bold Text and the font choice aren't applied; macOS doesn't track
+the scroll place.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
