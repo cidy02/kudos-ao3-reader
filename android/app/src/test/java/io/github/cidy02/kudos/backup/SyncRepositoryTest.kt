@@ -321,7 +321,7 @@ class SyncRepositoryTest {
         )
         val works = requireKudosLibrary().findFile(BackupPaths.WORKS_DIRECTORY)!!
         val orphanBytes = "orphan-not-in-manifest".toByteArray()
-        writeChild(works, "orphan-not-in-manifest.epub", "application/epub+zip", orphanBytes)
+        writeChild(works, ORPHAN_EPUB, "application/epub+zip", orphanBytes)
 
         // The digest matches, so this run does not import. An empty Originals
         // takes no gate. The first lock is the export, and pausing there is
@@ -360,7 +360,7 @@ class SyncRepositoryTest {
         )
         val orphan = requireKudosLibrary()
             .findFile(BackupPaths.WORKS_DIRECTORY)!!
-            .findFile("orphan-not-in-manifest.epub")
+            .findFile(ORPHAN_EPUB)
         assertNotNull(orphan)
         assertArrayEquals(orphanBytes, readDocument(orphan!!))
         assertEquals("Renamed After Publish", database.workDao().getById(WORK_A)!!.title)
@@ -486,7 +486,7 @@ class SyncRepositoryTest {
         // older .bak does not, so a run that read only the .bak must keep it.
         writeChild(
             worksDir,
-            "orphan-not-in-manifest.epub",
+            ORPHAN_EPUB,
             "application/epub+zip",
             "orphan".toByteArray()
         )
@@ -500,7 +500,7 @@ class SyncRepositoryTest {
             "listed EPUB must not be pruned away on recovery",
             epubIn(afterWorks, WORK_REMOTE)
         )
-        assertNotNull(afterWorks.findFile("orphan-not-in-manifest.epub"))
+        assertNotNull(afterWorks.findFile(ORPHAN_EPUB))
         // The folder is readable again: left damaged, no device could ever sync to it.
         BackupValidator.decodeManifest(readDocument(after.findFile(BackupPaths.MANIFEST)!!))
 
@@ -600,6 +600,9 @@ class SyncRepositoryTest {
         val after = requireKudosLibrary()
         BackupValidator.decodeManifest(readDocument(after.findFile(BackupPaths.MANIFEST)!!))
         assertNotNull(epubIn(after.findFile(BackupPaths.WORKS_DIRECTORY)!!, WORK_REMOTE))
+        // DATA-16 fix round 1 (review P2-1): nor the run after it, which reads that manifest.
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+        assertNotNull(epubIn(requireKudosLibrary().findFile(BackupPaths.WORKS_DIRECTORY)!!, WORK_REMOTE))
     }
 
     @Test
@@ -1090,7 +1093,7 @@ class SyncRepositoryTest {
         // Orphan asset that no local work references.
         writeChild(
             worksDir,
-            "zzzzzzzz-zzzz-4zzz-8zzz-zzzzzzzzzzzz.epub",
+            ORPHAN_EPUB,
             "application/epub+zip",
             "orphan-epub".toByteArray()
         )
@@ -1109,7 +1112,7 @@ class SyncRepositoryTest {
         )
         assertTrue(
             "orphan assets are removed after the manifest commit",
-            afterWorks.findFile("zzzzzzzz-zzzz-4zzz-8zzz-zzzzzzzzzzzz.epub") == null
+            afterWorks.findFile(ORPHAN_EPUB) == null
         )
 
         val manifest = BackupValidator.decodeManifest(
@@ -1342,13 +1345,13 @@ class SyncRepositoryTest {
             remoteBackupWork(WORK_REMOTE, "Held elsewhere", hasEpub = false)
         )
         writeChild(worksDir, "${WORK_REMOTE.uppercase()}.epub", "application/epub+zip", "theirs".toByteArray())
-        writeChild(worksDir, "orphan-not-in-manifest.epub", "application/epub+zip", "orphan".toByteArray())
+        writeChild(worksDir, ORPHAN_EPUB, "application/epub+zip", "orphan".toByteArray())
 
         assertTrue(syncRepository.runSync() is SyncResult.Success)
 
         val after = requireKudosLibrary().findFile(BackupPaths.WORKS_DIRECTORY)!!
         assertNotNull("a listed work's EPUB is not an orphan", epubIn(after, WORK_REMOTE))
-        assertTrue("a file no listed work owns is still pruned", after.findFile("orphan-not-in-manifest.epub") == null)
+        assertTrue("a file no listed work owns is still pruned", after.findFile(ORPHAN_EPUB) == null)
     }
 
     @Test
@@ -1365,6 +1368,10 @@ class SyncRepositoryTest {
         val after = requireKudosLibrary().findFile(BackupPaths.WORKS_DIRECTORY)!!
         assertNotNull("this device's view was not current, so it prunes nothing", epubIn(after, WORK_REMOTE))
         assertNotNull(epubIn(after, WORK_A))
+        // DATA-16 fix round 1 (review P2-1): the next run reads the manifest the first one wrote,
+        // which lists only this device's library. It still leaves the other device's book.
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+        assertNotNull(epubIn(requireKudosLibrary().findFile(BackupPaths.WORKS_DIRECTORY)!!, WORK_REMOTE))
     }
 
     @Test
@@ -2950,6 +2957,9 @@ class SyncRepositoryTest {
         private val FIXED_CLOCK: Instant = Instant.parse("2026-06-26T12:00:00Z")
         private const val WORK_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
         private const val WORK_REMOTE = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+        // DATA-16: pruning deletes only a file named as this app names an EPUB (a work's UUID),
+        // so an orphan has to be one. Other names are kept (FolderSyncKeepsUnknownFilesTest).
+        private const val ORPHAN_EPUB = "DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD.epub"
         // Letters in both: an id of digits alone reads the same in either case, and the case of
         // the file name is the thing under test.
         private const val ANDROID_ONE = "3000abcd-0000-4000-8000-00000000000a"

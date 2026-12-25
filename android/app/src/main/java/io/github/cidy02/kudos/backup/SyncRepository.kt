@@ -42,6 +42,17 @@ import kotlinx.serialization.json.jsonObject
 private const val SYNC_WORK_NAME = "FolderSyncWorker"
 
 /**
+ * A manifest this build cannot read that is whole JSON: a newer version's, or one that lists more
+ * than this build allows. Nothing in the folder is written or deleted (DATA-16, iOS T-685).
+ */
+internal const val NEWER_MANIFEST_MESSAGE =
+    "This version of Kudos cannot read the sync folder's manifest. Its files were kept."
+
+/** A manifest, live or `.bak`, that is there and that this device cannot read: offline, or over the limit. */
+internal const val UNREADABLE_MANIFEST_MESSAGE =
+    "The sync folder's manifest could not be read. Its files were kept."
+
+/**
  * DATA-6: the digest of the last manifest this build published, kept beside
  * `nativeManifestDigest`. A folder manifest with this digest holds only recovery copies this
  * device already had; one an older build wrote may hold copies it carried but never restored.
@@ -83,6 +94,7 @@ class SyncRepository(
     private val lastManifestStore = SyncLastManifestStore(
         workFileStore.worksDirectory.parent ?: workFileStore.worksDirectory
     )
+    private val recoveryHold = FolderSyncRecoveryHold(context)
     private val pendingImportManifestStore = SyncLastManifestStore(
         workFileStore.worksDirectory.parent ?: workFileStore.worksDirectory,
         fileName = BackupRepository.PENDING_IMPORT_MANIFEST_FILE
@@ -259,8 +271,15 @@ class SyncRepository(
             // writing over it would drop what that version listed. A manifest cut short by an
             // interrupted write is damage: no device can read it, and this run repairs it.
             if (!liveReadable && manifestBytesAtRead != null && isWholeJsonObject(manifestBytesAtRead)) {
-                throw IOException("This version of Kudos cannot read the sync folder's manifest. Its files were kept.")
+                throw IOException(NEWER_MANIFEST_MESSAGE)
             }
+            // DATA-16 fix round 1 (review P2-1): files a recovery publish could not account for
+            // stay until another device writes over that manifest. A live manifest that decodes
+            // and is not one this device wrote under the hold is that device's view, and ends it.
+            val folderKey = uri.toString()
+            val heldBefore = recoveryHold.load(folderKey)
+            val liveDigestAtRead = manifestBytesAtRead?.let(BackupPaths::sha256)
+            val holdInForce = heldBefore?.takeUnless { liveReadable && liveDigestAtRead !in it.digests }
             val backupManifest = syncDir.findFile(BackupPaths.MANIFEST_BACKUP)
             val foldedConflicts = mutableListOf<DocumentFile>()
             var absorbed = SyncResult.Success()
@@ -313,7 +332,7 @@ class SyncRepository(
                 // a manifest is news. Merged again every time, as it was, it brought back a
                 // download the reader had just removed: this device's own last manifest still
                 // said the work had one.
-                val liveDigest = manifestBytesAtRead?.let(BackupPaths::sha256)
+                val liveDigest = liveDigestAtRead
                 val nativeDigest = context.getSharedPreferences("pronunciation-sync", Context.MODE_PRIVATE)
                     .getString("nativeManifestDigest", null)
                 val ownPronunciations = liveReadable && liveDigest == nativeDigest
@@ -342,7 +361,7 @@ class SyncRepository(
                     // Files can land in the folder after the manifest that lists their work.
                     trackOriginals(manifest, importOriginals(syncDir, manifest))
                 } else {
-                    val fallbackBackup = if (!liveReadable) decodeManifestWithRawOrNull(backupManifest) else null
+                    val fallbackBackup = if (!liveReadable) decodeBackupManifestOrRefuse(backupManifest) else null
                     val manifest = decodedLive ?: fallbackBackup?.first
                     if (fallbackBackup != null) hasUsableFolderManifest = true
                     val bakJson = if (!liveReadable) fallbackBackup?.second else null
@@ -464,6 +483,9 @@ class SyncRepository(
 
                 val expectedWorks = mutableSetOf<String>()
                 val expectedFonts = mutableSetOf<String>()
+                // The listings taken before this run writes, by key (for the recovery hold).
+                var listedWorks: Map<String, DocumentFile> = emptyMap()
+                var listedFonts: Array<out DocumentFile> = emptyArray()
                 val epubDigests = mutableMapOf<String, String>()
 
                 // Assets first, manifest last: the manifest is the commit point, so
@@ -474,6 +496,7 @@ class SyncRepository(
                     // preserved (`FolderSyncService`, after its commit point).
                     manifestOut.works.forEach { expectedWorks.add(BackupPaths.iosEpubAssetIdentifier(it.id)) }
                     val remoteWorks = worksDir.childrenByLowercaseName()
+                    listedWorks = remoteWorks
                     snapshot.works.filter { it.hasEpub }.forEach { work ->
                         val localPath = workFileStore.workEpubPath(work.id)
                         if (Files.isRegularFile(localPath)) {
@@ -499,6 +522,7 @@ class SyncRepository(
                     manifestOut.fonts.forEach { expectedFonts.add(it.fileName) }
                     pendingFonts.values.forEach { expectedFonts.add(it.fileName) }
                     val remoteFonts = fontsDir.listFiles()
+                    listedFonts = remoteFonts
                     snapshot.fonts.forEach { font ->
                         val bytes = fontFileStore.readFont(font.fileName)
                         if (bytes != null && bytes.isNotEmpty()) {
@@ -542,6 +566,34 @@ class SyncRepository(
                 val localWorkIds = manifestOut.works.mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
                 val retryWorks = originalRetryWorks.filterKeys { it !in localWorkIds }.values
                 retryWorks.forEach { expectedWorks.add(BackupPaths.iosEpubAssetIdentifier(it.id)) }
+                val keptOriginalIds = localWorkIds + originalRetryWorks.keys
+
+                // DATA-16 fix round 1 (review P2-1). With no live manifest it could read, this run
+                // publishes what it recovered, and the folder's files this manifest does not list
+                // may be another device's: the manifest that listed them is what was lost. They
+                // are kept from every prune until another device writes over this manifest
+                // ([FolderSyncRecoveryHold]); any other orphan is still pruned.
+                val recoveredHold = if (!liveReadable) {
+                    val expectedWorkKeys = expectedWorks.mapTo(HashSet(), BackupPaths::fontFileNameKey)
+                    val expectedFontKeys = expectedFonts.mapTo(HashSet(), BackupPaths::fontFileNameKey)
+                    FolderSyncRecoveryHold.Held(
+                        digests = emptySet(),
+                        works = listedWorks.filter { (key, file) ->
+                            key !in expectedWorkKeys && file.name?.let(BackupPaths::isSyncEpubFileName) == true
+                        }.keys,
+                        fonts = listedFonts.mapNotNull { it.name }
+                            .filter(BackupPaths::isSyncFontFileName)
+                            .map(BackupPaths::fontFileNameKey)
+                            .filterTo(HashSet()) { it !in expectedFontKeys },
+                        originals = originalGroups?.groups?.keys.orEmpty().filterTo(HashSet()) { it !in keptOriginalIds }
+                    )
+                } else null
+                val holdAfter = when {
+                    holdInForce != null && recoveredHold != null -> holdInForce.adding(recoveredHold)
+                    holdInForce != null -> holdInForce
+                    recoveredHold != null && !recoveredHold.protectsNothing -> recoveredHold
+                    else -> null
+                }
 
                 // iOS `performSyncUp` needs a current index. A provider's dates can be
                 // absent, coarse, or the time of a download, so compare the bytes: if another
@@ -597,9 +649,25 @@ class SyncRepository(
                 if (generation != folderGeneration || getSyncFolderUri() != uri) {
                     throw IOException("Sync folder changed during sync. Try syncing again.")
                 }
+                val publishedDigest = BackupPaths.sha256(manifestBytes)
+                // Before the write: a run that stops between the write and the record below must
+                // not leave this device's own manifest looking like another device's.
+                holdAfter?.let { recoveryHold.save(folderKey, it.copy(digests = it.digests + publishedDigest)) }
                 writeManifest(syncDir, manifestBytes, backup = manifestBytesAtRead.takeIf { liveReadable })
                 if (generation != folderGeneration || getSyncFolderUri() != uri) {
                     throw IOException("Sync folder changed during sync. Try syncing again.")
+                }
+                when {
+                    holdAfter != null -> recoveryHold.save(
+                        folderKey,
+                        holdAfter.copy(
+                            digests = setOfNotNull(
+                                publishedDigest,
+                                liveDigestAtRead?.takeIf { holdInForce != null && it in holdInForce.digests }
+                            )
+                        )
+                    )
+                    heldBefore != null -> recoveryHold.clear(folderKey)
                 }
                 lastManifestStore.save(manifestBytes, folderUri = uri.toString())
                 if (!pendingHeldBack) pendingImportManifestStore.clear()
@@ -628,13 +696,18 @@ class SyncRepository(
                 // lists them — iOS prunes after its own commit for exactly this
                 // reason.
                 if (folderViewIsCurrent) {
-                    worksDir?.let { removeOrphans(it, expectedWorks) }
-                    fontsDir?.let { removeOrphans(it, expectedFonts) }
+                    // DATA-16 (iOS T-685): only files shaped like the ones this app writes. An
+                    // HTML copy, another format or anything else in these folders is another
+                    // version's or someone else's, and stays.
+                    // Fix round 1 (P2-1): and none a recovery publish could not account for.
+                    worksDir?.let {
+                        removeOrphans(it, expectedWorks + holdAfter?.works.orEmpty(), BackupPaths::isSyncEpubFileName)
+                    }
+                    fontsDir?.let {
+                        removeOrphans(it, expectedFonts + holdAfter?.fonts.orEmpty(), BackupPaths::isSyncFontFileName)
+                    }
                     originalsDir?.takeIf { omittedOriginalTitles.isEmpty() }?.let { directory ->
-                        removeOrphanedOriginals(
-                            directory,
-                            localWorkIds + originalRetryWorks.keys
-                        )
+                        removeOrphanedOriginals(directory, keptOriginalIds + holdAfter?.originals.orEmpty())
                     }
                 }
                 snapshot.pronunciationsUnreadable
@@ -703,6 +776,33 @@ class SyncRepository(
         output.use { it.write(data) }
     }
 
+    /**
+     * The `.bak`, read because the live manifest is missing or cut short: null when it is absent,
+     * cannot be read, or is cut short too. Whole JSON that does not decode is refused as the
+     * live manifest is (DATA-16, iOS T-685): it is a newer version's record of what the folder
+     * lists, and the manifest this run would write from its own library would drop that.
+     */
+    private fun decodeBackupManifestOrRefuse(file: DocumentFile?): Pair<KudosBackupManifest, JsonObject?>? {
+        if (file == null) return null
+        val bytes = try {
+            context.contentResolver.openInputStream(file.uri)?.use { input ->
+                input.readLimitedBytes(BackupPaths.MANIFEST_BACKUP, BackupLimits.manifestReadLimit())
+            }
+        } catch (_: BackupError.EntryTooLarge) {
+            // Fix round 1 (review P3-1): more than this device reads is not "no manifest". It may
+            // list what the lost live manifest did; a manifest written from this library would
+            // drop that. The run stops as it does for a live manifest over the limit.
+            throw IOException(UNREADABLE_MANIFEST_MESSAGE)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val decoded = runCatching { BackupValidator.decodeManifestWithRaw(bytes) }.getOrNull()
+        if (decoded == null && isWholeJsonObject(bytes)) throw IOException(NEWER_MANIFEST_MESSAGE)
+        return decoded
+    }
+
     /** Decodes a manifest document and keeps its raw JSON object, or null if absent/unreadable. */
     private fun decodeManifestWithRawOrNull(file: DocumentFile?): Pair<KudosBackupManifest, JsonObject?>? {
         if (file == null) return null
@@ -734,7 +834,7 @@ class SyncRepository(
                 it.readLimitedBytes(BackupPaths.MANIFEST, BackupLimits.manifestReadLimit())
             }
         } catch (error: Exception) {
-            throw IOException("The sync folder's manifest could not be read. Its files were kept.")
+            throw IOException(UNREADABLE_MANIFEST_MESSAGE)
         }
     }
 
@@ -745,7 +845,7 @@ class SyncRepository(
         return try {
             (context.contentResolver.openInputStream(file.uri) ?: throw IOException()).use { it.hasExactly(expected) }
         } catch (error: Exception) {
-            throw IOException("The sync folder's manifest could not be read. Its files were kept.")
+            throw IOException(UNREADABLE_MANIFEST_MESSAGE)
         }
     }
 
@@ -1194,12 +1294,20 @@ class SyncRepository(
         return firstOrNull { file -> file.name?.let { Normalizer.normalize(it, Normalizer.Form.NFC) } == composed }
     }
 
-    private fun removeOrphans(directory: DocumentFile, expected: Set<String>) {
+    /**
+     * Deletes the files in [directory] that [isOurs] recognises and [expected] does not list.
+     * DATA-16 (iOS T-685): this used to delete every file the run did not list, which took an
+     * iOS HTML copy (`Works/<uuid>.html`, `docs/html-library/DESIGN.md`) or any format this
+     * build does not know along with the EPUBs no work owns any more. A file this app would not
+     * have written is never this app's to remove.
+     */
+    private fun removeOrphans(directory: DocumentFile, expected: Set<String>, isOurs: (String) -> Boolean) {
         // An expected file under another case is still that file.
         val keep = expected.mapTo(HashSet()) { BackupPaths.fontFileNameKey(it) }
         directory.listFiles().forEach { file ->
             val name = file.name ?: return@forEach
             if (name.startsWith(".")) return@forEach // hidden and system files, as iOS skips them
+            if (!isOurs(name) || !file.isFile) return@forEach
             if (BackupPaths.fontFileNameKey(name) !in keep) file.delete()
         }
     }

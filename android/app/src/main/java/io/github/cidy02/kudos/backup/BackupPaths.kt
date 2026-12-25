@@ -109,6 +109,32 @@ object BackupPaths {
         return "${canonicalUuid(workId, "work.id").uppercase(Locale.ROOT)}.epub"
     }
 
+    /**
+     * DATA-16 (iOS T-685): whether a `Works/` file in the sync folder is named as this app names
+     * a work's EPUB there: the work's UUID, in capitals (iOS, and Android since it took iOS's
+     * name) or in lowercase (older Android builds), then `.epub`. Only such a file is ever pruned.
+     * An HTML copy (`<uuid>.html`, iOS's planned v9 format, `docs/html-library/DESIGN.md`), any
+     * other format, a provider's `name (1).epub` copy or a stranger's file is not.
+     */
+    fun isSyncEpubFileName(fileName: String): Boolean {
+        if (!fileName.endsWith(".epub")) return false
+        val id = fileName.removeSuffix(".epub")
+        if (id.length != 36 || (id != id.uppercase(Locale.ROOT) && id != id.lowercase(Locale.ROOT))) return false
+        return runCatching { UUID.fromString(id).toString() }.getOrNull()?.equals(id, ignoreCase = true) == true
+    }
+
+    /**
+     * DATA-16: whether a `Fonts/` file in the sync folder could be one this app or iOS wrote there:
+     * a name a backup may carry, ending in `.ttf` or `.otf`, the only fonts either app backs up
+     * (iOS `KudosBackupContents.fontRejectionReason`, Android `CustomFontRepository`). Only such
+     * a file is ever pruned.
+     */
+    fun isSyncFontFileName(fileName: String): Boolean {
+        if (!isSafeFontFileName(fileName) || fileName.startsWith(".")) return false
+        val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return extension == "ttf" || extension == "otf"
+    }
+
     fun fontEntryName(fileName: String): String {
         requireSafeFontFileName(fileName)
         return "$FONTS_DIRECTORY/$fileName"
