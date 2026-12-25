@@ -277,7 +277,9 @@ struct AO3SparseWorkEnricherBatchTests {
                 await log.fetch(id)
                 return Self.full(id)
             },
-            gatherWindow: .milliseconds(200),
+            // Wide, so the second lookup is still gathering when the first stops,
+            // even on a busy host.
+            gatherWindow: .seconds(1),
             now: { Date() }
         )
 
