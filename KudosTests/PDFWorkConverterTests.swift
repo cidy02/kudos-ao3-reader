@@ -633,7 +633,20 @@ struct PDFWorkConverterTests {
     private let sceneEnd = "The first scene ends with the door closing behind her."
     private let sceneStart = "The second scene opens on the morning after the storm."
 
-    @Test(arguments: ["* * *", "***", "** *", "~~~", "o0o"])
+    @Test(arguments: ["line break", "Line break", "—", "--", "xxx", "Oooo"])
+    func wordsThatCanAlsoBeABreakStayInAWrappedSentence(_ lastLine: String) {
+        let start = "She read the message twice, and at the end of it was a"
+        let page = PDFWorkConverter.ocrParagraphs([start, lastLine, sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [[start + " " + lastLine, sceneStart]])
+    }
+
+    @Test func anOCRdLineBreakLabelOnItsOwnIsStillABreak() {
+        // "She left." is short, so it ends its paragraph and the label stands alone.
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She left.", "Line Break", sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She left.", "* * *", sceneStart]])
+    }
+
+    @Test(arguments: ["* * *", "***", "** *", "~~~", "o0o", "xXx", "---", "x x x"])
     func anOCRdBreakIsItsOwnParagraph(_ line: String) {
         // The prose lines fill the measure, so nothing but the break itself ends the paragraph before it.
         let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, line, sceneStart]).filter { !$0.isEmpty }

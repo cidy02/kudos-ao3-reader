@@ -347,7 +347,7 @@ nonisolated enum PDFWorkConverter {
             }
             // A scene break is its own paragraph, however it is drawn. The heading rule
             // below matches three asterisks only, so `~~~` or `o0o` joined the prose.
-            if PDFParagraphRepair.isSeparator(line) {
+            if isSeparatorLine(line) {
                 flush()
                 current = PDFParagraphRepair.normalizedSeparator
                 flush()
@@ -372,6 +372,18 @@ nonisolated enum PDFWorkConverter {
         }
         flush()
         return result
+    }
+
+    /// Whether one OCR'd line can only be a scene break. `isSeparator` judges whole
+    /// paragraphs, so it also accepts text that a sentence can wrap to: "line break",
+    /// a cut-off `—` or `--`, `xxx` under a message, "Oooo". Those stay in the prose here;
+    /// `PDFParagraphRepair` still turns them into a break when they stand alone.
+    private static func isSeparatorLine(_ line: String) -> Bool {
+        guard PDFParagraphRepair.isSeparator(line), !line.lowercased().hasPrefix("line") else { return false }
+        if line.count <= 2, line.allSatisfy({ "-–—".contains($0) }) { return false }
+        // Mixed case (`xXx`, `oOo`) is an ornament; `xxx`, `XXX` and `Oooo` are spelled like words.
+        let wordSpellings = [line.lowercased(), line.uppercased(), line.capitalized]
+        return !(line.allSatisfy(\.isLetter) && wordSpellings.contains(line))
     }
 
     // MARK: - Chapters
