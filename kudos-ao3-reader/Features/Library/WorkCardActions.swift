@@ -490,14 +490,16 @@ enum WorkReaderPreparation {
     /// for the normal Download path. A failed download throws before
     /// `replaceEPUB`. `replaceEPUB` validates the package before it touches
     /// the installed file, and a throw from that replace removes the temp.
+    /// True when the new chapters came as an HTML copy (phone test build).
     @MainActor
+    @discardableResult
     static func updateDownloadedEPUB(
         for work: SavedWork,
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil,
         onProgress: (@Sendable (Double) -> Void)? = nil
-    ) async throws {
-        guard work.modelContext != nil, work.hasUpdate, hasReadableEPUB(for: work) else { return }
+    ) async throws -> Bool {
+        guard work.modelContext != nil, work.hasUpdate, hasReadableEPUB(for: work) else { return false }
         guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else {
             throw WorkReaderPreparationError.missingAO3ID
         }
@@ -512,7 +514,7 @@ enum WorkReaderPreparation {
             case let .html(data, updatedAt):
                 onProgress?(1)
                 try await switchToHTMLCopy(data, updatedAt: updatedAt, for: work, ao3ID: id, in: context)
-                return
+                return true
             }
             onProgress?(1)
         } else {
@@ -524,7 +526,7 @@ enum WorkReaderPreparation {
         // through the normal Download path.
         guard work.modelContext != nil, !work.isPendingDeletion, hasReadableEPUB(for: work) else {
             try? FileManager.default.removeItem(at: temp)
-            return
+            return false
         }
         do {
             try ReadingQueueService.replaceEPUB(for: work, with: temp)
@@ -552,10 +554,13 @@ enum WorkReaderPreparation {
                 posted: posted, detectedAt: Date(), postedDate: nil, in: context.container
             )
         }
+        return false
     }
 
     /// Phone test build: an EPUB work's Update that AO3 answered with HTML. The copy
     /// is installed beside the EPUB, its first place carried over from the EPUB's.
+    /// The first such copy becomes the one Read opens (owner, Dec 25); after that the
+    /// choice in Work Details stays as the reader left it.
     @MainActor
     private static func switchToHTMLCopy(
         _ data: Data, updatedAt: Int64, for work: SavedWork, ao3ID id: Int, in context: ModelContext
@@ -572,7 +577,7 @@ enum WorkReaderPreparation {
             if !hadCopy || work.modelContext == nil { AO3HTMLLibraryStore.removeCopy(forWorkID: workUUID) }
             throw CancellationError()
         }
-        AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID)
+        if !hadCopy { AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID) }
         AO3HTMLLibraryActivity.shared.noteChange()
         let observationWorkID = InsightsEventIdentity.ao3ID(for: work) == id ? work.id : nil
         let previous = work.knownChapterCount

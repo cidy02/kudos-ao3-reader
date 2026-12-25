@@ -54,7 +54,8 @@ struct SettingsDownloadsPage: View {
                 Text("When you subscribe to a work already in your Library, Kudos downloads it "
                     + "if no copy is stored. Keep works you read keeps every work you open "
                     + "downloaded; when it's off, finishing a work removes its copy unless you "
-                    + "downloaded, favorited, or queued it.")
+                    + "downloaded, favorited, or queued it."
+                    + (AO3HTMLLibraryGate.isEnabled ? " HTML downloads stay until you delete the work." : ""))
             }
             Section {
                 Toggle("Show zero counts", isOn: $showsZeroStats).accentFill()
@@ -499,8 +500,7 @@ struct SettingsReadingQueuesPage: View {
                 in: context
             )
             if work.isInSavedForLaterQueue { added += 1 }
-            if !work.hasEPUB || work.epubPreservationStatus == .failed
-                || work.epubPreservationStatus == .missingFile {
+            if !WorkReaderPreparation.hasReadableCopy(for: work) {
                 unavailableOffline += 1
             }
             savedWorkMigrationCompleted = index + 1

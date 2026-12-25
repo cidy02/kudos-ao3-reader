@@ -159,6 +159,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @State private var readerInitialSpineIndex: Int?
     /// A chapter link's chapter number, for the HTML reader (phone test build).
     @State private var readerInitialHTMLChapter: Int?
+    /// Redraws the copy menu: the choice is kept outside SwiftData.
+    @State private var copyChoiceRevision = 0
     /// The speaker button's push: the reader starts Read Aloud once the book is ready.
     @State private var readerStartsReadAloud = false
     /// The HTML reader (phone test build) opens on its Contents for the Contents button.
@@ -649,7 +651,45 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     }
 
     private var resumeCardRow: some View {
-        resumeCard.pageBodyRow(top: 14)
+        VStack(alignment: .leading, spacing: 10) {
+            resumeCard
+            copyChoiceMenu
+        }
+        .pageBodyRow(top: 14)
+    }
+
+    /// Phone test build: which copy Read opens, offered only when the work has both an
+    /// EPUB and an HTML copy (owner, Dec 25). Each copy keeps its own place.
+    @ViewBuilder var copyChoiceMenu: some View {
+        let _ = copyChoiceRevision
+        if AO3HTMLLibraryGate.isEnabled, !isWorkConcealed, let work = localWork,
+           work.hasEPUB, FileManager.default.fileExists(atPath: work.fileURL.path),
+           AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+            let opensHTML = AO3HTMLLibraryStore.opensHTML(forWorkID: work.id)
+            Menu {
+                Picker("Copy to Open", selection: Binding(
+                    get: { opensHTML },
+                    set: { chooseCopy(opensHTML: $0, for: work) }
+                )) {
+                    Text("EPUB copy").tag(false)
+                    Text("HTML copy").tag(true)
+                }
+            } label: {
+                Label("Opens: " + (opensHTML ? "HTML copy" : "EPUB copy"), systemImage: "doc.on.doc")
+                    .font(.subheadline)
+            }
+            .disabled(working)
+            .accessibilityLabel("Copy to open")
+            .accessibilityValue(opensHTML ? "HTML copy" : "EPUB copy")
+            .accessibilityHint("Chooses which downloaded copy Read opens.")
+        }
+    }
+
+    private func chooseCopy(opensHTML: Bool, for work: SavedWork) {
+        guard work.modelContext != nil, !work.isPendingDeletion else { return }
+        AO3HTMLLibraryStore.setOpensHTML(opensHTML, forWorkID: work.id)
+        AO3HTMLLibraryActivity.shared.noteChange()
+        copyChoiceRevision &+= 1
     }
 
     private func openContents() {
@@ -1867,7 +1907,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     queue.noteUpdateDownloadProgress(1, for: workID)
                 } else {
                     let wasHTML = AO3HTMLLibraryStore.opensHTML(forWorkID: workID)
-                    try await WorkReaderPreparation.updateDownloadedEPUB(
+                    let cameAsHTML = try await WorkReaderPreparation.updateDownloadedEPUB(
                         for: work,
                         in: context,
                         onProgress: { fraction in
@@ -1876,10 +1916,15 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                             }
                         }
                     )
-                    if !wasHTML, AO3HTMLLibraryStore.opensHTML(forWorkID: workID) {
+                    copyChoiceRevision &+= 1
+                    if cameAsHTML, !wasHTML, AO3HTMLLibraryStore.opensHTML(forWorkID: workID) {
                         toastCenter?.showNotice(
-                            "New chapters saved. AO3 sent them as HTML, so this work now opens in the HTML "
-                                + "reader, which has no highlights or Read Aloud yet."
+                            "New chapters saved. AO3 sent them as HTML, so Read opens the HTML copy now. "
+                                + "For highlights and Read Aloud, choose the EPUB under Opens."
+                        )
+                    } else if cameAsHTML {
+                        toastCenter?.showNotice(
+                            "New chapters saved in the HTML copy. Choose it under Opens to read them."
                         )
                     }
                 }

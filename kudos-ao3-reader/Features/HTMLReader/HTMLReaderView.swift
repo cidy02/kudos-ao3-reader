@@ -39,6 +39,9 @@ struct HTMLReaderView: View {
         nonmutating set { place.fraction = newValue }
     }
     @State private var restoreFraction: Double?
+    /// Opened at a chapter link: the saved place stays until the reader moves, as the
+    /// EPUB reader keeps it, so a glance at a linked chapter doesn't replace it.
+    @State private var holdsSavedPlace = false
     @State private var fontScale: Double = HTMLReaderView.storedFontScale()
     // The app's Reading settings, as the EPUB reader uses them.
     @AppStorage("readerFontPt") private var fontSizePt: Double = ReaderTextStyle.defaultFontSizePt
@@ -82,7 +85,9 @@ struct HTMLReaderView: View {
             #endif
             .task(id: work.id) { await load() }
             .sheet(isPresented: $showingContents) {
-                if let sections { contentsSheet(sections) }
+                if let sections {
+                    contentsSheet(sections).workPrivacyBoundary(privacyTarget, close: { showingContents = false })
+                }
             }
             .onChange(of: scenePhase) { _, phase in
                 // The reading log counts this sitting as the EPUB reader's (DESIGN.md).
@@ -127,6 +132,7 @@ struct HTMLReaderView: View {
                 currentFraction: fraction,
                 restoreFraction: restoreFraction,
                 onScroll: {
+                    if holdsSavedPlace, abs($0 - fraction) > 0.02 { holdsSavedPlace = false }
                     fraction = $0
                     noteReading()
                 },
@@ -294,6 +300,7 @@ struct HTMLReaderView: View {
         // Contents on the current chapter goes to its top, wherever the reader is in it.
         guard let sections, sections.indices.contains(position) else { return }
         saveProgress()
+        holdsSavedPlace = false
         index = position
         part = 0
         fraction = 0
@@ -378,6 +385,7 @@ struct HTMLReaderView: View {
 
     private func showPart(_ newPart: Int, at place: Double) {
         guard newPart >= 0, newPart < partCount else { return }
+        holdsSavedPlace = false
         part = newPart
         fraction = place
         restoreFraction = place
@@ -457,7 +465,7 @@ struct HTMLReaderView: View {
     /// Reading Now still lists the work, because `hasStartedReading` counts an HTML
     /// place.
     private func saveProgress() {
-        guard let sections else { return }
+        guard let sections, !holdsSavedPlace else { return }
         // A deleted work keeps no place.
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
         let chapterCount = sections.count(where: \.isChapter)
@@ -479,6 +487,9 @@ struct HTMLReaderView: View {
     /// foreground (a slow parse), so background time doesn't count.
     private func openReadingSession() {
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
+        // Reading a copy held for freeing takes it out of Recently Deleted's list, as
+        // the EPUB reader does.
+        WorkLifecycle.releaseHeldCopy(work)
         ReadingLogService.handleReaderOpen(
             for: work, isSpeechPlaying: false, isSpeechStopped: true, playbackRate: 1
         )
@@ -560,6 +571,7 @@ struct HTMLReaderView: View {
             part = place.part
             fraction = place.fraction
             restoreFraction = fraction
+            holdsSavedPlace = linked != nil
             sectionParts = loadedParts
             sections = loaded
             if opensContents { showingContents = true }

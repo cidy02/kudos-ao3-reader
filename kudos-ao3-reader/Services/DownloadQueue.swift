@@ -52,7 +52,7 @@ final class DownloadQueue {
         bulkCancel = nil
     }
 
-    var showsAccessory: Bool { isRunning || bulkRun != nil }
+    var showsAccessory: Bool { isRunning || (bulkRun.map { $0.done < $0.total } ?? false) }
     /// While the run waits out AO3's 429 hold, when the hold ends.
     private(set) var holdingUntil: Date?
     /// Transfer ticks must not invalidate observers of the queue's items or activity.
@@ -485,6 +485,7 @@ final class DownloadQueue {
                         throw error
                     }
                     if let current = self.index(of: id) { items[current].status = .done }
+                    savedThisRun += 1
                     refusalsInARow = 0
                     continue
                 }
@@ -516,6 +517,7 @@ final class DownloadQueue {
                         }
                     }
                     if let current = self.index(of: id) { items[current].status = .done }
+                    savedThisRun += 1
                     refusalsInARow = 0
                     continue
                 }
@@ -609,7 +611,7 @@ final class DownloadQueue {
         }
         // A run that didn't stop still says which works didn't come (they leave no
         // record behind, so nothing else would show it).
-        if usesDownloadMenu, stopNotice == nil, failedThisRun > 0 {
+        if usesDownloadMenu, stopNotice == nil, failedThisRun > 0, !Task.isCancelled {
             stopNotice = WorkDownload.failedNotice(saved: savedThisRun, failed: failedThisRun)
                 + " Works for registered users, or with downloads off, can be downloaded one at a time "
                 + "from Work Details."

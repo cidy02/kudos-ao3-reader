@@ -138,8 +138,11 @@ enum AO3HTMLLibraryStore {
             var seeded = seededPlace(from: work, chapterCount: seedingFromChapters ?? count)
             if let old = seedingFromChapters, var place = seeded {
                 place.chapterCount = count
-                // The end of the EPUB's last chapter: the top of the first new one.
-                if place.chapterNumber == old, place.fraction >= 1, count > old {
+                // Fewer chapters now (some taken down): the place stays inside the copy.
+                place.chapterNumber = place.chapterNumber.map { min($0, count) }
+                // The end of the EPUB's last chapter (its last page starts a little short
+                // of 1): the top of the first new one.
+                if place.chapterNumber == old, place.fraction >= 0.95, count > old {
                     place = Progress(
                         chapter: place.chapter, fraction: 0, readAt: nil, chapterNumber: nil,
                         chapterCount: count, chaptersBefore: old
