@@ -126,3 +126,96 @@ race) and `LargeTextScreensTest`; "Kokoro v1.0 variant" `LibraryHistoryScreenTes
 `AO3ResultsParityComposeTest`. Run 51811988758 ("CI") passed. The test report can't be
 downloaded from a session, so the new tests are known to compile and not to fail, not seen
 passing by name.
+
+## Fix round 1
+
+After the adversarial review (`LAND`, one P2, three P3). Commit d3238e1f on ac375bbd.
+
+### P2-1: the run after a recovery pruned another device's files (fixed)
+
+A run that could not read a live manifest (cut short with no usable `.bak`, or missing while
+the folder holds files) still publishes and prunes nothing. Its manifest lists only what this
+device recovered, and the next run read it as a current view and deleted every `<UUID>.epub`,
+font and original it does not list. Now:
+
+- A run whose live manifest did not decode records, in SharedPreferences per folder
+  (`FolderSyncRecoveryHold`, file `folder-sync-recovery-hold`), the names in `Works/`, `Fonts/`
+  and `Originals/` that the manifest it publishes does not list, and the digest of that manifest.
+  It is written before the manifest is (with the old and new digests), then trimmed to the
+  digest written and the one read, so a run stopped between the write and the record can't leave
+  this device's own manifest looking like another device's.
+- While the live manifest is one of those digests, each run keeps those names out of the prune
+  and records its own new digest. Any other orphan is pruned as before, for example the EPUB of a
+  work deleted here after the recovery, so the folder never stops pruning. In a folder no other
+  device writes to, only the files that were there at the recovery stay; they are leftovers, never
+  a loss.
+- A run that reads a live manifest that decodes and is not one of those digests is reading
+  another device's view of the folder: the hold ends, and that run prunes as usual.
+- Any later run that again has no readable live manifest adds what it can't account for.
+- This also covers a recovery from a `.bak`, a conflict copy or a legacy `Kudos.kudosbackup`
+  (anything but a live manifest that decoded). Their works are imported and so listed, so the
+  hold keeps only what none of them listed. That is the reviewer's "v9 amplifier": a stale v8
+  `.bak` standing in for an unlisted v9 manifest no longer leads to a prune of iOS's newer EPUBs.
+
+Decision, against the reviewer's suggestion (force `folderViewIsCurrent = false` while the digest
+matches): that stops all pruning, and with each publish changing the digest it either ended one
+run later (the same deletion, delayed) or, carried forward, stopped pruning for good in a folder
+only this device writes. The name list keeps pruning running for everything else. Reverse:
+make `FolderSyncRecoveryHold.load` return null.
+
+Tests: `FolderSyncKeepsUnknownFilesTest`
+`afterARecoveryLaterRunsKeepWhatTheLostManifestListedUntilAnotherDeviceWritesOverIt` (recovery, a
+new `SyncRepository` as after a restart, two runs that delete nothing; a work deleted here still
+loses its EPUB; another restart; an iOS manifest written over it, after which exactly the
+unlisted EPUB, font and original are pruned and the hold is gone) and
+`aFolderWithFilesAndNoManifestKeepsThemPastTheRunsAfterItsFirstWrite` (three runs, a restart after
+the first). `SyncRepositoryTest.nothingIsPrunedWhenTheFoldersManifestCannotBeRead` and
+`aFolderWithFilesAndNoManifestIsWrittenToAndNothingInItIsPruned` now run a second sync too, which
+is the reviewer's failure scenario.
+
+Restart is simulated with a new `SyncRepository` on the same context (Robolectric keeps
+SharedPreferences for the test). A real process restart is not exercised.
+
+iOS has the same two-run chain (its sync-up stamps its own write); this is Android-only and is not
+an iOS change. `docs/DATA_AND_PERSISTENCE_INVARIANTS.md:62` ("the prune after it deletes that
+device's files") now describes iOS only; it is outside `android/`, so it is left for the
+integration owner.
+
+### P3-1: a `.bak` over the read limit counted as "no manifest" (fixed)
+
+`decodeBackupManifestOrRefuse` now stops the run with the live path's message ("The sync folder's
+manifest could not be read. Its files were kept.", now `UNREADABLE_MANIFEST_MESSAGE`) when the
+`.bak` is over `manifestReadLimit()`. Nothing is written. A `.bak` that can't be opened (an IO
+failure) or is cut short is still absent, as before. Such a folder stops on this phone until a
+device with a larger limit syncs it, the same as for a live manifest over the limit. Reverse:
+return null in the `EntryTooLarge` catch.
+
+Tests: `aCutShortManifestWithABakOverTheReadLimitStopsTheSyncAsALiveOneDoes` and
+`aMissingManifestWithABakOverTheReadLimitStopsTheSync` (limit set below the `.bak`'s size; message,
+every file under `KudosLibrary/` unchanged, no delete or rename, nothing imported).
+
+### P3-2: a v9 `.kudosbackup` restored from Settings said "unsafe path" (fixed)
+
+`BackupImporter.readPackage` no longer throws on the first `Works/` name it doesn't know. It notes
+it and goes on. Once the entries are read: no manifest gives `UnsafePath` as before; a manifest
+whose `version` is above `BackupVersion.CURRENT` gives `UnsupportedVersion`; anything else gives
+`UnsafePath`. iOS has no "made by a newer version of Kudos" wording. It refuses a newer backup
+with `KudosBackupError.unsupportedVersion`, "This backup uses unsupported format version 9."
+(`KudosBackup.swift:3374-3375`, on 8999ca50). Android's message for that error is the same with
+"(Android supports 1–8)." after it, so that is what is shown. Nothing is written in either case,
+because the refusal comes before `prepareForImport`. The only other effect is that an entry after
+the unknown one can now raise its own error first (a duplicate or oversized font, for example).
+The file is refused either way. The sync folder's legacy root `Kudos.kudosbackup` goes through
+the same importer and gets the same message. Reverse: put back `validateWorkEntry(path)` without
+the catch.
+
+Tests: `BackupRefusesANewerBackupByItsVersionTest` in `BackupCompatibilityTest.kt` (the HTML entry
+before a v9 manifest gives `UnsupportedVersion(9)` and the message; a v8 manifest with the entry
+is still `UnsafePath`; the entry with no manifest is still `UnsafePath`).
+
+### P3-3: left as is
+
+A newer `manifest (1).json` still turns off Android pruning in that folder until someone removes
+it, as the review accepted.
+
+### CI, fix round 1
