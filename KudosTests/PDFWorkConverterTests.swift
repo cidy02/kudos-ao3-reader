@@ -622,12 +622,14 @@ struct PDFWorkConverterTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let result = try convert(url)
         #expect(result.chapters.count == 1)
-        let paragraphs = bodies(result).components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        #expect(paragraphs == [
-            "<p>The first scene ends with the door closing behind her.</p>",
-            "<p>* * *</p>",
-            "<p>The second scene opens on the morning after the storm.</p>"
-        ])
+        // Only the break is checked exactly: Vision's wording of the prose can change with the OS.
+        let body = bodies(result)
+        #expect(sceneBreakCount(in: body) == 1)
+        #expect(body.contains("<p>* * *</p>"))
+        let first = try #require(body.range(of: "door closing"))
+        let rule = try #require(body.range(of: "* * *"))
+        let second = try #require(body.range(of: "morning after"))
+        #expect(first.upperBound < rule.lowerBound && rule.upperBound < second.lowerBound)
     }
 
     private let sceneEnd = "The first scene ends with the door closing behind her."
