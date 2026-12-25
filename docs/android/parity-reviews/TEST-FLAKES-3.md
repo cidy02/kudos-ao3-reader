@@ -16,3 +16,14 @@ little; it stays on the LESSONS flaky list until several combined runs pass with
 
 Self-review: same pattern as `ReaderFontSectionTest` and `QueueSectionsScreenTest`; the other tests in
 this class use no database.
+
+## Fix round 1 (after an adversarial review, FIX)
+
+The review (`TEST-FLAKES-3-REVIEW.md`) found the remaining window: `FandomWorksScreen` calls
+`observeSavedWorks()` without `remember`, so each recomposition restarts the library flow, and that
+flow runs on `Dispatchers.IO` (`WorkRepository.decorated`) until its query reaches Room's executor.
+`waitForIdle()` can therefore return just before a fresh query is handed to the executor. The
+`finally` now shuts the executor down before closing the database, so running work finishes and any
+later query is rejected and cancelled instead of starting under `close()`. The production cause
+(the whole-library query re-run on every recomposition in `FandomWorksScreen.kt` and
+`AuthorWorksScreen.kt`) is follow-up A-F26.

@@ -292,10 +292,14 @@ class AO3ResultsParityComposeTest {
             waitFor("21–40 of 60 works on AO3")
             assertEquals(listOf(1, 2), requests.toList())
         } finally {
+            // Drain the executor before closing: the screen's library flow runs on Dispatchers.IO
+            // until its query reaches Room's executor, so waitForIdle can return just before a
+            // query starts. After shutdown, running work finishes and later queries are rejected
+            // (their coroutine is cancelled), so none can start under close().
             compose.waitForIdle()
+            roomExecutor.shutdown()
             database.close()
             compose.unregisterIdlingResource(roomExecutor)
-            roomExecutor.shutdown()
         }
     }
 
