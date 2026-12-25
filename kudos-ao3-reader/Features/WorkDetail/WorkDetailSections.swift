@@ -573,6 +573,7 @@ struct DownloadedDateEditor: View {
                         dismiss()
                     }
                     .buttonStyle(.kudosPrimary)
+                    .onGlassPanel()
                 }
             }
         }
