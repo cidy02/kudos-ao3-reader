@@ -98,6 +98,12 @@ enum MainSavedSearchRescue {
         var filters: AO3SearchFilters
     }
 
+    /// `id` lets the library record that this file was used, see `markUsed`.
+    nonisolated struct File: Codable, Equatable {
+        var id = UUID()
+        var rows: [Row]
+    }
+
     static let rollbackLifetime: TimeInterval = 30 * 24 * 60 * 60
 
     static func fileURL(for storeURL: URL) -> URL {
@@ -180,12 +186,13 @@ enum MainSavedSearchRescue {
     static func setAside(at storeURL: URL, step: (Step) -> Void = { _ in }) throws -> [Row] {
         let earlier = try earlierRows(beside: storeURL)
         for _ in 1...3 {
-            var (rows, exported) = try oldRows(at: storeURL)
+            let exported = try oldRows(at: storeURL)
+            var rows = exported.rows
             let ids = Set(rows.map(\.id))
             rows += earlier.filter { !ids.contains($0.id) }
-            try write(rows, to: fileURL(for: storeURL))
+            try write(File(rows: rows), to: fileURL(for: storeURL))
             step(.fileWritten)
-            if try deleteRows(ifStill: exported, at: storeURL) {
+            if try deleteRows(ifStill: exported.raw, at: storeURL) {
                 step(.rowsDeleted)
                 return rows
             }
@@ -200,18 +207,18 @@ enum MainSavedSearchRescue {
         // An earlier run stopped, and a `main` build may have saved searches since.
         // The file can hold the only copy of the earlier ones. Known limit: one deleted
         // in that `main` build comes back once. One too many is the safe side.
-        if let earlier = try? load(file) { return earlier }
+        if let earlier = try? load(file) { return earlier.rows }
         let aside = URL(fileURLWithPath: file.path + ".unreadable-\(UUID().uuidString)")
         try FileManager.default.moveItem(at: file, to: aside)
         return []
     }
 
-    private static func write(_ rows: [Row], to file: URL) throws {
-        try JSONEncoder().encode(rows).write(to: file, options: .atomic)
+    private static func write(_ contents: File, to file: URL) throws {
+        try JSONEncoder().encode(contents).write(to: file, options: .atomic)
         let handle = try FileHandle(forUpdating: file)
         defer { try? handle.close() }
         try handle.synchronize()
-        guard try load(file) == rows else { throw CocoaError(.fileWriteUnknown) }
+        guard try load(file) == contents else { throw CocoaError(.fileWriteUnknown) }
     }
 
     /// Empties the table in one write transaction, only while it holds exactly `exported`.
@@ -236,34 +243,53 @@ enum MainSavedSearchRescue {
     ) throws {
         let file = fileURL(for: storeURL)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
-        let rows: [Row]
+        let contents: File
         do {
-            rows = try load(file)
+            contents = try load(file)
         } catch {
             Log.library.error("Saved searches file could not be read. Leaving it in place.")
             return
         }
-        let context = ModelContext(container)
-        let present = Set(try context.fetch(FetchDescriptor<SavedSearch>()).map(\.id))
-        for row in rows where !present.contains(row.id) {
-            let search = SavedSearch(name: row.name, filters: row.filters)
-            search.id = row.id
-            search.dateAdded = row.dateAdded
-            context.insert(search)
+        if !isUsed(contents.id, at: storeURL) {
+            let context = ModelContext(container)
+            let present = Set(try context.fetch(FetchDescriptor<SavedSearch>()).map(\.id))
+            for row in contents.rows where !present.contains(row.id) {
+                let search = SavedSearch(name: row.name, filters: row.filters)
+                search.id = row.id
+                search.dateAdded = row.dateAdded
+                context.insert(search)
+            }
+            try context.save()
+            step(.searchesSaved)
         }
-        try context.save()
-        step(.searchesSaved)
         do {
             try FileManager.default.removeItem(at: file)
         } catch {
-            // Emptied in place, or a search deleted later would return on every launch.
-            try? Data("[]".utf8).write(to: file)
+            // A search deleted later would return on every launch. Either of these stops it.
             Log.library.error("Saved searches file could not be removed.")
+            try? markUsed(contents.id, at: storeURL)
+            try? JSONEncoder().encode(File(id: contents.id, rows: [])).write(to: file)
         }
     }
 
-    private static func load(_ file: URL) throws -> [Row] {
-        try JSONDecoder().decode([Row].self, from: Data(contentsOf: file))
+    /// A finished file that stays is named in a small table of its own inside the store,
+    /// which Core Data does not look at. The searches are saved first, in the same store,
+    /// so a file is never marked while its searches are missing. When the app stops
+    /// between the two, the next launch finds every search present and adds none: nobody
+    /// has seen the library yet, so nothing can have been deleted.
+    private static func markUsed(_ id: UUID, at storeURL: URL) throws {
+        try execute("CREATE TABLE IF NOT EXISTS KUDOS_USED_SEARCH_FILE (ID TEXT PRIMARY KEY)", at: storeURL)
+        try execute("INSERT OR IGNORE INTO KUDOS_USED_SEARCH_FILE VALUES ('\(id.uuidString)')", at: storeURL)
+    }
+
+    /// False when nothing was ever marked: the table is not there.
+    private static func isUsed(_ id: UUID, at storeURL: URL) -> Bool {
+        let sql = "SELECT 1 FROM KUDOS_USED_SEARCH_FILE WHERE ID = '\(id.uuidString)'"
+        return (try? execute(sql, at: storeURL)) ?? false
+    }
+
+    private static func load(_ file: URL) throws -> File {
+        try JSONDecoder().decode(File.self, from: Data(contentsOf: file))
     }
 
     /// Opening the frozen shape drops every other table, so it only ever sees a

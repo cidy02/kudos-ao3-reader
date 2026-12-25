@@ -842,7 +842,7 @@ extension LibraryStoreOpenerTests {
             id: UUID(), name: "Earlier", dateAdded: Date(timeIntervalSince1970: 5),
             filters: AO3SearchFilters(query: "earlier")
         )
-        try JSONEncoder().encode([earlier]).write(to: Rescue.fileURL(for: storeURL))
+        try JSONEncoder().encode(Rescue.File(rows: [earlier])).write(to: Rescue.fileURL(for: storeURL))
         let found = try savedSearches(in: openedContainer(storeURL))
         #expect(found == inStore.merging([earlier.id: earlier]) { first, _ in first })
     }
@@ -943,30 +943,41 @@ extension LibraryStoreOpenerTests {
         #expect(try digest(Rescue.rollbackDirectory(for: stoppedURL)) == original)
     }
 
-    /// The folder is read-only when the file should go, so it cannot be removed.
-    @Test func aDeletedSearchStaysDeletedWhenTheFileCouldNotBeRemoved() throws {
+    /// The folder is read-only when the file should go, so it cannot be removed. With the
+    /// file read-only as well (Codex's case) it cannot be emptied either.
+    @Test(arguments: [0o644, 0o444])
+    func aDeletedSearchStaysDeletedWhenTheFileCouldNotBeRemoved(fileMode: Int) throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeMainStore(at: storeURL, searches: 1)
-        func setPermissions(_ mode: Int) {
+        let file = Rescue.fileURL(for: storeURL)
+        func setPermissions(_ mode: Int, _ url: URL) {
             do {
-                try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: directory.path)
+                try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
             } catch {
                 Issue.record("permissions: \(error)")
             }
         }
+        defer { setPermissions(0o755, directory) }
         let outcome = LibraryStoreOpener.open(storeURL: storeURL) { step in
-            if step == .searchesSaved { setPermissions(0o555) }
+            guard step == .searchesSaved else { return }
+            setPermissions(fileMode, file)
+            setPermissions(0o555, directory)
         }
-        setPermissions(0o755)
-        #expect(FileManager.default.fileExists(atPath: Rescue.fileURL(for: storeURL).path))
         guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
+        let left = try JSONDecoder().decode(Rescue.File.self, from: Data(contentsOf: file))
+        #expect(left.rows.count == (fileMode == 0o444 ? 1 : 0))
         let context = ModelContext(container)
         let search = try #require(try context.fetch(FetchDescriptor<SavedSearch>()).first)
         context.delete(search)
         try context.save()
+        // Still not removable on the second launch, removable on the third.
         #expect(try savedSearches(in: openedContainer(storeURL)).isEmpty)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        setPermissions(0o755, directory)
+        #expect(try savedSearches(in: openedContainer(storeURL)).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     /// Two devices with the same links, stored in opposite orders.
