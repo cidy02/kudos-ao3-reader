@@ -190,6 +190,9 @@ enum FolderSyncService {
     /// Font records read from conflict copies of the manifest, which are removed once merged.
     /// Kept until a sync-up has written them on: the app also syncs down alone.
     private static let conflictFontRecordsKey = "folderSyncConflictFontRecords"
+    /// Every custom font file name this device has had installed while the folder was connected,
+    /// in lower case. One it lists no longer is a font the reader removed here.
+    private static let fontsInstalledHereKey = "folderSyncFontsInstalledHere"
 
     static func snapshot(defaults: UserDefaults = .standard) -> FolderSyncSnapshot {
         let bookmarkData = defaults.data(forKey: bookmarkDataKey)
@@ -260,6 +263,18 @@ enum FolderSyncService {
         defaults.removeObject(forKey: oldBuildLegacyStampKey)
         defaults.removeObject(forKey: pendingRemoteAssetsKey)
         defaults.removeObject(forKey: conflictFontRecordsKey)
+        defaults.removeObject(forKey: fontsInstalledHereKey)
+    }
+
+    private static func fontsInstalledHere(defaults: UserDefaults) -> Set<String> {
+        Set(defaults.stringArray(forKey: fontsInstalledHereKey) ?? [])
+    }
+
+    private static func noteFontsInstalledHere(_ fileNames: [String], defaults: UserDefaults) {
+        let known = fontsInstalledHere(defaults: defaults)
+        let all = known.union(fileNames.map { $0.lowercased() })
+        guard all != known else { return }
+        defaults.set(all.sorted(), forKey: fontsInstalledHereKey)
     }
 
     private static func conflictFontRecords(defaults: UserDefaults) -> [KudosBackupFont] {
@@ -483,6 +498,10 @@ enum FolderSyncService {
                 defaults.removeObject(forKey: lastRestoredRemoteStampKey)
             }
         }
+        // A font this restored can be removed before the next sync-up looks.
+        noteFontsInstalledHere(
+            ((try? context.fetch(FetchDescriptor<CustomFont>())) ?? []).map(\.fileName), defaults: defaults
+        )
         return (result, originalRetryRecords)
     }
 
@@ -544,11 +563,14 @@ enum FolderSyncService {
 
                 beforeSyncUpWriteForTesting?()
                 let conflictFonts = conflictFontRecords(defaults: defaults)
+                let installedHere = fontsInstalledHere(defaults: defaults)
+                noteFontsInstalledHere(contents.manifest.fonts.map(\.fileName), defaults: defaults)
                 let writeOmissions = try await Task.detached {
                     try coordinatedWriteSyncDirectory(
                         contents,
                         to: syncDirectoryURL,
                         conflictFonts: conflictFonts,
+                        fontsInstalledHere: installedHere,
                         pruneOrphans: viewIsCurrent
                     )
                 }.value
@@ -1124,6 +1146,7 @@ nonisolated private func coordinatedWriteSyncDirectory(
     _ contents: KudosBackupContents,
     to directoryURL: URL,
     conflictFonts: [KudosBackupFont],
+    fontsInstalledHere: Set<String>,
     pruneOrphans: Bool = true
 ) throws -> [String] {
     let coordinator = NSFileCoordinator(filePresenter: nil)
@@ -1136,7 +1159,8 @@ nonisolated private func coordinatedWriteSyncDirectory(
     ) { coordinatedURL in
         writeResult = Result {
             try writeSyncDirectoryContents(
-                contents, at: coordinatedURL, conflictFonts: conflictFonts, pruneOrphans: pruneOrphans
+                contents, at: coordinatedURL, conflictFonts: conflictFonts,
+                fontsInstalledHere: fontsInstalledHere, pruneOrphans: pruneOrphans
             )
         }
     }
@@ -1149,6 +1173,7 @@ nonisolated private func writeSyncDirectoryContents(
     _ contents: KudosBackupContents,
     at directoryURL: URL,
     conflictFonts: [KudosBackupFont],
+    fontsInstalledHere: Set<String>,
     pruneOrphans: Bool
 ) throws -> [String] {
     let fileManager = FileManager.default
@@ -1185,8 +1210,12 @@ nonisolated private func writeSyncDirectoryContents(
 
     // A font file that stays keeps its record. Without it the next device, which may read the
     // font well, would take the file for one the reader had removed, and prune it.
+    // A font the reader removed here is never carried, whatever the folder still holds of it:
+    // the next sync-down would read its record and install it again.
     let ownFonts = Set(contents.manifest.fonts.map { $0.fileName.lowercased() })
-    let keptFonts = fontsToKeep(in: fontsDirectory, notIn: ownFonts, pruning: pruneOrphans)
+    let keptFonts = fontsToKeep(
+        in: fontsDirectory, notIn: ownFonts.union(fontsInstalledHere), pruning: pruneOrphans
+    )
     var published = contents
     published.manifest.fonts += fontRecords(in: directoryURL, for: keptFonts, orFrom: conflictFonts)
 
@@ -1223,7 +1252,7 @@ nonisolated private func writeSyncDirectoryContents(
 /// install: not listing one is not the same as the reader having removed it. One whose bytes
 /// aren't on this device yet counts too: nothing can be said about it, so nothing is deleted.
 /// A font it could install and does not have is one the reader removed. When it doesn't prune,
-/// every file stays.
+/// every file stays. `ownFonts` also holds the fonts the reader removed here, which are never kept.
 nonisolated private func fontsToKeep(
     in directory: URL, notIn ownFonts: Set<String>, pruning: Bool
 ) -> Set<String> {

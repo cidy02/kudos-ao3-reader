@@ -526,6 +526,55 @@ struct FolderSyncTests {
         #expect(!FileManager.default.fileExists(atPath: remote.path))
     }
 
+    /// The reader removes a font here while the folder's copy is one iCloud has not brought down,
+    /// or while this device's view of the folder is stale. Its record must not be carried on, or
+    /// the next read of the manifest installs it again once the bytes arrive.
+    @Test(arguments: [false, true])
+    func aFontRemovedHereIsNotCarriedOnAndDoesNotComeBack(stale: Bool) async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let directory = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+        let (bytes, ext) = try validFontData()
+        let fileName = "removed-here-\(UUID().uuidString).\(ext)"
+        let remote = directory.appendingPathComponent(FolderSyncService.fontsSubdirectoryName)
+            .appendingPathComponent(fileName)
+        let placeholder = remote.deletingLastPathComponent().appendingPathComponent(".\(fileName).icloud")
+        let installed = Storage.fontsDirectory.appendingPathComponent(fileName)
+        defer { try? FileManager.default.removeItem(at: installed) }
+        func listed() throws -> [String] {
+            try KudosBackupContents.decodeManifest(
+                Data(contentsOf: directory.appendingPathComponent(FolderSyncService.manifestFileName))
+            ).fonts.map(\.fileName)
+        }
+        let device = try container()
+        let context = device.mainContext
+        let defaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaults) }
+        try FileManager.default.createDirectory(at: Storage.fontsDirectory, withIntermediateDirectories: true)
+        try bytes.write(to: installed)
+        context.insert(CustomFont(name: "Removed", fileName: fileName))
+        try context.save()
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+        _ = try await FolderSyncService.syncUp(in: context, defaults: defaults)
+        #expect(try listed() == [fileName])
+
+        try context.fetch(FetchDescriptor<CustomFont>()).forEach(context.delete)
+        try context.save()
+        try FileManager.default.removeItem(at: installed)
+        try FileManager.default.moveItem(at: remote, to: placeholder)
+        // The read before the write then can't fetch the font, so the view is stale.
+        if stale { defaults.set(true, forKey: "folderSyncPendingRemoteAssets") }
+        _ = try await FolderSyncService.syncUp(in: context, defaults: defaults)
+        #expect(try listed().isEmpty)
+
+        try? FileManager.default.removeItem(at: placeholder)
+        try bytes.write(to: remote)
+        defaults.set(true, forKey: "folderSyncPendingRemoteAssets")
+        _ = try await FolderSyncService.syncDown(in: context, defaults: defaults)
+        #expect(try context.fetch(FetchDescriptor<CustomFont>()).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: installed.path))
+    }
+
     /// The date a device keeps for the manifest it has just written must be the new one, though
     /// the same `URL` was asked for the date before the write.
     @Test func theManifestsDateIsReadAfreshAfterAWrite() throws {
