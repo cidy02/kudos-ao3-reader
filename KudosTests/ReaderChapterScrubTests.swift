@@ -59,6 +59,51 @@ struct ReaderChapterScrubTests {
         )
     }
 
+    @Test func theThumbSettlesOnTheChaptersEndsAndSeeksFreelyBetween() {
+        func settled(_ value: Double, from origin: Double?) -> Double {
+            ReaderChapterScrub.settled(value: value, origin: origin, pageCount: 101)
+        }
+        #expect(settled(0.02, from: 0.5) == 0)
+        #expect(settled(0.98, from: 0.5) == 1)
+        #expect(settled(0.03, from: 0.5) == 0.03)
+        #expect(settled(0.733, from: 0.5) == 0.733)
+        // The starting page still wins, and one that stands by an end keeps its neighbours reachable.
+        #expect(settled(0.502, from: 0.5) == 0.5)
+        #expect(settled(0.01, from: 0) == 0.01)
+        #expect(settled(0.01, from: 0.02) == 0.01)
+        #expect(settled(0.99, from: 1) == 0.99)
+    }
+
+    @Test func aSnapPointTicksOnceOnArrival() {
+        func stop(_ value: Double) -> ReaderChapterScrub.Stop {
+            .init(page: ReaderChapterScrub.page(sliderValue: value, pageCount: 101),
+                  detent: ReaderChapterScrub.detent(at: value, origin: 0.5, pageCount: 101))
+        }
+        #expect(ReaderChapterScrub.tick(from: stop(0.03), to: stop(0)) == .snap)
+        #expect(ReaderChapterScrub.tick(from: stop(0), to: stop(0)) == nil)
+        #expect(ReaderChapterScrub.tick(from: stop(0), to: stop(0.03)) == .page)
+        #expect(ReaderChapterScrub.tick(from: stop(0.6), to: stop(0.5)) == .snap)
+        #expect(ReaderChapterScrub.tick(from: stop(0.6), to: stop(0.7)) == .page)
+        #expect(ReaderChapterScrub.tick(from: nil, to: stop(0.5)) == nil)
+        #expect(ReaderChapterScrub.tick(from: stop(0), to: nil) == nil)
+    }
+
+    /// From every page, in chapters of any length, a VoiceOver step moves until the end is reached.
+    @Test(arguments: [2, 3, 7, 12, 101]) func voiceOverIsNeverHeldByASnapPoint(pageCount: Int) {
+        for forward in [true, false] {
+            var value = forward ? 0.0 : 1.0
+            var page = ReaderChapterScrub.page(sliderValue: value, pageCount: pageCount)
+            let last = forward ? pageCount : 1
+            for _ in 0 ..< pageCount where page != last {
+                value = ReaderChapterScrub.adjusted(value: value, forward: forward, pageCount: pageCount)
+                let next = ReaderChapterScrub.page(sliderValue: value, pageCount: pageCount)
+                #expect(forward ? next > page : next < page)
+                page = next
+            }
+            #expect(page == last)
+        }
+    }
+
     @Test func deviationUsesPageNotRawTrack() {
         // Same page after rounding → not deviated even if track values differ slightly.
         #expect(

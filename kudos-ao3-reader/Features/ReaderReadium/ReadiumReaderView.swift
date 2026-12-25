@@ -2002,15 +2002,23 @@ struct ReadiumReaderView: View {
             animatesNumericChanges: !suppressCardNumericAnimation,
             onEditingChanged: handleSliderEditingChanged
         )
-        // Selection ticks only while scrubbing (trigger is 0 when not editing).
-        .sensoryFeedback(.selection, trigger: scrubPreviewPage(pageCount: pageCount))
+        // Ticks only while scrubbing (the trigger is nil when not editing).
+        .sensoryFeedback(trigger: scrubStop(pageCount: pageCount)) { old, new in
+            switch ReaderChapterScrub.tick(from: old, to: new) {
+            case .snap: .impact(weight: .medium)
+            case .page: .selection
+            case nil: nil
+            }
+        }
     }
 
-    /// Page under the thumb while scrubbing; stable `0` when not editing so
-    /// sensory feedback only fires on real scrub steps.
-    private func scrubPreviewPage(pageCount: Int) -> Int {
-        guard isEditingSlider, pageCount > 0 else { return 0 }
-        return ReaderChapterScrub.page(sliderValue: sliderValue, pageCount: pageCount)
+    /// The page and snap point under the thumb while scrubbing.
+    private func scrubStop(pageCount: Int) -> ReaderChapterScrub.Stop? {
+        guard isEditingSlider, pageCount > 0 else { return nil }
+        return ReaderChapterScrub.Stop(
+            page: ReaderChapterScrub.page(sliderValue: sliderValue, pageCount: pageCount),
+            detent: ReaderChapterScrub.detent(at: sliderValue, origin: sliderScrubOrigin, pageCount: pageCount)
+        )
     }
 
     /// Existing reader quick actions retained by the native menu.
