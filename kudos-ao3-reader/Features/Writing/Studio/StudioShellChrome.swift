@@ -26,6 +26,7 @@ struct StudioSectionBar: View {
                         segmentButton(section)
                     }
                 }
+                .pillGlideRow(selection: selection)
                 .padding(3)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -97,16 +98,14 @@ struct StudioSectionBar: View {
             .foregroundStyle(segmentForeground(isSelected: isSelected, isLocked: isLocked, selectedInk: selectedInk))
             .frame(maxWidth: .infinity, minHeight: 36)
             .padding(.horizontal, 6)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(selectedFill ?? Color.white)
-                        .shadow(
-                            color: theme.appTheme.cardShadow.color,
-                            radius: theme.appTheme.cardShadow.radius > 0 ? 2 : 0,
-                            y: theme.appTheme.cardShadow.radius > 0 ? 1 : 0
-                        )
-                }
+            .pillGlideSelection(isSelected: isSelected) {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selectedFill ?? Color.white)
+                    .shadow(
+                        color: theme.appTheme.cardShadow.color,
+                        radius: theme.appTheme.cardShadow.radius > 0 ? 2 : 0,
+                        y: theme.appTheme.cardShadow.radius > 0 ? 1 : 0
+                    )
             }
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }

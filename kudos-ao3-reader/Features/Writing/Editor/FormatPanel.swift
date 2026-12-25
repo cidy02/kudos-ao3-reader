@@ -142,6 +142,7 @@ struct FormatPanel: View {
                     blockChip(block)
                 }
             }
+            .pillGlideRow(selection: state.block)
         }
     }
 
@@ -157,10 +158,11 @@ struct FormatPanel: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .frame(minHeight: 40)
-                .background(isSelected ? effectiveTint : appTheme.cardSurface, in: shape)
-                .overlay(
-                    shape.strokeBorder(isSelected ? Color.clear : appTheme.cardBorder, lineWidth: 0.5)
-                )
+                .pillGlideSelection(isSelected: isSelected) { shape.fill(effectiveTint) }
+                .background {
+                    shape.fill(appTheme.cardSurface)
+                        .overlay(shape.strokeBorder(appTheme.cardBorder, lineWidth: 0.5))
+                }
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -258,10 +260,9 @@ struct FormatPanel: View {
                         .font(.body.weight(.medium))
                         .foregroundStyle(isSelected ? accentInk : Color.primary)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(
-                            isSelected ? appTheme.glassFill(0.14) : Color.clear,
-                            in: itemShape
-                        )
+                        .pillGlideSelection(isSelected: isSelected) {
+                            itemShape.fill(appTheme.glassFill(0.14))
+                        }
                         .contentShape(itemShape)
                 }
                 .buttonStyle(.plain)
@@ -269,6 +270,7 @@ struct FormatPanel: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        .pillGlideRow(selection: state.alignment)
         .padding(3)
         .background(appTheme.cardSurface, in: shape)
         .overlay(shape.strokeBorder(appTheme.cardBorder, lineWidth: 0.5))
@@ -293,10 +295,9 @@ struct FormatPanel: View {
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, minHeight: 40)
                         .padding(.horizontal, 8)
-                        .background(
-                            isSelected ? appTheme.glassFill(0.14) : Color.clear,
-                            in: itemShape
-                        )
+                        .pillGlideSelection(isSelected: isSelected) {
+                            itemShape.fill(appTheme.glassFill(0.14))
+                        }
                         .contentShape(itemShape)
                 }
                 .buttonStyle(.plain)
@@ -304,6 +305,7 @@ struct FormatPanel: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        .pillGlideRow(selection: state.direction)
         .padding(3)
         .background(appTheme.cardSurface, in: shape)
         .overlay(shape.strokeBorder(appTheme.cardBorder, lineWidth: 0.5))

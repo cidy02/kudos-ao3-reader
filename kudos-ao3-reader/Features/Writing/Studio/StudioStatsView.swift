@@ -142,6 +142,7 @@ struct StudioStatsView: View {
                 periodButton("All Years", year: nil)
                 ForEach(visibleYears, id: \.self) { periodButton(String($0), year: $0) }
             }
+            .pillGlideRow(selection: selectedYear)
         }
         .horizontalScrollViewport()
         .accessibilityElement(children: .contain)
@@ -164,14 +165,11 @@ struct StudioStatsView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .frame(minHeight: 32)
+                .pillGlideSelection(isSelected: isSelected) { shape.fill(theme.effectiveTint) }
                 .background {
-                    if isSelected {
-                        shape.fill(theme.effectiveTint)
-                    } else {
-                        shape
-                            .fill(theme.appTheme.glassFill(0.09))
-                            .overlay(shape.strokeBorder(theme.appTheme.glassStroke(0.13), lineWidth: 0.5))
-                    }
+                    shape
+                        .fill(theme.appTheme.glassFill(0.09))
+                        .overlay(shape.strokeBorder(theme.appTheme.glassStroke(0.13), lineWidth: 0.5))
                 }
                 .contentShape(shape)
         }
