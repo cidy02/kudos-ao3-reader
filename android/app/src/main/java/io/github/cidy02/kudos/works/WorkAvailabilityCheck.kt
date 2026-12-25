@@ -2,7 +2,11 @@ package io.github.cidy02.kudos.works
 
 import io.github.cidy02.kudos.network.ao3.AO3Error
 import io.github.cidy02.kudos.network.ao3.AO3Result
+import io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient
 import java.time.Duration
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.time.Instant
 
 /**
@@ -52,12 +56,14 @@ enum class PreservationOutcome {
  * download is no evidence that the work is gone; preservation asks the work page through here
  * before recording anything about availability.
  *
- * [fetchPage] is the anonymous work-page read (`AO3WorkMetadataRepository.fetch`, the paced
- * client), injectable so tests never reach AO3.
+ * [fetchPage] is the work-page read, injectable so tests never reach AO3: anonymous
+ * (`AO3WorkMetadataRepository.fetch`, the paced client) when its session is null, else
+ * `AO3WorkMetadataRepository.fetchSignedIn` in that session (the same paced client, with the
+ * session's cookie).
  */
 class WorkAvailabilityCheck(
     private val workRepository: WorkRepository,
-    private val fetchPage: suspend (Long) -> AO3Result<*>
+    private val fetchPage: suspend (Long, AO3AuthenticatedClient?) -> AO3Result<*>
 ) {
     /**
      * What one work-page fetch said. [Inconclusive] covers a timeout, a 429, AO3 maintenance, a
@@ -71,12 +77,29 @@ class WorkAvailabilityCheck(
      * other failure records nothing, not even the check's date, so the work still reads as
      * unchecked. Cancellation propagates (iOS folds it into "inconclusive"; a coroutine must not
      * swallow it, and every caller already handles it).
+     *
+     * [signedIn] reads the page in the reader's session instead of anonymously: same one
+     * request, through the same pacer. Only a page the reader opened passes one (Work Detail's
+     * Save for Later, Add to Queue and Retry, as iOS `WorkMetadataRefresh` reads signed in);
+     * the series run never does (docs/AO3_NETWORKING_POLICY.md, no authenticated bulk read).
+     * Anonymously AO3 sends a restricted work to sign-in, which says nothing, so without a
+     * session a restricted work wrongly flagged can never be confirmed present. A sign-in
+     * redirect in the session (it expired) is inconclusive too, and a session that changed while
+     * AO3 answered ends the check as inconclusive, not as a cancellation of the caller.
      */
-    suspend fun confirm(workId: String): Verdict {
+    suspend fun confirm(workId: String, signedIn: AO3AuthenticatedClient? = null): Verdict {
         val work = workRepository.getWork(workId)?.takeIf { !it.isDeleted } ?: return Verdict.Unchecked
         val ao3Id = WorkIdentityIndex.ao3WorkId(work) ?: return Verdict.Unchecked
         val recoveredId = ao3Id.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.toInt()
-        val result = fetchPage(ao3Id)
+        val result = try {
+            fetchPage(ao3Id, signedIn)
+        } catch (fenced: CancellationException) {
+            // The caller cancelled: propagate. Otherwise the session's own fence (sign-out or
+            // another account while the read waited) threw; that answer belongs to no one.
+            currentCoroutineContext().ensureActive()
+            if (signedIn == null) throw fenced
+            null
+        }
         val verdict = when {
             result is AO3Result.Success -> Verdict.Present
             result is AO3Result.Failure && result.error == AO3Error.NotFound -> Verdict.Deleted

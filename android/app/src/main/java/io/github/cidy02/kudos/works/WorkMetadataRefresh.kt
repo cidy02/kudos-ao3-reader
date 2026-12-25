@@ -15,10 +15,16 @@ import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadataRepository
  * Tags are **unioned**, never replaced, so a tag AO3 has since dropped stays on
  * the local record (same rule as [WorkMetadataMerger]). A 404 marks the last copy;
  * inconclusive failures leave availability untouched — refresh never deletes.
+ *
+ * [signedIn] is the reader's session when they are signed in: iOS `refresh` reads the page
+ * through `authenticatedRequest(workID:auth:)`, so a restricted work refreshes as the reader
+ * sees it (and a flag set on it wrongly clears), instead of meeting AO3's sign-in redirect.
+ * The same one read per work; null reads anonymously, as before.
  */
 class WorkMetadataRefresh(
     private val workRepository: WorkRepository,
-    private val metadataRepository: AO3WorkMetadataRepository
+    private val metadataRepository: AO3WorkMetadataRepository,
+    private val signedIn: io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient? = null
 ) {
     /** Explicit visible-page refresh only; identities deduplicate before any request. */
     suspend fun refresh(works: List<SavedWork>) {
@@ -37,7 +43,16 @@ class WorkMetadataRefresh(
         val initial = workRepository.getWork(original.id) ?: return original
         if (initial.isDeleted) return initial
         val workId = WorkIdentityIndex.ao3WorkId(initial) ?: return initial
-        val result = metadataRepository.fetch(workId)
+        val result = try {
+            signedIn?.let { metadataRepository.fetchSignedIn(workId, it) } ?: metadataRepository.fetch(workId)
+        } catch (fenced: kotlinx.coroutines.CancellationException) {
+            // The caller cancelled: propagate. Otherwise the session changed while AO3 answered
+            // (iOS `requireSessionGeneration`): that page belongs to no one, so nothing is written.
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (signedIn == null) throw fenced
+            onFailure(AO3Error.AuthenticationRequired)
+            return workRepository.getWork(initial.id) ?: initial
+        }
         if (result is AO3Result.Failure) onFailure(result.error)
         // Refresh can outlive a flag/progress edit or deletion. Merge metadata onto the latest row.
         val current = workRepository.getWork(initial.id) ?: return initial

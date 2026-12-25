@@ -1097,6 +1097,17 @@ class ReadingQueueRepository(
                     // than trusted: one work-page read, paced like any other request in the run.
                     // A page that loads clears the flag and the work is processed as normal; a
                     // 404 or no answer keeps the skip.
+                    //
+                    // Not for a restricted work (fix round 1): anonymously AO3 sends its page to
+                    // sign-in, an answer that can never clear the flag, so the read would be spent
+                    // on every run. The run reads nothing signed in (owner 2026-10-07, below), so
+                    // the skip stands with no request and no pause; Work Detail's signed-in check
+                    // is where such a work heals.
+                    if (existing.ao3Unavailable && summary.isRestricted) {
+                        result.unavailable += 1
+                        progress?.invoke(result.copy())
+                        continue
+                    }
                     if (existing.ao3Unavailable) {
                         val verdict = workImporter.availability.confirm(existing.id)
                         if (verdict != io.github.cidy02.kudos.works.WorkAvailabilityCheck.Verdict.Present) {

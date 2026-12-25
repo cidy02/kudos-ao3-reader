@@ -67,7 +67,9 @@ class WorkImporter(
     private val pdfConverter get() = PDFWorkConverter(cacheDir)
 
     /** The one work-page read that may say a work is gone (iOS `WorkAvailability.confirm`, T-684). */
-    internal val availability = WorkAvailabilityCheck(workRepository) { metadataRepository.fetch(it) }
+    internal val availability = WorkAvailabilityCheck(workRepository) { workId, signedIn ->
+        if (signedIn == null) metadataRepository.fetch(workId) else metadataRepository.fetchSignedIn(workId, signedIn)
+    }
 
     /**
      * [markSaved] defaults true for the ordinary explicit-save/download callers.
@@ -167,8 +169,20 @@ class WorkImporter(
      * one), so a flag set by a download 404 alone heals: the download's 404 sends one work-page
      * read through [availability], and a page that loads clears the flag. A failure's
      * [WorkImportResult.Failure.preservation] says why no file came.
+     *
+     * [signedIn] is the reader's session, passed only from a page the reader opened (Work
+     * Detail); the availability check then reads the work page in it (see
+     * [WorkAvailabilityCheck.confirm]). The download itself stays anonymous. With
+     * [allowDownload] false (a restricted work, which the anonymous download cannot serve) no
+     * download is attempted; a flagged work is then checked once in the session, so a
+     * restricted work flagged by a download 404 alone heals as it does on iOS. Without a
+     * session that case makes no request at all.
      */
-    suspend fun preserveQueuedWork(work: SavedWork, allowDownload: Boolean = true): WorkImportResult {
+    suspend fun preserveQueuedWork(
+        work: SavedWork,
+        allowDownload: Boolean = true,
+        signedIn: io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient? = null
+    ): WorkImportResult {
         val attempt = workRepository.upsert(work.copy(lastPreservationAttemptAt = workRepository.currentInstant()))
         if (attempt.hasEpub && fileStore.workEpubExists(attempt.id)) {
             val preserved = workRepository.rewriteFresh(attempt.id) { fresh ->
@@ -180,8 +194,15 @@ class WorkImporter(
             return WorkImportResult.Success(preserved)
         }
         // A restricted listing may use an existing local EPUB, but never request a missing one.
-        if (!allowDownload) return WorkImportResult.Failure(
-            workRepository.upsert(attempt.copy(epubPreservationStatusRaw = "failed")), AO3Error.AuthenticationRequired)
+        if (!allowDownload) {
+            val failed = workRepository.upsert(attempt.copy(epubPreservationStatusRaw = "failed"))
+            if (!failed.ao3Unavailable || signedIn == null) {
+                return WorkImportResult.Failure(failed, AO3Error.AuthenticationRequired)
+            }
+            val outcome = outcomeFor(availability.confirm(failed.id, signedIn))
+            val fresh = workRepository.getWork(failed.id) ?: failed
+            return WorkImportResult.Failure(fresh, preservationError(outcome, AO3Error.AuthenticationRequired), outcome)
+        }
         val preserving = workRepository.upsert(attempt.copy(epubPreservationStatusRaw = "preserving"))
         return try {
             when (val result = downloadExisting(preserving)) {
@@ -192,15 +213,11 @@ class WorkImporter(
                 )))
                 is WorkImportResult.Failure -> {
                     val outcome = if (result.error == AO3Error.NotFound) {
-                        downloadNotFoundOutcome(work.id)
+                        downloadNotFoundOutcome(work.id, signedIn)
                     } else {
                         PreservationOutcome.Failed
                     }
-                    val error = if (outcome == PreservationOutcome.DownloadUnavailable) {
-                        AO3Error.Validation(PreservationOutcome.DOWNLOAD_UNAVAILABLE_MESSAGE)
-                    } else {
-                        result.error
-                    }
+                    val error = preservationError(outcome, result.error)
                     val fresh = workRepository.getWork(work.id) ?: preserving
                     WorkImportResult.Failure(
                         workRepository.upsert(fresh.copy(epubPreservationStatusRaw = "failed")), error, outcome
@@ -228,15 +245,30 @@ class WorkImporter(
      * work page can say that; until it does, nothing is recorded about availability. A page
      * proven present in the last ten minutes stands in for a second read.
      */
-    private suspend fun downloadNotFoundOutcome(workId: String): PreservationOutcome {
+    private suspend fun downloadNotFoundOutcome(
+        workId: String,
+        signedIn: io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient?
+    ): PreservationOutcome {
         val current = workRepository.getWork(workId)
         val verdict = if (current != null &&
             WorkAvailabilityCheck.wasRecentlyConfirmedPresent(current, workRepository.currentInstant())
         ) {
             WorkAvailabilityCheck.Verdict.Present
         } else {
-            availability.confirm(workId)
+            availability.confirm(workId, signedIn)
         }
+        return outcomeFor(verdict)
+    }
+
+    /** A live work's failure carries iOS's line, so no caller says "could not find that page". */
+    private fun preservationError(outcome: PreservationOutcome, otherwise: AO3Error): AO3Error =
+        if (outcome == PreservationOutcome.DownloadUnavailable) {
+            AO3Error.Validation(PreservationOutcome.DOWNLOAD_UNAVAILABLE_MESSAGE)
+        } else {
+            otherwise
+        }
+
+    private fun outcomeFor(verdict: WorkAvailabilityCheck.Verdict): PreservationOutcome {
         return when (verdict) {
             WorkAvailabilityCheck.Verdict.Deleted -> PreservationOutcome.NoLongerOnAO3
             WorkAvailabilityCheck.Verdict.Present -> {
