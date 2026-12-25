@@ -35,28 +35,45 @@ enum LibraryStoreOpener {
     /// store returns `.newerVersion` before `ModelContainer` opens that file.
     /// An older store is opened, which lightweight-migrates it. The saved searches of a
     /// `main` library go around that migration (`MainSavedSearchRescue`), and are back
-    /// before the container is returned. `freeBytes` and `step` are for tests.
+    /// before the container is returned. `freeBytes`, `probeCopyError` (thrown in place of
+    /// the probe's copy) and `step` are for tests.
     static func open(
         storeURL: URL? = nil,
         inMemory: Bool = false,
         freeBytes: Int? = nil,
+        probeCopyError: (any Error)? = nil,
         step: (MainSavedSearchRescue.Step) -> Void = { _ in }
     ) -> LibraryStoreOpenOutcome {
         let configuration = configuration(storeURL: storeURL, inMemory: inMemory)
         var rescuesSearches = false
-        if refusesExistingStore(configuration, rescuesSearches: &rescuesSearches) {
-            return refused()
+        var lacksSpace = false
+        func refuses() -> Bool {
+            rescuesSearches = false
+            lacksSpace = false
+            return refusesExistingStore(
+                configuration, freeBytes: freeBytes, probeCopyError: probeCopyError,
+                rescuesSearches: &rescuesSearches, lacksSpace: &lacksSpace
+            )
+        }
+        if refuses() {
+            return lacksSpace ? outOfSpace() : refused()
+        }
+        // On macOS a second process can open the library at the same time. Both would set
+        // the searches aside, or put them back twice. The lock is only taken when there
+        // is something to move, so a library that needs nothing gets no lock file.
+        var lock: RescueLock?
+        defer { lock?.unlock() }
+        if !configuration.isStoredInMemoryOnly, rescuesSearches
+            || FileManager.default.fileExists(atPath: MainSavedSearchRescue.fileURL(for: configuration.url).path) {
+            lock = RescueLock(beside: configuration.url)
+            // The other process may have moved the searches while this one waited.
+            if refuses() {
+                return lacksSpace ? outOfSpace() : refused()
+            }
         }
         do {
             if rescuesSearches {
-                do {
-                    try MainSavedSearchRescue.keepRollbackCopy(of: configuration.url, freeBytes: freeBytes)
-                } catch let error as CocoaError where error.code == .fileWriteOutOfSpace {
-                    // Nothing was changed yet. Not "a newer version": that sends the
-                    // reader looking for an update that does not exist.
-                    Log.library.error("No room for the library's rollback copy. Leaving it unchanged.")
-                    return .outOfSpace
-                }
+                try MainSavedSearchRescue.keepRollbackCopy(of: configuration.url, freeBytes: freeBytes)
                 step(.copyKept)
                 try MainSavedSearchRescue.setAside(at: configuration.url, step: step)
             }
@@ -69,7 +86,50 @@ enum LibraryStoreOpener {
             }
             return .opened(container)
         } catch {
-            return refused()
+            return isOutOfSpace(error) ? outOfSpace() : refused()
+        }
+    }
+
+    /// A full disk, as `FileManager`, POSIX or SQLite reports it, here or underneath.
+    static func isOutOfSpace(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        switch (nsError.domain, nsError.code) {
+        case (NSCocoaErrorDomain, CocoaError.Code.fileWriteOutOfSpace.rawValue),
+             (NSPOSIXErrorDomain, Int(ENOSPC)),
+             (NSSQLiteErrorDomain, Int(SQLITE_FULL)):
+            return true
+        default:
+            guard let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError else { return false }
+            return isOutOfSpace(underlying)
+        }
+    }
+
+    /// `flock` on `<store>.rescue.lock`, from the second probe through `putBack`. Nil when
+    /// the file cannot be opened or locked: the open goes on without it.
+    private struct RescueLock {
+        private let descriptor: Int32
+
+        init?(beside storeURL: URL) {
+            let descriptor = Darwin.open(storeURL.path + ".rescue.lock", O_RDWR | O_CREAT, 0o644)
+            guard descriptor >= 0 else {
+                Log.library.error("Library rescue lock could not be opened. Going on without it.")
+                return nil
+            }
+            var result: Int32
+            repeat {
+                result = flock(descriptor, LOCK_EX)
+            } while result != 0 && errno == EINTR
+            guard result == 0 else {
+                Log.library.error("Library rescue lock could not be taken. Going on without it.")
+                close(descriptor)
+                return nil
+            }
+            self.descriptor = descriptor
+        }
+
+        /// Closing the file releases the lock.
+        func unlock() {
+            close(descriptor)
         }
     }
 
@@ -113,8 +173,10 @@ enum LibraryStoreOpener {
     /// open it. A missing file is a first launch, not a refusal. An older
     /// store is not a refusal: SwiftData lightweight-migrates it. `rescuesSearches`
     /// becomes true for a `main` library with saved searches, rehearsed on the copy.
+    /// `lacksSpace` becomes true when a refusal is a full disk, not the store.
     private static func refusesExistingStore(
-        _ configuration: ModelConfiguration, rescuesSearches: inout Bool
+        _ configuration: ModelConfiguration, freeBytes: Int?, probeCopyError: (any Error)?,
+        rescuesSearches: inout Bool, lacksSpace: inout Bool
     ) -> Bool {
         guard !configuration.isStoredInMemoryOnly else { return false }
         let url = configuration.url
@@ -136,8 +198,10 @@ enum LibraryStoreOpener {
         let copyURL = directory.appendingPathComponent(url.lastPathComponent)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if let probeCopyError { throw probeCopyError }
             try copyStoreFiles(from: url, to: copyURL)
         } catch {
+            lacksSpace = isOutOfSpace(error)
             return true
         }
         let metadata: [String: Any]
@@ -175,7 +239,10 @@ enum LibraryStoreOpener {
         // lightweight migration drops it. Compare a copy with this schema, and
         // migrate that copy only when every table and column is already here or
         // is one an older Kudos is known to have written.
-        return !copyKeepsRows(copyURL, in: directory, rescuesSearches: &rescuesSearches)
+        return !copyKeepsRows(
+            copyURL, in: directory, storeURL: url, freeBytes: freeBytes,
+            rescuesSearches: &rescuesSearches, lacksSpace: &lacksSpace
+        )
     }
 
     /// True when `NSStoreModelVersionIdentifiers` contains a `Schema.Version`
@@ -226,7 +293,8 @@ enum LibraryStoreOpener {
     /// `copyURL` is the copy `refusesExistingStore` already made. This never
     /// opens the live store.
     private static func copyKeepsRows(
-        _ copyURL: URL, in directory: URL, rescuesSearches: inout Bool
+        _ copyURL: URL, in directory: URL, storeURL: URL, freeBytes: Int?,
+        rescuesSearches: inout Bool, lacksSpace: inout Bool
     ) -> Bool {
         // A table or column this schema lacks would be dropped by the migration
         // below. Refuse before that, unless an older Kudos is what wrote it.
@@ -237,11 +305,16 @@ enum LibraryStoreOpener {
         do {
             rescuesSearches = try MainSavedSearchRescue.isNeeded(at: copyURL, in: directory)
             if rescuesSearches {
+                // Besides this copy: the rehearsal's copy, then the rollback copy and the
+                // copy the rows are read from. Without the room one of those copies fails
+                // first, and the reader would be told a newer version wrote the library.
+                try MainSavedSearchRescue.requireRoom(2, for: storeURL, freeBytes: freeBytes)
                 try MainSavedSearchRescue.rehearse(at: copyURL)
             } else {
                 try withExtendedLifetime(currentContainer(at: copyURL)) {}
             }
         } catch {
+            lacksSpace = isOutOfSpace(error)
             return false
         }
         guard let after = sqliteEntityRowCount(at: copyURL), after >= before else { return false }
@@ -425,6 +498,13 @@ enum LibraryStoreOpener {
     private static func refused() -> LibraryStoreOpenOutcome {
         Log.library.error("Library store did not open. Leaving it unchanged.")
         return .newerVersion
+    }
+
+    /// Not "a newer version": that sends the reader looking for an update that does not
+    /// exist.
+    private static func outOfSpace() -> LibraryStoreOpenOutcome {
+        Log.library.error("No room to open the library. Leaving it unchanged.")
+        return .outOfSpace
     }
 }
 

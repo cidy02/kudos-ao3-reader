@@ -141,18 +141,11 @@ enum MainSavedSearchRescue {
     }
 
     /// One full copy of the untouched store. It gets its final name only when complete.
-    /// A later attempt keeps it: by then the store may have lost its searches. The free
-    /// space counts what iOS would clear for it, as the plain capacity key does not.
+    /// A later attempt keeps it: by then the store may have lost its searches.
     static func keepRollbackCopy(of storeURL: URL, freeBytes: Int? = nil) throws {
         if let age = rollbackCopyAge(of: storeURL), age < rollbackLifetime { return }
         let manager = FileManager.default
-        let size = try ["", "-wal", "-shm", "-journal"].map { storeURL.path + $0 }
-            .filter(manager.fileExists)
-            .reduce(0) { try $0 + (manager.attributesOfItem(atPath: $1)[.size] as? Int ?? 0) }
-        let free = try freeBytes ?? Int(storeURL.deletingLastPathComponent()
-            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage ?? 0)
-        guard free > size else { throw CocoaError(.fileWriteOutOfSpace) }
+        try requireRoom(1, for: storeURL, freeBytes: freeBytes)
         let final = rollbackDirectory(for: storeURL)
         let partial = URL(fileURLWithPath: final.path + ".partial", isDirectory: true)
         try? manager.removeItem(at: partial)
@@ -167,6 +160,20 @@ enum MainSavedSearchRescue {
             try? manager.removeItem(at: partial)
             throw error
         }
+    }
+
+    /// Throws `fileWriteOutOfSpace` unless more than `copies` times the store's size is
+    /// free beside it. The free space counts what iOS would clear for it, as the plain
+    /// capacity key does not.
+    static func requireRoom(_ copies: Int, for storeURL: URL, freeBytes: Int? = nil) throws {
+        let manager = FileManager.default
+        let size = try ["", "-wal", "-shm", "-journal"].map { storeURL.path + $0 }
+            .filter(manager.fileExists)
+            .reduce(0) { try $0 + (manager.attributesOfItem(atPath: $1)[.size] as? Int ?? 0) }
+        let free = try freeBytes ?? Int(storeURL.deletingLastPathComponent()
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage ?? 0)
+        guard free > copies * size else { throw CocoaError(.fileWriteOutOfSpace) }
     }
 
     static func removeExpiredRollbackCopy(of storeURL: URL) {
@@ -186,15 +193,24 @@ enum MainSavedSearchRescue {
     /// keeps changing is refused with every row still in it. The file is read again after
     /// the table on each try: another copy of Kudos opening the library at the same time
     /// writes its file before it deletes the rows, so a table found empty has them there.
+    /// The file this call wrote is not read back: it holds what this call read, and a
+    /// search deleted from the table since would come back.
     @discardableResult
     static func setAside(at storeURL: URL, step: (Step) -> Void = { _ in }) throws -> [Row] {
+        var earlier: [Row] = []
+        var written: UUID?
         for _ in 1...3 {
             let exported = try oldRows(at: storeURL)
-            let earlier = try earlierRows(beside: storeURL)
+            if let found = try earlierFile(beside: storeURL), found.id != written {
+                let known = Set(earlier.map(\.id))
+                earlier += found.rows.filter { !known.contains($0.id) }
+            }
             var rows = exported.rows
             let ids = Set(rows.map(\.id))
             rows += earlier.filter { !ids.contains($0.id) }
-            try write(File(rows: rows), to: fileURL(for: storeURL))
+            let contents = File(rows: rows)
+            try write(contents, to: fileURL(for: storeURL))
+            written = contents.id
             step(.fileWritten)
             if try deleteRows(ifStill: exported.raw, at: storeURL) {
                 step(.rowsDeleted)
@@ -204,17 +220,17 @@ enum MainSavedSearchRescue {
         throw CocoaError(.fileWriteUnknown)
     }
 
-    /// What a file from an earlier run holds.
-    private static func earlierRows(beside storeURL: URL) throws -> [Row] {
+    /// A file from an earlier run or another copy of Kudos. Nil for none, or a used one.
+    private static func earlierFile(beside storeURL: URL) throws -> File? {
         let file = fileURL(for: storeURL)
-        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         // An earlier run stopped, and a `main` build may have saved searches since.
         // The file can hold the only copy of the earlier ones. Known limit: one deleted
         // in that `main` build comes back once. One too many is the safe side.
-        if let earlier = try? load(file) { return isUsed(earlier.id, at: storeURL) ? [] : earlier.rows }
+        if let earlier = try? load(file) { return isUsed(earlier.id, at: storeURL) ? nil : earlier }
         let aside = URL(fileURLWithPath: file.path + ".unreadable-\(UUID().uuidString)")
         try FileManager.default.moveItem(at: file, to: aside)
-        return []
+        return nil
     }
 
     private static func write(_ contents: File, to file: URL) throws {

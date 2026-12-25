@@ -809,6 +809,56 @@ extension LibraryStoreOpenerTests {
         try expectRefusedUnchanged(storeURL, in: directory)
     }
 
+    /// Reviewer's case: room for the rollback copy alone. The rehearsal's copies did not fit,
+    /// and the reader was told a newer version wrote the library.
+    @Test func noRoomForTheWholeRescueSaysSoAndKeepsBytes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeMainStore(at: storeURL, searches: 2)
+        let size = try ["", "-wal", "-shm", "-journal"].map { storeURL.path + $0 }
+            .filter(FileManager.default.fileExists)
+            .reduce(0) { try $0 + (FileManager.default.attributesOfItem(atPath: $1)[.size] as? Int ?? 0) }
+        let before = try digest(directory)
+        switch LibraryStoreOpener.open(storeURL: storeURL, freeBytes: 2 * size) {
+        case .outOfSpace:
+            break
+        case .opened:
+            Issue.record("opened without room for the rehearsal")
+        case .newerVersion:
+            Issue.record("told the reader a newer version wrote the library")
+        }
+        #expect(try digest(directory) == before)
+    }
+
+    /// Reviewer's case: the probe copies every library before anything else, so on a full
+    /// disk its copy fails first. Thrown in place of that copy, as a full disk throws it.
+    @Test(arguments: [false, true])
+    func aProbeCopyThatDoesNotFitSaysSoAndKeepsBytes(asPOSIX: Bool) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeMainStore(at: storeURL, searches: 1)
+        let before = try digest(directory)
+        let error: any Error = asPOSIX ? POSIXError(.ENOSPC) : CocoaError(.fileWriteOutOfSpace)
+        switch LibraryStoreOpener.open(storeURL: storeURL, probeCopyError: error) {
+        case .outOfSpace:
+            break
+        case .opened:
+            Issue.record("opened without the probe's copy")
+        case .newerVersion:
+            Issue.record("told the reader a newer version wrote the library")
+        }
+        #expect(try digest(directory) == before)
+        // Any other failure of that copy is still the newer-version screen.
+        guard case .newerVersion = LibraryStoreOpener.open(
+            storeURL: storeURL, probeCopyError: CocoaError(.fileReadNoPermission)
+        ) else {
+            Issue.record("a copy that failed for another reason did not refuse")
+            return
+        }
+    }
+
     @Test func onlyMainsShapeEntersTheRescue() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -934,6 +984,57 @@ extension LibraryStoreOpenerTests {
         #expect(isInterleaved)
         guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
         #expect(try savedSearches(in: container) == expected)
+    }
+
+    /// Reviewer's case: a search deleted between this copy's write and its delete. The retry
+    /// read the file this copy had just written as one from an earlier run, and the
+    /// deleted search came back.
+    @Test func aSearchDeletedAfterTheFileWasWrittenStaysDeleted() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        var expected = try writeMainStore(at: storeURL, searches: 2)
+        let deleted = try #require(expected.values.first { $0.name == "Search 1" })
+        expected[deleted.id] = nil
+        var isDeleted = false
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL) { step in
+            guard step == .fileWritten, !isDeleted else { return }
+            isDeleted = true
+            do {
+                try execute("DELETE FROM ZSAVEDSEARCH WHERE ZNAME = 'Search 1'", at: storeURL)
+            } catch {
+                Issue.record("delete: \(error)")
+            }
+        }
+        #expect(isDeleted)
+        guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
+        #expect(try savedSearches(in: container) == expected)
+        #expect(try savedSearches(in: openedContainer(storeURL)) == expected)
+    }
+
+    /// Reviewer's case: two processes on macOS moved the same searches at once, and each
+    /// put them back. A second open of the lock file stands in for the other process.
+    @Test func everyStepOfTheRescueHoldsTheLockAndLetsItGo() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let expected = try writeMainStore(at: storeURL, searches: 2)
+        let lockPath = storeURL.path + ".rescue.lock"
+        func isLockedElsewhere() -> Bool {
+            let descriptor = Darwin.open(lockPath, O_RDWR)
+            guard descriptor >= 0 else { return false }
+            defer { close(descriptor) }
+            return flock(descriptor, LOCK_EX | LOCK_NB) != 0
+        }
+        var locked: [Rescue.Step] = []
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL) { step in
+            if isLockedElsewhere() { locked.append(step) }
+        }
+        guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
+        #expect(locked == Rescue.Step.allCases)
+        #expect(try savedSearches(in: container) == expected)
+        #expect(FileManager.default.fileExists(atPath: lockPath))
+        #expect(!isLockedElsewhere())
     }
 
     /// Every export is out of date by the time its rows would go, so none of them go.
