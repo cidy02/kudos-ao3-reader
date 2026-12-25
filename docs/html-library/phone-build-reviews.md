@@ -1206,6 +1206,24 @@ macOS VoiceOver announcements; an EPUB sent for an HTML-read work gives no notic
 Keep offline off doesn't stop an add-to-queue run; queue runs don't stop after refusals in a
 row; Keep offline runs stop silently; "Needs restore" for a work never downloaded.
 
+## Round 28 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 27 | 0 | 0 | 4 |
+| Build sweep of everything since the Mac's build of 8443cf8 | 0 | 0 | 0 |
+| First day on the phone | (stopped early by a usage limit) | | |
+| How new chapters are found and fetched | 0 | 1 | 6 |
+
+The build sweep found no build error in the 29 files changed since the Mac last built.
+Fixed in the commit after 270f0e8: opening an EPUB work from Home marked new chapters seen;
+Update on an HTML copy counted chapters it didn't hold, or counted an EPUB that came instead;
+already-offline works counted as waiting.
+
+Left (P2): a copy's own chapter count isn't kept per copy, so with both copies the badge
+follows the newer one; the HTML reader has no "new chapters on AO3" line at the end; waiting
+works don't redraw when a run stops early; the switch seeds against the known count.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
