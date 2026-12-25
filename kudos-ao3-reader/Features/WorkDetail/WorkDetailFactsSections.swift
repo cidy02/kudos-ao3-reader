@@ -55,27 +55,32 @@ private struct WorkDetailMyCopyCell: View {
 extension WorkDetailView {
     // MARK: Stats
 
-    /// The nine-figure card under the Resume card. Kudos carries a filled heart
-    /// once the reader has given them: what this device recorded
-    /// (`SavedWork.hasGivenKudos`, set by `markKudosGiven`), or the give this
-    /// screen's own actions model just made, which the saved record may not
-    /// hold yet.
+    /// The nine-figure card. Kudos carries a filled heart once the reader has
+    /// given them: what this device recorded (`SavedWork.hasGivenKudos`, set by
+    /// `markKudosGiven`), or this session's own tap, which the saved record may
+    /// not hold yet.
+    var kudosStatsCard: some View {
+        WorkDetailKudosStatsCard(workID: ao3WorkID, kudos: displayKudos, actions: workActions) { kudos, phase in
+            WorkDetailStats.cells(
+                words: displayWords,
+                chapters: displayChapters,
+                kudos: kudos,
+                kudosGiven: localWork?.hasGivenKudos ?? false,
+                kudosPhase: phase,
+                hits: displayHits,
+                comments: displayComments,
+                bookmarks: displayBookmarks,
+                published: displayPublishedDate,
+                updated: displayUpdatedDate,
+                language: displayLanguage
+            )
+        }
+    }
+
+    /// The stats card under the Resume card.
     var statsSection: some View {
-        let givenNow = ao3WorkID.map { workActions.kudosGivenWorkID == $0 } ?? false
-        let cells = WorkDetailStats.cells(
-            words: displayWords,
-            chapters: displayChapters,
-            kudos: displayKudos,
-            kudosGiven: (localWork?.hasGivenKudos ?? false) || givenNow,
-            hits: displayHits,
-            comments: displayComments,
-            bookmarks: displayBookmarks,
-            published: displayPublishedDate,
-            updated: displayUpdatedDate,
-            language: displayLanguage
-        )
-        return Section {
-            WorkDetailStatsCard(cells: cells)
+        Section {
+            kudosStatsCard
                 .pageBodyRow(top: 14)
         }
     }

@@ -83,7 +83,7 @@ struct AO3WorkActionsTopRow: View {
 
     var body: some View {
         MenuTopRow {
-            let isGiven = hasGivenKudos || actions.kudosGivenWorkID == workID
+            let kudos = actions.kudosPhase(workID: workID, auth: auth, saved: hasGivenKudos)
             Button {
                 actions.giveKudos(
                     workID: workID,
@@ -92,14 +92,14 @@ struct AO3WorkActionsTopRow: View {
                 )
             } label: {
                 Label(
-                    isGiven ? "Kudos Given" : "Kudos",
-                    systemImage: MenuTopRowRules.kudosSymbol(isGiven: isGiven)
+                    kudos.title,
+                    systemImage: MenuTopRowRules.kudosSymbol(isGiven: kudos.isFilled)
                 )
             }
-            .disabled(actions.isWorking || isGiven)
-            .tint(isGiven ? accentFill : Color.primary)
-            .accessibilityLabel(isGiven ? "Kudos given" : "Give Kudos")
-            .accessibilityAddTraits(isGiven ? [.isSelected] : [])
+            .disabled(actions.isWorking || kudos.isFilled)
+            .tint(kudos.isFilled ? accentFill : Color.primary)
+            .accessibilityLabel(kudos.actionLabel)
+            .accessibilityAddTraits(kudos == .given ? [.isSelected] : [])
 
             let isBookmarked = actions.isBookmarked(workID: workID, auth: auth)
             Button { actions.startBookmark(workID: workID, auth: auth) } label: {

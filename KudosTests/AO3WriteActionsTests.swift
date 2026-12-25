@@ -1278,6 +1278,33 @@ struct AO3WriteActionsTests {
         #expect(WorkSubscribeStub.recordedMethods() == ["GET", "POST", "GET", "POST", "GET", "POST"])
     }
 
+    /// Through the real `giveKudos`, so its two success messages are what decides the count.
+    @MainActor
+    @Test func onlyANewKudosRaisesTheCount() async throws {
+        let auth = await makeSignedInAuth(username: "alice")
+        let model = AO3WorkActionsModel(using: stubWorkClient(), kudosLedger: KudosLedger())
+        for workID in [41, 42] { model.kudosLedger.noteShownCount(10, workID: workID) }
+
+        WorkSubscribeStub.reset(html: focusedReplyFormHTML, postStatus: 201, postBody: "{}")
+        model.giveKudos(workID: 41, auth: auth)
+        await model.waitForCurrentTask()
+        #expect(model.kudosPhase(workID: 41, auth: auth, saved: false) == .given)
+        #expect(model.kudosLedger.count(fetched: 10, workID: 41) == 11)
+        // AO3's own number takes over once it has caught up.
+        #expect(model.kudosLedger.count(fetched: 11, workID: 41) == 11)
+        #expect(model.kudosLedger.count(fetched: 15, workID: 41) == 15)
+
+        WorkSubscribeStub.reset(
+            html: focusedReplyFormHTML, postStatus: 422,
+            postBody: #"{"errors":{"ip_address":["You have already left kudos here. :)"]}}"#
+        )
+        model.giveKudos(workID: 42, auth: auth)
+        await model.waitForCurrentTask()
+        #expect(model.kudosPhase(workID: 42, auth: auth, saved: false) == .given)
+        #expect(model.kudosLedger.count(fetched: 10, workID: 42) == 10)
+        #expect(model.writeSuccesses == 2)
+    }
+
     @MainActor
     @Test func refreshingMetadataRecordsAnObservedChapterAndKnownKudos() async throws {
         let auth = await makeSignedInAuth(username: "alice")

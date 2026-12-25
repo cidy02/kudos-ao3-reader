@@ -388,14 +388,17 @@ struct ReaderView: View {
 
     private var endOfWorkCard: some View {
         let ao3ID = WorkTags.ao3WorkID(from: work.sourceURL)
+        let kudos = ao3ID.map {
+            workActions.kudosPhase(workID: $0, auth: auth, saved: work.hasGivenKudos)
+        } ?? .notGiven
         return ReaderEndCard(
             title: work.title,
             isComplete: work.isComplete,
             log: .init(durationSeconds: endCardDuration),
             isFinished: work.isFinished,
             showsAO3Actions: ao3ID != nil,
-            kudosGiven: work.hasGivenKudos,
-            kudosEnabled: !workActions.isWorking && !work.hasGivenKudos,
+            kudos: kudos,
+            kudosEnabled: workActions.kudosEnabled(kudos),
             isBookmarked: ao3ID.map { workActions.isBookmarked(workID: $0, auth: auth) } ?? false,
             bookmarkEnabled: !workActions.isWorking,
             upNext: ReaderEndOfWorkFacts.findUpNext(

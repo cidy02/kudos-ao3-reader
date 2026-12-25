@@ -12,7 +12,7 @@ struct ReaderEndCard: View {
     var isFinished: Bool = false
     /// Kudos and Comment exist only for a work that has an AO3 page.
     var showsAO3Actions: Bool = true
-    var kudosGiven: Bool = false
+    var kudos: KudosPhase = .notGiven
     var kudosEnabled: Bool = true
     var isBookmarked: Bool = false
     var bookmarkEnabled: Bool = true
@@ -36,9 +36,6 @@ struct ReaderEndCard: View {
 
     @Environment(\.accentFill) private var fill
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    #if os(macOS)
-    @State private var gaveKudos = false
-    #endif
     @ScaledMetric(relativeTo: .title) private var headingSize: CGFloat = 30
 
     /// "Read in 1 h 20 min over 3 evenings · moved to Finished", or nil when there is nothing to say.
@@ -53,6 +50,19 @@ struct ReaderEndCard: View {
     static func upNextButtonCopy(for nextWork: SavedWork) -> (title: String, accessibilityLabel: String) {
         let title = QueueUpNextAction.title(for: nextWork)
         return (title, "\(title) reading \(nextWork.title)")
+    }
+
+    /// Why the kudos did not go through, beside its Try Again rather than in an alert.
+    @ViewBuilder
+    private var kudosFailure: some View {
+        if showsAO3Actions, let message = kudos.failureMessage {
+            Text("Kudos not sent. " + message)
+                .font(.footnote)
+                .foregroundStyle(.secondaryInk)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+        }
     }
 
     #if os(iOS)
@@ -103,6 +113,7 @@ struct ReaderEndCard: View {
                 ReaderChapterEndNote(note: note)
             }
             reactions
+            kudosFailure
             continuation
         }
     }
@@ -114,11 +125,12 @@ struct ReaderEndCard: View {
         return layout {
             if showsAO3Actions {
                 ReaderEndSecondaryButton(
-                    title: kudosGiven ? ReaderEndCopy.kudosButtonTitle(given: true) : "Kudos",
-                    systemImage: kudosGiven ? "heart.fill" : "heart",
-                    label: ReaderEndCopy.kudosButtonTitle(given: kudosGiven),
-                    isEnabled: kudosEnabled && !kudosGiven,
-                    isSelected: kudosGiven,
+                    title: kudos.title,
+                    systemImage: "heart",
+                    label: kudos.actionLabel,
+                    isEnabled: kudosEnabled,
+                    isSelected: kudos == .given,
+                    kudos: kudos,
                     action: onKudos
                 )
                 ReaderEndSecondaryButton(
@@ -294,6 +306,8 @@ struct ReaderEndCard: View {
                 secondaryActions
             }
 
+            kudosFailure
+
             if showsSubscribeButton {
                 Text("Subscribed works show new chapters on Home.")
                     .font(.footnote)
@@ -324,17 +338,12 @@ struct ReaderEndCard: View {
     }
 
     private var kudosButton: some View {
-        Button {
-            gaveKudos = true
-            onKudos()
-        } label: {
+        Button(action: onKudos) {
             HStack(spacing: 8) {
-                Image(systemName: kudosGiven ? "heart.fill" : "heart")
+                KudosHeart(phase: kudos)
                     .font(.system(size: 18, weight: .semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .modifier(ReaderEndActionBounce(isOn: kudosGiven, acted: gaveKudos))
-                    .animation(unlessReduced: .snappy, value: kudosGiven)
-                Text(ReaderEndCopy.kudosButtonTitle(given: kudosGiven))
+                Text(kudos.failureMessage == nil
+                    ? ReaderEndCopy.kudosButtonTitle(given: kudos == .given) : kudos.title)
                     .font(.headline)
             }
             .frame(maxWidth: .infinity)
@@ -344,9 +353,9 @@ struct ReaderEndCard: View {
         .buttonStyle(.plain)
         .foregroundStyle(ThemeManager.label(on: fill))
         .background(fill, in: SubjectMetrics.controlShape(dynamicTypeSize))
-        .disabled(!kudosEnabled || kudosGiven)
+        .disabled(!kudosEnabled)
         .minimumHitTarget()
-        .accessibilityLabel(ReaderEndCopy.kudosButtonTitle(given: kudosGiven))
+        .accessibilityLabel(kudos.actionLabel)
     }
 
     @ViewBuilder
@@ -363,13 +372,14 @@ struct ReaderEndCard: View {
         laidOut {
             if showsSubscribeButton {
                 ReaderEndSecondaryButton(
-                    title: "Kudos",
-                    systemImage: kudosGiven ? "heart.fill" : "heart",
-                    label: ReaderEndCopy.kudosButtonTitle(given: kudosGiven),
+                    title: kudos.failureMessage == nil ? "Kudos" : kudos.title,
+                    systemImage: "heart",
+                    label: kudos.actionLabel,
                     font: font,
-                    isEnabled: kudosEnabled && !kudosGiven,
-                    isSelected: kudosGiven,
+                    isEnabled: kudosEnabled,
+                    isSelected: kudos == .given,
                     isCompact: threeAcross,
+                    kudos: kudos,
                     action: onKudos
                 )
             } else if offersSubscribe && showsAO3Actions && isSubscribed {
@@ -489,6 +499,8 @@ struct ReaderEndSecondaryButton: View {
     var isEnabled: Bool = true
     var isSelected: Bool = false
     var isCompact: Bool = false
+    /// Set on the kudos button: its heart is `KudosHeart`, not `systemImage`.
+    var kudos: KudosPhase?
     let action: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -504,11 +516,7 @@ struct ReaderEndSecondaryButton: View {
                 ? AnyLayout(HStackLayout(spacing: 10))
                 : AnyLayout(VStackLayout(spacing: 5))
             layout {
-                Image(systemName: systemImage)
-                    .font(.body.weight(.semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .modifier(ReaderEndActionBounce(isOn: isSelected, acted: acted))
-                    .animation(unlessReduced: .snappy, value: systemImage)
+                glyph.font(.body.weight(.semibold))
                 Text(title)
                     .font(.footnote.weight(.semibold))
                     .multilineTextAlignment(.center)
@@ -523,11 +531,7 @@ struct ReaderEndSecondaryButton: View {
             .contentShape(Rectangle())
             #else
             HStack(spacing: isCompact ? 5 : 7) {
-                Image(systemName: systemImage)
-                    .font(.system(size: isCompact ? 17 : 18, weight: .semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .modifier(ReaderEndActionBounce(isOn: isSelected, acted: acted))
-                    .animation(unlessReduced: .snappy, value: systemImage)
+                glyph.font(.system(size: isCompact ? 17 : 18, weight: .semibold))
                 Text(title)
                     .font(font)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
@@ -547,6 +551,18 @@ struct ReaderEndSecondaryButton: View {
         .minimumHitTarget()
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var glyph: some View {
+        if let kudos {
+            KudosHeart(phase: kudos)
+        } else {
+            Image(systemName: systemImage)
+                .contentTransition(.symbolEffect(.replace))
+                .modifier(ReaderEndActionBounce(isOn: isSelected, acted: acted))
+                .animation(unlessReduced: .snappy, value: systemImage)
+        }
     }
 }
 
