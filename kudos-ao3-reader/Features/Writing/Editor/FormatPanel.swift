@@ -117,13 +117,20 @@ struct FormatPanel: View {
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
+            .sheetOriginDestination(Self.linkOrigin)
         }
         .sheet(isPresented: $showingImageForm) {
             FormatImageFormSheet(onCommand: onCommand)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .sheetOriginDestination(Self.imageOrigin)
         }
+        .sheetOriginScope()
     }
+
+    /// The Insert rows that open a form, which the form grows out of.
+    private static let linkOrigin = "link"
+    private static let imageOrigin = "image"
 
     // MARK: - Paragraph section
 
@@ -331,7 +338,8 @@ extension FormatPanel {
                     subtitle: state.isInLink
                         ? "Edit or remove this link"
                         : "Add, edit or remove a link",
-                    systemImage: "link"
+                    systemImage: "link",
+                    origin: Self.linkOrigin
                 ) {
                     showingLinkForm = true
                 }
@@ -347,7 +355,8 @@ extension FormatPanel {
                 insertButtonRow(
                     title: "Image from a Web Address",
                     subtitle: "Address, description and size; AO3 doesn’t host images",
-                    systemImage: "photo"
+                    systemImage: "photo",
+                    origin: Self.imageOrigin
                 ) {
                     showingImageForm = true
                 }
@@ -410,6 +419,7 @@ extension FormatPanel {
         subtitle: String,
         systemImage: String,
         trailingText: String? = nil,
+        origin: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -421,6 +431,7 @@ extension FormatPanel {
             )
         }
         .buttonStyle(.plain)
+        .sheetOrigin(origin)
         .accessibilityLabel("\(title). \(subtitle)")
     }
 
