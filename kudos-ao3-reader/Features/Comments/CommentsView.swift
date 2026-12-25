@@ -63,6 +63,7 @@ struct CommentsView: View {
     private struct PendingDelete {
         let comment: AO3Comment
         let generation: Int
+        let origin: CommentDeleteOrigin
     }
 
     let workID: Int
@@ -94,8 +95,10 @@ struct CommentsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .caption) private var noteSize: CGFloat = 11.5
     @ScaledMetric(relativeTo: .footnote) private var writeCommentButtonSize: CGFloat = 14
+    @ScaledMetric(relativeTo: .body) private var skeletonRowHeight: CGFloat = CommentSkeletonRow.defaultHeight
 
     @State private var model: CommentsModel
+    @State private var handoff = LoadingHandoffModel()
     @State private var showingChapterPicker = false
     @State private var showingLogin = false
     @State private var pendingDelete: PendingDelete?
@@ -200,7 +203,18 @@ struct CommentsView: View {
                 Section {
                     compactWorkRow.pageBodyRow(top: 8, gutter: gutter)
                     if model.page != nil {
-                        metaLine(figures).pageBodyRow(top: 10, gutter: gutter)
+                        metaLine(figures)
+                            // Not the list's first row: that one carries the
+                            // waiting line and VoiceOver's focus.
+                            .handoffRow(handoff, phase: loadingPhase, index: 1, count: 2) { metaLineSkeleton }
+                            .pageBodyRow(top: 10, gutter: gutter)
+                    } else if loadingPhase == .loading {
+                        // Its place is kept, so the rows under it do not move when
+                        // the counts arrive.
+                        metaLineSkeleton
+                            .environment(\.skeletonPulseSource, handoff)
+                            .opacity(handoff.stage(for: .loading) == .skeleton ? 1 : 0)
+                            .pageBodyRow(top: 10, gutter: gutter)
                     }
                     filterRail.pageBodyRow(top: 10, gutter: gutter)
                     headerDivider.pageBodyRow(top: 14, gutter: gutter)
@@ -413,10 +427,11 @@ struct CommentsView: View {
                     rootID: route.commentID,
                     model: model,
                     privacyTarget: { privacyTarget },
-                    handlers: threadHandlers(scrollProxy: proxy),
+                    handlers: threadHandlers(scrollProxy: proxy, menuOrigin: .threadMenu),
                     // A "Parent Thread" pointing above the pushed subtree pops back
                     // here; the list is the only place that can resolve it.
-                    onFocusOutsideSubtree: { scrollToComment($0, proxy: proxy) }
+                    onFocusOutsideSubtree: { scrollToComment($0, proxy: proxy) },
+                    deleteQuestion: deleteQuestion(.threadMenu)
                 )
             }
             .navigationDestination(item: $readerDestination) { destination in
@@ -432,6 +447,13 @@ struct CommentsView: View {
     /// Split out of `commentsBody`'s chain, which the type checker could no longer solve in one piece.
     private func withPresentations(_ content: some View) -> some View {
         content
+            .loadingHandoff(
+                handoff,
+                phase: loadingPhase,
+                sectionName: "Comments",
+                waitingOnAO3: model.pacingWait.isWaiting,
+                refreshWaiting: { model.pacingWait.refresh() }
+            )
             .sheet(isPresented: composerBinding, onDismiss: {
                 // When this CommentsView is itself modal, the outer sheet/full-screen
                 // presenter (`CommentsSheetModifier`) is the one that fires a queued
@@ -632,7 +654,30 @@ struct CommentsView: View {
         scrollToComment(commentID, proxy: proxy)
     }
 
-    private func threadHandlers(scrollProxy: ScrollViewProxy) -> CommentThreadHandlers {
+    private func askToDelete(_ comment: AO3Comment, from origin: CommentDeleteOrigin) {
+        guard privacy.allows(privacyTarget),
+              let current = model.deletableComment(comment, auth: auth) else { return }
+        pendingDelete = PendingDelete(
+            comment: current,
+            generation: auth.sessionGeneration,
+            origin: origin
+        )
+    }
+
+    /// What the "…" buttons of one screen show their question from. The list and the
+    /// pushed thread can both hold the same comment, so each asks only for its own.
+    private func deleteQuestion(_ origin: CommentDeleteOrigin) -> CommentDeleteQuestion {
+        guard let pending = pendingDelete, pending.origin == origin else { return .none }
+        return CommentDeleteQuestion(
+            commentID: pending.comment.id,
+            confirm: { delete(pending) },
+            dismiss: { pendingDelete = nil }
+        )
+    }
+
+    private func threadHandlers(
+        scrollProxy: ScrollViewProxy, menuOrigin: CommentDeleteOrigin = .listMenu
+    ) -> CommentThreadHandlers {
         CommentThreadHandlers(
             onReply: {
                 guard privacy.allows(privacyTarget) else { return }
@@ -642,21 +687,15 @@ struct CommentsView: View {
                 guard privacy.allows(privacyTarget) else { return }
                 model.startEditing($0, auth: auth)
             },
-            onDelete: { comment in
-                guard privacy.allows(privacyTarget),
-                      let current = model.deletableComment(comment, auth: auth) else { return }
-                pendingDelete = PendingDelete(
-                    comment: current,
-                    generation: auth.sessionGeneration
-                )
-            },
+            onDelete: { askToDelete($0, from: .row) },
             onCopyLink: { copyLink($0) },
             onFocusThread: { openThread($0) },
             chapterSpineIndex: { chapterSpineIndex(for: $0) },
             onGoToChapter: { openReader(atChapterFor: $0) },
             onRequestLogin: { showingLogin = true },
             onOpenAuthor: openAuthor,
-            onMute: beginMute
+            onMute: beginMute,
+            onDeleteFromMenu: { askToDelete($0, from: menuOrigin) }
         )
     }
 
@@ -875,6 +914,10 @@ struct CommentsView: View {
         return text
     }
 
+    private var metaLineSkeleton: some View {
+        SkeletonLineBox(font: .footnote, height: 11, width: 220).skeletonShimmer()
+    }
+
     private var headerDivider: some View {
         // In a VStack: a Divider follows its parent stack's axis, and the row lays out horizontally.
         VStack(spacing: 0) { Divider() }
@@ -982,31 +1025,33 @@ struct CommentsView: View {
 
     // MARK: Content
 
+    private var loadingPhase: LoadingHandoffPhase {
+        CommentsLoading.phase(
+            model.phase, hasPage: model.page != nil, isEmpty: model.displayThreads.isEmpty
+        )
+    }
+
+    private var failureMessage: String {
+        if case let .failed(message) = model.phase { return message }
+        return ""
+    }
+
     @ViewBuilder
     private func contentSections(
         scrollProxy: ScrollViewProxy, figures: LoadedFigures
     ) -> some View {
-        switch model.phase {
-        case .idle, .loading:
-            Section {
-                ForEach(0..<4, id: \.self) { _ in
-                    CommentSkeletonRow()
-                        .listRowInsets(EdgeInsets(
-                            top: CommentThreadGeometry.rowTopPadding,
-                            leading: CommentThreadGeometry.sideMargin,
-                            bottom: 0,
-                            trailing: CommentThreadGeometry.sideMargin
-                        ))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-            }
-        case let .failed(message):
+        let phase = loadingPhase
+        let count = handoff.skeletonCount(key: nil, rowHeight: skeletonRowHeight)
+        let noticeRows = model.keptCopyNotice == nil ? 0 : 1
+        switch phase {
+        case .loading:
+            EmptyView()
+        case .failed:
             Section {
                 ContentUnavailableView {
                     Label("Couldn't Load Comments", systemImage: "bubble.left.and.exclamationmark.bubble.right")
                 } description: {
-                    Text(message)
+                    Text(failureMessage)
                 } actions: {
                     Button("Try Again") {
                         Task {
@@ -1016,19 +1061,21 @@ struct CommentsView: View {
                     }
                     .buttonStyle(.kudosPrimary)
                 }
+                .handoffRow(handoff, phase: phase, index: 0, count: count) { CommentSkeletonRow() }
             }
             .cardRow()
-        case .loaded:
+        case .empty, .loaded:
             if let notice = model.keptCopyNotice {
-                staleBanner(notice)
+                keptCopyBanner(notice, phase: phase, count: count)
             }
-            if model.displayThreads.isEmpty {
+            if phase == .empty {
                 Section {
                     ContentUnavailableView(
                         "No Comments Yet",
                         systemImage: "bubble.left",
                         description: Text("You can be the first to comment on this work.")
                     )
+                    .handoffRow(handoff, phase: phase, index: noticeRows, count: count) { CommentSkeletonRow() }
                 }
                 .cardRow()
             } else {
@@ -1037,7 +1084,7 @@ struct CommentsView: View {
                 // One flat, lazy ForEach over rows the model already resolved —
                 // no nested ForEach and no per-pass allocation, so a swipe
                 // re-evaluating this body stays cheap.
-                ForEach(model.conversationRows) { row in
+                ForEach(Array(model.conversationRows.enumerated()), id: \.element.id) { index, row in
                     CommentConversationRow(
                         item: row.item,
                         workAuthors: model.workAuthors,
@@ -1053,16 +1100,32 @@ struct CommentsView: View {
                         ancestorIDs: row.ancestorIDs,
                         onExpand: { model.expandReplies(rootID: row.rootID) },
                         onContinueThread: { openThread(row.rootID) },
-                        onToggleCollapse: { model.toggleCollapsed(rootID: row.rootID) }
+                        onToggleCollapse: { model.toggleCollapsed(rootID: row.rootID) },
+                        handoff: CommentRowHandoff(
+                            model: handoff, phase: phase, index: index + noticeRows, count: count
+                        )
                     )
                     .commentSwipeActions(comment: row.item.actionableComment)
                 }
                 .environment(\.commentHighlightID, highlightedCommentID)
                 .environment(\.commentThreadHandlers, threadHandlers(scrollProxy: scrollProxy))
-                if let page = model.page, page.totalPages > 1 {
-                    paginationSection(page)
-                }
+                .environment(\.commentDeleteQuestion, deleteQuestion(.listMenu))
             }
+        }
+        LoadingHandoffSkeletonRows(
+            handoff, phase: phase, sectionName: "Comments", count: count,
+            landed: noticeRows + (phase == .loaded ? model.conversationRows.count : 1)
+        ) { _ in CommentSkeletonRow() }
+            .listRowInsets(EdgeInsets(
+                top: CommentThreadGeometry.rowTopPadding,
+                leading: CommentThreadGeometry.sideMargin,
+                bottom: 0,
+                trailing: CommentThreadGeometry.sideMargin
+            ))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        if let page = model.page, CommentsLoading.showsPager(phase, totalPages: page.totalPages) {
+            paginationSection(page)
         }
     }
 
@@ -1088,15 +1151,16 @@ struct CommentsView: View {
         }
     }
 
-    private func staleBanner(_ notice: String) -> some View {
+    /// The read just failed and these comments are the copy kept from before.
+    private func keptCopyBanner(_ notice: String, phase: LoadingHandoffPhase, count: Int) -> some View {
         Section {
-            Label {
-                Text(notice)
-            } icon: {
-                Image(systemName: model.isOffline ? "wifi.exclamationmark" : "exclamationmark.triangle")
+            RefreshFailedNotice(message: notice) {
+                contextLoadTask?.cancel()
+                contextLoadTask = Task {
+                    await model.loadPage(model.currentPageNumber, auth: auth, forceRefresh: true)
+                }
             }
-            .font(.footnote)
-            .foregroundStyle(.secondaryInk)
+            .handoffRow(handoff, phase: phase, index: 0, count: count) { CommentSkeletonRow() }
         }
         .cardRow()
     }
@@ -1326,7 +1390,8 @@ struct CommentsView: View {
     }
 
     private var deleteBinding: Binding<Bool> {
-        Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
+        // A swipe or a press-and-hold: no button is left to point at.
+        Binding(get: { pendingDelete?.origin == .row }, set: { if !$0 { pendingDelete = nil } })
     }
 
     private var bannerBinding: Binding<Bool> {
@@ -1937,7 +2002,7 @@ struct CommentComposerSheet: View {
         }
         .disabled(!enabled)
         if enabled {
-            button.buttonStyle(.kudosPrimary)
+            button.buttonStyle(.kudosPrimary).onGlassPanel()
         } else {
             button
                 .buttonStyle(UndimmedButtonStyle())
@@ -2143,25 +2208,59 @@ struct CommentComposerSheet: View {
 
 /// Wireframe for a loading root comment, in 1f's shape: an avatar column and
 /// a content column on the page, no card — so the list does not change
-/// vocabulary the moment the real rows arrive.
+/// vocabulary the moment the real rows arrive. Every bar sits in the line box of
+/// the text it stands for, so the row grows with the text size as a real one does.
 struct CommentSkeletonRow: View {
+    /// One row at the default text size: a three-line comment and the air under it.
+    static let defaultHeight: CGFloat = 158
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .subheadline) private var nameSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 14
+
     var body: some View {
         let avatar = CommentThreadGeometry.avatarSize(forDepth: 0)
-        HStack(alignment: .top, spacing: 11) {
+        HStack(alignment: .top, spacing: CommentThreadGeometry.avatarContentSpacing(forDepth: 0)) {
             SkeletonBlock(height: avatar, width: avatar, cornerRadius: avatar / 2)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    SkeletonBlock(height: 12, width: 110)
-                    Spacer()
-                    SkeletonBlock(height: 10, width: 60)
+                .skeletonShimmer()
+            VStack(alignment: .leading, spacing: 4) {
+                byline
+                    .frame(minHeight: avatar)
+                VStack(alignment: .leading, spacing: bodySize * 0.35) {
+                    bodyLine()
+                    bodyLine()
+                    bodyLine(width: 140)
                 }
-                SkeletonTextLine()
-                SkeletonTextLine()
-                SkeletonTextLine(width: 140)
+                .skeletonShimmer()
+                Color.clear.frame(height: CommentActionRowLayout.overflowOnlyHeight)
             }
         }
-        .padding(.bottom, CommentThreadGeometry.conversationGap)
-        .skeletonShimmer()
+        // With the next row's own top padding, the gap between two conversations.
+        .padding(.bottom, CommentThreadGeometry.conversationGap * 2 - CommentThreadGeometry.rowTopPadding)
         .accessibilityHidden(true)
+    }
+
+    /// The name, where the waiting line shows, and the time: under the name at the
+    /// accessibility sizes, as in the real byline.
+    @ViewBuilder
+    private var byline: some View {
+        let name = SkeletonWaitingSlot {
+            SkeletonLineBox(font: .system(size: nameSize, weight: .semibold), height: 12, width: 110)
+        }
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                name
+                SkeletonLineBox(font: .caption2, height: 10, width: 40).skeletonShimmer()
+            }
+        } else {
+            HStack(spacing: 7) {
+                name
+                SkeletonBlock(height: 10, width: 24).skeletonShimmer()
+            }
+        }
+    }
+
+    private func bodyLine(width: CGFloat? = nil) -> some View {
+        SkeletonLineBox(font: .system(size: bodySize), height: 11, width: width)
     }
 }

@@ -117,13 +117,20 @@ struct FormatPanel: View {
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
+            .sheetOriginDestination(Self.linkOrigin)
         }
         .sheet(isPresented: $showingImageForm) {
             FormatImageFormSheet(onCommand: onCommand)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .sheetOriginDestination(Self.imageOrigin)
         }
+        .sheetOriginScope()
     }
+
+    /// The Insert rows that open a form, which the form grows out of.
+    private static let linkOrigin = "link"
+    private static let imageOrigin = "image"
 
     // MARK: - Paragraph section
 
@@ -135,6 +142,7 @@ struct FormatPanel: View {
                     blockChip(block)
                 }
             }
+            .pillGlideRow(selection: state.block)
         }
     }
 
@@ -150,10 +158,11 @@ struct FormatPanel: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .frame(minHeight: 40)
-                .background(isSelected ? effectiveTint : appTheme.cardSurface, in: shape)
-                .overlay(
-                    shape.strokeBorder(isSelected ? Color.clear : appTheme.cardBorder, lineWidth: 0.5)
-                )
+                .pillGlideSelection(isSelected: isSelected) { shape.fill(effectiveTint) }
+                .background {
+                    shape.fill(appTheme.cardSurface)
+                        .overlay(shape.strokeBorder(appTheme.cardBorder, lineWidth: 0.5))
+                }
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -251,10 +260,9 @@ struct FormatPanel: View {
                         .font(.body.weight(.medium))
                         .foregroundStyle(isSelected ? accentInk : Color.primary)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(
-                            isSelected ? appTheme.glassFill(0.14) : Color.clear,
-                            in: itemShape
-                        )
+                        .pillGlideSelection(isSelected: isSelected) {
+                            itemShape.fill(appTheme.glassFill(0.14))
+                        }
                         .contentShape(itemShape)
                 }
                 .buttonStyle(.plain)
@@ -262,6 +270,7 @@ struct FormatPanel: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        .pillGlideRow(selection: state.alignment)
         .padding(3)
         .background(appTheme.cardSurface, in: shape)
         .overlay(shape.strokeBorder(appTheme.cardBorder, lineWidth: 0.5))
@@ -286,10 +295,9 @@ struct FormatPanel: View {
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, minHeight: 40)
                         .padding(.horizontal, 8)
-                        .background(
-                            isSelected ? appTheme.glassFill(0.14) : Color.clear,
-                            in: itemShape
-                        )
+                        .pillGlideSelection(isSelected: isSelected) {
+                            itemShape.fill(appTheme.glassFill(0.14))
+                        }
                         .contentShape(itemShape)
                 }
                 .buttonStyle(.plain)
@@ -297,6 +305,7 @@ struct FormatPanel: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        .pillGlideRow(selection: state.direction)
         .padding(3)
         .background(appTheme.cardSurface, in: shape)
         .overlay(shape.strokeBorder(appTheme.cardBorder, lineWidth: 0.5))
@@ -331,7 +340,8 @@ extension FormatPanel {
                     subtitle: state.isInLink
                         ? "Edit or remove this link"
                         : "Add, edit or remove a link",
-                    systemImage: "link"
+                    systemImage: "link",
+                    origin: Self.linkOrigin
                 ) {
                     showingLinkForm = true
                 }
@@ -347,7 +357,8 @@ extension FormatPanel {
                 insertButtonRow(
                     title: "Image from a Web Address",
                     subtitle: "Address, description and size; AO3 doesn’t host images",
-                    systemImage: "photo"
+                    systemImage: "photo",
+                    origin: Self.imageOrigin
                 ) {
                     showingImageForm = true
                 }
@@ -410,6 +421,7 @@ extension FormatPanel {
         subtitle: String,
         systemImage: String,
         trailingText: String? = nil,
+        origin: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -421,6 +433,7 @@ extension FormatPanel {
             )
         }
         .buttonStyle(.plain)
+        .sheetOrigin(origin)
         .accessibilityLabel("\(title). \(subtitle)")
     }
 

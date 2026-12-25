@@ -37,12 +37,31 @@ struct SubscriptionsView: View {
         case loading
         case loaded
         case failed(String)
+
+        var failure: String? {
+            if case let .failed(message) = self { return message }
+            return nil
+        }
+    }
+
+    /// Series or authors: each is its own section, so neither waits for the other's
+    /// answer or fails with it.
+    private struct FollowedListLoad {
+        var phase = Phase.idle
+        /// The session its pages belong to, so a pill switch keeps them.
+        var loadedFor: String?
+        /// The account whose list is on screen. Survives a reload, which clears `loadedFor`.
+        var shownFor: String?
+        /// `AO3SubscriptionWrites.revision` when it last loaded.
+        var revision = 0
+        let wait = AO3PacingWaitToken()
     }
 
     private struct LoadKey: Hashable {
         let username: String?
         let isLoggedIn: Bool
         let reloadToken: Int
+        let worksReloadToken: Int
     }
 
     @Environment(AO3AuthService.self) private var auth
@@ -77,24 +96,30 @@ struct SubscriptionsView: View {
     @State private var followed = FollowedListPages()
     @State private var listsMoreError: String?
     @State private var phase = Phase.idle
-    /// Series and author pages. Separate from `phase` so Tidy up still shows works
-    /// if this load fails, and so a failure is an error rather than an empty group.
-    @State private var listsPhase = Phase.idle
+    @State private var seriesLoad = FollowedListLoad()
+    @State private var authorsLoad = FollowedListLoad()
+    typealias IndexFetch = @MainActor (AO3SubscriptionListType, Int) async throws -> AO3SubscriptionIndexPage
+    /// Stands in for AO3 in a test. Nil asks the signed-in account.
+    var fetchIndex: IndexFetch?
     @State private var reloadToken = 0
+    /// Reloads works and nothing else, in the view's own task.
+    @State private var worksReloadToken = 0
+    /// Try Again on series or authors, one task each. They end with the screen and
+    /// with the session (`followedListsKey`).
+    @State private var listRetries: [AO3SubscriptionListType: Task<Void, Never>] = [:]
     @State private var worksLoadedFor: LoadKey?
     @State private var worksRevision = 0
-    /// The session whose series and author pages are loaded, so a pill switch keeps them.
-    @State private var listsLoadedFor: String?
-    /// `AO3SubscriptionWrites.revision` when the lists last loaded.
-    @State private var listsRevision = 0
+    @State private var worksWait = AO3PacingWaitToken()
     @State private var showingLogin = false
     @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
 
     private var loadKey: LoadKey {
         LoadKey(
             username: auth.username,
             isLoggedIn: auth.isLoggedIn,
-            reloadToken: reloadToken
+            reloadToken: reloadToken,
+            worksReloadToken: worksReloadToken
         )
     }
 
@@ -158,11 +183,11 @@ struct SubscriptionsView: View {
         case .works:
             followedWorksCount
         case .series:
-            listsPhase == .loaded
+            isShown(seriesLoad)
                 ? SubscriptionsBoardCopy.pagedCount(followed.series.count, more: followed.seriesPage < followed.seriesTotal)
                 : nil
         case .authors:
-            listsPhase == .loaded
+            isShown(authorsLoad)
                 ? SubscriptionsBoardCopy.pagedCount(followed.authors.count, more: followed.authorsPage < followed.authorsTotal)
                 : nil
         case .tags:
@@ -279,7 +304,8 @@ struct SubscriptionsView: View {
                 // Back from a page that subscribed or unsubscribed: the lists load again.
                 // Plain navigation and pill switches keep their loaded pages.
                 if worksLoadedFor != nil, worksRevision != AO3SubscriptionWrites.revision { reloadToken += 1 }
-                if listsRevision != AO3SubscriptionWrites.revision { listsLoadedFor = nil }
+                if seriesLoad.revision != AO3SubscriptionWrites.revision { seriesLoad.loadedFor = nil }
+                if authorsLoad.revision != AO3SubscriptionWrites.revision { authorsLoad.loadedFor = nil }
                 isScreenVisible = true
                 startTagCheckIfNeeded()
             }
@@ -287,6 +313,13 @@ struct SubscriptionsView: View {
                 isScreenVisible = false
                 cancelTagCheck()
                 worksPagingTask?.cancel()
+                cancelListRetries()
+            }
+            .onChange(of: followedListsKey) { _, _ in cancelListRetries() }
+            .onChange(of: auth.sessionGeneration) { _, _ in
+                // Verify Session replaced the session under a works request. Its answer is
+                // dropped and the load key has not changed, so ask again here (audit A20-6).
+                if auth.isLoggedIn, phase == .loading { worksReloadToken += 1 }
             }
             .onChange(of: showsFollowedWorks) { _, showsWorks in
                 if !showsWorks { worksPagingTask?.cancel() }
@@ -314,11 +347,8 @@ struct SubscriptionsView: View {
                     followed.replaceWorks(with: nil)
                     worksLoadedFor = nil
                     unfollowed = []
-                    followed.series = []
-                    followed.authors = []
-                    listsLoadedFor = nil
+                    clearFollowedLists()
                     phase = .idle
-                    listsPhase = .idle
                     return
                 }
                 guard worksLoadedFor != loadKey else { return }
@@ -326,7 +356,7 @@ struct SubscriptionsView: View {
                 await loadFollowing()
             }
             .task(id: followedListsKey) {
-                guard wantsFollowedLists, auth.isLoggedIn, listsLoadedFor != followedListsSession else { return }
+                guard wantsFollowedLists, auth.isLoggedIn else { return }
                 await loadFollowedLists()
             }
             .sheet(isPresented: $showingLogin) { AO3LoginView() }
@@ -568,22 +598,72 @@ struct SubscriptionsView: View {
                 Button("Log In to AO3") { showingLogin = true }
             }
         } else {
-            switch phase {
-            case .idle, .loading:
-                followingSkeleton(scope: scope)
-            case let .failed(message):
-                subscriptionFailure(message)
-            case .loaded:
-                switch scope {
-                case .works, .tidyUp:
-                    if worksLoadedFor == loadKey {
-                        followedWorksList(scope: scope)
+            // Works, series and authors each load on their own: none waits for another's
+            // answer or fails with it.
+            let isWorks = scope == .works || scope == .tidyUp
+            let list = scope == .authors ? authorsLoad : seriesLoad
+            let error = isWorks ? phase.failure : list.phase.failure
+            let waiting = isWorks ? worksWait : list.wait
+            LoadingHandoff(
+                phase: SubscriptionsLoading.phase(
+                    hasList: isWorks ? hasWorks : isShown(list), failed: error != nil
+                ),
+                sectionName: "Subscriptions",
+                layout: .list,
+                waitingOnAO3: waiting.isWaiting,
+                countKey: SubscriptionsLoading.countKey(scope, hidesMature: hideMature && matureMode == .hide),
+                rowCount: followedRowCount(scope),
+                refreshWaiting: { waiting.refresh() },
+                skeleton: { FollowingSkeletonList(scope: scope) },
+                content: {
+                    if isWorks {
+                        followedWorksList(scope: scope, refreshError: error)
                     } else {
-                        followingSkeleton(scope: scope)
+                        followedLists(scope: scope, refreshError: error)
                     }
-                case .series, .authors: followedLists(scope: scope)
-                }
-            }
+                },
+                failure: { subscriptionFailure(error ?? "") { retry(scope) } },
+                empty: { EmptyView() }
+            )
+        }
+    }
+
+    /// The works on screen are this account's. A reload keeps them.
+    private var hasWorks: Bool {
+        worksLoadedFor != nil && worksLoadedFor?.username == auth.username
+    }
+
+    private func isShown(_ list: FollowedListLoad) -> Bool {
+        list.shownFor != nil && list.shownFor == auth.username
+    }
+
+    /// Asks again for the list that failed, and only that one: `reloadToken` would
+    /// restart the others' requests too.
+    private func retry(_ scope: FollowingListView.Scope) {
+        switch scope {
+        case .works, .tidyUp: worksReloadToken += 1
+        case .series: retryList(.series)
+        case .authors: retryList(.users)
+        }
+    }
+
+    private func retryList(_ kind: AO3SubscriptionListType) {
+        listRetries[kind]?.cancel()
+        listRetries[kind] = Task { _ = await loadFollowedList(kind) }
+    }
+
+    private func cancelListRetries() {
+        listRetries.values.forEach { $0.cancel() }
+        listRetries = [:]
+    }
+
+    /// Rows to remember for the next skeleton.
+    private func followedRowCount(_ scope: FollowingListView.Scope) -> Int? {
+        switch scope {
+        case .works: followed.works.filter { !unfollowed.contains($0.id) }.count
+        case .series: followed.series.count
+        case .authors: followed.authors.count
+        case .tidyUp: nil
         }
     }
 
@@ -591,7 +671,7 @@ struct SubscriptionsView: View {
         Dictionary(scan.snapshots.map { ($0.workID, $0) }, uniquingKeysWith: { _, newer in newer })
     }
 
-    private func followedWorksList(scope: FollowingListView.Scope) -> some View {
+    private func followedWorksList(scope: FollowingListView.Scope, refreshError: String?) -> some View {
         FollowingListView(
             works: followed.works.map { scan.applying($0) },
             deletedIDs: scan.goneWorkIDs,
@@ -603,72 +683,48 @@ struct SubscriptionsView: View {
             unfollowed: $unfollowed,
             worksHasMore: followed.worksHasMore,
             isLoadingMoreWorks: followed.loadingMoreWorks,
-            onLoadMoreWorks: startLoadingMoreWorks
+            // `startLoadingMoreWorks` adds only to the current load's page 1, so the button
+            // is off while that page is on its way or has failed.
+            onLoadMoreWorks: worksLoadedFor == loadKey ? { startLoadingMoreWorks() } : nil,
+            refreshError: refreshError,
+            onRetryRefresh: { retry(scope) }
         )
     }
 
-    @ViewBuilder
-    private func followedLists(scope: FollowingListView.Scope) -> some View {
-        switch listsPhase {
-        case .idle, .loading:
-            followedEntitySkeleton(scope: scope)
-        case let .failed(message):
-            subscriptionFailure(message)
-        case .loaded:
-            FollowingListView(
-                works: [],
-                scope: scope,
-                unfollowed: $unfollowed,
-                series: followed.series,
-                authors: followed.authors,
-                seriesHasMore: followed.seriesPage < followed.seriesTotal,
-                authorsHasMore: followed.authorsPage < followed.authorsTotal,
-                isLoadingMoreSeries: followed.loadingMoreSeries,
-                isLoadingMoreAuthors: followed.loadingMoreAuthors,
-                onLoadMoreSeries: { Task { await loadMore(.series) } },
-                onLoadMoreAuthors: { Task { await loadMore(.users) } }
-            )
-        }
+    private func followedLists(scope: FollowingListView.Scope, refreshError: String?) -> some View {
+        // While page 1 is on its way again, a page added would leave a gap after it.
+        FollowingListView(
+            works: [],
+            scope: scope,
+            unfollowed: $unfollowed,
+            series: followed.series,
+            authors: followed.authors,
+            seriesHasMore: followed.seriesPage < followed.seriesTotal,
+            authorsHasMore: followed.authorsPage < followed.authorsTotal,
+            isLoadingMoreSeries: followed.loadingMoreSeries,
+            isLoadingMoreAuthors: followed.loadingMoreAuthors,
+            onLoadMoreSeries: seriesLoad.phase == .loading ? nil : { Task { await loadMore(.series) } },
+            onLoadMoreAuthors: authorsLoad.phase == .loading ? nil : { Task { await loadMore(.users) } },
+            refreshError: refreshError,
+            onRetryRefresh: { retry(scope) }
+        )
     }
 
-    @ViewBuilder
-    private func followingSkeleton(scope: FollowingListView.Scope) -> some View {
-        switch scope {
-        case .works, .tidyUp:
-            AO3WorkRowSkeletonList(count: 6)
-                .skeletonLoadingContainer()
-        case .series, .authors:
-            followedEntitySkeleton(scope: scope)
-        }
-    }
-
-    private func followedEntitySkeleton(scope: FollowingListView.Scope) -> some View {
-        let isAuthors = scope == .authors
-        let widths: [CGFloat] = [180, 140, 210, 160, 195, 150, 175, 130]
-        return List {
-            Section {
-                ForEach(widths.indices, id: \.self) { index in
-                    FollowedEntityRowSkeleton(
-                        isCircle: isAuthors,
-                        showsSubtitle: !isAuthors,
-                        titleWidth: widths[index]
-                    )
-                    .listRowBackground(Color.clear)
-                }
-            }
-        }
-        .cardList()
-        .skeletonLoadingContainer()
-    }
-
-    private func subscriptionFailure(_ message: String) -> some View {
+    private func subscriptionFailure(_ message: String, retry: @escaping () -> Void) -> some View {
         ContentUnavailableView {
             Label("Couldn't load subscriptions", systemImage: "exclamationmark.triangle")
         } description: {
             Text(message)
         } actions: {
-            Button("Try Again") { reloadToken += 1 }
+            Button("Try Again", action: retry)
         }
+    }
+
+    private func subscriptionIndex(
+        _ kind: AO3SubscriptionListType, page: Int
+    ) async throws -> AO3SubscriptionIndexPage {
+        if let fetchIndex { return try await fetchIndex(kind, page) }
+        return try await auth.accountSubscriptionIndex(type: kind, page: page)
     }
 
     private func loadFollowing() async {
@@ -676,13 +732,11 @@ struct SubscriptionsView: View {
         // A response from an earlier login must not land here or expire a newer one.
         let expectedSessionGeneration = auth.sessionGeneration
         do {
-            let loaded = try await auth.accountSubscriptionIndex(type: .works, page: 1)
-            guard !Task.isCancelled, auth.sessionGeneration == expectedSessionGeneration else {
-                // Not this session's answer. Still signed in (Verify Session moved the
-                // session on): nothing else would ask again, as on Home (audit A20-6).
-                if !Task.isCancelled, auth.isLoggedIn { await loadFollowing() }
-                return
+            let loaded = try await worksWait.scoped {
+                try await subscriptionIndex(.works, page: 1)
             }
+            // Not this session's answer: dropped. The session's own change asks again.
+            guard !Task.isCancelled, auth.sessionGeneration == expectedSessionGeneration else { return }
             followed.replaceWorks(with: loaded)
             worksLoadedFor = loadKey
             worksRevision = AO3SubscriptionWrites.revision
@@ -690,56 +744,73 @@ struct SubscriptionsView: View {
         } catch is CancellationError {
             return
         } catch AO3Error.authenticationRequired {
-            guard await auth.sessionDidExpire(expectedGeneration: expectedSessionGeneration) else {
-                if !Task.isCancelled, auth.isLoggedIn { await loadFollowing() }
-                return
-            }
+            guard await auth.sessionDidExpire(expectedGeneration: expectedSessionGeneration) else { return }
             followed.replaceWorks(with: nil)
+            worksLoadedFor = nil
             phase = .idle
         } catch {
+            guard !Task.isCancelled, auth.sessionGeneration == expectedSessionGeneration else { return }
             phase = .failed(UserFacingError.message(for: error))
         }
     }
 
     /// Page 1 of series, then page 1 of authors. Later pages wait for Load more.
+    /// Each shows as soon as it is in, and one that failed does not stop the other.
     private func loadFollowedLists() async {
-        listsPhase = .loading
+        if seriesLoad.loadedFor != followedListsSession {
+            guard await loadFollowedList(.series) else { return }
+        }
+        if authorsLoad.loadedFor != followedListsSession {
+            _ = await loadFollowedList(.users)
+        }
+    }
+
+    /// Page 1 of series or authors. False when the load was cancelled or the session
+    /// is over, so nothing should follow it.
+    private func loadFollowedList(_ kind: AO3SubscriptionListType) async -> Bool {
+        let list = kind == .series ? $seriesLoad : $authorsLoad
+        list.wrappedValue.phase = .loading
         listsMoreError = nil
         let expectedSessionGeneration = auth.sessionGeneration
         do {
-            let seriesLoaded = try await auth.accountSubscriptionIndex(type: .series, page: 1)
-            guard !Task.isCancelled, auth.sessionGeneration == expectedSessionGeneration else {
-                if !Task.isCancelled, auth.isLoggedIn { await loadFollowedLists() }
-                return
+            let loaded = try await list.wrappedValue.wait.scoped {
+                try await subscriptionIndex(kind, page: 1)
             }
-            let authorsLoaded = try await auth.accountSubscriptionIndex(type: .users, page: 1)
-            guard !Task.isCancelled, auth.sessionGeneration == expectedSessionGeneration else {
-                if !Task.isCancelled, auth.isLoggedIn { await loadFollowedLists() }
-                return
+            // Not this session's answer: dropped. `followedListsKey` carries the session,
+            // so its task is already asking for the new one.
+            guard !Task.isCancelled, auth.sessionGeneration == expectedSessionGeneration else { return false }
+            if kind == .series {
+                followed.series = loaded.series
+                followed.seriesPage = loaded.currentPage
+                followed.seriesTotal = loaded.totalPages
+            } else {
+                followed.authors = loaded.authors
+                followed.authorsPage = loaded.currentPage
+                followed.authorsTotal = loaded.totalPages
             }
-            followed.series = seriesLoaded.series
-            followed.seriesPage = seriesLoaded.currentPage
-            followed.seriesTotal = seriesLoaded.totalPages
-            followed.authors = authorsLoaded.authors
-            followed.authorsPage = authorsLoaded.currentPage
-            followed.authorsTotal = authorsLoaded.totalPages
-            listsPhase = .loaded
-            listsLoadedFor = followedListsSession
-            listsRevision = AO3SubscriptionWrites.revision
+            list.wrappedValue.phase = .loaded
+            list.wrappedValue.shownFor = auth.username
+            list.wrappedValue.loadedFor = followedListsSession
+            list.wrappedValue.revision = AO3SubscriptionWrites.revision
+            return true
         } catch is CancellationError {
-            return
+            return false
         } catch AO3Error.authenticationRequired {
-            guard await auth.sessionDidExpire(expectedGeneration: expectedSessionGeneration) else {
-                if !Task.isCancelled, auth.isLoggedIn { await loadFollowedLists() }
-                return
-            }
-            followed.series = []
-            followed.authors = []
-            listsLoadedFor = nil
-            listsPhase = .idle
+            guard await auth.sessionDidExpire(expectedGeneration: expectedSessionGeneration) else { return false }
+            clearFollowedLists()
+            return false
         } catch {
-            listsPhase = .failed(UserFacingError.message(for: error))
+            guard !Task.isCancelled, auth.sessionGeneration == expectedSessionGeneration else { return false }
+            list.wrappedValue.phase = .failed(UserFacingError.message(for: error))
+            return true
         }
+    }
+
+    private func clearFollowedLists() {
+        followed.series = []
+        followed.authors = []
+        seriesLoad = FollowedListLoad()
+        authorsLoad = FollowedListLoad()
     }
 
     private func startLoadingMoreWorks() {
@@ -760,7 +831,7 @@ struct SubscriptionsView: View {
         let expectedScope = followedListsSession
         do {
             try await followed.loadMore(kind, scope: { followedListsSession }) { page in
-                try await auth.accountSubscriptionIndex(type: kind, page: page)
+                try await subscriptionIndex(kind, page: page)
             }
         } catch is CancellationError {
             return

@@ -46,6 +46,7 @@ struct YourWorksSegmentControl: View {
                 }
             }
         }
+        .pillGlideRow(selection: currentTab)
         .padding(2)
         .background(themeManager.appTheme.glassFill(), in: SubjectMetrics.controlShape(dynamicTypeSize))
         .accessibilityElement(children: .contain)
@@ -92,11 +93,9 @@ struct YourWorksSegmentControl: View {
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 32)
-                .background {
-                    if isSelected {
-                        SubjectMetrics.controlShape(dynamicTypeSize)
-                            .fill(themeManager.appTheme.cardSurface)
-                    }
+                .pillGlideSelection(isSelected: isSelected) {
+                    SubjectMetrics.controlShape(dynamicTypeSize)
+                        .fill(themeManager.appTheme.cardSurface)
                 }
                 .contentShape(SubjectMetrics.controlShape(dynamicTypeSize))
         }

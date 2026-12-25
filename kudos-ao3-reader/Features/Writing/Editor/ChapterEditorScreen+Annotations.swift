@@ -71,7 +71,11 @@ extension ChapterEditorScreen {
             #endif
             EditorStatusLine(
                 summary: statusSummary,
-                onTapNotes: { notesSheetTab = .chapterNotes },
+                onTapNotes: {
+                    sheetAskers.ask(.notes, from: .statusLine)
+                    notesSheetTab = .chapterNotes
+                },
+                notesOrigin: ChapterEditorSheetOrigin.statusLine.rawValue,
                 showsTopMeta: false,
                 showsSprintRow: false
             )
@@ -146,7 +150,7 @@ extension ChapterEditorScreen {
         }
     }
 
-    func beginAddingNote() {
+    func beginAddingNote(from origin: ChapterEditorSheetOrigin?) {
         guard let session, isRichMode else { return }
         Task {
             guard let selection = await session.selectionForAnchoring(),
@@ -158,6 +162,7 @@ extension ChapterEditorScreen {
                 return
             }
             latestAnnotationHTML = selection.html
+            sheetAskers.ask(.annotation, from: origin)
             activeAnnotationSheet = .addNote(
                 PendingNoteAnchor(html: selection.html, anchor: anchor)
             )
@@ -184,6 +189,8 @@ extension ChapterEditorScreen {
               let annotation = documentBridge.annotations.first(where: { $0.id == uuid }) else {
             return
         }
+        // The marked text is inside the web view, which has no button to grow out of.
+        sheetAskers.ask(.annotation, from: nil)
         activeAnnotationSheet = .inspect(annotation)
     }
 

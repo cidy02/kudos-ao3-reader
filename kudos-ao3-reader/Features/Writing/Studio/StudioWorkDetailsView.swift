@@ -180,32 +180,6 @@ struct StudioWorkDetailsView: View {
             } message: {
                 Text(errorMessage ?? "")
             }
-            .confirmationDialog(
-                "Remove yourself as co-creator?",
-                isPresented: $showRemoveMeConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button("Remove Me as Co-Creator", role: .destructive) {
-                    removeMeAsCoCreator()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("AO3 removes you from every chapter of this work as well.")
-            }
-            .confirmationDialog(
-                form.isDraft ? "Delete this draft?" : "Delete this work?",
-                isPresented: $showDeleteConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button(form.isDraft ? "Delete" : "Delete on AO3", role: .destructive) {
-                    deleteWork()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                if let implications = deleteImplications {
-                    Text(implications.cautionText)
-                }
-            }
             .sheet(
                 isPresented: $showingOrphan,
                 onDismiss: {
@@ -409,6 +383,13 @@ struct StudioWorkDetailsView: View {
             .buttonStyle(.plain)
             .disabled(isBusy || ao3WriteUnconfirmed)
             .accessibilityLabel("Remove Me as Co-Creator")
+            .destructiveConfirmation(
+                isPresented: $showRemoveMeConfirmation,
+                title: "Remove yourself as co-creator?",
+                confirmLabel: "Remove Me as Co-Creator",
+                message: "AO3 removes you from every chapter of this work as well.",
+                perform: { removeMeAsCoCreator() }
+            )
 
         case .series:
             NavigationLink {
@@ -518,6 +499,13 @@ struct StudioWorkDetailsView: View {
             .buttonStyle(.plain)
             .disabled(isBusy || ao3WriteUnconfirmed)
             .accessibilityLabel(row.label)
+            .destructiveConfirmation(
+                isPresented: $showDeleteConfirmation,
+                title: form.isDraft ? "Delete this draft?" : "Delete this work?",
+                confirmLabel: form.isDraft ? "Delete" : "Delete on AO3",
+                message: deleteImplications?.cautionText ?? "",
+                perform: { deleteWork() }
+            )
 
         default:
             EmptyView()

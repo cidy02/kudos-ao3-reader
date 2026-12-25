@@ -533,7 +533,68 @@ struct AccountInboxItemRow: View {
     }
 }
 
-/// Loading, failure, and empty states for the Inbox list. The comments
+/// The Inbox list's place in its skeleton handoff.
+struct AccountInboxHandoff {
+    let model: LoadingHandoffModel
+    let phase: LoadingHandoffPhase
+    let count: Int
+
+    /// Rows are kept through a refresh and a page turn. A new filter is another
+    /// list: its answer, which may be none, takes the old rows' place through the
+    /// skeleton. If it fails, the old rows come back.
+    static func phase(
+        _ phase: AO3InboxModel.Phase, isEmpty: Bool, isChangingFilter: Bool
+    ) -> LoadingHandoffPhase {
+        switch phase {
+        case .failed: .failed
+        case .paginationFailed: .loaded
+        case .idle, .loading: isEmpty || isChangingFilter ? .loading : .loaded
+        case .loaded: isChangingFilter ? .loading : isEmpty ? .empty : .loaded
+        }
+    }
+
+    /// The rows still shown answer this very page or another filter, so the failure
+    /// is said above them. A failed page turn is said by the pager it came from.
+    static func failsAboveRows(requestedPage: Int, currentPage: Int, sameFilter: Bool) -> Bool {
+        requestedPage == currentPage || !sameFilter
+    }
+}
+
+private struct AccountInboxFade: ViewModifier {
+    let handoff: AccountInboxHandoff?
+    var index = 0
+
+    func body(content: Content) -> some View {
+        if let handoff {
+            content.handoffRow(
+                handoff.model, phase: handoff.phase, index: index, count: handoff.count
+            ) { InboxMessageRowSkeleton() }
+        } else {
+            content
+        }
+    }
+}
+
+/// The Inbox's skeleton rows, with the message rows' insets and hairline.
+struct AccountInboxSkeletonRows: View {
+    let handoff: AccountInboxHandoff
+    let landed: Int
+
+    var body: some View {
+        let isDrawn = handoff.model.stage(for: handoff.phase) != .waiting
+        LoadingHandoffSkeletonRows(
+            handoff.model, phase: handoff.phase, sectionName: "Inbox", count: handoff.count, landed: landed
+        ) { _ in InboxMessageRowSkeleton() }
+            // Not `InboxPlainRow`: around the group it makes one list row of them all,
+            // and a blank one when there are none (see `skeletonListRows`).
+            .listRowInsets(InboxPlainRow.insets)
+            .listRowBackground(Color.clear)
+            // Nothing is drawn before the show delay, its hairlines included.
+            .listRowSeparator(isDrawn ? .visible : .hidden, edges: .bottom)
+    }
+}
+
+/// Failure and empty states for the Inbox list. The comments
 /// themselves are `AccountInboxCommentListRow`s, one List row each, so a
 /// swipe can mark a single comment read. State lives in the host's
 /// `AO3InboxModel`.
@@ -549,6 +610,7 @@ struct AccountInboxRows: View {
     }
     /// Overview's trailing "See All Comments" row action (nil in the full feed).
     var onSeeAll: (() -> Void)?
+    var handoff: AccountInboxHandoff?
 
     @Environment(AO3AuthService.self) private var auth
 
@@ -557,14 +619,13 @@ struct AccountInboxRows: View {
     /// this view used to pack every comment into one `VStack`.
     var body: some View {
         switch model.phase {
-        case .idle where model.items.isEmpty, .loading where model.items.isEmpty:
-            loadingRows
         case let .failed(message):
             statusRow(
                 title: "Couldn't load your inbox",
                 systemImage: "exclamationmark.triangle",
                 message: message,
-                actionTitle: "Try Again"
+                actionTitle: "Try Again",
+                handoff: handoff
             )
         case .loaded where model.items.isEmpty:
             AO3ProfileMessageRow(
@@ -573,6 +634,7 @@ struct AccountInboxRows: View {
                 message: "Comments on your works and replies to your comments appear here "
                     + "from your AO3 inbox."
             )
+            .modifier(AccountInboxFade(handoff: handoff))
             .accountControlCardRow()
         case let .paginationFailed(requestedPage, message):
             // The loaded page's rows stay in the list above this one. A failed
@@ -592,7 +654,8 @@ struct AccountInboxRows: View {
         title: String,
         systemImage: String,
         message: String,
-        actionTitle: String
+        actionTitle: String,
+        handoff: AccountInboxHandoff? = nil
     ) -> some View {
         AO3ProfileMessageRow(
             title: title,
@@ -601,34 +664,8 @@ struct AccountInboxRows: View {
             actionTitle: actionTitle,
             action: { model.retry(auth: auth) }
         )
+        .modifier(AccountInboxFade(handoff: handoff))
         .accountControlCardRow()
-    }
-
-    private var loadingRows: some View {
-        VStack(spacing: 0) {
-            ForEach(0..<3, id: \.self) { _ in
-                HStack(alignment: .top, spacing: 10) {
-                    SkeletonBlock(height: 40, width: 40, cornerRadius: 20)
-                    VStack(alignment: .leading, spacing: 6) {
-                        SkeletonTextLine(width: 140)
-                        SkeletonTextLine(width: 220)
-                        SkeletonTextLine(width: 180)
-                    }
-                }
-                .padding(.vertical, 2)
-                .padding(.horizontal, 14)
-                .skeletonShimmer()
-            }
-        }
-        .subjectPanel()
-        .listRowInsets(EdgeInsets(
-            top: 12,
-            leading: SubjectMetrics.accountGutter,
-            bottom: 12,
-            trailing: SubjectMetrics.accountGutter
-        ))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
     }
 
     /// "N messages · N unread · N awaiting your reply · page X of Y".
@@ -672,6 +709,8 @@ struct AccountInboxCommentListRow: View {
     var onOpen: () -> Void
     var onOpenChapter: () -> Void
     var onReply: () -> Void
+    var handoff: AccountInboxHandoff?
+    var index = 0
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(ThemeManager.self) private var themeManager
@@ -714,6 +753,7 @@ struct AccountInboxCommentListRow: View {
             onToggleReadState: toggleReadState,
             onDeleteFromInbox: { model.startItemAction(.delete, item: item, auth: auth) }
         )
+        .modifier(AccountInboxFade(handoff: handoff, index: index))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // Board `Inbox`: Delete sits at the outer trailing edge, Read/Unread
             // beside it. Full swipe stays off and Delete still asks first.
@@ -755,12 +795,14 @@ struct AccountInboxCommentListRow: View {
 /// The cached-data line, as the first segment of the same panel as the comments.
 struct AccountInboxStaleCacheRow: View {
     var isLast: Bool
+    var handoff: AccountInboxHandoff?
 
     var body: some View {
         Label("Showing cached AO3 data", systemImage: "wifi.slash")
             .font(.subheadline)
             .foregroundStyle(.secondaryInk)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(AccountInboxFade(handoff: handoff))
             .modifier(InboxPlainRow())
     }
 }
@@ -794,9 +836,11 @@ struct AccountInboxSeeAllRow: View {
 /// Board 40's plain row: no card, the List's hairline between rows, a 10pt
 /// leading gutter (the unread dot's) and 16pt trailing.
 private struct InboxPlainRow: ViewModifier {
+    static let insets = EdgeInsets(top: 12, leading: 10, bottom: 12, trailing: 16)
+
     func body(content: Content) -> some View {
         content
-            .swipeLiftRow(insets: EdgeInsets(top: 12, leading: 10, bottom: 12, trailing: 16)) { _ in Color.clear }
+            .swipeLiftRow(insets: Self.insets) { _ in Color.clear }
             .listRowSeparator(.visible, edges: .bottom)
     }
 }
@@ -848,6 +892,20 @@ struct AccountInboxBulkActionBar: View {
             Label("Delete", systemImage: "trash")
         }
         .disabled(isDisabled)
+        .confirmationDialog(
+            "Delete \(model.selectedItems.count) notification"
+                + "\(model.selectedItems.count == 1 ? "" : "s") from your AO3 Inbox?",
+            isPresented: $confirmDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete From Inbox", role: .destructive) {
+                perform(.delete)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes the selected notifications from your AO3 Inbox. "
+                + "Your works in Kudos aren't deleted.")
+        }
 
         Spacer()
 
@@ -884,20 +942,6 @@ struct AccountInboxBulkActionBar: View {
         }
         .accessibilityLabel("Done")
         .disabled(model.isPerformingBulkAction)
-        .confirmationDialog(
-            "Delete \(model.selectedItems.count) notification"
-                + "\(model.selectedItems.count == 1 ? "" : "s") from your AO3 Inbox?",
-            isPresented: $confirmDelete,
-            titleVisibility: .visible
-        ) {
-            Button("Delete From Inbox", role: .destructive) {
-                perform(.delete)
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This removes the selected notifications from your AO3 Inbox. "
-                + "Your works in Kudos aren't deleted.")
-        }
     }
 
     private func perform(_ action: AO3InboxBulkAction) {
@@ -906,12 +950,12 @@ struct AccountInboxBulkActionBar: View {
 }
 
 extension View {
-    /// One ask for deleting a single notification, from the swipe or the overflow.
+    /// One ask for deleting a single notification, from the swipe or the long-press
+    /// menu. Both are gone when it opens, so it is a centred alert.
     func inboxDeleteConfirmation(isPresented: Binding<Bool>, perform: @escaping () -> Void) -> some View {
-        confirmationDialog(
+        alert(
             "Delete this notification from your AO3 Inbox?",
-            isPresented: isPresented,
-            titleVisibility: .visible
+            isPresented: isPresented
         ) {
             Button("Delete From Inbox", role: .destructive, action: perform)
             Button("Cancel", role: .cancel) {}

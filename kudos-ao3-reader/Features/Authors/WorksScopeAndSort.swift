@@ -16,6 +16,8 @@ struct WorksScopeSegments: View {
     ]
 
     @Environment(ThemeManager.self) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .footnote) private var textSize: CGFloat = 13
 
     /// 1u draws three pills, the selected one filled in the scope accent — the
     /// same grammar as 1v's completion chips. Scrolls rather than clipping when
@@ -28,17 +30,28 @@ struct WorksScopeSegments: View {
                     // A re-tap would refetch and drop select mode for nothing.
                     if scope != option { scope = option }
                 } label: {
-                    SubjectChip(
-                        text: title,
-                        style: .pill(isSelected: scope == option),
-                        palette: theme.scopePalette
-                    )
+                    pill(title, isSelected: scope == option)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(title)
                 .accessibilityAddTraits(scope == option ? [.isSelected] : [])
             }
         }
+        .pillGlideRow(selection: scope)
+    }
+
+    /// `SubjectChip(.pill)`'s measures. That chip draws its selected fill inside
+    /// itself, where it cannot slide to the next one.
+    private func pill(_ title: String, isSelected: Bool) -> some View {
+        Text(title)
+            .font(.system(size: textSize))
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .foregroundStyle(isSelected ? ThemeManager.label(on: theme.effectiveTint) : Color.primary)
+            .pillGlideSelection(isSelected: isSelected) { Capsule().fill(theme.effectiveTint) }
+            .background { Capsule().fill(theme.appTheme.glassFill()) }
+            .contentShape(Capsule())
     }
 }
 

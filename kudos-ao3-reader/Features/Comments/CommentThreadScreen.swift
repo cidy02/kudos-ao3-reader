@@ -26,6 +26,8 @@ struct CommentThreadScreen: View {
     /// here. The screen pops and hands it back to the list instead of silently
     /// doing nothing.
     let onFocusOutsideSubtree: (Int) -> Void
+    /// A Delete one of this screen's "…" buttons is asking about.
+    var deleteQuestion = CommentDeleteQuestion.none
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -66,6 +68,7 @@ struct CommentThreadScreen: View {
                     }
                     .environment(\.commentHighlightID, highlightedCommentID)
                     .environment(\.commentThreadHandlers, threadHandlers(proxy: proxy))
+                    .environment(\.commentDeleteQuestion, deleteQuestion)
                 } else {
                     // The subtree can vanish under us — deleting the comment this
                     // screen is rooted at is the ordinary way. Say so rather than

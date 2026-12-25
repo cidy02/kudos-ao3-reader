@@ -29,6 +29,7 @@ private struct WorkDetailMyCopyCell: View {
                     Button(editAction.title, action: action)
                         .buttonStyle(.plain)
                         .foregroundStyle(.accentInk)
+                        .sheetOrigin(WorkDetailSheetOrigin.cell(row.kind)?.rawValue)
                         .layoutFreeHitTarget(action: action)
                         .accessibilityLabel(editAction.title + " " + row.label.lowercased())
                 }
@@ -106,7 +107,10 @@ extension WorkDetailView {
                         ForEach(rows) { row in
                             WorkDetailMyCopyCell(row: row) { performMyCopyAction(row.kind) }
                         }
-                        Button { showingMyCopy = true } label: {
+                        Button {
+                            sheetAskers.ask(.myCopy, from: .storage)
+                            showingMyCopy = true
+                        } label: {
                             WorkDetailMyCopyCell(
                                 row: .init(
                                     kind: .file, label: "Storage and History",
@@ -116,6 +120,7 @@ extension WorkDetailView {
                             )
                         }
                         .buttonStyle(.plain)
+                        .sheetOrigin(WorkDetailSheetOrigin.storage.rawValue)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Storage and History")
                         .accessibilityAddTraits(.isButton)
@@ -149,12 +154,30 @@ extension WorkDetailView {
     }
 
     private func performMyCopyAction(_ kind: WorkDetailPresentation.MyCopyRow.Kind) {
+        let origin = WorkDetailSheetOrigin.cell(kind)
         switch kind {
-        case .downloaded: showingPageDateEditor = true
+        case .downloaded:
+            sheetAskers.ask(.downloadedDate, from: origin)
+            showingPageDateEditor = true
         case .tags: showingAddTag = true
-        case .collections: withLocalWork { _ in showingAddToCollection = true }
-        case .queues: withLocalWork { _ in showingAddToQueue = true }
+        case .collections: showAddToCollection(from: origin)
+        case .queues: showAddToQueue(from: origin)
         case .progress, .file: break
+        }
+    }
+
+    /// `origin` is nil for the My copy sheet's own rows: that sheet covers this page.
+    func showAddToQueue(from origin: WorkDetailSheetOrigin?) {
+        withLocalWork { _ in
+            sheetAskers.ask(.addToQueue, from: origin)
+            showingAddToQueue = true
+        }
+    }
+
+    func showAddToCollection(from origin: WorkDetailSheetOrigin?) {
+        withLocalWork { _ in
+            sheetAskers.ask(.addToCollection, from: origin)
+            showingAddToCollection = true
         }
     }
 }

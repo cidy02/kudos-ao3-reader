@@ -25,6 +25,8 @@ struct AO3AuthorContentMessage: View {
     let emptyTitle: String
     let emptyMessage: String
     let emptySymbol: String
+    /// Set where this row takes a skeleton's place.
+    var handoff: AuthorSectionHandoff?
 
     @Environment(AO3AuthService.self) private var auth
 
@@ -37,6 +39,7 @@ struct AO3AuthorContentMessage: View {
                 actionTitle: "Try Again",
                 action: { model.retry(auth: auth) }
             )
+            .modifier(AuthorSectionFade(handoff: handoff, index: 0))
             .cardRow()
         } else {
             AO3ProfileMessageRow(
@@ -44,8 +47,22 @@ struct AO3AuthorContentMessage: View {
                 systemImage: emptySymbol,
                 message: emptyMessage
             )
+            .modifier(AuthorSectionFade(handoff: handoff, index: 0))
             .cardRow()
         }
+    }
+}
+
+/// A tab's refresh failed and its rows were kept: the notice sits above them.
+struct AuthorContentRefreshNotice: View {
+    var model: AO3AuthorProfileModel
+    let message: String
+
+    @Environment(AO3AuthService.self) private var auth
+
+    var body: some View {
+        RefreshFailedNotice(message: message) { model.retry(auth: auth) }
+            .cardRow()
     }
 }
 
@@ -261,6 +278,7 @@ struct AO3AuthorWorksSection: View {
     /// set is what the rows, the adult-content check and the host's own count
     /// line all see — they cannot disagree about what is on screen.
     var filters = AO3SearchFilters()
+    var handoff: AuthorSectionHandoff?
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(PrivacyGate.self) private var gate
@@ -296,11 +314,15 @@ struct AO3AuthorWorksSection: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondaryInk)
                 .padding(.horizontal, CardListMetrics.sideMargin + CardListMetrics.innerHorizontal)
-            if model.contentPhase == .loading, model.works.isEmpty {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .accentFill()
+            if isLoading {
+                if let handoff {
+                    gridSkeleton(handoff)
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .accentFill()
+                }
             } else if model.works.isEmpty {
                 AccountScrollChromeCard {
                     AO3AuthorContentMessage(
@@ -310,33 +332,47 @@ struct AO3AuthorWorksSection: View {
                         emptySymbol: "books.vertical"
                     )
                 }
+                .modifier(AuthorGridFade(handoff: handoff))
             } else {
                 if case let .failed(message) = model.contentPhase {
                     AccountScrollChromeCard {
-                        AO3AuthorInlineErrorRow(message: message)
+                        AuthorContentRefreshNotice(model: model, message: message)
                     }
                 }
                 AccountWorksCompactGrid(entries: workEntries)
+                    .modifier(AuthorGridFade(handoff: handoff))
                 AO3AuthorPaginationRows(model: model, auth: auth)
                     .padding(.horizontal, CardListMetrics.sideMargin + CardListMetrics.innerHorizontal)
             }
         }
     }
 
+    private var isLoading: Bool {
+        AuthorProfileLoading.section(model.contentPhase, isEmpty: model.works.isEmpty) == .loading
+    }
+
+    /// The whole grid is one row of its handoff.
+    private func gridSkeleton(_ handoff: AuthorSectionHandoff) -> some View {
+        LoadingHandoffSkeletonRows(
+            handoff.model, phase: handoff.phase, sectionName: handoff.tab.rawValue, count: 1
+        ) { _ in AuthorWorksGridSkeleton() }
+    }
+
     private var listBody: some View {
         Section {
-            if model.contentPhase == .loading, model.works.isEmpty {
-                AO3AuthorLoadingRows()
+            if isLoading {
+                if handoff == nil { AO3AuthorLoadingRows() }
             } else if model.works.isEmpty {
                 AO3AuthorContentMessage(
                     model: model,
                     emptyTitle: worksEmptyTitle,
                     emptyMessage: worksEmptyMessage,
-                    emptySymbol: "books.vertical"
+                    emptySymbol: "books.vertical",
+                    handoff: handoff
                 )
             } else {
                 if case let .failed(message) = model.contentPhase {
-                    AO3AuthorInlineErrorRow(message: message)
+                    AuthorContentRefreshNotice(model: model, message: message)
                 }
                 if isSelecting {
                     ForEach(model.works) { work in
@@ -344,20 +380,18 @@ struct AO3AuthorWorksSection: View {
                             .cardRow(isSelected: selection.contains(work.id), chrome: .plain)
                     }
                 } else {
-                    ForEach(workEntries) { entry in
-                        AO3AuthorWorkCard(
-                            entry: entry,
-                            expandAll: expandAll,
-                            usesLedger: arrangement == .list,
-                            showsSummary: showsSummary,
-                            showsFullLedgerStats: arrangement == .list,
-                            showsPerformance: showsPerformance
-                        )
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            ownWorkSwipeActions(entry)
-                        }
+                    ForEach(Array(workEntries.enumerated()), id: \.element.id) { index, entry in
+                        workRow(entry, index: index)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                ownWorkSwipeActions(entry)
+                            }
                     }
                 }
+            }
+            if let handoff {
+                AuthorTabSkeletonRows(handoff: handoff, landed: max(1, workEntries.count))
+            }
+            if !model.works.isEmpty {
                 AO3AuthorPaginationRows(model: model, auth: auth)
             }
         } header: {
@@ -371,6 +405,27 @@ struct AO3AuthorWorksSection: View {
             .textCase(nil)
             .listRowInsets(EdgeInsets())
             .padding(.bottom, 10)
+        }
+    }
+
+    @ViewBuilder
+    private func workRow(_ entry: CanonicalWork, index: Int) -> some View {
+        let card = AO3AuthorWorkCard(
+            entry: entry,
+            expandAll: expandAll,
+            usesLedger: arrangement == .list,
+            showsSummary: showsSummary,
+            showsFullLedgerStats: arrangement == .list,
+            showsPerformance: showsPerformance
+        )
+        if let handoff {
+            // The card sets its own row traits, inside the fade. They are set again
+            // outside it, where the List is sure to read them.
+            card
+                .modifier(AuthorSectionFade(handoff: handoff, index: index))
+                .cardRow(chrome: .plain)
+        } else {
+            card
         }
     }
 
@@ -466,6 +521,7 @@ struct AO3AuthorSeriesSection: View {
     /// `AuthorProfileView`, which registers their destinations outside the `List`.
     @Binding var editingSeries: AO3SeriesSummary?
     @Binding var reorderingSeries: AO3SeriesSummary?
+    var handoff: AuthorSectionHandoff?
     #if DEBUG
     @State private var debugSeriesDetail: AO3SeriesSummary?
     #endif
@@ -476,15 +532,16 @@ struct AO3AuthorSeriesSection: View {
 
     var body: some View {
         Section {
-            if model.contentPhase == .loading, model.series.isEmpty {
-                AO3AuthorLoadingRows()
+            if AuthorProfileLoading.section(model.contentPhase, isEmpty: model.series.isEmpty) == .loading {
+                if handoff == nil { AO3AuthorLoadingRows() }
             } else if model.series.isEmpty {
                 if case .failed = model.contentPhase {
                     AO3AuthorContentMessage(
                         model: model,
                         emptyTitle: "No series",
                         emptyMessage: "No series by this author are visible to you on AO3.",
-                        emptySymbol: "square.stack"
+                        emptySymbol: "square.stack",
+                        handoff: handoff
                     )
                 } else if showsNewSeriesOnAO3 {
                     // 1az's own copy, verbatim. The generic empty message said
@@ -523,27 +580,35 @@ struct AO3AuthorSeriesSection: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .modifier(AuthorSectionFade(handoff: handoff, index: 0))
                     .cardRow()
                 } else {
                     AO3AuthorContentMessage(
                         model: model,
                         emptyTitle: "No series",
                         emptyMessage: "No series by this author are visible to you on AO3.",
-                        emptySymbol: "square.stack"
+                        emptySymbol: "square.stack",
+                        handoff: handoff
                     )
                 }
             } else {
                 if case let .failed(message) = model.contentPhase {
-                    AO3AuthorInlineErrorRow(message: message)
+                    AuthorContentRefreshNotice(model: model, message: message)
                 }
-                ForEach(model.series) { series in
+                ForEach(Array(model.series.enumerated()), id: \.element.id) { index, series in
                     AO3SeriesRow(series: series, presentation: .standard)
                         .cardNavigation(to: series, accessibilityLabel: series.title)
+                        .modifier(AuthorSectionFade(handoff: handoff, index: index))
                         .cardRow()
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             seriesSwipeActions(series)
                         }
                 }
+            }
+            if let handoff {
+                AuthorTabSkeletonRows(handoff: handoff, landed: max(1, model.series.count))
+            }
+            if !model.series.isEmpty {
                 AO3AuthorPaginationRows(model: model, auth: auth)
             }
         } header: {
@@ -605,6 +670,7 @@ struct AO3AuthorBookmarksSection: View {
     var model: AO3AuthorProfileModel
     var expandAll: Bool
     var layout: AccountWorksLayout = .list
+    var handoff: AuthorSectionHandoff?
 
     @Environment(AO3AuthService.self) private var auth
 
@@ -639,7 +705,7 @@ struct AO3AuthorBookmarksSection: View {
             } else {
                 if case let .failed(message) = model.contentPhase {
                     AccountScrollChromeCard {
-                        AO3AuthorInlineErrorRow(message: message)
+                        AuthorContentRefreshNotice(model: model, message: message)
                     }
                 }
                 AccountBookmarksCompactGrid(bookmarks: model.bookmarks)
@@ -651,25 +717,47 @@ struct AO3AuthorBookmarksSection: View {
 
     private var listBody: some View {
         Section("Bookmarks") {
-            if model.contentPhase == .loading, model.bookmarks.isEmpty {
-                AO3AuthorLoadingRows()
+            if AuthorProfileLoading.section(model.contentPhase, isEmpty: model.bookmarks.isEmpty) == .loading {
+                if handoff == nil { AO3AuthorLoadingRows() }
             } else if model.bookmarks.isEmpty {
                 AO3AuthorContentMessage(
                     model: model,
                     emptyTitle: "No visible bookmarks",
                     emptyMessage: "No bookmarks by this author are visible to you on AO3.",
-                    emptySymbol: "bookmark"
+                    emptySymbol: "bookmark",
+                    handoff: handoff
                 )
             } else {
                 if case let .failed(message) = model.contentPhase {
-                    AO3AuthorInlineErrorRow(message: message)
+                    AuthorContentRefreshNotice(model: model, message: message)
                 }
-                ForEach(model.bookmarks) { bookmark in
+                ForEach(Array(model.bookmarks.enumerated()), id: \.element.id) { index, bookmark in
                     AO3AuthorBookmarkRow(bookmark: bookmark, expandAll: expandAll)
+                        .modifier(AuthorSectionFade(handoff: handoff, index: index))
                         .cardRow()
                 }
+            }
+            if let handoff {
+                AuthorTabSkeletonRows(handoff: handoff, landed: max(1, model.bookmarks.count))
+            }
+            if !model.bookmarks.isEmpty {
                 AO3AuthorPaginationRows(model: model, auth: auth)
             }
+        }
+    }
+}
+
+/// The grid page's one row: the covers, or what stands in for them.
+private struct AuthorGridFade: ViewModifier {
+    let handoff: AuthorSectionHandoff?
+
+    func body(content: Content) -> some View {
+        if let handoff {
+            content.handoffRow(
+                handoff.model, phase: handoff.phase, index: 0, count: 1
+            ) { AuthorWorksGridSkeleton() }
+        } else {
+            content
         }
     }
 }

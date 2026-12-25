@@ -79,6 +79,8 @@ final class CommentsModel {
     var workAuthorIdentities: [AO3AuthorIdentity] { workContext.authorIdentities }
 
     private(set) var phase: Phase = .idle
+    /// Lit while one of this screen's own reads waits its turn at AO3.
+    let pacingWait = AO3PacingWaitToken()
     private(set) var page: AO3CommentsPage?
     private(set) var currentPageNumber = 1
     /// The last load failed because the device appears offline; posting is
@@ -530,9 +532,9 @@ final class CommentsModel {
         guard isCurrent(expected, auth) else { throw CancellationError() }
         let url = AO3Client.commentThreadURL(commentID: commentID)
         let request = try authenticatedRequest(for: url, auth: auth)
-        let page = try await AO3Client.shared.commentThreadPage(
-            commentID: commentID, request: request
-        )
+        let page = try await pacingWait.scoped {
+            try await AO3Client.shared.commentThreadPage(commentID: commentID, request: request)
+        }
         guard isCurrent(expected, auth) else { throw CancellationError() }
         return page
     }
@@ -546,9 +548,9 @@ final class CommentsModel {
         else { return }
         do {
             let request = try authenticatedRequest(for: url, auth: auth)
-            let metadata = try await AO3Client.shared.workMetadata(
-                workID: workID, request: request
-            )
+            let metadata = try await pacingWait.scoped {
+                try await AO3Client.shared.workMetadata(workID: workID, request: request)
+            }
             guard isCurrent(expected, auth) else { return }
             workContext = workContext.merging(AO3CommentsWorkContext(metadata: metadata))
         } catch is CancellationError {
@@ -867,7 +869,9 @@ final class CommentsModel {
             let request = try authenticatedRequest(
                 for: AO3Client.commentsPageURL(workID: workID, chapterID: chapterForRequests, page: number), auth: auth
             )
-            let fetched = try await pageLoader(workID, chapterForRequests, number, request)
+            let fetched = try await pacingWait.scoped {
+                try await pageLoader(workID, chapterForRequests, number, request)
+            }
             guard isCurrent(expected, auth) else { return nil }
             cache.store(fetched, for: key)
             isOffline = false
@@ -926,7 +930,9 @@ final class CommentsModel {
             let request = try authenticatedRequest(
                 for: AO3Client.chapterIndexURL(workID: workID), auth: auth
             )
-            let fetched = try await chapterLoader(workID, request)
+            let fetched = try await pacingWait.scoped {
+                try await chapterLoader(workID, request)
+            }
             guard isCurrent(expected, auth) else { return }
             cache.storeChapters(
                 fetched, forWork: workID,
