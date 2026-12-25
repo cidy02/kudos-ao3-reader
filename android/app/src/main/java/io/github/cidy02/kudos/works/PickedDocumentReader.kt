@@ -30,12 +30,12 @@ internal object PickedDocumentReader {
         // Only a file named as a backup or a ZIP may pass 32 MB; anything else is refused unread.
         if (!mayBeBackup(name)) checkSize(size)
         val prefix = readPrefix(input)
-        require(prefix.isNotEmpty()) { "The selected file was empty." }
+        refuseUnless(prefix.isNotEmpty()) { "The selected file was empty." }
         val format = ImportedFileFormat.sniffPrefix(prefix, name)
         // A ZIP may be a backup, which is read in place and may be as large as the backup format
         // allows (DATA-8); only a document to convert is held in memory and bound to MAX_BYTES.
         if (format != ImportedFileFormat.ZIP) checkSize(size)
-        require(format.isConvertible) { WorkImporter.unsupportedMessage(format, name) }
+        refuseUnless(format.isConvertible) { WorkImporter.unsupportedMessage(format, name) }
         if (format != ImportedFileFormat.ZIP) {
             // A provider may omit or lie about size. Count the rest without retaining it.
             copyBounded(input, null, prefix.size.toLong())
@@ -54,15 +54,15 @@ internal object PickedDocumentReader {
                 val manifest = zip.getEntry(BackupPaths.MANIFEST)
                 val manifestLimit = BackupLimits.manifestReadLimit()
                 val backup = manifest?.let { entry ->
-                    require(entry.size <= manifestLimit) { "The backup manifest is too large." }
+                    refuseUnless(entry.size <= manifestLimit) { "The backup manifest is too large." }
                     zip.getInputStream(entry).use { stream ->
                         isBackupManifest(readLimited(stream, manifestLimit))
                     }
                 } == true
                 if (backup) return@use Inspection(ImportedFileFormat.ZIP, true, null)
-                require(copied <= MAX_BYTES) { TooLarge }
+                refuseUnless(copied <= MAX_BYTES) { TooLarge }
                 val actual = ImportedFileFormat.sniffZip(zip, name)
-                require(actual.isConvertible) { WorkImporter.unsupportedMessage(actual, name) }
+                refuseUnless(actual.isConvertible) { WorkImporter.unsupportedMessage(actual, name) }
                 Inspection(actual, false, if (actual == ImportedFileFormat.EPUB) DownloadDateDetector.epubGeneratedAt(zip) else null)
             }
         } finally {
@@ -87,7 +87,7 @@ internal object PickedDocumentReader {
     }
 
     private fun checkSize(size: Long?) {
-        require(size == null || size <= MAX_BYTES) { TooLarge }
+        refuseUnless(size == null || size <= MAX_BYTES) { TooLarge }
     }
 
     private fun readPrefix(input: InputStream): ByteArray {
@@ -115,7 +115,7 @@ internal object PickedDocumentReader {
             val count = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - total + 1).toInt())
             if (count < 0) return total
             total += count
-            require(total <= limit) {
+            refuseUnless(total <= limit) {
                 if (limit == MAX_BYTES || limit == MAX_BACKUP_BYTES) TooLarge else "An archive metadata entry is too large."
             }
             output?.write(buffer, 0, count)

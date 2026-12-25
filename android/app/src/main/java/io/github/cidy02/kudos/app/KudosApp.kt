@@ -30,6 +30,7 @@ import io.github.cidy02.kudos.account.BugReportScreen
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 // Settings' persisted 4-option app theme and the quick-toggle palette icon in
@@ -54,60 +55,74 @@ internal fun KudosThemeMode.toAppTheme(): AppThemeSetting = when (this) {
 
 /**
  * Reads each shared/opened URI and hands it to [io.github.cidy02.kudos.works.WorkImporter],
- * returning a one-line summary. Failures are per-file so one bad attachment
- * doesn't sink the rest of a multi-file share.
+ * returning what became of each file. Failures are per-file so one bad attachment doesn't sink the
+ * rest of a multi-file share.
  */
-private suspend fun importExternalFiles(
-    container: KudosAppContainer,
-    context: android.content.Context,
+/**
+ * The import step of one window's pass: each confirmed file is read and imported in turn, and the
+ * window's own progress text says which.
+ *
+ * Fix round 3 (review N6): [read] (another app's content provider, with no time bound) runs
+ * outside [io.github.cidy02.kudos.works.ExternalFileImport.exclusive], so a provider that stalls
+ * stops only this window's pass. The process-wide lock is held only around [importFile], the
+ * importer's identity check and write, so two windows importing the same file still make one
+ * work: the second finds the first and reads "Already in Your Library".
+ */
+internal suspend fun importExternalFiles(
     selections: List<io.github.cidy02.kudos.works.SelectedDocumentImport>,
-    preparationFailures: List<String>
-): ExternalImportNotice? {
-    val imported = mutableListOf<String>()
-    val failed = preparationFailures.toMutableList()
+    window: Any,
+    read: suspend (android.net.Uri) -> ByteArray,
+    importFile: suspend (displayName: String?, bytes: ByteArray, downloadedAt: java.time.Instant) ->
+        io.github.cidy02.kudos.works.WorkImportResult
+): List<ExternalImportFileResult> {
+    val results = mutableListOf<ExternalImportFileResult>()
     val progress = io.github.cidy02.kudos.works.ExternalFileImport
     try {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             for ((index, selection) in selections.withIndex()) {
-                progress.reportProgress(progress.importingProgress(index, selections.size))
+                progress.reportProgress(window, progress.importingProgress(index, selections.size))
                 val item = selection.pending
                 val label = item.displayName?.substringAfterLast('/')?.ifBlank { null } ?: "file"
                 try {
-                    val bytes = io.github.cidy02.kudos.works.readPickedDocument(context, item.uri)
-                    when (val result = container.workImporter.importLocalEpub(
-                        item.displayName, bytes, selection.downloadedAt
-                    )) {
+                    val bytes = read(item.uri)
+                    // A window that went away while its read was stalled imports nothing.
+                    ensureActive()
+                    // One import into the library at a time, so the same file is never added twice.
+                    when (val result = progress.exclusive { importFile(item.displayName, bytes, selection.downloadedAt) }) {
                         is io.github.cidy02.kudos.works.WorkImportResult.Success ->
-                            imported += "“${result.work.title}”"
+                            results += ExternalImportFileResult.Imported(
+                                workId = result.work.id,
+                                outcome = result.localOutcome ?: io.github.cidy02.kudos.works.LocalImportOutcome.Imported,
+                                convertedFrom = result.convertedFrom
+                            )
                         is io.github.cidy02.kudos.works.WorkImportResult.Failure -> {
                             val message = (result.error as? io.github.cidy02.kudos.network.ao3.AO3Error.Validation)
-                                ?.message ?: "couldn't be imported"
-                            failed += "$label: $message"
+                                ?.message ?: io.github.cidy02.kudos.works.ImportFailureText.couldNotImport(item.displayName)
+                            results += ExternalImportFileResult.Failed(label, message)
                         }
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    failed += "$label: ${error.message ?: "couldn't be imported"}"
+                    // Never a raw system string such as "Permission Denial: …" (review P3-2).
+                    results += ExternalImportFileResult.Failed(
+                        label, io.github.cidy02.kudos.works.ImportFailureText.forError(error, item.displayName)
+                    )
                 }
             }
         }
     } finally {
-        progress.reportProgress(null)
+        progress.reportProgress(window, null)
     }
-    return buildString {
-        if (imported.isNotEmpty()) {
-            append("Added ${imported.size} to your Library: ${imported.joinToString(", ")}.")
-        }
-        if (failed.isNotEmpty()) {
-            if (isNotEmpty()) append("\n\n")
-            append(failed.joinToString("\n"))
-        }
-    }.ifBlank { null }?.let { ExternalImportNotice(it, addedToLibrary = imported.isNotEmpty()) }
+    return results
 }
 
-/** What the import said, and whether there is now something in the Library to go and see. */
-internal data class ExternalImportNotice(val message: String, val addedToLibrary: Boolean)
+/** Preparation's refusals as the notice counts them. */
+private fun List<io.github.cidy02.kudos.works.DocumentImportFailure>.asFileResults(): List<ExternalImportFileResult> =
+    map { ExternalImportFileResult.Failed(it.fileName, it.message) }
+
+/** SHELL-13: Read Now on the import result sheet, handed to the shell once (iOS `ExternalImportReaderRequest`). */
+data class ImportedReaderRequest(val workId: String, val token: Long)
 
 @Composable
 fun KudosApp(
@@ -184,6 +199,7 @@ fun KudosApp(
     // URIs, we import them and report the outcome. Held until onboarding is
     // done so a first-launch share isn't swallowed by the Welcome screen.
     val context = LocalContext.current
+    val activity = androidx.activity.compose.LocalActivity.current as? androidx.fragment.app.FragmentActivity
     val offeredImports by io.github.cidy02.kudos.works.ExternalFileImport.pending.collectAsState()
     var pendingImports by remember {
         androidx.compose.runtime.mutableStateOf<List<io.github.cidy02.kudos.works.PendingDocumentImport>>(emptyList())
@@ -192,32 +208,68 @@ fun KudosApp(
         androidx.compose.runtime.mutableStateOf<List<android.net.Uri>>(emptyList())
     }
     var importPreparationFailures by remember {
-        androidx.compose.runtime.mutableStateOf<List<String>>(emptyList())
+        androidx.compose.runtime.mutableStateOf<List<io.github.cidy02.kudos.works.DocumentImportFailure>>(emptyList())
     }
-    var importStatus by remember { androidx.compose.runtime.mutableStateOf<ExternalImportNotice?>(null) }
-    var showLibraryRequest by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    androidx.compose.runtime.LaunchedEffect(offeredImports, effectiveCompletedOnboarding) {
+    // SHELL-13: the result sheet survives process death (the work is read again by id); a pass in
+    // flight does not, and its file is not offered again (MainActivity offers a launch intent once).
+    var importNotice by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = ExternalImportNotice.Saver) {
+        androidx.compose.runtime.mutableStateOf<ExternalImportNotice?>(null)
+    }
+    var preparingImports by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var runningImport by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var readerRequest by remember { androidx.compose.runtime.mutableStateOf<ImportedReaderRequest?>(null) }
+    var nextReaderToken by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    // One pass at a time in this window: a file opened while this window checks, confirms,
+    // imports or reports one waits in the queue until its result sheet is closed, so no result is
+    // lost under the next confirmation (iOS ignores the second file instead). Several MainActivity
+    // instances can be alive (standard launch mode), and each runs its own pass, so a sheet left
+    // open in another task never blocks this one (fix round 2, review N2). ExternalFileImport
+    // runs the imports into the library one at a time, so no file is imported twice.
+    val importBusy = preparingImports || runningImport || importNotice != null ||
+        pendingImports.isNotEmpty() || pendingBackups.isNotEmpty()
+    val passOwner = remember { Any() }
+    val intakeChanges by io.github.cidy02.kudos.works.ExternalFileImport.changes.collectAsState()
+    // Joins the window, and marks it started or stopped from the activity's lifecycle (fix round
+    // 3, review N5): only a started window takes the queue, so a file goes to the instance the
+    // person can see rather than one stopped behind it in another task. A start or stop changes
+    // intakeChanges, which runs the effect below again once this window composes.
+    io.github.cidy02.kudos.works.TrackImportWindow(passOwner)
+    androidx.compose.runtime.LaunchedEffect(
+        offeredImports, intakeChanges, effectiveCompletedOnboarding, importBusy
+    ) {
+        val intake = io.github.cidy02.kudos.works.ExternalFileImport
+        if (importBusy) return@LaunchedEffect
+        // This screen's pass, if it had one, is over: the sheet was closed or the pass cancelled.
+        intake.release(passOwner)
         if (offeredImports.isEmpty() || effectiveCompletedOnboarding != true) return@LaunchedEffect
-        val uris = io.github.cidy02.kudos.works.ExternalFileImport.consume()
-        // consume() empties the queue, which changes this effect's key and cancels it, so
+        // Null when this window is not started (see TrackImportWindow) or has nothing to take.
+        val uris = intake.take(passOwner) ?: return@LaunchedEffect
+        preparingImports = true
+        // take() empties the queue, which changes this effect's key and cancels it, so
         // the preparation runs in the composition's scope rather than the effect's.
         scope.launch {
-            val importProgress = io.github.cidy02.kudos.works.ExternalFileImport
-            importProgress.reportProgress(io.github.cidy02.kudos.works.ExternalFileImport.CHECKING_DOWNLOAD_DATES)
-            val preparation = try {
-                io.github.cidy02.kudos.works.prepareDocumentImports(context, uris) { index, count ->
-                    importProgress.reportProgress(importProgress.checkingProgress(index, count))
+            try {
+                // Fix round 3, review N6: only reads, so it runs outside ExternalFileImport.exclusive;
+                // a provider that never answers stops this window's pass and no other.
+                val importProgress = io.github.cidy02.kudos.works.ExternalFileImport
+                importProgress.reportProgress(passOwner, io.github.cidy02.kudos.works.ExternalFileImport.CHECKING_DOWNLOAD_DATES)
+                val preparation = try {
+                    io.github.cidy02.kudos.works.prepareDocumentImports(context, uris) { index, count ->
+                        importProgress.reportProgress(passOwner, importProgress.checkingProgress(index, count))
+                    }
+                } finally {
+                    importProgress.reportProgress(passOwner, null)
+                }
+                pendingImports = preparation.imports
+                pendingBackups = preparation.backups
+                importPreparationFailures = preparation.failedFiles
+                if (pendingImports.isEmpty() && pendingBackups.isEmpty()) {
+                    importNotice = ExternalImportNotices.forPass(importPreparationFailures.asFileResults())
+                    importPreparationFailures = emptyList()
                 }
             } finally {
-                importProgress.reportProgress(null)
-            }
-            pendingImports = pendingImports + preparation.imports
-            pendingBackups = pendingBackups + preparation.backups
-            importPreparationFailures = importPreparationFailures + preparation.failures
-            if (pendingImports.isEmpty() && pendingBackups.isEmpty()) {
-                importStatus = importPreparationFailures.joinToString("\n").ifBlank { null }
-                    ?.let { ExternalImportNotice(it, addedToLibrary = false) }
-                importPreparationFailures = emptyList()
+                // Never left set, or the queue would wait for ever.
+                preparingImports = false
             }
         }
     }
@@ -240,8 +292,7 @@ fun KudosApp(
                     onIncomingHandled = {
                         pendingBackups = pendingBackups.drop(1)
                         if (pendingBackups.isEmpty() && pendingImports.isEmpty()) {
-                            importStatus = importPreparationFailures.joinToString("\n").ifBlank { null }
-                                ?.let { ExternalImportNotice(it, addedToLibrary = false) }
+                            importNotice = ExternalImportNotices.forPass(importPreparationFailures.asFileResults())
                             importPreparationFailures = emptyList()
                         }
                     }
@@ -259,37 +310,49 @@ fun KudosApp(
                     pendingImports = emptyList()
                     val failures = importPreparationFailures
                     importPreparationFailures = emptyList()
+                    runningImport = true
                     scope.launch {
-                        importStatus = importExternalFiles(
-                            container,
-                            context,
-                            selections,
-                            failures
-                        )
+                        try {
+                            val results = importExternalFiles(
+                                selections,
+                                window = passOwner,
+                                read = { uri -> io.github.cidy02.kudos.works.readPickedDocument(context, uri) },
+                                importFile = { name, bytes, downloadedAt ->
+                                    container.workImporter.importLocalEpub(name, bytes, downloadedAt)
+                                }
+                            )
+                            importNotice = ExternalImportNotices.forPass(results + failures.asFileResults())
+                        } finally {
+                            runningImport = false
+                        }
                     }
                 }
             )
         }
 
-        importStatus?.takeIf { pendingImports.isEmpty() && pendingBackups.isEmpty() }?.let { notice ->
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { importStatus = null },
-                title = { androidx.compose.material3.Text("Import") },
-                text = { androidx.compose.material3.Text(notice.message) },
-                confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = { importStatus = null }) {
-                        androidx.compose.material3.Text("OK")
-                    }
-                },
-                // iOS's import notice: "Show in Library" when a work came in. It switches to
-                // the Library tab rather than to the work, as iOS does.
-                dismissButton = if (!notice.addedToLibrary) null else {
-                    {
-                        androidx.compose.material3.TextButton(onClick = {
-                            importStatus = null
-                            showLibraryRequest += 1
-                        }) { androidx.compose.material3.Text("Show in Library") }
-                    }
+        // SHELL-13, iOS `ExternalImportResultView`: the result, the work, Done and Read Now, in place
+        // of the old dialog's "Show in Library". Hidden while a confirmation or restore is up.
+        importNotice?.takeIf { pendingImports.isEmpty() && pendingBackups.isEmpty() }?.let { notice ->
+            val noticeWork by androidx.compose.runtime.produceState<io.github.cidy02.kudos.core.model.SavedWork?>(
+                null, notice.workId
+            ) {
+                val id = notice.workId ?: return@produceState
+                container.workRepository.observeWork(id).collect { value = it }
+            }
+            val reveal by container.privacyGate.state.collectAsState()
+            ExternalImportResultHost(
+                notice = notice,
+                work = noticeWork,
+                privacy = settings.privacy,
+                reveal = reveal,
+                currentWork = { noticeWork },
+                currentReveal = { container.privacyGate.state.value },
+                onReveal = { workId -> container.privacyGate.reveal(workId, activity) },
+                onDone = { importNotice = null },
+                onReadNow = { workId ->
+                    importNotice = null
+                    nextReaderToken += 1
+                    readerRequest = ImportedReaderRequest(workId, nextReaderToken)
                 }
             )
         }
@@ -373,6 +436,8 @@ fun KudosApp(
                         }
                     }
                     androidx.compose.runtime.CompositionLocalProvider(
+                        // Fix round 2, review N2: a file picked in this window is shown in it.
+                        io.github.cidy02.kudos.works.LocalImportWindow provides passOwner,
                         io.github.cidy02.kudos.ui.components.LocalShowsZeroStats provides
                             settings.app.showsZeroStats,
                         io.github.cidy02.kudos.ui.components.LocalWorkSymbolPlacement provides
@@ -397,7 +462,10 @@ fun KudosApp(
                         MainScaffold(
                             container = container,
                             themeMode = themeMode,
-                            showLibraryRequest = showLibraryRequest,
+                            importedReaderRequest = readerRequest,
+                            onImportedReaderRequestHandled = { handled ->
+                                if (readerRequest == handled) readerRequest = null
+                            },
                             debugShotName = debugRoute?.takeIf { BuildConfig.DEBUG && it.startsWith("shot:") }?.removePrefix("shot:"),
                             debugRouteRequest = debugRouteRequest,
                             startRoute = debugRoute?.takeIf { BuildConfig.DEBUG && preview == null && it.startsWith(DebugRoutes.NAV_PREFIX) }

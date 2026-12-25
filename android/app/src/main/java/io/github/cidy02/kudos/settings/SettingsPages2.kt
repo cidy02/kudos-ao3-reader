@@ -221,10 +221,12 @@ fun SettingsImportPage(workImporter: WorkImporter?) {
     // T-353: imports go through the app's one import path (ExternalFileImport ->
     // KudosApp), which confirms each file's detected download date, as iOS's
     // SettingsImportPage does through DownloadDateImportConfirmation.
+    // Fix round 2, review N2: the picks are shown in this window, whatever another window holds.
+    val importWindow = io.github.cidy02.kudos.works.LocalImportWindow.current
     val importEpubLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
-        io.github.cidy02.kudos.works.ExternalFileImport.offer(uris)
+        io.github.cidy02.kudos.works.ExternalFileImport.offer(uris, importWindow)
     }
 
     SettingsPage(title = "Import") {

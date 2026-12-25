@@ -127,8 +127,9 @@ fun MainScaffold(
     startRoute: String? = null,
     debugShotName: String? = null,
     debugRouteRequest: Int = 0,
-    /** Raised by one each time something above the shell asks for the Library tab. */
-    showLibraryRequest: Int = 0
+    /** SHELL-13: Read Now on the import result sheet; reported back once handled. */
+    importedReaderRequest: ImportedReaderRequest? = null,
+    onImportedReaderRequestHandled: (ImportedReaderRequest) -> Unit = {}
 ) {
     val navController = rememberNavController()
     // SHELL-3: app-scoped Undo toasts (iOS `ActionToastCenter` at the app root). A privacy relock
@@ -137,8 +138,13 @@ fun MainScaffold(
     androidx.compose.runtime.LaunchedEffect(actionToasts) {
         container.privacyGate.state.collect { actionToasts.dismissIfUnavailable() }
     }
-    androidx.compose.runtime.LaunchedEffect(showLibraryRequest) {
-        if (showLibraryRequest > 0) navController.navigateShellRoot(Routes.Library)
+    androidx.compose.runtime.LaunchedEffect(importedReaderRequest) {
+        val request = importedReaderRequest ?: return@LaunchedEffect
+        // iOS opens the reader over the tab the person was on; a reader already open on this work stays.
+        val entry = navController.currentBackStackEntry
+        val readingIt = entry?.destination?.route == Routes.Reader && Routes.routeArg(entry, "workId") == request.workId
+        if (!readingIt) navController.navigate(Routes.reader(request.workId))
+        onImportedReaderRequestHandled(request)
     }
     val debugContext = androidx.compose.ui.platform.LocalContext.current
     // Once per launch: an Activity recreation (rotation, the theme's recreate()) keeps the intent and

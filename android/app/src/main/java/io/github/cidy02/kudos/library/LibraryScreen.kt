@@ -531,13 +531,20 @@ fun LibraryScreen(
         )
     }
 
-    val importProgress by io.github.cidy02.kudos.works.ExternalFileImport.progress.collectAsState()
+    // Fix round 2, review N2: the picks are shown in this window, whatever another window holds.
+    val importWindow = io.github.cidy02.kudos.works.LocalImportWindow.current
+    // Fix round 3, review N6: this window's own progress, so a pass stalled in another window
+    // neither shows here nor disables Import Files.
+    val anyImportProgress by io.github.cidy02.kudos.works.ExternalFileImport.progress.collectAsState()
+    val windowImportProgress by io.github.cidy02.kudos.works.ExternalFileImport.windowProgress.collectAsState()
+    val importProgress = io.github.cidy02.kudos.works.ExternalFileImport
+        .progressFor(importWindow, windowImportProgress, anyImportProgress)
     val importFilesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<android.net.Uri> ->
         // The app's one import path (as Settings › Import): download-date confirmation,
         // import and the summary notice, as iOS's shared `workFileImporter`.
-        io.github.cidy02.kudos.works.ExternalFileImport.offer(uris)
+        io.github.cidy02.kudos.works.ExternalFileImport.offer(uris, importWindow)
     }
     if (section == null && state.showsEmptyLibrary && !state.selectionMode) {
         val tokens = LocalKudosTokens.current

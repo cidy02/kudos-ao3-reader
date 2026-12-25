@@ -36,12 +36,50 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- SHELL-13: "Open with Kudos" for every format the import pipeline reads today
+                 (iOS CFBundleDocumentTypes, Alternate rank): EPUB, PDF, HTML, text and Markdown,
+                 ZIP (a zipped work, or a backup, which goes to the restore sheet). No scheme is
+                 named, so only content: and file: match: a web link never opens Kudos here.
+                 ExternalFileImport then reads content: only, and never one of Kudos's own
+                 providers (a file: path would be read as Kudos itself).
+                 Word and RTF stay off until the importer converts them (WorkImporter refuses them). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="application/xhtml+xml" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+            <!-- Share a file to Kudos. Text and HTML are left out: a shared link or snippet is
+                 sent as text/plain with no file, and Kudos would sit in every text share sheet. -->
+            <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/epub+zip" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+            <!-- A .kudosbackup has no registered type, so a file manager calls it octet-stream.
+                 Match it by name only, never every unknown file. pathPattern's "." is any
+                 character and its "*" is not greedy, hence the forms with earlier dots. content: only:
+                 a file: path would be read with Kudos's own identity. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:pathPattern=".*\\.kudosbackup" />
+                <data android:pathPattern=".*\\..*\\.kudosbackup" />
+                <data android:pathPattern=".*\\..*\\..*\\.kudosbackup" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.kudosbackup" />
             </intent-filter>
         </activity>
 
