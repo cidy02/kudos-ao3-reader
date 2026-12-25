@@ -279,7 +279,6 @@ struct HTMLReaderView: View {
         fraction = 0
         restoreFraction = 0
         saveProgress()
-        if let sections { armEndIfShort(sections) }
         noteReading(force: true)
         announcePlace()
     }
@@ -331,14 +330,14 @@ struct HTMLReaderView: View {
     /// end, so a place saved at the end doesn't finish the work again on opening
     /// (a reread). Called on each scroll and when a part or chapter is shown.
     private func armEndIfShort(_ sections: [HTMLReaderDocument.Section]) {
-        if isOnLastPart(sections), fraction < 0.95 { place.endArmed = true }
+        if isOnLastPart(sections), fraction < 0.98 { place.endArmed = true }
     }
 
     /// The last line of the last chapter finishes a completed work, as the EPUB
     /// reader's end of work does, without stamping the synced reading date. Only
     /// reading there in this sitting counts, not a place restored at the end.
     private func noteEndIfReached(_ sections: [HTMLReaderDocument.Section], movingPastEnd: Bool = false) {
-        guard !place.reachedEnd else { return }
+        guard !place.reachedEnd, work.modelContext != nil, !work.isPendingDeletion else { return }
         armEndIfShort(sections)
         let atEnd = movingPastEnd || (place.endArmed && isOnLastPart(sections) && fraction >= 0.98)
         guard atEnd else { return }
@@ -393,7 +392,8 @@ struct HTMLReaderView: View {
 
     private func setScale(_ value: Double) {
         let clamped = (min(max(value, Self.minScale), Self.maxScale) * 10).rounded() / 10
-        restoreFraction = fraction
+        // The new text keeps the coordinator's place (its identity changes); asking for
+        // the reported one would send a short chapter to its end.
         fontScale = clamped
         UserDefaults.standard.set(clamped, forKey: AO3HTMLLibraryStore.fontScaleKey)
     }
@@ -866,7 +866,9 @@ struct HTMLChapterTextView: UIViewRepresentable {
                 // on the screen is all in view: its top, then its end, so a last part
                 // that short still counts as read to the end.
                 if Self.scrollRange(view) <= 0 {
-                    onScroll(0)
+                    // The place asked for first, so a place saved at the end stays a
+                    // reread and only a short last part reached now counts.
+                    onScroll(min(max(lastFraction, 0), 1))
                     onScroll(1)
                 } else {
                     onScroll(min(max(lastFraction, 0), 1))
