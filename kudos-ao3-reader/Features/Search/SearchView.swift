@@ -1510,7 +1510,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         load(page: page)
     }
 
-    private func loadPage(_ page: Int) {
+    func loadPage(_ page: Int) {
         guard phase != .loading, page >= 1, page <= totalPages, page != currentPage else { return }
         bulkSelection.selection.removeAll()
         lastAppendError = nil
