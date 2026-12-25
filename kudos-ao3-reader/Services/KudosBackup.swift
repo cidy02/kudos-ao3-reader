@@ -3470,12 +3470,16 @@ enum KudosBackupService {
     /// belonging to the rest of the app — true, and answered by flushing that work first.
     /// After the pre-flush, the only uncommitted changes are restore's own, so rolling back
     /// discards exactly them and nothing else.
+    ///
+    /// `keepsLocalSettings` folds the library content only: settings and pronunciation
+    /// corrections stay as they are here (`FolderSyncService.foldLegacyPackageIfPresent`).
     static func restore(
         _ contents: KudosBackupContents,
         into context: ModelContext,
         defaults: UserDefaults = .standard,
         mode: BackupImportMode = .reconcile,
-        fromSync: Bool = false
+        fromSync: Bool = false,
+        keepsLocalSettings: Bool = false
     ) throws -> KudosBackupRestoreSummary {
         // Flush anything the caller had pending, so the rollback below can only ever
         // discard changes this restore made.
@@ -3495,7 +3499,7 @@ enum KudosBackupService {
         do {
             let summary = try restoreIsolatedContents(
                 contents, into: context, defaults: defaults, mode: mode, fromSync: fromSync,
-                journal: journal
+                keepsLocalSettings: keepsLocalSettings, journal: journal
             )
             journal.discard()
             // Replace can move works to Recently Deleted without changing a row count or a stamp.
@@ -3761,6 +3765,7 @@ enum KudosBackupService {
         defaults: UserDefaults,
         mode: BackupImportMode,
         fromSync: Bool,
+        keepsLocalSettings: Bool,
         journal: EPUBDisplacementJournal
     ) throws -> KudosBackupRestoreSummary {
         let existingWorks = try context.fetch(FetchDescriptor<SavedWork>())
@@ -5122,7 +5127,7 @@ enum KudosBackupService {
         let originals = restoreOriginalFiles(
             from: contents, workIDsByArchivedID: restoredWorksByArchivedID.mapValues(\.id), fromSync: fromSync
         )
-        if mode != .replaceLibrary {
+        if mode != .replaceLibrary, !keepsLocalSettings {
             var settings = contents.manifest.settings
             // M21 still holds for the font the reader is switched to: a built-in family this
             // build knows, or a custom font whose file is here. Anything else leaves this
@@ -5151,9 +5156,11 @@ enum KudosBackupService {
         // swallowed for the same reason the export tolerates a missing file:
         // losing a restore over a pronunciation write would be the worse
         // outcome by a wide margin.
-        try? contents.manifest.pronunciations.apply(
-            fromSync: fromSync, archiveDate: contents.manifest.exportedAt
-        )
+        if !keepsLocalSettings {
+            try? contents.manifest.pronunciations.apply(
+                fromSync: fromSync, archiveDate: contents.manifest.exportedAt
+            )
+        }
         // Same reasoning, every mode: unpublished writing and app data files are not library
         // content, and each only ever adds or replaces with something newer.
         KudosBackupRecoveryCopy.apply(contents.manifest.writingRecovery ?? [])

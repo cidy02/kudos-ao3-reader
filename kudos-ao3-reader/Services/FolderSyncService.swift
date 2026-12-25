@@ -168,6 +168,9 @@ enum FolderSyncService {
     // Re-read once after upgrading from a build that skipped corrected originals.
     private static let lastRestoredRemoteStampKey = "folderSyncLastRestoredRemoteStampWithOriginalVersions"
     private static let lastRestoredLegacyStampKey = "folderSyncLastRestoredLegacyStampWithOriginalVersions"
+    /// The legacy package's date when a build from before the plain-directory layout last wrote
+    /// or read it. Never written now: it says whose settings that package holds.
+    private static let oldBuildStampKey = "folderSyncLastRestoredRemoteStamp"
     /// Set when a sync-down couldn't fetch every asset the remote manifest
     /// references (typically not-yet-uploaded iCloud files). This forces the
     /// next sync-down to retry even when the manifest stamp still matches.
@@ -238,6 +241,7 @@ enum FolderSyncService {
         defaults.removeObject(forKey: dirtyFlagKey)
         defaults.removeObject(forKey: lastRestoredRemoteStampKey)
         defaults.removeObject(forKey: lastRestoredLegacyStampKey)
+        defaults.removeObject(forKey: oldBuildStampKey)
         defaults.removeObject(forKey: pendingRemoteAssetsKey)
     }
 
@@ -615,7 +619,15 @@ enum FolderSyncService {
             let contents = try await Task.detached {
                 try coordinatedReadLegacyContents(from: legacyURL)
             }.value
-            let summary = try KudosBackupService.restore(contents, into: context, defaults: defaults, fromSync: true)
+            // The old build wrote or already read this very file, so its settings are this
+            // device's own from then, and anything chosen here since has no stamp to beat them
+            // with. The library content is read again all the same (corrected originals). A
+            // file another device wrote later has another date, and its settings apply.
+            let isAlreadyKnown = legacyStamp != nil
+                && legacyStamp == defaults.object(forKey: oldBuildStampKey) as? Date
+            let summary = try KudosBackupService.restore(
+                contents, into: context, defaults: defaults, fromSync: true, keepsLocalSettings: isAlreadyKnown
+            )
             result.absorb(summary)
             result.didReadRemoteFile = true
             let conflictFold = try await foldConflictVersions(

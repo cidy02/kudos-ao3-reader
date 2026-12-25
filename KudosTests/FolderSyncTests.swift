@@ -1177,6 +1177,73 @@ struct FolderSyncTests {
         #expect(try targetContext.fetch(FetchDescriptor<SavedWork>()).count == 1)
     }
 
+    private struct LegacyFoldOutcome {
+        let titles: [String]
+        let theme: String?
+        let pronunciation: String?
+    }
+
+    /// The first sync after an upgrade: the old build's package holds "sepia" and one
+    /// pronunciation, and both were changed here since, before edits were stamped.
+    /// `storedStamp` is given the package's date and returns what the old build left behind.
+    private func foldLegacyPackage(storedStamp: (Date) -> Date?) async throws -> LegacyFoldOutcome {
+        let restoreStorage = try CrossPlatformFixtureFields.isolateStorage()
+        defer { restoreStorage() }
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let defaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaults) }
+
+        let sourceContainer = try container()
+        let work = try insertWork(into: sourceContainer.mainContext, title: "In The Old File", ao3WorkID: 6921)
+        let sourceDefaults = try testDefaults()
+        sourceDefaults.set("sepia", forKey: "appTheme")
+        try KokoroPronunciationStore().save(.init(version: 1, global: ["Nico": "old"], fandoms: [:], works: [:]))
+        let legacyURL = folder.appendingPathComponent(FolderSyncService.legacySyncFileName)
+        try FileManager.default.createDirectory(at: legacyURL, withIntermediateDirectories: true)
+        try KudosBackupService.makeContents(
+            works: [work], bookmarks: [], fonts: [], readingQueues: [], defaults: sourceDefaults
+        ).manifestData().write(to: legacyURL.appendingPathComponent("manifest.json"))
+
+        defaults.set("dark", forKey: "appTheme")
+        try KokoroPronunciationStore().save(.init(version: 1, global: ["Nico": "new"], fandoms: [:], works: [:]))
+        let date = try #require(
+            try legacyURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        )
+        defaults.set(storedStamp(date), forKey: "folderSyncLastRestoredRemoteStamp")
+        let targetContainer = try container()
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+
+        _ = try await FolderSyncService.syncDown(in: targetContainer.mainContext, defaults: defaults)
+
+        return LegacyFoldOutcome(
+            titles: try targetContainer.mainContext.fetch(FetchDescriptor<SavedWork>()).map(\.title),
+            theme: defaults.string(forKey: "appTheme"),
+            pronunciation: KokoroPronunciationStore().load().global["Nico"]
+        )
+    }
+
+    @Test func theDevicesOwnOldSyncFileFoldsItsWorksAndLeavesSettingsAlone() async throws {
+        let outcome = try await foldLegacyPackage { $0 }
+        #expect(outcome.titles == ["In The Old File"])
+        #expect(outcome.theme == "dark")
+        #expect(outcome.pronunciation == "new")
+    }
+
+    @Test func anOldSyncFileAnotherDeviceWroteLaterStillAppliesItsSettings() async throws {
+        let outcome = try await foldLegacyPackage { $0.addingTimeInterval(-60) }
+        #expect(outcome.titles == ["In The Old File"])
+        #expect(outcome.theme == "sepia")
+        #expect(outcome.pronunciation == "old")
+    }
+
+    /// A folder connected for the first time on this device has no stamp, so nothing is its own.
+    @Test func anOldSyncFileThisDeviceNeverReadAppliesItsSettings() async throws {
+        let outcome = try await foldLegacyPackage { _ in nil }
+        #expect(outcome.theme == "sepia")
+        #expect(outcome.pronunciation == "old")
+    }
+
     /// The point of the plain-directory payload: an unchanged EPUB is not
     /// rewritten by later sync-ups, so iCloud Drive never re-uploads it.
     @Test func syncUpLeavesUnchangedEPUBFilesAlone() async throws {
