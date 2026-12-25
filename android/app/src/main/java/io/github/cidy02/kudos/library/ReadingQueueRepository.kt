@@ -1092,11 +1092,38 @@ class ReadingQueueRepository(
                 if (existing != null) {
                     reviveWorkIfNeeded(existing.id)
 
-                    // ReadingQueueService.swift:623–627: unavailable copies never cause another read.
-                    if (existing.ao3Unavailable) {
+                    // T-684 (iOS `preserveSeries`): a flag may have been set by a download 404
+                    // alone (AO3 switched downloads off on 2026-12-04), so it is re-checked rather
+                    // than trusted: one work-page read, paced like any other request in the run.
+                    // A page that loads clears the flag and the work is processed as normal; a
+                    // 404 or no answer keeps the skip.
+                    //
+                    // Not for a restricted work (fix round 1): anonymously AO3 sends its page to
+                    // sign-in, an answer that can never clear the flag, so the read would be spent
+                    // on every run. The run reads nothing signed in (owner 2026-10-07, below), so
+                    // the skip stands with no request and no pause; Work Detail's signed-in check
+                    // is where such a work heals.
+                    if (existing.ao3Unavailable && summary.isRestricted) {
                         result.unavailable += 1
                         progress?.invoke(result.copy())
                         continue
+                    }
+                    if (existing.ao3Unavailable) {
+                        val verdict = workImporter.availability.confirm(existing.id)
+                        if (verdict != io.github.cidy02.kudos.works.WorkAvailabilityCheck.Verdict.Present) {
+                            result.unavailable += 1
+                            progress?.invoke(result.copy())
+                            if (result.completed >= result.total) continue
+                            if (pauseBetweenRequests(pauseMillis)) continue
+                            result.cancelled += max(0, result.total - result.completed)
+                            progress?.invoke(result.copy())
+                            break
+                        }
+                        if (!pauseBetweenRequests(pauseMillis)) {
+                            result.cancelled += max(0, result.total - result.completed)
+                            progress?.invoke(result.copy())
+                            break
+                        }
                     }
 
                     val isInAllQueues = queues.all { q ->
@@ -1152,15 +1179,20 @@ class ReadingQueueRepository(
                             }
                             // Re-read after the memberships; a row removed meanwhile is a failure, not a crash.
                             val queued = workDao.getById(saved.id)?.toDomain() ?: saved
-                            when (val download = workImporter.preserveQueuedWork(queued, allowDownload = !summary.isRestricted)) {
-                                is WorkImportResult.Success -> result.preserved += 1
-                                is WorkImportResult.Failure -> {
-                                    if (download.error == io.github.cidy02.kudos.network.ao3.AO3Error.NotFound) {
-                                        result.unavailable += 1
-                                    } else {
-                                        result.failed += 1
-                                    }
-                                }
+                            // iOS `preserveSeries` (T-684): the flag says gone, the outcome says why
+                            // no file came.
+                            val download = workImporter.preserveQueuedWork(queued, allowDownload = !summary.isRestricted)
+                            val stored = when (download) {
+                                is WorkImportResult.Success -> download.work
+                                is WorkImportResult.Failure -> download.work
+                            }
+                            when {
+                                stored?.ao3Unavailable == true -> result.unavailable += 1
+                                download is WorkImportResult.Failure &&
+                                    download.preservation == io.github.cidy02.kudos.works.PreservationOutcome.DownloadUnavailable ->
+                                    result.downloadUnavailable += 1
+                                download is WorkImportResult.Success -> result.preserved += 1
+                                else -> result.failed += 1
                             }
                         }
                         is WorkImportResult.Failure -> {
@@ -1177,14 +1209,10 @@ class ReadingQueueRepository(
                 progress?.invoke(result.copy())
 
                 // ReadingQueueService.swift:668–679: 2s after each attempt, cancellable.
-                if (result.completed < result.total && pauseMillis > 0) {
-                    try {
-                        delay(pauseMillis)
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        result.cancelled += max(0, result.total - result.completed)
-                        progress?.invoke(result.copy())
-                        break
-                    }
+                if (result.completed < result.total && !pauseBetweenRequests(pauseMillis)) {
+                    result.cancelled += max(0, result.total - result.completed)
+                    progress?.invoke(result.copy())
+                    break
                 }
             }
         } catch (_: kotlinx.coroutines.CancellationException) {
@@ -1192,6 +1220,20 @@ class ReadingQueueRepository(
             progress?.invoke(result.copy())
         }
         return result
+    }
+}
+
+/**
+ * iOS `ReadingQueueService.pauseBetweenRequests`: the series run's gap between AO3 requests.
+ * False when the run was cancelled during the wait.
+ */
+private suspend fun pauseBetweenRequests(pauseMillis: Long): Boolean {
+    if (pauseMillis <= 0) return true
+    return try {
+        delay(pauseMillis)
+        true
+    } catch (_: kotlinx.coroutines.CancellationException) {
+        false
     }
 }
 

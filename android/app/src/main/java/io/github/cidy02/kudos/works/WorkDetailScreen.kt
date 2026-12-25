@@ -614,6 +614,14 @@ fun WorkDetailScreen(
         )
     }
 
+    /**
+     * The reader's session for this page's own preservation check (PRES-1 fix round 1): the
+     * work page is read signed in, so a restricted work wrongly flagged can heal, as iOS's
+     * signed-in reads do. Read at the tap, not at composition. Null when signed out.
+     */
+    fun preservationSession(): io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient? =
+        signedInClient?.takeIf { authState?.value is io.github.cidy02.kudos.auth.AO3AuthState.SignedIn }
+
     // ReadingQueueService.swift:405–420; ReadingQueues.swift:653–664,683–700.
     // Await the anchor too: a queued background EPUB must not race the series batch.
     suspend fun addToQueue(work: SavedWork, queue: ReadingQueue) {
@@ -624,9 +632,11 @@ fun WorkDetailScreen(
                 origin = io.github.cidy02.kudos.library.QueueMembershipOrigin.manual
             )
             selectedQueueIds = selectedQueueIds + queue.id
-            if (queue.keepsWorksOffline != false && !work.ao3Unavailable) {
+            // T-684: a flagged work is tried too (iOS `addAndPreserve`): its download's 404 asks the
+            // work page, which clears a flag set by a download 404 alone.
+            if (queue.keepsWorksOffline != false) {
                 workImporter.preserveQueuedWork(workRepository.getWork(work.id) ?: work,
-                    allowDownload = state.remote?.isRestricted != true)
+                    allowDownload = state.remote?.isRestricted != true, signedIn = preservationSession())
             }
             refreshLocal(work.id, state.remote)
         } finally {
@@ -661,10 +671,9 @@ fun WorkDetailScreen(
     // WorkDetailView.swift:836–872,926–972. Check only after saving the anchor; never crawl ahead.
     suspend fun saveForLater(work: SavedWork) {
         readingQueueRepository.addToSavedForLater(work.id, enqueueMissingEpub = false)
-        if (!work.ao3Unavailable) {
-            workImporter.preserveQueuedWork(workRepository.getWork(work.id) ?: work,
-                allowDownload = state.remote?.isRestricted != true)
-        }
+        // T-684: as iOS `addToSavedForLater`, a flagged work is tried too (see addToQueue).
+        workImporter.preserveQueuedWork(workRepository.getWork(work.id) ?: work,
+            allowDownload = state.remote?.isRestricted != true, signedIn = preservationSession())
         refreshLocal(work.id, state.remote)
         state = state.copy(ao3Message = "Saved for Later.")
         if (state.seriesUrl.isBlank()) return
@@ -1165,11 +1174,17 @@ fun WorkDetailScreen(
             onRetryPreservation = {
                 val work = state.local
                 if (work != null && !state.working) runWorkAction {
-                    when (val result = workImporter.preserveQueuedWork(work)) {
+                    // As Add to Queue and Save for Later: no known refusal for a restricted work,
+                    // and the row as it is now, not this sheet's snapshot, whose flag a series
+                    // run may have cleared since (PRES-1 fix round 1).
+                    val current = workRepository.getWork(work.id) ?: work
+                    when (val result = workImporter.preserveQueuedWork(current,
+                        allowDownload = state.remote?.isRestricted != true, signedIn = preservationSession())) {
                         is WorkImportResult.Success -> refreshLocal(result.work.id, state.remote)
                         is WorkImportResult.Failure -> {
                             refreshLocal(work.id, state.remote)
-                            state = state.copy(error = result.error.displayMessage())
+                            // iOS `retryPreservation` (T-684): why no file came, naming no work.
+                            state = state.copy(error = PreservationOutcome.failureMessage(result.preservation))
                         }
                     }
                 }
@@ -1456,11 +1471,13 @@ fun WorkDetailScreen(
                 state = state.copy(working = true)
                 try {
                     val work = state.local
+                    // iOS `WorkMetadataRefresh.refresh` / `remoteMetadata` read signed in.
+                    val session = preservationSession()
                     if (work != null) {
-                        WorkMetadataRefresh(workRepository, repo).refresh(work)
+                        WorkMetadataRefresh(workRepository, repo, session).refresh(work)
                         refreshLocal(work.id, state.remote)
                     } else state.ao3WorkId?.let { id ->
-                        when (val result = repo.fetch(id)) {
+                        when (val result = repo.fetchSignedIn(id, session)) {
                             is AO3Result.Success -> {
                                 val prior = state.remote
                                 state = state.copy(remote = result.value.toRemoteSummary(id).copy(

@@ -9,16 +9,19 @@ data class SeriesPreservationResult(
     var skipped: Int = 0,
     var failed: Int = 0,
     var unavailable: Int = 0,
-    var cancelled: Int = 0
+    var cancelled: Int = 0,
+    /** Still on AO3 (its page loads) but AO3 served no EPUB. iOS T-684. */
+    var downloadUnavailable: Int = 0
 ) {
     val completed: Int
-        get() = preserved + alreadyPreserved + skipped + failed + unavailable + cancelled
+        get() = preserved + alreadyPreserved + skipped + failed + unavailable + downloadUnavailable + cancelled
 
     fun summaryParts(verb: String): List<String> {
         val parts = mutableListOf<String>()
         if (preserved > 0) parts.add("$preserved $verb")
         if (alreadyPreserved > 0) parts.add("$alreadyPreserved already preserved")
         if (unavailable > 0) parts.add("$unavailable unavailable")
+        if (downloadUnavailable > 0) parts.add("$downloadUnavailable not downloadable from AO3")
         if (failed > 0) parts.add("$failed failed")
         if (skipped > 0) parts.add("$skipped skipped")
         return parts
