@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 // Board 19's stats card: nine labelled figures in a 3×3 grid on one panel. It
@@ -229,8 +230,8 @@ struct WorkDetailKudosStatsCard: View {
     /// AO3's count, as last fetched.
     let kudos: Int?
     let actions: AO3WorkActionsModel
-    /// Saves a kudos retried from here to the library, once AO3 has confirmed it.
-    let onKudosSuccess: () -> Void
+    /// The library's record, read when AO3 confirms: a kudos retried from here is saved to it.
+    let savedWork: () -> SavedWork?
     let cells: (_ kudos: Int?, _ phase: KudosPhase) -> [WorkDetailStats.Cell]
 
     @Environment(AO3AuthService.self) private var auth
@@ -243,19 +244,21 @@ struct WorkDetailKudosStatsCard: View {
             cells: cells(
                 ledger.count(fetched: kudos, workID: workID), ledger.phase(workID: workID, auth: auth)
             ),
-            onRetryKudos: { actions.giveKudos(workID: workID, auth: auth, onSuccess: onKudosSuccess) }
+            onRetryKudos: { actions.giveKudos(workID: workID, auth: auth, onSuccess: saveKudosGiven) }
         )
+    }
+
+    private func saveKudosGiven() {
+        guard let work = savedWork(), let context = work.modelContext else { return }
+        work.hasGivenKudos = true
+        work.markModified()
+        context.saveBestEffort(reason: "Saving kudos state failed")
     }
 
     var body: some View {
         if let workID {
-            card(workID: workID, auth: auth).onChange(of: kudos, initial: true) { old, new in
-                // The two are equal only on the first call, which is not news from AO3.
-                if old == new {
-                    actions.kudosLedger.noteShownCount(new, workID: workID)
-                } else {
-                    actions.kudosLedger.noteRefreshedCount(new, workID: workID)
-                }
+            card(workID: workID, auth: auth).onChange(of: kudos, initial: true) { _, kudos in
+                actions.kudosLedger.noteShownCount(kudos, workID: workID)
             }
         } else {
             WorkDetailStatsCard(cells: cells(kudos, .notGiven))

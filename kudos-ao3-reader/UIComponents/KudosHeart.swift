@@ -50,9 +50,11 @@ final class KudosLedger {
         let account: String?
         var phase: KudosPhase = .pending
         /// The count on screen when the reader tapped.
-        var countBefore: Int?
-        /// AO3 took it now, rather than saying it already had one, and no newer count has come.
+        let countBefore: Int?
+        /// AO3 took it now, rather than saying it already had one.
         var isNew = false
+        /// The work's page has been fetched since the tap: its count stands as it is.
+        var isRefreshed = false
     }
 
     private var entries: [Int: Entry] = [:]
@@ -106,19 +108,16 @@ final class KudosLedger {
         shownCounts[workID] = count
     }
 
-    /// A screen already showing this work got another count: AO3's newer number. After a confirmed
-    /// kudos it replaces the reader's plus one, even when it is lower than the old cached count;
-    /// before the answer, it is the number to add one to.
-    func noteRefreshedCount(_ count: Int?, workID: Int) {
-        noteShownCount(count, workID: workID)
-        guard let count, var entry = entries[workID] else { return }
-        if entry.phase == .given { entry.isNew = false } else { entry.countBefore = count }
-        entries[workID] = entry
+    /// AO3's work page has just brought a count. From then on nothing is added to it, whether or
+    /// not AO3 had answered the kudos yet: the page may already hold it, and must not count twice.
+    func noteRefreshed(workID: Int) {
+        entries[workID]?.isRefreshed = true
     }
 
-    /// `fetched`, plus the reader's own kudos until AO3's number has caught up with it.
+    /// `fetched`, plus the reader's own kudos until the work's page is fetched again.
     func count(fetched: Int?, workID: Int) -> Int? {
-        guard let fetched, let entry = entries[workID], entry.isNew, let before = entry.countBefore
+        guard let fetched, let entry = entries[workID], entry.isNew, !entry.isRefreshed,
+              let before = entry.countBefore
         else { return fetched }
         return max(fetched, before + 1)
     }

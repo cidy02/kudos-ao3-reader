@@ -1,4 +1,3 @@
-import SwiftData
 import SwiftUI
 
 // Version E keeps the 3×3 stats card and folds local facts into a persistent
@@ -63,13 +62,7 @@ extension WorkDetailView {
     /// not hold yet.
     var kudosStatsCard: some View {
         WorkDetailKudosStatsCard(
-            workID: ao3WorkID, kudos: displayKudos, actions: workActions,
-            onKudosSuccess: {
-                guard let work = localWork, work.modelContext != nil else { return }
-                work.hasGivenKudos = true
-                work.markModified()
-                context.saveBestEffort(reason: "Saving kudos state failed")
-            }
+            workID: ao3WorkID, kudos: displayKudos, actions: workActions, savedWork: { localWork }
         ) { kudos, phase in
             WorkDetailStats.cells(
                 words: displayWords,
