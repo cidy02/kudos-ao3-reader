@@ -771,6 +771,8 @@ struct QueuePageHeader<FilterRail: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Add tag to queue")
+            // What the queue page's tag sheet grows out of.
+            .sheetOrigin("queueTags")
         }
     }
 }

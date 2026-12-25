@@ -133,7 +133,9 @@ struct CollectionDetailView: View {
     @State private var showingReorder = false
     @State private var renameText = ""
     @State private var confirmDelete = false
-    @State private var showingAddWorks = false
+    @Namespace private var sheetZoom
+    @State private var addWorksAsk = SheetAsk()
+    @Environment(\.duoLayout) private var duoLayout
     /// List or Grid for this collection. The shared `collection.displayMode`
     /// key migrates the first time this collection opens and is left in place.
     /// Reorder stays a sheet; the grid does not show the list.
@@ -512,10 +514,11 @@ struct CollectionDetailView: View {
                     Text("Add works from your Library here, or choose Add to Collection on a work's page.")
                 } actions: {
                     Button {
-                        showingAddWorks = true
+                        addWorksAsk.ask(from: "addWorksEmpty")
                     } label: {
                         Label("Add Works", systemImage: "plus")
                     }
+                    .sheetOrigin("addWorksEmpty")
                 }
             } else if arrangement == .grid, !isSelecting {
                 collectionGrid
@@ -629,7 +632,8 @@ struct CollectionDetailView: View {
                 } else {
                     ActionToolbar(items: [
                         AnyView(ToolbarIconButton(title: "Add Works", systemImage: "plus") {
-                            showingAddWorks = true
+                            // The Duo rail's shared toolbar group can't mark one button.
+                            addWorksAsk.ask(from: duoLayout.usesSingleRailActionGroup ? nil : "addWorks")
                         }),
                         !works.isEmpty
                             ? AnyView(FilterButton(filtersActive: filters.hasActiveFilters,
@@ -693,7 +697,7 @@ struct CollectionDetailView: View {
                                 Label("Delete Collection", systemImage: "trash")
                             }
                         })
-                    ].compactMap { $0 })
+                    ].compactMap { $0 }, firstItemZoom: ("addWorks", sheetZoom))
                 }
             }
             #if os(iOS)
@@ -701,7 +705,7 @@ struct CollectionDetailView: View {
                 // LibraryView's own selection-mode tab-bar hide).
                 .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
             #endif
-            .sheet(isPresented: $showingAddWorks) {
+            .sheet(isPresented: $addWorksAsk.isPresented) {
                 AddLibraryWorksSheet(
                     destinationName: collection.name,
                     scopeName: "collection",
@@ -716,14 +720,16 @@ struct CollectionDetailView: View {
                         }
                     }
                 )
+                .sheetOriginDestination(addWorksAsk.origin)
             }
+            .sheetOriginScope(sheetZoom)
             .sheet(isPresented: $showingDetails) { detailsSheet }
             #if DEBUG
             .task {
                 if DebugLaunchRoute.takeSheet("collectiondetails") { showingDetails = true }
                 if DebugLaunchRoute.takeSheet("collectionreorder") { showingReorder = true }
                 if DebugLaunchRoute.takeSheet("collectionaddworks") || DebugLaunchRoute.takeSheet("addworks") {
-                    showingAddWorks = true
+                    addWorksAsk.ask(from: nil)
                 }
             }
             #endif

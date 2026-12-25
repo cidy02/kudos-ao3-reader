@@ -41,7 +41,7 @@ struct ReadingQueueSettingsView: View {
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion })
     private var libraryWorks: [SavedWork]
     @Query private var tagAliases: [TagAlias]
-    @State private var showingTags = false
+    @State private var tagsAsk = SheetAsk()
     #if DEBUG
     @State private var debugManageTags = false
     #endif
@@ -117,11 +117,12 @@ struct ReadingQueueSettingsView: View {
                 .accessibilityLabel("Remove \(tag.name)")
             }
             Button {
-                showingTags = true
+                tagsAsk.ask(from: "addTag")
             } label: {
                 queueDetailChip("Add tag", style: .dashed, systemImage: "plus")
             }
             .buttonStyle(.plain)
+            .sheetOrigin("addTag")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -193,10 +194,13 @@ struct ReadingQueueSettingsView: View {
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: queue.displayName, palette: palette)
-        .sheet(isPresented: $showingTags) { QueueTagSheet(queue: queue) }
+        .sheet(isPresented: $tagsAsk.isPresented) {
+            QueueTagSheet(queue: queue).sheetOriginDestination(tagsAsk.origin)
+        }
+        .sheetOriginScope()
         #if DEBUG
         .task {
-            if DebugLaunchRoute.takeSheet("queuetag") { showingTags = true }
+            if DebugLaunchRoute.takeSheet("queuetag") { tagsAsk.ask(from: nil) }
             if DebugLaunchRoute.takePush("queuetags") {
                 try? await Task.sleep(for: .seconds(1))
                 debugManageTags = true

@@ -39,7 +39,11 @@ struct QueueCardMenu: ViewModifier {
                         Label("Delete Queue", systemImage: "trash")
                     }
                 }
-                .sheet(isPresented: $showingEdit) { EditReadingQueueSheet(queue: queue) }
+                .sheetOrigin("editQueue")
+                .sheet(isPresented: $showingEdit) {
+                    EditReadingQueueSheet(queue: queue).sheetOriginDestination("editQueue")
+                }
+                .sheetOriginScope()
                 .confirmationDialog(
                     QueueOrganizerSelection.deleteTitle([queue]),
                     isPresented: $confirmDelete,

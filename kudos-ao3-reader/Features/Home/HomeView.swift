@@ -104,7 +104,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     /// A refresh failed over a list that is still on screen; the reason, for its notice.
     @State private var subscriptionsRefreshFailure: String?
     @State private var subscriptionsRetryTask: Task<Void, Never>?
-    @State private var showingNewQueue = false
+    @State private var newQueueAsk = SheetAsk()
     @State private var newQueueName = ""
     /// 1j's colour swatch for the queue being created.
     @State private var newQueueHue: Double?
@@ -542,7 +542,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             // 2026-10-01): the top chrome holds the create action.
                             AnyView(ToolbarIconButton(title: "New Queue", systemImage: "plus") {
                                 newQueueName = ""
-                                showingNewQueue = true
+                                newQueueAsk.ask(from: "newQueue")
                             }),
                             (!allLocalSectionWorks.isEmpty || hasMature)
                                 ? AnyView(WorkListMoreMenu {
@@ -573,7 +573,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 // organizer and the browser were migrated to it and Home was not, so
                 // Home quietly missed 1j's colour swatches when they landed. One
                 // sheet, three entry points.
-                .sheet(isPresented: $showingNewQueue) {
+                .sheet(isPresented: $newQueueAsk.isPresented) {
                     NewReadingQueueSheet(
                         name: $newQueueName,
                         hue: $newQueueHue,
@@ -581,16 +581,15 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         onCancel: {
                             newQueueName = ""
                             newQueueHue = nil
-                            showingNewQueue = false
+                            newQueueAsk.isPresented = false
                         }
                     )
-                    // Grows out of the toolbar's + (audit #4).
-                    // On the Duo, New Queue sits in its section, not the toolbar.
-                    .workCardZoomDestination(
-                        "newQueue", in: duoLayout.hidesHomeSecondaryToolbarActions ? nil : cardZoomNamespace
-                    )
+                    // Grows out of the toolbar's + (audit #4), or on the Duo out of the
+                    // Reading Queues header, which holds New Queue there.
+                    .sheetOriginDestination(newQueueAsk.origin)
                 }
         }
+        .sheetOriginScope(cardZoomNamespace)
         // Declared on the stack itself so the cards inside it and the screens
         // pushed from it resolve the same namespace — that pairing is what the
         // zoom transition matches on.
@@ -1028,10 +1027,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     : (duoLayout.hidesHomeSecondaryToolbarActions
                         ? {
                             newQueueName = ""
-                            showingNewQueue = true
+                            newQueueAsk.ask(from: "queuesHeader")
                         }
                         : nil)
             )
+            .sheetOrigin("queuesHeader")
             .dashboardLeadingRegion()
 
             if customQueues.isEmpty {
@@ -1442,7 +1442,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         }
         newQueueName = ""
         newQueueHue = nil
-        showingNewQueue = false
+        newQueueAsk.isPresented = false
         return true
     }
 
