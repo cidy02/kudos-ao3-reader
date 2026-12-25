@@ -1,38 +1,50 @@
 import Foundation
 import SwiftData
 
-/// One-time correction of the chapter count on works imported before imports
-/// counted story chapters only (owner, 2026-12-25: "Add the fix").
+/// Corrects the chapter count on works imported before imports counted story
+/// chapters only (owner, 2026-12-25: "Add the fix").
 ///
 /// An import with no chapter figure of its own (a converted PDF, a plain EPUB) took
 /// its chapter count from the EPUB's spine, which includes front matter such as a
 /// converted PDF's "Preface". The chapter bars measure story chapters only, so those
 /// works drew one extra bar, and "Ch N of M" counted the Preface. New imports count
-/// story chapters (`UserEPUBInspection.localChapterCount`); this brings the older
-/// ones in line, once per device.
+/// story chapters (`UserEPUBInspection.localChapterCount`); this brings older ones in
+/// line.
 ///
-/// It changes a work only when its count is exactly the one an older import wrote
-/// from the spine ("N/N" with N the spine's length) and the measured story chapters
-/// are fewer. A count from anywhere else (a calibre or FanFicFare metadata page, an
-/// edit) only matches that shape by coincidence, and then the measured story chapters
-/// still have to be fewer. AO3 works are left alone entirely, since AO3 sets theirs.
+/// A work changes only when all of these hold, which is exactly what an older import
+/// wrote: it isn't an AO3 work (AO3 sets its own count), its file states no chapter
+/// figure of its own, its count is "N/N" with N the spine's length, and the measured
+/// story chapters are fewer.
 ///
-/// Local and derived, like `SavedWorkChapterWordCountBackfill`: it never calls
-/// `markModified()`, so Folder Sync timestamps don't move; every device runs the same
-/// correction on its own copy of the file.
+/// It runs at each launch, but each work is looked at once for a given count: the
+/// count it was checked at is remembered, so only works that are new here (restored,
+/// synced in, a file that arrived since) or whose count changed are opened again. A
+/// correction marks the work modified, so Folder Sync carries the corrected count to
+/// other devices instead of bringing the old one back.
 @ModelActor
 actor ImportedChapterCountCorrection {
-    static let doneKey = "importedChapterCountCorrection.v1.done"
+    /// Work id → the chapter count it was last checked at.
+    static let checkedKey = "importedChapterCountCorrection.checked"
+    /// Files opened per launch at most, so a large library spreads the cost.
+    static let filesPerPass = 30
 
     /// The corrected count, or nil when this work's count must stay as it is.
     nonisolated static func correctedChapters(current: String, spineCount: Int, storyCount: Int?) -> String? {
-        let parts = current.split(separator: "/", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count == 2, let posted = Int(parts[0]), let total = Int(parts[1]),
-              posted == total, posted == spineCount, posted > 1,
+        guard let posted = spineShapedCount(current), posted == spineCount,
               let storyCount, storyCount > 0, storyCount < posted
         else { return nil }
         return "\(storyCount)/\(storyCount)"
+    }
+
+    /// N for a count shaped "N/N" with N above 1, the only shape an older import wrote
+    /// from the spine; nil otherwise. Needs no file, so it rules most works out first.
+    nonisolated static func spineShapedCount(_ chapters: String) -> Int? {
+        let parts = chapters.split(separator: "/", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count == 2, let posted = Int(parts[0]), let total = Int(parts[1]),
+              posted == total, posted > 1
+        else { return nil }
+        return posted
     }
 
     /// Whether the work came from somewhere that sets its own chapter count.
@@ -40,37 +52,50 @@ actor ImportedChapterCountCorrection {
         origin == .archiveOfOurOwn || origin == .archiveOfOurOwnMirror
     }
 
-    /// Runs once. Leaves the flag unset when the pass could not run or did not
-    /// finish, so the next launch tries again.
     func run(defaults: UserDefaults = .standard) async throws {
-        guard !defaults.bool(forKey: Self.doneKey) else { return }
         guard await MainActor.run(body: { PersistenceOperationGate.begin(.migration) }) else { return }
         do {
+            var checked = defaults.dictionary(forKey: Self.checkedKey) as? [String: String] ?? [:]
             let descriptor = FetchDescriptor<SavedWork>(
                 predicate: #Predicate { $0.hasEPUB && !$0.isPendingDeletion && $0.ao3WorkID == nil }
             )
-            let candidates = try modelContext.fetch(descriptor)
+            let candidates = try modelContext.fetch(descriptor).filter { work in
+                !Self.isAO3(work.origin) && Self.spineShapedCount(work.chapters) != nil
+                    && checked[work.id.uuidString] != work.chapters
+            }
+            var opened = 0
             var changed = false
-            for work in candidates where !Self.isAO3(work.origin) && !work.chapters.isEmpty {
+            for work in candidates {
+                guard opened < Self.filesPerPass else { break }
                 await Task.yield()
                 let fileURL = work.fileURL
-                guard FileManager.default.fileExists(atPath: fileURL.path),
-                      let package = try? EPUBDocument.inspectPackage(ofEPUBAt: fileURL)
-                else { continue }
-                // The cheap check first: only a count that equals the spine's length can
-                // be one an older import wrote. Measuring opens the whole file.
+                // No file yet (still downloading from another device): check it later.
+                guard FileManager.default.fileExists(atPath: fileURL.path) else { continue }
+                opened += 1
+                let key = work.id.uuidString
+                guard let package = try? EPUBDocument.inspectPackage(ofEPUBAt: fileURL) else { continue }
                 let spine = package.readableItemCount
-                guard Self.correctedChapters(current: work.chapters, spineCount: spine, storyCount: spine - 1) != nil
-                else { continue }
+                guard Self.spineShapedCount(work.chapters) == spine,
+                      ImportedEPUBStatedChapters.chapters(inEPUBAt: fileURL).isEmpty
+                else {
+                    checked[key] = work.chapters
+                    continue
+                }
                 let story = (try? EPUBDocument.storyChapterLengths(ofEPUBAt: fileURL))?.words.count
                 guard let corrected = Self.correctedChapters(
                     current: work.chapters, spineCount: spine, storyCount: story
-                ) else { continue }
+                ) else {
+                    // Couldn't measure: leave it unrecorded so a later launch tries again.
+                    if story != nil { checked[key] = work.chapters }
+                    continue
+                }
                 work.chapters = corrected
+                work.markModified()
+                checked[key] = corrected
                 changed = true
             }
             if changed { try modelContext.save() }
-            defaults.set(true, forKey: Self.doneKey)
+            defaults.set(checked, forKey: Self.checkedKey)
         } catch {
             await MainActor.run { PersistenceOperationGate.end(.migration) }
             throw error

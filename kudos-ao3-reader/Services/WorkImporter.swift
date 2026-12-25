@@ -1003,3 +1003,13 @@ func existingWork(forSource source: URL, in context: ModelContext) -> SavedWork?
     }
     return works.first { $0.sourceURL == target }
 }
+
+/// The chapter figure an EPUB states for itself (AO3's own metadata block, or a
+/// calibre/FanFicFare metadata page), as the importer reads it; empty when it states
+/// none. Lets `ImportedChapterCountCorrection` tell a count the importer took from the
+/// file's own metadata (kept as is) from one it took from the spine.
+nonisolated enum ImportedEPUBStatedChapters {
+    static func chapters(inEPUBAt url: URL) -> String {
+        AO3EPUBMetadataScanner.scan(url).groups.chapters
+    }
+}

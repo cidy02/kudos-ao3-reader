@@ -6,6 +6,9 @@ import Testing
 /// The one-time fix for works imported before imports counted story chapters only:
 /// a count the old import took from the spine ("3/3" for a Preface and two chapters)
 /// becomes the story chapter count ("2/2"). Titles are invented.
+extension PersistenceGateSuites {
+// The pass takes the process-wide persistence gate, so it runs under the umbrella
+// that serializes every suite that does.
 @MainActor
 @Suite(.serialized)
 struct ImportedChapterCountCorrectionTests {
@@ -73,7 +76,7 @@ struct ImportedChapterCountCorrectionTests {
         return work
     }
 
-    @Test func correctsOldImportsOnceAndLeavesTheRest() async throws {
+    @Test func correctsOldImportsAndLeavesTheRest() async throws {
         let container = try container()
         let context = ModelContext(container)
         let oldImport = try savedWork(in: context, chapters: "3/3", preface: true)
@@ -81,6 +84,7 @@ struct ImportedChapterCountCorrectionTests {
         let fromAO3 = try savedWork(
             in: context, chapters: "3/3", preface: true, sourceURL: "https://archiveofourown.org/works/900000123"
         )
+        let before = oldImport.lastModifiedAt
         try context.save()
         defer {
             for work in [oldImport, noPreface, fromAO3] { try? FileManager.default.removeItem(at: work.fileURL) }
@@ -91,20 +95,48 @@ struct ImportedChapterCountCorrectionTests {
 
         try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
 
-        let check = ModelContext(container)
-        let works = try check.fetch(FetchDescriptor<SavedWork>())
-        let chapters = Dictionary(uniqueKeysWithValues: works.map { ($0.id, $0.chapters) })
-        #expect(chapters[oldImport.id] == "2/2")
-        #expect(chapters[noPreface.id] == "2/2")
-        #expect(chapters[fromAO3.id] == "3/3")
-        #expect(defaults.bool(forKey: ImportedChapterCountCorrection.doneKey))
-
-        // Once only: a work that looks the same later is not touched again.
-        let later = try check.fetch(FetchDescriptor<SavedWork>()).first { $0.id == oldImport.id }
-        later?.chapters = "3/3"
-        try check.save()
-        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
-        let recheck = try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).first { $0.id == oldImport.id }
-        #expect(recheck?.chapters == "3/3")
+        let works = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        let byID = Dictionary(uniqueKeysWithValues: works.map { ($0.id, $0) })
+        #expect(byID[oldImport.id]?.chapters == "2/2")
+        #expect(byID[noPreface.id]?.chapters == "2/2")
+        #expect(byID[fromAO3.id]?.chapters == "3/3")
+        // Marked modified, so Folder Sync carries the corrected count to other devices.
+        #expect((byID[oldImport.id]?.lastModifiedAt ?? .distantPast) >= before)
+        #expect(byID[noPreface.id]?.lastModifiedAt == noPreface.lastModifiedAt)
     }
+
+    /// A sync that brings the old count back, or a work restored later, is corrected
+    /// on the next launch; a work whose file hasn't arrived yet waits for it.
+    @Test func laterArrivalsAndRevertedCountsAreCorrectedNextLaunch() async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let synced = try savedWork(in: context, chapters: "3/3", preface: true)
+        let pending = try savedWork(in: context, chapters: "3/3", preface: true)
+        let pendingFile = try Data(contentsOf: pending.fileURL)
+        try FileManager.default.removeItem(at: pending.fileURL)
+        try context.save()
+        defer {
+            for work in [synced, pending] { try? FileManager.default.removeItem(at: work.fileURL) }
+        }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+        var works = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(works.first { $0.id == synced.id }?.chapters == "2/2")
+        #expect(works.first { $0.id == pending.id }?.chapters == "3/3")
+
+        // Sync puts the old count back on one work; the other's file arrives.
+        let edit = ModelContext(container)
+        try edit.fetch(FetchDescriptor<SavedWork>()).first { $0.id == synced.id }?.chapters = "3/3"
+        try edit.save()
+        try pendingFile.write(to: pending.fileURL)
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+        works = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(works.first { $0.id == synced.id }?.chapters == "2/2")
+        #expect(works.first { $0.id == pending.id }?.chapters == "2/2")
+    }
+}
 }
