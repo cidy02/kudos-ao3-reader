@@ -22,7 +22,8 @@ struct HTMLChapterLengthsTests {
     @Test func countsWordsPerChapterOfASavedDownload() throws {
         let file = try savedDownload("ao3_download_multi_chapter")
         let lengths = try ChapterLengthCache.htmlChapterLengths(ofHTMLAt: file)
-        #expect(lengths.words == [24, 17])
+        // Prose words plus the heading's: "Chapter 1: The First Night" adds 5, "Chapter 2: Morning" 3.
+        #expect(lengths.words == [29, 20])
         // Progress for an HTML work counts chapters equally, so the weights stay equal.
         #expect(lengths.positions == [1, 1])
     }
@@ -33,7 +34,7 @@ struct HTMLChapterLengthsTests {
         let id = UUID()
 
         let first = ChapterLengthCache.htmlLengths(workID: id, fileURL: file, directory: cache)
-        #expect(first?.words == [24, 17])
+        #expect(first?.words == [29, 20])
         // The EPUB key for the same work is untouched by the HTML record.
         #expect(ChapterLengthCache.weights(workID: id, fileURL: file, directory: cache) == nil)
 

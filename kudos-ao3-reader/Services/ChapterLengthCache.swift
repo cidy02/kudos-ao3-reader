@@ -71,7 +71,9 @@ nonisolated enum ChapterLengthCache {
     /// or the read and current bars would disagree with the reader.
     static func htmlChapterLengths(ofHTMLAt url: URL) throws -> ChapterLengths {
         let chapters = try AO3HTMLDownloadParser.chapters(in: Data(contentsOf: url))
-        let words = chapters.map { $0.proseText.split(whereSeparator: \.isWhitespace).count }
+        // The heading counts too, as it does for an EPUB chapter, so a chapter that is
+        // only art still has a length; one zero would leave every bar one height.
+        let words = chapters.map { "\($0.title) \($0.proseText)".split(whereSeparator: \.isWhitespace).count }
         guard !words.isEmpty else { throw EPUBError.noReadableContent }
         return ChapterLengths(positions: words.map { _ in 1 }, words: words)
     }
