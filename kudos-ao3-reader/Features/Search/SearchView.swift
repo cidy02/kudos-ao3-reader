@@ -46,6 +46,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// Name-entry alert for saving the current search.
     @State private var showingSaveDialog = false
     @State private var showingResultsSaveDialog = false
+    /// The results' Save Search sheet grows out of its toolbar button.
+    @Namespace private var saveSearchZoomSpace
     @State private var saveName = ""
     @State var results: [AO3WorkSummary] = []
     @State var rankTop100 = RankTop100Controller()
@@ -373,7 +375,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                         // Save and Filter sit directly visible after the search field —
                         // everything else (Select, Expand/Collapse) lives behind "...".
                         ActionToolbar(items: [
-                            (!results.isEmpty && (phase == .loaded || phase == .loading))
+                            savesFromToolbar
                                 ? AnyView(ToolbarIconButton(
                                     title: "Save Search",
                                     // Board 18's bookmark glyph. ("bookmark.badge.plus" is not an SF
@@ -423,7 +425,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                                         }
                                     })
                                     : nil
-                        ].compactMap { $0 })
+                        ].compactMap { $0 }, firstItemZoom: savesFromToolbar
+                            ? (FilterResultsBar.saveOrigin, saveSearchZoomSpace) : nil)
                     }
                 }
             #if os(iOS)
@@ -490,7 +493,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                             // 1ax: a part-height sheet with its grabber.
                             .presentationDetents([.medium, .large])
                             .presentationDragIndicator(.visible)
+                            .sheetOriginDestination(FilterResultsBar.saveOrigin)
                         }
+                        .sheetOriginScope()
                 }
                 .sheet(isPresented: $showingResultsSaveDialog, onDismiss: { saveName = "" }) {
                     SaveSearchSheet(
@@ -501,6 +506,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     )
                         .presentationDetents([.medium, .large])
                         .presentationDragIndicator(.visible)
+                        .workCardZoomDestination(FilterResultsBar.saveOrigin, in: saveSearchZoomSpace)
                 }
                 .environment(\.queueMembershipOrigin, bulkSelection.origin)
                 .onChange(of: router.selection) { _, selection in
@@ -1365,6 +1371,11 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     private func presentSaveDialog() {
         saveName = Self.defaultSavedSearchName(for: panelFiltersForSave)
         showingSaveDialog = true
+    }
+
+    /// Save Search is in the toolbar, as its first button.
+    private var savesFromToolbar: Bool {
+        !results.isEmpty && (phase == .loaded || phase == .loading)
     }
 
     private func presentResultsSaveDialog() {

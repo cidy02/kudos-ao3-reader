@@ -492,6 +492,9 @@ struct FilterLengthSection: View {
 
 /// Pinned bottom bar with optional Save button and "Show N Works" action (boards 03, 12).
 struct FilterResultsBar: View {
+    /// The `sheetOrigin` id of the Save button, for the sheet it opens.
+    static let saveOrigin = "saveSearch"
+
     let buttonTitle: String
     var isConfirmDisabled: Bool = false
     var onSave: (() -> Void)?
@@ -574,6 +577,7 @@ struct FilterResultsBar: View {
                     .buttonStyle(UndimmedButtonStyle())
                     .disabled(isSaveDisabled)
                     .accessibilityLabel("Save Search")
+                    .sheetOrigin(Self.saveOrigin)
                 }
 
                 confirmButton
