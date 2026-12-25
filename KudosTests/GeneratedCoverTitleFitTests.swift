@@ -80,6 +80,23 @@ struct GeneratedCoverTitleFitTests {
         #expect(size == 22)
     }
 
+    /// Bold Text draws a heavier weight, so a long word shrinks at least as far.
+    @Test func boldTextMeasuresTheHeavierWeight() {
+        for style in 0...2 {
+            let regular = GeneratedCoverTitleFit.fontSize(
+                title: "Accompanying Lanterns", designedSize: 15, style: style, columnWidth: 90
+            )
+            let bold = GeneratedCoverTitleFit.fontSize(
+                title: "Accompanying Lanterns", designedSize: 15, style: style, columnWidth: 90, boldText: true
+            )
+            #expect(bold <= regular, "style \(style)")
+            #expect(
+                GeneratedCoverTitleFit.width(of: "Accompanying", size: 15, style: style, bold: true)
+                    >= GeneratedCoverTitleFit.width(of: "Accompanying", size: 15, style: style)
+            )
+        }
+    }
+
     @Test func degenerateInputsKeepTheDesignedSize() {
         #expect(GeneratedCoverTitleFit.fontSize(title: "", designedSize: 15, style: 1, columnWidth: 90) == 15)
         #expect(GeneratedCoverTitleFit.fontSize(title: "Anything", designedSize: 15, style: 1, columnWidth: 0) == 15)

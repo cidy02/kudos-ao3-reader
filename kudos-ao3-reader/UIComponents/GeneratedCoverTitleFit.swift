@@ -32,10 +32,11 @@ enum GeneratedCoverTitleFit {
         designedSize: CGFloat,
         style: Int,
         columnWidth: CGFloat,
-        tracking: CGFloat = 0
+        tracking: CGFloat = 0,
+        boldText: Bool = false
     ) -> CGFloat {
         guard designedSize > 0, columnWidth > 0 else { return designedSize }
-        let key = "\(style)|\(designedSize)|\(columnWidth)|\(tracking)|\(boldTextKey)|\(title)" as NSString
+        let key = "\(style)|\(designedSize)|\(columnWidth)|\(tracking)|\(boldText)|\(title)" as NSString
         if let cached = cache.object(forKey: key) { return CGFloat(cached.doubleValue) }
 
         let text = style == 2 ? title.uppercased() : title
@@ -45,7 +46,7 @@ enum GeneratedCoverTitleFit {
             // Width per point, measured at the designed size and not rounded (rounding
             // a tiny measurement up would shrink covers that already fit), then solve
             // size * unit + tracking * characters <= room.
-            let unit = rawWidth(of: word, size: designedSize, style: style) / designedSize
+            let unit = rawWidth(of: word, size: designedSize, style: style, bold: boldText) / designedSize
             guard unit > 0 else { continue }
             let trackingWidth = tracking * CGFloat(word.count)
             var fits = (room - trackingWidth) / unit
@@ -55,7 +56,7 @@ enum GeneratedCoverTitleFit {
             var step = 0
             while fits < size, step < 3 {
                 let candidate = max(fits, designedSize * minimumScale)
-                let drawn = rawWidth(of: word, size: candidate, style: style)
+                let drawn = rawWidth(of: word, size: candidate, style: style, bold: boldText)
                 guard drawn > 0, drawn + trackingWidth > room else { break }
                 fits = candidate * (room - trackingWidth) / drawn
                 step += 1
@@ -118,12 +119,12 @@ enum GeneratedCoverTitleFit {
 
     /// The width of `word` in the cover's title font for `style` at `size` points:
     /// 2 is bold sans, 1 semibold serif italic, anything else semibold serif.
-    static func width(of word: String, size: CGFloat, style: Int) -> CGFloat {
-        ceil(rawWidth(of: word, size: size, style: style))
+    static func width(of word: String, size: CGFloat, style: Int, bold: Bool = false) -> CGFloat {
+        ceil(rawWidth(of: word, size: size, style: style, bold: bold))
     }
 
-    private static func rawWidth(of word: String, size: CGFloat, style: Int) -> CGFloat {
-        let font = titleFont(size: size, style: style)
+    private static func rawWidth(of word: String, size: CGFloat, style: Int, bold: Bool) -> CGFloat {
+        let font = titleFont(size: size, style: style, bold: bold)
         return (word as NSString).size(withAttributes: [.font: font]).width
     }
 
@@ -134,12 +135,9 @@ enum GeneratedCoverTitleFit {
     }()
 
     #if canImport(UIKit)
-    /// SwiftUI draws the system font a step heavier when Bold Text is on, so the
-    /// measurement follows it and a cached size never outlives the setting.
-    private static var boldTextKey: Bool { UIAccessibility.isBoldTextEnabled }
-
-    private static func titleFont(size: CGFloat, style: Int) -> UIFont {
-        let bold = UIAccessibility.isBoldTextEnabled
+    /// `bold` is the view's Bold Text setting (`legibilityWeight == .bold`): SwiftUI
+    /// then draws the system font a step heavier, so the measurement does too.
+    private static func titleFont(size: CGFloat, style: Int, bold: Bool) -> UIFont {
         let weight: UIFont.Weight = style == 2 ? (bold ? .heavy : .bold) : (bold ? .bold : .semibold)
         let base = UIFont.systemFont(ofSize: size, weight: weight)
         guard style != 2 else { return base }
@@ -157,10 +155,9 @@ enum GeneratedCoverTitleFit {
         return UIFont(descriptor: descriptor, size: size)
     }
     #elseif canImport(AppKit)
-    private static var boldTextKey: Bool { false }
-
-    private static func titleFont(size: CGFloat, style: Int) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size, weight: style == 2 ? .bold : .semibold)
+    private static func titleFont(size: CGFloat, style: Int, bold: Bool) -> NSFont {
+        let weight: NSFont.Weight = style == 2 ? (bold ? .heavy : .bold) : (bold ? .bold : .semibold)
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
         guard style != 2 else { return base }
         var descriptor = base.fontDescriptor
         if let serif = descriptor.withDesign(.serif) { descriptor = serif }

@@ -17,6 +17,9 @@ struct GeneratedCoverView: View {
     /// The work's own `coverArtPreferenceRaw`; nil follows the global setting.
     var coverArtPreference: String?
     @AppStorage("useEmbeddedCoverArt") private var useEmbeddedCoverArt = true
+    /// Bold Text draws the title a weight heavier; the title fit measures that weight,
+    /// and reading it here redraws the cover when the setting changes.
+    @Environment(\.legibilityWeight) private var legibilityWeight
     @State private var loadedURL: URL?
     @State private var embeddedImage: Image?
 
@@ -248,7 +251,8 @@ struct GeneratedCoverView: View {
                 designedSize: designed,
                 style: recipe.titleStyle,
                 columnWidth: width * 0.8,
-                tracking: recipe.titleStyle == 2 ? width / 112 * 0.6 : 0
+                tracking: recipe.titleStyle == 2 ? width / 112 * 0.6 : 0,
+                boldText: legibilityWeight == .bold
             )
         }()
         let align: HorizontalAlignment = recipe.placement == 2 ? .trailing : .leading
