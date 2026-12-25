@@ -489,7 +489,10 @@ struct FolderSyncTests {
         func listed() throws -> [KudosBackupFont] {
             try KudosBackupContents.decodeManifest(Data(contentsOf: manifestURL)).fonts
         }
-        let copy = try fontManifest(fileName: fileName, readerFontID: "system")
+        // As read from a file, whose dates are in milliseconds.
+        let copy = try KudosBackupContents.decodeManifest(
+            KudosBackupContents(manifest: fontManifest(fileName: fileName, readerFontID: "system")).manifestData()
+        )
         var live = copy
         live.fonts = []
         try writeRemoteFont(manifest: live, fileName: fileName, data: Data("not a font".utf8), to: folder)
