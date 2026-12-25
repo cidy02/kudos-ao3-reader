@@ -127,7 +127,9 @@ struct SearchPaginationBar: View {
             if showsTotal {
                 Text("/ \(totalPages.formatted())")
                     .font(.system(size: totalPagesSize, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondaryInk)
+                    // Primary, as is the chevron: at the clearest glass, grey fades into the
+                    // text scrolling behind the pill. Size and weight keep the page first.
+                    .foregroundStyle(Color.primary)
             }
 
             if isLoading {
@@ -137,7 +139,7 @@ struct SearchPaginationBar: View {
             } else if totalPages > 1 {
                 Image(systemName: "chevron.up")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondaryInk)
+                    .foregroundStyle(Color.primary)
             }
         }
         .lineLimit(1)

@@ -138,7 +138,10 @@ extension WritingTextEditor {
             }
         }
         if session?.isShowingSwitchTransition == true {
-            ProgressView("Switching to Rich Text…")
+            ProgressView {
+                // The system's label is grey, which fades into the draft behind clear glass.
+                Text("Switching to Rich Text…").foregroundStyle(Color.primary)
+            }
                 .padding(16)
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .accentFill()

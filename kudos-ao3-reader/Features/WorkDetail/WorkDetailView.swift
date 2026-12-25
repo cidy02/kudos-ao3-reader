@@ -811,7 +811,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             Button(action: closeMyCopy) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondaryInk)
+                    // Primary: grey fades into the rows that scroll under clear glass.
+                    .foregroundStyle(Color.primary)
                     .frame(width: 28, height: 28)
                     .contentShape(Circle())
                     .glassEffect(.regular.interactive(), in: .circle)
