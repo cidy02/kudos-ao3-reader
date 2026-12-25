@@ -53,8 +53,8 @@ final class KudosLedger {
         let countBefore: Int?
         /// AO3 took it now, rather than saying it already had one.
         var isNew = false
-        /// The work's page has been fetched since the tap: its count stands as it is.
-        var isRefreshed = false
+        /// The count on the work's page, once it has been fetched since the tap.
+        var refreshedCount: Int?
     }
 
     private var entries: [Int: Entry] = [:]
@@ -110,15 +110,16 @@ final class KudosLedger {
 
     /// AO3's work page has just brought a count. From then on nothing is added to it, whether or
     /// not AO3 had answered the kudos yet: the page may already hold it, and must not count twice.
-    func noteRefreshed(workID: Int) {
-        entries[workID]?.isRefreshed = true
+    func noteRefreshed(_ count: Int, workID: Int) {
+        entries[workID]?.refreshedCount = count
     }
 
-    /// `fetched`, plus the reader's own kudos until the work's page is fetched again.
+    /// `fetched`, plus the reader's own kudos until the work's page is fetched again. A card that
+    /// did not get that page itself, and still holds an older listing's count, shows the page's.
     func count(fetched: Int?, workID: Int) -> Int? {
-        guard let fetched, let entry = entries[workID], entry.isNew, !entry.isRefreshed,
-              let before = entry.countBefore
-        else { return fetched }
+        guard let fetched, let entry = entries[workID], entry.isNew else { return fetched }
+        if let refreshed = entry.refreshedCount { return max(fetched, refreshed) }
+        guard let before = entry.countBefore else { return fetched }
         return max(fetched, before + 1)
     }
 }

@@ -97,7 +97,7 @@ enum WorkMetadataRefresh {
         // Safety rule: all network/parse failures throw before this point. From here
         // onward we merge a fully parsed value and never delete/unlink local records.
         apply(metadata, to: work)
-        if metadata.kudos != nil { KudosLedger.shared.noteRefreshed(workID: id) }
+        if let kudos = metadata.kudos { KudosLedger.shared.noteRefreshed(kudos, workID: id) }
         WorkSearchIndex.reindex(work)
         try context.save()
         if isAO3Work {
@@ -121,7 +121,7 @@ enum WorkMetadataRefresh {
                 workID: workID, request: authenticatedRequest(workID: workID, auth: auth)
             )
         }
-        if metadata.kudos != nil { KudosLedger.shared.noteRefreshed(workID: workID) }
+        if let kudos = metadata.kudos { KudosLedger.shared.noteRefreshed(kudos, workID: workID) }
         return metadata
     }
 

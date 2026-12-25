@@ -158,6 +158,8 @@ struct KudosHeartTests {
         }
         #expect(work.kudos == page)
         #expect(ledger.count(fetched: work.kudos, workID: id) == page)
+        // Another open Work Detail of the same work, still on its listing's count.
+        #expect(ledger.count(fetched: page - 1, workID: id) == page)
         #expect(model.kudosPhase(workID: id, auth: auth, saved: false) == .given)
     }
 
