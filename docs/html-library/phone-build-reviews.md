@@ -1098,6 +1098,29 @@ takes no coordinator slot; seeding by percentage ignores chapter lengths; Free U
 skips HTML copies; an unreadable HTML copy's page has no way forward; a failed open from a
 search result can leave an empty record; scene breaks read as bullets.
 
+## Round 23 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 22 | 0 | 0 | 5 |
+| The reader's text view bridge | 0 | 0 | 4 |
+| Backup, restore, sync and clearing | 0 | 0 | 2 |
+| Hostile and odd input | 0 | 0 | 5 |
+
+The owner chose "Switch to HTML" for EPUB works that can't get new chapters. Built in
+f05e0ea: Update installs an HTML copy beside the EPUB and the reader opens it from then on.
+The EPUB file and its highlights stay, but nothing opens the EPUB after the switch.
+
+Also fixed in f05e0ea: a one-paragraph chapter with line breaks is split at its breaks; one
+reader notice at a time; the retry message fits signed-in and signed-out readers.
+
+Left (P2, for the parity task or later): Reading settings' font, bold and spacing aren't
+applied; macOS keeps no place; a short last chapter counts as finished on sight; HTML
+reading copies are never freed and Free Up Space doesn't count them; Folder Sync and
+reinstall don't carry HTML copies or places, and only the export says so; a `<` inside an
+attribute refuses a download; the size cap is checked after the body is in memory; run
+merging copies strings; Larger Text stays enabled at the size cap.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
