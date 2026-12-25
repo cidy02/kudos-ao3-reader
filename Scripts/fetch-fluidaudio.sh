@@ -75,7 +75,8 @@ Pinned at upstream commit \`$COMMIT\`.
 1. **Package.swift** — drop the \`fluidaudiocli\` executable product, the
    \`FluidAudioCLI\` target, and the upstream test target. Kudos links the
    library only; building a CLI into an iOS app target is pointless and the
-   test target drags in resources the app does not ship.
+   test target drags in resources the app does not ship. The iOS platform is
+   raised to 27.3, the app's own minimum.
 2. **G2P** (\`G2PModel.swift\`) — load encoder/decoder \`.cpuAndGPU\` instead
    of \`.cpuOnly\`. \`cpuOnly\` *is* BNNS, and fanfic OOV words run a 64-step
    BART decode with a new shape every step.

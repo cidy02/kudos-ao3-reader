@@ -1,6 +1,14 @@
 --- a/Package.swift
 +++ b/Package.swift
-@@ -13,10 +13,6 @@
+@@ -6,17 +6,13 @@
+     name: "FluidAudio",
+     platforms: [
+         .macOS(.v14),
+-        .iOS(.v17),
++        .iOS("27.3"),
+     ],
+     products: [
+         .library(
              name: "FluidAudio",
              targets: ["FluidAudio"]
          ),
