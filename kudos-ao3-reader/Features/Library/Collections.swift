@@ -696,7 +696,11 @@ struct CollectionDetailView: View {
                             } label: {
                                 Label("Delete Collection", systemImage: "trash")
                             }
-                        })
+                        }
+                        // On the ••• that asks it.
+                        .collectionDeleteConfirmation(
+                            collection, style: .dialog, isPresented: $confirmDelete
+                        ) { dismiss() })
                     ].compactMap { $0 }, firstItemZoom: ("addWorks", sheetZoom))
                 }
             }
@@ -750,7 +754,6 @@ struct CollectionDetailView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
-            .collectionDeleteConfirmation(collection, isPresented: $confirmDelete) { dismiss() }
             .destructiveConfirmation(
                 for: confirmableRemoval,
                 title: "Remove this work?",
@@ -1069,10 +1072,13 @@ extension View {
     /// page or from its card.
     func collectionDeleteConfirmation(
         _ collection: WorkCollection,
+        style: DestructiveConfirmationStyle,
         isPresented: Binding<Bool>,
         onDeleted: @escaping () -> Void = {}
     ) -> some View {
-        modifier(CollectionDeleteConfirmation(collection: collection, isPresented: isPresented, onDeleted: onDeleted))
+        modifier(CollectionDeleteConfirmation(
+            collection: collection, style: style, isPresented: isPresented, onDeleted: onDeleted
+        ))
     }
 
     /// A collection card's long-press menu: Delete, so a collection can leave the
@@ -1084,26 +1090,21 @@ extension View {
 
 private struct CollectionDeleteConfirmation: ViewModifier {
     let collection: WorkCollection
+    let style: DestructiveConfirmationStyle
     @Binding var isPresented: Bool
     let onDeleted: () -> Void
     @Environment(\.modelContext) private var context
 
     func body(content: Content) -> some View {
-        content.confirmationDialog(
-            "Delete “\(collection.name)”?",
+        content.destructiveConfirmation(
             isPresented: $isPresented,
-            titleVisibility: .visible
+            style: style,
+            title: "Delete “\(collection.name)”?",
+            message: "Kudos will move this collection to Recently Deleted for "
+                + "\(PreservedWorkService.recoveryWindowText). Its works will stay in your Library."
         ) {
-            Button("Delete", role: .destructive) {
-                PreservedWorkService.softDelete(collection, in: context)
-                onDeleted()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(
-                "Kudos will move this collection to Recently Deleted for "
-                    + "\(PreservedWorkService.recoveryWindowText). Its works will stay in your Library."
-            )
+            PreservedWorkService.softDelete(collection, in: context)
+            onDeleted()
         }
     }
 }
@@ -1119,6 +1120,7 @@ private struct CollectionCardMenu: ViewModifier {
                     Label("Delete Collection", systemImage: "trash")
                 }
             }
-            .collectionDeleteConfirmation(collection, isPresented: $confirmDelete)
+            // Centred: a press-and-hold leaves no button to open from.
+            .collectionDeleteConfirmation(collection, style: .alert, isPresented: $confirmDelete)
     }
 }

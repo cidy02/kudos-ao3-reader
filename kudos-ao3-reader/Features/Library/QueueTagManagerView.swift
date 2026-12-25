@@ -121,11 +121,17 @@ struct QueueTagManagerView: View {
                 siblings: sourceTags.filter { $0.persistentModelID != tag.persistentModelID }
             )
         }
-        // The same ask as the edit sheet's Remove row.
-        .confirmationDialog(
+            .screenTint(palette)
+    }
+
+    /// The same ask as the edit sheet's Remove row, on the tag's own menu button.
+    private func removalQuestion(
+        on row: some View, for rowTag: Tag, counts: [PersistentIdentifier: Int]
+    ) -> some View {
+        row.confirmationDialog(
             removalTitle(counts: counts),
             isPresented: Binding(
-                get: { pendingRemoval != nil },
+                get: { pendingRemoval?.persistentModelID == rowTag.persistentModelID },
                 set: { if !$0 { pendingRemoval = nil } }
             ),
             titleVisibility: .visible,
@@ -141,7 +147,6 @@ struct QueueTagManagerView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-            .screenTint(palette)
     }
 
     private func removalTitle(counts: [PersistentIdentifier: Int]) -> String {
@@ -212,7 +217,7 @@ struct QueueTagManagerView: View {
             ForEach(Array(tags.enumerated()), id: \.element.persistentModelID) { index, tag in
                 if index > 0 { SubjectRowSeparator() }
                 let count = counts[tag.persistentModelID, default: 0]
-                Menu {
+                removalQuestion(on: Menu {
                     tagMenu(tag, workCount: count)
                 } label: {
                     SubjectFormRow(label: tag.name) {
@@ -234,7 +239,7 @@ struct QueueTagManagerView: View {
                     queue != nil
                         ? "\(count) work\(count == 1 ? "" : "s") in this queue"
                         : "\(count) queue\(count == 1 ? "" : "s")"
-                )
+                ), for: tag, counts: counts)
             }
         }
         .subjectPanel()
@@ -469,7 +474,7 @@ struct QueueTagEditSheet: View {
                 if !siblings.isEmpty {
                     Section {
                         groupLabel("Merge into Another Tag")
-                        mergePanel(counts: counts).pageBodyRow(top: 8, gutter: gutter)
+                        mergePanel(counts: counts, itemCount: itemCount).pageBodyRow(top: 8, gutter: gutter)
                         footnote(mergeNote(count: itemCount))
                     }
                 }
@@ -482,6 +487,16 @@ struct QueueTagEditSheet: View {
                             isDestructive: true,
                             action: { confirmStrip = true }
                         ) { EmptyView() }
+                            .confirmationDialog(
+                                removeDialogTitle(count: itemCount),
+                                isPresented: $confirmStrip,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Remove", role: .destructive, action: strip)
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text(stripNote(count: itemCount))
+                            }
                             .subjectPanel()
                             .pageBodyRow(top: 8, gutter: gutter)
                     }
@@ -503,33 +518,6 @@ struct QueueTagEditSheet: View {
                         Button("Save", action: rename)
                             .disabled(trimmed.isEmpty || trimmed == tag.name || renameConflict != nil)
                     }
-                }
-                .confirmationDialog(
-                    removeDialogTitle(count: itemCount),
-                    isPresented: $confirmStrip,
-                    titleVisibility: .visible
-                ) {
-                    Button("Remove", role: .destructive, action: strip)
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text(stripNote(count: itemCount))
-                }
-                // Merge used to run on the first tap with nothing to catch a
-                // slip, though the board's own note says it "cannot be undone
-                // from the app" — the Remove row beside it already asked first.
-                .confirmationDialog(
-                    "Merge “\(tag.name)” into “\(mergeTarget?.name ?? "")”?",
-                    isPresented: Binding(
-                        get: { mergeTarget != nil },
-                        set: { if !$0 { mergeTarget = nil } }
-                    ),
-                    titleVisibility: .visible,
-                    presenting: mergeTarget
-                ) { target in
-                    Button("Merge", role: .destructive) { merge(into: target) }
-                    Button("Cancel", role: .cancel) {}
-                } message: { _ in
-                    Text(mergeNote(count: itemCount))
                 }
         }
         .screenTint(palette)
@@ -555,8 +543,10 @@ struct QueueTagEditSheet: View {
     }
 
     /// 1bh: each sibling with its count in this queue. The rows only ask — the
-    /// merge happens behind a confirmation.
-    private func mergePanel(counts: [PersistentIdentifier: Int]) -> some View {
+    /// merge happens behind a confirmation, on the row that asked. It used to run on
+    /// the first tap with nothing to catch a slip, though the board's own note says it
+    /// "cannot be undone from the app".
+    private func mergePanel(counts: [PersistentIdentifier: Int], itemCount: Int) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(siblings.enumerated()), id: \.element.persistentModelID) { index, sibling in
                 if index > 0 { SubjectRowSeparator() }
@@ -573,6 +563,20 @@ struct QueueTagEditSheet: View {
                         ? "\(count) work\(count == 1 ? "" : "s") in this queue"
                         : "\(count) queue\(count == 1 ? "" : "s")"
                 )
+                .confirmationDialog(
+                    "Merge “\(tag.name)” into “\(sibling.name)”?",
+                    isPresented: Binding(
+                        get: { mergeTarget?.persistentModelID == sibling.persistentModelID },
+                        set: { if !$0 { mergeTarget = nil } }
+                    ),
+                    titleVisibility: .visible,
+                    presenting: mergeTarget
+                ) { target in
+                    Button("Merge", role: .destructive) { merge(into: target) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text(mergeNote(count: itemCount))
+                }
             }
         }
         .subjectPanel()

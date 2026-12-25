@@ -788,20 +788,6 @@ struct ReadingQueueBrowserView: View {
             }
             .sheetOriginScope(sheetZoom)
             .modifier(sourcePresentationsModifier(works: pageWorks))
-            .confirmationDialog(
-                "Delete “\(selectedQueue?.displayName ?? "Queue")”?",
-                isPresented: $confirmDelete,
-                titleVisibility: .visible
-            ) {
-                Button("Delete", role: .destructive) { deleteSelectedQueue() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(
-                    "Kudos will move this queue to Recently Deleted for "
-                        + "\(PreservedWorkService.recoveryWindowText). Its list of works stays with it, "
-                        + "and the works stay in Kudos."
-                )
-            }
             .destructiveConfirmation(
                 for: confirmableRemovalBinding,
                 title: "Remove this work?",
@@ -1683,8 +1669,7 @@ extension ReadingQueueBrowserView {
     private func smartManageToolbar(worksEmpty: Bool) -> some ToolbarContent {
         if worksEmpty {
             ToolbarItem(placement: .primaryAction) {
-                WorkListMoreMenu { queueMenuItems }
-                    .labelStyle(.iconOnly)
+                queueMenuButton(WorkListMoreMenu { queueMenuItems })
             }
             .toolbarZoomSource("queueMenu", in: sheetZoom)
         } else {
@@ -1701,7 +1686,7 @@ extension ReadingQueueBrowserView {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
             }
             ToolbarItem(placement: .primaryAction) {
-                WorkListMoreMenu {
+                queueMenuButton(WorkListMoreMenu {
                     if hideMature {
                         MatureRevealToggle()
                     }
@@ -1714,8 +1699,7 @@ extension ReadingQueueBrowserView {
                     }
                     Divider()
                     queueMenuItems
-                }
-                .labelStyle(.iconOnly)
+                })
             }
             .toolbarZoomSource("queueMenu", in: sheetZoom)
         }
@@ -1759,6 +1743,27 @@ extension ReadingQueueBrowserView {
         duoLayout.usesSingleRailActionGroup ? nil : id
     }
 
+    /// Delete Queue's question, on the ••• that asked it. One of the toolbar's three
+    /// menus is on screen at a time, so only that one can present it.
+    private func queueMenuButton(_ menu: some View) -> some View {
+        menu
+            .labelStyle(.iconOnly)
+            .confirmationDialog(
+                "Delete “\(selectedQueue?.displayName ?? "Queue")”?",
+                isPresented: $confirmDelete,
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) { deleteSelectedQueue() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    "Kudos will move this queue to Recently Deleted for "
+                        + "\(PreservedWorkService.recoveryWindowText). Its list of works stays with it, "
+                        + "and the works stay in Kudos."
+                )
+            }
+    }
+
     /// + and •••. Two items, not a group, so each one's sheet can grow out of it alone;
     /// adjacent items in one placement still share the pill (`onePill`), and a spacer
     /// between them keeps the empty queue's two buttons apart.
@@ -1767,7 +1772,7 @@ extension ReadingQueueBrowserView {
         if duoLayout.usesSingleRailActionGroup {
             ToolbarItemGroup(placement: .primaryAction) {
                 addWorksButton.labelStyle(.iconOnly)
-                more.labelStyle(.iconOnly)
+                queueMenuButton(more)
             }
         } else {
             ToolbarItem(placement: .primaryAction) { addWorksButton.labelStyle(.iconOnly) }
@@ -1775,7 +1780,7 @@ extension ReadingQueueBrowserView {
             if !onePill {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
             }
-            ToolbarItem(placement: .primaryAction) { more.labelStyle(.iconOnly) }
+            ToolbarItem(placement: .primaryAction) { queueMenuButton(more) }
                 .toolbarZoomSource("queueMenu", in: sheetZoom)
         }
     }

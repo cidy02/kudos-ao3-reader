@@ -51,9 +51,10 @@ struct AllReadingQueuesGridView: View {
     @State private var pendingEdit: ReadingQueue?
     /// The row whose swipe asked for `pendingEdit`: Pinned and All Queues can both show it.
     @State private var editOrigin: String?
-    /// The queues waiting on the delete confirmation: one from a row's swipe,
-    /// or select mode's whole selection — one dialog, one delete path.
+    /// Select mode's queues waiting on the question its Delete button asks.
     @State private var pendingDelete: [ReadingQueue] = []
+    /// The queue a row's swipe asked about: a centred alert, as the button is gone.
+    @State private var pendingSwipeDelete: ReadingQueue?
     @State private var isSelecting = false
     /// Owner, 2026-09-28: the drag is a mode chosen from "...", not always on.
     @State private var isReordering = false
@@ -423,24 +424,17 @@ struct AllReadingQueuesGridView: View {
         }
         .sheet(item: $pendingEdit) { EditReadingQueueSheet(queue: $0).sheetOriginDestination(editOrigin) }
         .sheetOriginScope(sheetZoom)
-        // `presenting:` hands the queues INTO the action: dismissal clears
-        // `pendingDelete` through the binding, and on iOS 27 it lands first (see
-        // `RecentlyDeletedView`'s alert).
-        .confirmationDialog(
-            QueueOrganizerSelection.deleteTitle(pendingDelete),
-            isPresented: Binding(get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }),
-            titleVisibility: .visible,
-            presenting: pendingDelete
-        ) { queues in
-            Button("Delete", role: .destructive) {
-                QueueOrganizerSelection.delete(queues, in: context)
-                selection.subtract(queues.map(\.id))
-                pendingDelete = []
-            }
-            Button("Cancel", role: .cancel) { pendingDelete = [] }
-        } message: { queues in
-            Text(QueueOrganizerSelection.deleteMessage(count: queues.count))
-        }
+        .destructiveConfirmation(
+            for: $pendingSwipeDelete,
+            title: pendingSwipeDelete.map { QueueOrganizerSelection.deleteTitle([$0]) } ?? "",
+            message: { _ in QueueOrganizerSelection.deleteMessage(count: 1) },
+            perform: { delete([$0]) }
+        )
+    }
+
+    private func delete(_ queues: [ReadingQueue]) {
+        QueueOrganizerSelection.delete(queues, in: context)
+        selection.subtract(queues.map(\.id))
     }
 
     @ToolbarContentBuilder
@@ -540,6 +534,18 @@ struct AllReadingQueuesGridView: View {
             Label("Delete", systemImage: "trash")
         }
         .disabled(QueueOrganizerSelection.deletable(queues).isEmpty)
+        // Hands the queues INTO the action: dismissal clears `pendingDelete` through the
+        // binding, and on iOS 27 it lands first (see `RecentlyDeletedView`'s alert).
+        .destructiveConfirmation(
+            for: Binding(
+                get: { pendingDelete.isEmpty ? nil : pendingDelete },
+                set: { pendingDelete = $0 ?? [] }
+            ),
+            style: .dialog,
+            title: QueueOrganizerSelection.deleteTitle(pendingDelete),
+            message: { QueueOrganizerSelection.deleteMessage(count: $0.count) },
+            perform: { delete($0) }
+        )
         Spacer()
         Button {
             isSelecting = false
@@ -556,7 +562,7 @@ struct AllReadingQueuesGridView: View {
     private func queueSwipes(_ queue: ReadingQueue, row: String) -> some View {
         if !isSelecting, queue.isUserQueue {
             Button(role: .destructive) {
-                pendingDelete = [queue]
+                pendingSwipeDelete = queue
             } label: {
                 Label("Delete", systemImage: "trash")
             }

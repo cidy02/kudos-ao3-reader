@@ -44,17 +44,14 @@ struct QueueCardMenu: ViewModifier {
                     EditReadingQueueSheet(queue: queue).sheetOriginDestination("editQueue")
                 }
                 .sheetOriginScope()
-                .confirmationDialog(
-                    QueueOrganizerSelection.deleteTitle([queue]),
+                // Centred: a press-and-hold leaves no button to open from.
+                .destructiveConfirmation(
                     isPresented: $confirmDelete,
-                    titleVisibility: .visible
+                    style: .alert,
+                    title: QueueOrganizerSelection.deleteTitle([queue]),
+                    message: QueueOrganizerSelection.deleteMessage(count: 1)
                 ) {
-                    Button("Delete", role: .destructive) {
-                        QueueOrganizerSelection.delete([queue], in: context)
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text(QueueOrganizerSelection.deleteMessage(count: 1))
+                    QueueOrganizerSelection.delete([queue], in: context)
                 }
         } else {
             content
