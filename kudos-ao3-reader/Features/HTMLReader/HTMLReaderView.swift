@@ -9,12 +9,12 @@ import UIKit
 /// files, it is the plain text one below.
 struct HTMLReaderView: View {
     let work: SavedWork
-    var remote: AO3WorkSummary? = nil
+    var remote: AO3WorkSummary?
     var requestedReadAloud = false
     /// Work Details' Contents button: open on the chapter list.
     var opensContents = false
     /// A chapter link's chapter (its number on AO3), opened at its top instead of the saved place.
-    var startChapter: Int? = nil
+    var startChapter: Int?
 
     var body: some View {
         #if os(iOS)

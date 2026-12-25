@@ -549,7 +549,11 @@ enum FolderSyncService {
             fonts: context.fetch(FetchDescriptor<CustomFont>()),
             collections: context.fetch(FetchDescriptor<WorkCollection>()),
             readingQueues: context.fetch(FetchDescriptor<ReadingQueue>()),
-            annotations: context.fetch(FetchDescriptor<ReadingAnnotation>()),
+            // Marks made in an HTML copy stay on this device, like the copy itself, until
+            // every app that shares the folder can read them (docs/html-library/DESIGN.md,
+            // owner decision 1). A list without them deletes nothing: only a tombstone does.
+            annotations: context.fetch(FetchDescriptor<ReadingAnnotation>())
+                .filter { ReaderCopy(locatorString: $0.locatorString) == .epub },
             savedSearches: context.fetch(FetchDescriptor<SavedSearch>()),
             readingSessions: (try? context.fetch(FetchDescriptor<ReadingSession>())) ?? [],
             readingFavorites: (try? context.fetch(FetchDescriptor<ReadingFavorite>())) ?? [],

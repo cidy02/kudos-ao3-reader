@@ -197,6 +197,56 @@ struct FolderSyncTests {
         #expect(FolderSyncService.snapshot(defaults: defaults).lastSyncAt != nil)
     }
 
+    /// Owner decision 1 (docs/html-library/DESIGN.md): nothing made in an HTML copy goes
+    /// into a shared folder yet, and leaving it out doesn't cost this device the mark.
+    @Test func marksMadeInAnHTMLCopyStayOnThisDevice() async throws {
+        let schema = Schema([
+            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+            WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
+            SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self, ReadingAnnotation.self
+        ])
+        let container = try ModelContainer(
+            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        )
+        let context = container.mainContext
+        let defaults = try testDefaults()
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { FolderSyncService.disconnect(defaults: defaults) }
+
+        let work = try insertWork(into: context, title: "Marked in Both", ao3WorkID: 1002)
+        let inEPUB = ReadingAnnotation(
+            work: work, kind: .highlight, locatorString: #"{"href":"chap_1.xhtml","type":"application/xhtml+xml"}"#,
+            selectedText: "from the EPUB"
+        )
+        let inHTML = ReadingAnnotation(
+            work: work, kind: .highlight, locatorString: #"{"href":"kudos-html-chapter-1.html","type":"text/html"}"#,
+            selectedText: "from the HTML copy", note: "kept here"
+        )
+        context.insert(inEPUB)
+        context.insert(inHTML)
+        try context.save()
+
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+        for _ in 1 ... 2 {
+            _ = try await FolderSyncService.syncNow(in: context, defaults: defaults)
+            let contents = try KudosBackupContents.read(
+                from: folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+            )
+            #expect(contents.manifest.annotations.map(\.id) == [inEPUB.id])
+            #expect(contents.manifest.tombstones.isEmpty)
+            let kept = try context.fetch(FetchDescriptor<ReadingAnnotation>()).filter { !$0.isPendingDeletion }
+            #expect(Set(kept.map(\.id)) == [inEPUB.id, inHTML.id])
+            #expect(kept.first { $0.id == inHTML.id }?.note == "kept here")
+        }
+        // A backup the reader makes keeps both.
+        let backup = try KudosBackupService.makeContents(
+            works: [work], bookmarks: [], fonts: [], readingQueues: [],
+            annotations: context.fetch(FetchDescriptor<ReadingAnnotation>()), defaults: defaults
+        )
+        #expect(Set(backup.manifest.annotations.map(\.id)) == [inEPUB.id, inHTML.id])
+    }
+
     @Test func syncDownRestoresWorkQueueAndCollection() async throws {
         let sourceContainer = try container()
         let sourceContext = sourceContainer.mainContext

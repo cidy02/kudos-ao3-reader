@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Kudos
 
@@ -109,5 +110,69 @@ struct AO3HTMLReadingPlaceTests {
         #expect(place.locator == nil)
         #expect(place.chapterNumber == 2)
         #expect(place.isPlace)
+    }
+
+    @Test func thePlaceFollowsItsNamedChapterWhenANewOneGoesInBeforeIt() throws {
+        func book(_ titles: [String]) throws -> AO3HTMLBook {
+            try AO3HTMLBook(data: AO3HTMLDownloadSample.saved(chapters: titles.map { ($0, "<p>Text.</p>") }))
+        }
+        let old = try book(["Chapter 1: Lamp", "Chapter 2: Step"])
+        var saved = try place(old, 2, 0.4)
+        saved.locator = AO3HTMLBook.locator(href: old.pages[2].href, title: old.pages[2].title, progression: 0.4)
+        let now = try #require(
+            try opened(book(["Chapter 1: Lamp", "Chapter 2: Letter", "Chapter 3: Step"]), saved)
+        )
+        #expect(now == ("kudos-html-chapter-3.html", 0.4))
+        // Renamed where it was: the number still says which it is.
+        #expect(try #require(try opened(book(["Chapter 1: Lamp", "Chapter 2: Stair"]), saved))
+            == ("kudos-html-chapter-2.html", 0.4))
+    }
+
+    // MARK: From the EPUB's place
+
+    @MainActor
+    private func seeded(
+        _ title: String, _ progression: Double, total: Double = 0.5, known: Int, now: Int
+    ) throws -> (href: String, progression: Double)? {
+        let context = try ModelContext(ModelContainer(
+            for: SavedWork.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        ))
+        let work = SavedWork(title: "Two Nights", author: "Riley")
+        context.insert(work)
+        work.knownChapterCount = known
+        let titleField = title.isEmpty ? "" : #""title":"\#(title)","#
+        work.readiumLocator = #"{"href":"c.xhtml","type":"application/xhtml+xml",\#(titleField)"#
+            + #""locations":{"progression":\#(progression),"totalProgression":\#(total)}}"#
+        return try opened(book(chapters: now), AO3HTMLLibraryStore.seededPlace(from: work, chapterCount: now))
+    }
+
+    @MainActor
+    @Test func theFirstHTMLOpenGoesOnFromTheEPUBsPlace() throws {
+        let first = "kudos-html-chapter-1.html"
+        #expect(try #require(try seeded("Chapter 2: Step", 0.6, known: 3, now: 5))
+            == ("kudos-html-chapter-2.html", 0.6))
+        #expect(try #require(try seeded("Preface", 0.3, known: 3, now: 5)) == ("kudos-html-preface.html", 0.3))
+        #expect(try #require(try seeded("Two Nights", 0.7, known: 1, now: 1)) == (first, 0.7))
+        #expect(try #require(try seeded("Two Nights", 0.7, known: 1, now: 2)) == (first, 0.7))
+    }
+
+    @MainActor
+    @Test func aCaughtUpReaderOpensAtTheFirstNewChapter() throws {
+        #expect(try #require(try seeded("Afterword", 1, total: 1, known: 3, now: 5))
+            == ("kudos-html-chapter-4.html", 0))
+        #expect(try #require(try seeded("Afterword", 0.5, total: 1, known: 3, now: 3))
+            == ("kudos-html-afterword.html", 0.5))
+        // No chapter names to go by: the end of what the EPUB had, not of the new chapters.
+        #expect(try #require(try seeded("", 1, total: 1, known: 3, now: 5)) == ("kudos-html-chapter-3.html", 1))
+    }
+
+    @MainActor
+    @Test func aWorkNeverOpenedHasNoPlaceToBring() throws {
+        let context = try ModelContext(ModelContainer(
+            for: SavedWork.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        ))
+        let work = SavedWork(title: "Two Nights", author: "Riley")
+        context.insert(work)
+        #expect(AO3HTMLLibraryStore.seededPlace(from: work, chapterCount: 3) == nil)
     }
 }

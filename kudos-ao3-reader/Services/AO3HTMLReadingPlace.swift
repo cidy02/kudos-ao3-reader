@@ -52,6 +52,8 @@ nonisolated extension AO3HTMLBook {
     private func opening(for place: AO3HTMLLibraryStore.Progress) -> (page: Int, progression: Double) {
         let lastChapter = pageIndex(ofChapter: chapterCount) ?? pages.count - 1
         if let number = place.chapterNumber {
+            // A chapter's own name follows it when a new chapter goes in before it.
+            if let page = page(named: place.locator, numbered: number) { return (page, place.fraction) }
             // Chapters taken down since: the end of what is left.
             guard let page = pageIndex(ofChapter: number) else { return (lastChapter, 1) }
             return (page, place.fraction)
@@ -65,6 +67,17 @@ nonisolated extension AO3HTMLBook {
         }
         // A place from an early test build, with no chapter numbers.
         return pages.indices.contains(place.chapter) ? (place.chapter, place.fraction) : (0, 0)
+    }
+
+    /// The one page with the name the place's chapter had, when its number isn't that
+    /// chapter's any more.
+    private func page(named locator: String?, numbered number: Int) -> Int? {
+        guard let title = locator.flatMap(WorkReadingPosition.title(from:)),
+              let name = ReaderMarkPlacer.chapterName(title),
+              pageIndex(ofChapter: number).map({ ReaderMarkPlacer.chapterName(pages[$0].title) != name }) ?? true
+        else { return nil }
+        let named = pages.indices.filter { ReaderMarkPlacer.chapterName(pages[$0].title) == name }
+        return named.count == 1 ? named[0] : nil
     }
 
     static func locator(href: String, title: String, progression: Double) -> String {

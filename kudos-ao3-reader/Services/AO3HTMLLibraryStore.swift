@@ -31,7 +31,7 @@ enum AO3HTMLLibraryStore {
         var partFraction: Double? = nil
         /// The Readium locator at this place, for the exact line. The other fields say the
         /// same place more roughly and outlive a copy whose text changed.
-        var locator: String? = nil
+        var locator: String?
 
         /// The chapter to name on a card: this one, or the last one read.
         var displayChapter: Int? {
@@ -164,36 +164,50 @@ enum AO3HTMLLibraryStore {
         return file.chapterIndex.count
     }
 
-    /// The HTML place for a work's EPUB place, by chapter number, or nil when it has
-    /// none. Read after the install's wait, so a work deleted meanwhile gets none.
+    /// The HTML place for a work's EPUB place: the same page of the book and as far
+    /// through it, since both copies hold the same text. Nil when the EPUB has no place.
+    /// Read after the install's wait, so a work deleted meanwhile gets none.
     static func seededPlace(from work: SavedWork, chapterCount: Int) -> Progress? {
         guard work.modelContext != nil, chapterCount > 0,
               !work.readiumLocator.isEmpty || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
         else { return nil }
-        var number: Int?
-        var fromTitle = false
-        if let title = WorkReadingPosition.title(from: work.readiumLocator),
-           let match = title.range(of: #"(?i)\bch(?:apter)?\s*(\d+)"#, options: .regularExpression) {
-            number = Int(title[match].filter(\.isNumber))
-            fromTitle = number != nil
-        }
-        var overallAtEnd = false
-        if number == nil, let overall = work.publicationProgress {
-            number = ChapterBarGeometry.readingChapter(posted: chapterCount, progress: overall, weights: nil)
-            overallAtEnd = overall >= 0.98
-        }
-        guard let number, number > 0 else { return nil }
-        let chapter = min(number, chapterCount)
-        // The place inside the chapter only when the EPUB was in that chapter: a
-        // Preface or Afterword page's place says nothing about a chapter.
-        let inChapter = fromTitle ? WorkReadingPosition.chapterProgress(from: work.readiumLocator) ?? 0
-            : (overallAtEnd && chapter == chapterCount ? 1 : 0)
-        // `chapter` is a section index only as a hint: the reader finds the place by its
+        // The new copy can hold chapters the EPUB didn't.
+        let hadChapters = work.knownChapterCount > 0 ? min(work.knownChapterCount, chapterCount) : chapterCount
+        let title = WorkReadingPosition.title(from: work.readiumLocator) ?? ""
+        let fraction = min(max(WorkReadingPosition.chapterProgress(from: work.readiumLocator) ?? 0, 0), 1)
+        // `chapter` is a page index only as a hint: the reader finds the place by its
         // chapter number.
-        return Progress(
-            chapter: chapter, fraction: min(max(inChapter, 0), 1), readAt: nil,
-            chapterNumber: chapter, chapterCount: chapterCount
-        )
+        func place(inChapter number: Int, _ fraction: Double) -> Progress {
+            let chapter = min(number, chapterCount)
+            return Progress(
+                chapter: chapter, fraction: chapter == number ? fraction : 1, readAt: nil,
+                chapterNumber: chapter, chapterCount: chapterCount
+            )
+        }
+
+        switch title.lowercased() {
+        case "preface":
+            return Progress(chapter: 0, fraction: fraction, chapterCount: chapterCount, chaptersBefore: 0)
+        case "summary":
+            // A page of its own in some EPUBs; the preface holds it here.
+            return Progress(chapter: 0, fraction: 0, chapterCount: chapterCount, chaptersBefore: 0)
+        case "afterword":
+            return Progress(
+                chapter: hadChapters + 1, fraction: fraction, chapterCount: chapterCount, chaptersBefore: hadChapters
+            )
+        default: break
+        }
+        if let match = title.range(of: #"(?i)\bch(?:apter)?\s*(\d+)"#, options: .regularExpression),
+           let number = Int(title[match].filter(\.isNumber)), number > 0 {
+            return place(inChapter: number, fraction)
+        }
+        // A one-chapter work's only chapter goes by the work's own title.
+        if !title.isEmpty, hadChapters == 1 || title == work.title { return place(inChapter: 1, fraction) }
+        // No chapter to go by, only how far through the book.
+        guard let overall = work.publicationProgress else { return nil }
+        let number = ChapterBarGeometry.readingChapter(posted: hadChapters, progress: overall, weights: nil)
+        guard number > 0 else { return nil }
+        return place(inChapter: number, overall >= 0.98 && number == hadChapters ? 1 : 0)
     }
 
     // MARK: Remove

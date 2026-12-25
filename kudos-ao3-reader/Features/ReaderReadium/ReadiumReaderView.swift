@@ -23,10 +23,10 @@ struct BookReaderView: View {
     /// The saved locator remains untouched until the navigator reports movement.
     var initialSpineIndex: Int? = nil
     /// Which saved copy to open (iOS only). Nil picks the one the work has.
-    var copy: ReaderCopy? = nil
+    var copy: ReaderCopy?
     /// A chapter link's chapter, by its number on AO3. HTML copies only: an EPUB's link
     /// is resolved to `initialSpineIndex` before the reader opens.
-    var initialStoryChapter: Int? = nil
+    var initialStoryChapter: Int?
     /// Open on the Contents sheet.
     var opensContents = false
     @Environment(ThemeManager.self) private var theme
@@ -137,7 +137,7 @@ struct ReadiumReaderView: View {
     /// The saved copy this reader shows. Only opening the book and keeping its place
     /// depend on it; everything on screen is the same for both.
     var copy: ReaderCopy = .epub
-    var initialStoryChapter: Int? = nil
+    var initialStoryChapter: Int?
     var opensContents = false
     var remote: AO3WorkSummary?
     private var privacy = WorkPresentationPrivacy()
@@ -205,6 +205,8 @@ struct ReadiumReaderView: View {
     /// An HTML copy's pages, read once per reader. A navigator recreate keeps them, so an
     /// Update that replaces the file doesn't change the book on screen.
     @State private var htmlBook: AO3HTMLBook?
+    /// Where marks that weren't made in the file on screen are in it (`ReaderMarkPlacer`).
+    @State private var markPlaces: [UUID: ReaderMarkPlacer.Place] = [:]
     /// `opensContents` and the missing-chapter notice happen once, not on every reload.
     @State private var didHandleOpening = false
     @State private var chapterLengths: ChapterLengths?
@@ -574,6 +576,7 @@ struct ReadiumReaderView: View {
             .task(id: ChapterLengthCache.taskKey(for: work)) {
                 chapterLengths = await ChapterLengthCache.lengths(for: work)
             }
+            .task(id: marksToPlace) { await placeMarks() }
             .onChange(of: preferencesToken) { _, _ in applyReaderPreferences() }
             // The Display / Customize controls live in a sheet over the reader; a
             // behind-the-sheet onChange can be missed, so re-apply when it closes.
@@ -1137,7 +1140,8 @@ struct ReadiumReaderView: View {
     }
 
     /// The live highlight that covers this selection, if any.
-    /// Match is **locator-string equality only** (see `ReadingAnnotationMatching`).
+    /// Match is **locator-string equality only** (see `ReadingAnnotationMatching`), or for
+    /// a mark found again in this copy, the same words in the same place.
     private func existingHighlight(matching locator: Locator) -> ReadingAnnotation? {
         guard let selectionLocator = locator.persistenceString, !selectionLocator.isEmpty
         else { return nil }
@@ -1145,7 +1149,9 @@ struct ReadiumReaderView: View {
         return annotations
             .filter { $0.kind == .highlight }
             .first { annotation in
-                ReadiumReaderPersistence.isSameHighlightPassage(
+                if let place = markPlaces[annotation.id], place.showsMark,
+                   ReaderMarkPlacer.isSamePassage(place.locatorString, selectionLocator) { return true }
+                return ReadiumReaderPersistence.isSameHighlightPassage(
                     stored: annotation.locatorString,
                     selection: selectionLocator
                 )
@@ -1159,7 +1165,7 @@ struct ReadiumReaderView: View {
         let decorations: [Decoration] = annotations
             .filter { $0.kind == .highlight }
             .compactMap { annotation in
-                guard let locator = Locator(persistenceString: annotation.locatorString) else { return nil }
+                guard showsMark(annotation), let locator = locator(for: annotation) else { return nil }
                 let tint = UIColor(annotation.displayTint)
                 // Underline is a rule, not a fill — match the palette swatch.
                 // A well colour is always a fill; it has no underline case.
@@ -1255,7 +1261,7 @@ struct ReadiumReaderView: View {
         // reader sees one page.
         if let position = locator.locations.position,
            let existing = bookmarkAnnotations.first(where: {
-               Locator(persistenceString: $0.locatorString)?.locations.position == position
+               self.locator(for: $0)?.locations.position == position
            }) {
             return existing
         }
@@ -1307,8 +1313,10 @@ struct ReadiumReaderView: View {
     /// Jumps to an annotation's anchor and closes the sheet. Highlights also
     /// open the note/colour/delete editor so a bare mark is editable in place.
     private func goToAnnotation(_ annotation: ReadingAnnotation) {
-        if let locator = Locator(persistenceString: annotation.locatorString) {
+        if let locator = locator(for: annotation) {
             book.go(to: locator)
+        } else {
+            toastCenter?.showNotice("That place isn't in this copy of the work.")
         }
         router.panel = .none
         if annotation.kind == .highlight {
@@ -2182,7 +2190,9 @@ struct ReadiumReaderView: View {
         guard !didHandleOpening, case .ready = book.phase else { return }
         didHandleOpening = true
         if opensContents { router.panel = .readerChapters }
-        if missingChapter { toastCenter?.showNotice("That chapter isn't in your downloaded copy yet. Update the work to get it.") }
+        if missingChapter {
+            toastCenter?.showNotice("That chapter isn't in your downloaded copy yet. Update the work to get it.")
+        }
     }
 
     /// Where the saved place is, for the Contents and Find sheets before the page has
@@ -2532,6 +2542,69 @@ extension ReadiumReaderView {
         allAnnotations.filter { $0.work?.id == work.id && !$0.isPendingDeletion }
     }
 
+    /// An EPUB mark in an open EPUB is where it says. Any other is looked for: one made
+    /// in the work's other copy, and any in an HTML copy, whose chapters can move.
+    private func needsPlacing(_ annotation: ReadingAnnotation) -> Bool {
+        copy == .html || ReaderCopy(locatorString: annotation.locatorString) == .html
+    }
+
+    private var marksToPlace: [ReaderMarkPlacer.Mark] {
+        guard book.phase == .ready else { return [] }
+        return annotations.filter(needsPlacing).map {
+            .init(id: $0.id, locatorString: $0.locatorString, chapterTitle: $0.chapterTitle)
+        }
+    }
+
+    private func placeMarks() async {
+        let marks = marksToPlace
+        guard let publication = book.publication, !marks.isEmpty else { return }
+        let sections = book.sections
+        let pages = publication.readingOrder.enumerated().map { index, link in
+            ReaderMarkPlacer.Page(
+                href: link.href, mediaType: (link.mediaType ?? .xhtml).string,
+                title: sections.indices.contains(index) ? sections[index].title : "",
+                chapterNumber: sections.indices.contains(index) ? sections[index].storyChapterIndex : nil
+            )
+        }
+        let placer: ReaderMarkPlacer
+        if let htmlBook {
+            placer = ReaderMarkPlacer(pages: pages) { String(decoding: htmlBook.html(at: $0), as: UTF8.self) }
+        } else {
+            var read: [String?] = []
+            for link in publication.readingOrder {
+                read.append(try? await publication.get(link)?.read().asString().get())
+            }
+            let markup = read
+            placer = ReaderMarkPlacer(pages: pages) { markup.indices.contains($0) ? markup[$0] : nil }
+        }
+        let search = Task.detached(priority: .userInitiated) { placer.places(for: marks) }
+        let places = await withTaskCancellationHandler {
+            await search.value
+        } onCancel: {
+            search.cancel()
+        }
+        guard !Task.isCancelled else { return }
+        markPlaces = places
+        refreshHighlightDecorations()
+    }
+
+    /// Where a mark is in the book on screen, or nil when this copy doesn't have its place.
+    private func locator(for annotation: ReadingAnnotation) -> Locator? {
+        guard needsPlacing(annotation) else { return Locator(persistenceString: annotation.locatorString) }
+        if let place = markPlaces[annotation.id] {
+            return Locator(persistenceString: place.locatorString).map(resolvedPositionLocator)
+        }
+        // Made a moment ago, or not looked for yet.
+        guard let stored = Locator(persistenceString: annotation.locatorString),
+              spineIndex(for: stored) != nil else { return nil }
+        return stored
+    }
+
+    /// False for a highlight whose words aren't in this copy, or can't be told apart.
+    private func showsMark(_ annotation: ReadingAnnotation) -> Bool {
+        markPlaces[annotation.id]?.showsMark ?? true
+    }
+
     private var bookmarkAnnotations: [ReadingAnnotation] {
         annotations.filter { $0.kind == .bookmark }
     }
@@ -2561,9 +2634,7 @@ extension ReadiumReaderView {
     /// button's filled/outline state and makes the tap a toggle.
     private var bookmarkAtCurrentPosition: ReadingAnnotation? {
         guard let position = currentReadingPosition else { return nil }
-        return bookmarkAnnotations.first {
-            Locator(persistenceString: $0.locatorString)?.locations.position == position
-        }
+        return bookmarkAnnotations.first { locator(for: $0)?.locations.position == position }
     }
 
     // MARK: Contents / Display sheet
