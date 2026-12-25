@@ -677,6 +677,106 @@ struct FolderSyncTests {
         #expect(try Data(contentsOf: remote) == otherBytes)
     }
 
+    /// Another device lists a new font, and puts its file in the folder, after this device's
+    /// sync-down and before its sync-up. The sync-up's view is stale, so it prunes nothing and
+    /// carries the font's record on. It must not stamp that write as read: the next sync-down
+    /// would be skipped, and the current sync-up after it would prune the font as one removed here.
+    @Test func aFontListedByAnotherDeviceDuringASyncIsInstalledAndNotPrunedNextTime() async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let directory = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+        let (bytes, ext) = try validFontData()
+        let fileName = "during-sync-\(UUID().uuidString).\(ext)"
+        let remote = directory.appendingPathComponent(FolderSyncService.fontsSubdirectoryName)
+            .appendingPathComponent(fileName)
+        let installed = Storage.fontsDirectory.appendingPathComponent(fileName)
+        defer { try? FileManager.default.removeItem(at: installed) }
+        func listed() throws -> [String] {
+            try KudosBackupContents.decodeManifest(
+                Data(contentsOf: directory.appendingPathComponent(FolderSyncService.manifestFileName))
+            ).fonts.map(\.fileName)
+        }
+        let device = try container()
+        let context = device.mainContext
+        let defaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaults) }
+        defer { FolderSyncService.beforeSyncUpWriteForTesting = nil }
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+        _ = try await FolderSyncService.syncUp(in: context, defaults: defaults)
+        #expect(try listed().isEmpty)
+
+        let other = try fontManifest(fileName: fileName, readerFontID: "system")
+        var otherWrote = false
+        FolderSyncService.beforeSyncUpWriteForTesting = {
+            FolderSyncService.beforeSyncUpWriteForTesting = nil
+            do {
+                try writeRemoteFont(manifest: other, fileName: fileName, data: bytes, to: folder)
+                // A date of its own, so it cannot match the one this device kept.
+                try FileManager.default.setAttributes(
+                    [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                    ofItemAtPath: directory.appendingPathComponent(FolderSyncService.manifestFileName).path
+                )
+                otherWrote = true
+            } catch {}
+        }
+        _ = try await FolderSyncService.syncUp(in: context, defaults: defaults)
+        #expect(otherWrote)
+        #expect(try listed() == [fileName], "The stale write carries the other device's record on.")
+        #expect(try Data(contentsOf: remote) == bytes)
+
+        _ = try await FolderSyncService.syncUp(in: context, defaults: defaults)
+        #expect(try listed() == [fileName])
+        #expect(try Data(contentsOf: remote) == bytes)
+        #expect(try context.fetch(FetchDescriptor<CustomFont>()).map(\.fileName) == [fileName])
+    }
+
+    /// A merged conflict copy lists a font whose file never reaches the folder. Its record waits
+    /// for a few sync-ups only. After that a file of that name that no manifest lists is one
+    /// this device can read and does not have, so it is pruned like any other.
+    @Test func aConflictFontRecordWhoseFileNeverComesStopsWaiting() async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let directory = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+        let manifestURL = directory.appendingPathComponent(FolderSyncService.manifestFileName)
+        let (bytes, ext) = try validFontData()
+        let fileName = "never-\(UUID().uuidString).\(ext)"
+        let remote = directory.appendingPathComponent(FolderSyncService.fontsSubdirectoryName)
+            .appendingPathComponent(fileName)
+        let installed = Storage.fontsDirectory.appendingPathComponent(fileName)
+        defer { try? FileManager.default.removeItem(at: installed) }
+        func listed() throws -> [String] {
+            try KudosBackupContents.decodeManifest(Data(contentsOf: manifestURL)).fonts.map(\.fileName)
+        }
+        let copy = try KudosBackupContents.decodeManifest(
+            KudosBackupContents(manifest: fontManifest(fileName: fileName, readerFontID: "system")).manifestData()
+        )
+        var live = copy
+        live.fonts = []
+        try writeRemoteFonts(manifest: live, fontFiles: [:], to: folder)
+        let device = try container()
+        let defaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaults) }
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+
+        _ = try FolderSyncService.foldConflictContents(
+            [KudosBackupContents(manifest: copy)], into: device.mainContext, defaults: defaults
+        )
+        for _ in 1..<FolderSyncService.maxConflictFontWaits {
+            _ = try await FolderSyncService.syncUp(in: device.mainContext, defaults: defaults)
+        }
+        #expect(defaults.data(forKey: "folderSyncConflictFontRecords") != nil, "It still waits.")
+        _ = try await FolderSyncService.syncUp(in: device.mainContext, defaults: defaults)
+        #expect(defaults.data(forKey: "folderSyncConflictFontRecords") == nil)
+        #expect(defaults.object(forKey: "folderSyncConflictFontWaits") == nil)
+        #expect(try listed().isEmpty)
+
+        try bytes.write(to: remote)
+        _ = try await FolderSyncService.syncUp(in: device.mainContext, defaults: defaults)
+        #expect(try listed().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: remote.path))
+        #expect(try device.mainContext.fetch(FetchDescriptor<CustomFont>()).isEmpty)
+    }
+
     /// The date a device keeps for the manifest it has just written must be the new one, though
     /// the same `URL` was asked for the date before the write.
     @Test func theManifestsDateIsReadAfreshAfterAWrite() throws {
