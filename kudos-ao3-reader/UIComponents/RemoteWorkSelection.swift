@@ -529,13 +529,14 @@ final class RemoteWorkSelectionController {
         let missed = toFetch.count(where: { $0.modelContext == nil || !WorkReaderPreparation.hasReadableCopy(for: $0) })
             + (selected.count - works.count)
         if let stop = outcome.stoppedBy, !(stop is CancellationError) {
-            let reason = (stop as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: stop)
-            return "Downloads stopped after \(outcome.saved) of \(toFetch.count). \(reason)"
+            return WorkDownload.stoppedNotice(
+                saved: outcome.saved, total: toFetch.count, reason: WorkDownload.runStopReason(stop)
+            )
         }
         guard missed > 0 else { return nil }
         return missed == selected.count
-            ? "Couldn't download any of the selected works. They may be for registered users, or have downloads off."
-            : "\(missed) of \(selected.count) selected works couldn't be downloaded and were skipped."
+            ? "Couldn't download the selected works. They may be for registered users, or have downloads off."
+            : "Couldn't download \(missed) of \(selected.count) works."
     }
 
     fileprivate func bulkSaveForLater(_ selected: [AO3WorkSummary], in context: ModelContext) async {

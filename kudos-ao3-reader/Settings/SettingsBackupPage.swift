@@ -206,7 +206,9 @@ struct SettingsBackupPage: View {
         }
         // Phone test build: HTML copies and their places aren't in the backup.
         if AO3HTMLLibraryGate.isEnabled, AO3HTMLLibraryStore.hasAnyCopy {
-            parts.append("HTML downloads and their reading places stay on this device.")
+            parts.append(
+                "This backup doesn't include HTML downloads or their reading places. They stay on this device only."
+            )
         }
         return parts.joined(separator: "\n\n")
     }

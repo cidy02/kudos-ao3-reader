@@ -1206,8 +1206,11 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             case .failed, .missingFile:
                 return "Want to Read, but its downloaded copy needs to be restored."
             case .queued, .preserving:
-                // A stopped run (pushback, or the app was closed) leaves either status.
-                return "Want to Read. Its download is waiting to be kept on your device."
+                // Waiting its turn in a live run, or left by one that stopped (pushback,
+                // or the app was closed), which only Retry picks up again.
+                return preservingStatusIsBusy
+                    ? "Want to Read. Its download is waiting to be kept on your device."
+                    : "Want to Read. Its download didn't finish. Tap Retry Queue Preservation to try again."
             case .notPreserved:
                 return "Want to Read."
             }
@@ -1241,7 +1244,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             }
             // An HTML copy (phone test build) is never freed on finishing.
             if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
-                return "Reading. Its HTML copy stays on this device."
+                return "Reading. Its HTML copy stays until you delete the work."
             }
             return "Reading. After you finish, its copy is removed unless you download, favorite, "
                 + "or queue it."

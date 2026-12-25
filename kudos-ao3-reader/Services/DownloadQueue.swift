@@ -556,7 +556,7 @@ final class DownloadQueue {
                         items[index].status = .skipped
                         left += 1
                     }
-                    let reason = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
+                    let reason = WorkDownload.runStopReason(error)
                     let rest = left == 1 ? "1 work wasn't downloaded." : "\(left) works weren't downloaded."
                     stopNotice = "Downloads stopped. \(rest) \(reason)"
                     break

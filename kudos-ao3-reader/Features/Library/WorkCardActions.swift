@@ -444,7 +444,7 @@ enum WorkReaderPreparation {
             try? FileManager.default.removeItem(at: temp)
             throw CancellationError()
         }
-        try await installRestoredEPUB(temp, for: work, in: context)
+        try await installRestoredEPUB(temp, for: work, in: context, forReading: forReading)
     }
 
     @MainActor
@@ -732,7 +732,7 @@ enum WorkDownloadHiddenError: LocalizedError {
     case ratedUp
 
     var errorDescription: String? {
-        "This work's rating on AO3 hides it under your settings, so it wasn't downloaded."
+        "Its AO3 rating is one your settings hide, so it wasn't downloaded."
     }
 }
 

@@ -126,13 +126,41 @@ enum AO3HTMLLibraryStore {
         // A fresh copy starts at the beginning. Replacing an earlier copy keeps its place,
         // counted against the new number of chapters so the shelves' progress is right.
         if !hadCopy {
-            setProgress(nil, forWorkID: workUUID)
+            // An EPUB place (from another device, or a freed EPUB) carries over by its
+            // chapter, so the first HTML open goes on from there, not chapter 1.
+            setProgress(seededPlace(from: work, chapterCount: file.chapterIndex.count), forWorkID: workUUID)
         } else if var place = cachedProgress(workUUID), !file.chapterIndex.isEmpty,
                   place.chapterCount != nil, place.chapterCount != file.chapterIndex.count {
             place.chapterCount = file.chapterIndex.count
             setProgress(place, forWorkID: workUUID)
         }
         AO3HTMLLibraryActivity.shared.noteChange()
+    }
+
+    /// The HTML place for a work's EPUB place, by chapter number, or nil when it has
+    /// none. The work's record is read before the install's wait, so a deleted work
+    /// gets none.
+    static func seededPlace(from work: SavedWork, chapterCount: Int) -> Progress? {
+        guard work.modelContext != nil, chapterCount > 0,
+              !work.readiumLocator.isEmpty || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
+        else { return nil }
+        var number: Int?
+        if let title = WorkReadingPosition.title(from: work.readiumLocator),
+           let match = title.range(of: #"(?i)\bch(?:apter)?\s*(\d+)"#, options: .regularExpression) {
+            number = Int(title[match].filter(\.isNumber))
+        }
+        if number == nil, let overall = work.publicationProgress {
+            number = ChapterBarGeometry.readingChapter(posted: chapterCount, progress: overall, weights: nil)
+        }
+        guard let number, number > 0 else { return nil }
+        let chapter = min(number, chapterCount)
+        let inChapter = WorkReadingPosition.chapterProgress(from: work.readiumLocator) ?? 0
+        // `chapter` is a section index only as a hint: the reader finds the place by its
+        // chapter number.
+        return Progress(
+            chapter: chapter, fraction: min(max(inChapter, 0), 1), readAt: nil,
+            chapterNumber: chapter, chapterCount: chapterCount
+        )
     }
 
     // MARK: Remove
@@ -154,13 +182,16 @@ enum AO3HTMLLibraryStore {
     /// take every copy with it.
     static func removeOrphanedCopies(in context: ModelContext) {
         guard AO3HTMLLibraryGate.isEnabled, PersistenceOperationGate.active == nil else { return }
+        // Nothing to look for (no copy, no place): skip fetching every work at launch.
+        let prefix = "htmlReader.progress."
+        let placeKeys = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(prefix) }
+        guard hasAnyCopy || !placeKeys.isEmpty else { return }
         var descriptor = FetchDescriptor<SavedWork>()
         descriptor.propertiesToFetch = [\.id]
         guard let works = try? context.fetch(descriptor), !works.isEmpty else { return }
         let live = Set(works.map(\.id))
         var orphans = scanCopies().subtracting(live)
-        let prefix = "htmlReader.progress."
-        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+        for key in placeKeys {
             if let id = UUID(uuidString: String(key.dropFirst(prefix.count))), !live.contains(id) {
                 orphans.insert(id)
             }

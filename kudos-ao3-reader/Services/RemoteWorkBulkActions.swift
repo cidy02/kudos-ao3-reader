@@ -131,7 +131,7 @@ func bulkSaveForLaterRemote(
                 // AO3 pushed back: this work joined the list if it got that far, and the
                 // works left join without a download.
                 pushedBack = true
-                stopReason = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
+                stopReason = WorkDownload.runStopReason(error)
                 if !added { failureCount += 1 }
                 continue
             }
@@ -140,11 +140,14 @@ func bulkSaveForLaterRemote(
     }
     // Why downloads stopped: AO3's hold, or the error that stopped them (offline, say).
     let why = stopReason ?? "AO3 asked the app to slow down."
-    let waiting = pushedBack ? " \(why) Downloads for the rest wait; retry them from Work Details." : ""
+    let waiting = pushedBack
+        ? " \(why) The rest were added without a download. Use Retry Queue Preservation in Work Details." : ""
     guard failureCount > 0 else { return pushedBack ? waiting.trimmingCharacters(in: .whitespaces) : nil }
-    return (failureCount == selected.count
-        ? "Couldn't add any of the selected works to Want to Read. Check your connection and try again."
-        : "\(failureCount) of \(selected.count) selected works couldn't be added to Want to Read and were skipped.")
+    if failureCount == selected.count {
+        return pushedBack ? "Couldn't add to Want to Read. \(why)"
+            : "Couldn't add any of the selected works to Want to Read. Check your connection and try again."
+    }
+    return "\(failureCount) of \(selected.count) selected works couldn't be added to Want to Read and were skipped."
         + waiting
 }
 

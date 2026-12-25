@@ -191,13 +191,26 @@ struct HTMLReaderView: View {
         } else {
             let chapterCount = sections.count(where: \.isChapter)
             let number = sections[...index].count(where: \.isChapter)
-            base = chapterCount > 1 ? "Chapter \(number) of \(chapterCount)" : ""
+            // Shorter beside a part, so the inline title fits a small phone.
+            let word = parts.isEmpty ? "Chapter" : "Ch"
+            base = chapterCount > 1 ? "\(word) \(number) of \(chapterCount)" : ""
         }
         if base.isEmpty { return parts }
         return parts.isEmpty ? base : "\(base) \u{00B7} \(parts)"
     }
 
     private var hasPrevious: Bool { part > 0 || index > 0 }
+
+    /// What Previous or Next goes to: a part, a chapter, or a section by name
+    /// (About This Work, Afterword).
+    private func stepLabel(forward: Bool, in sections: [HTMLReaderDocument.Section]) -> String {
+        if forward ? part < partCount - 1 : part > 0 { return forward ? "Next Part" : "Previous Part" }
+        let target = index + (forward ? 1 : -1)
+        guard sections.indices.contains(target), !sections[target].isChapter else {
+            return forward ? "Next Chapter" : "Previous Chapter"
+        }
+        return (forward ? "Next: " : "Previous: ") + sections[target].title
+    }
     private var hasNext: Bool {
         part < partCount - 1 || index < (sections?.count ?? 0) - 1
     }
@@ -218,12 +231,12 @@ struct HTMLReaderView: View {
             }
         }
         ToolbarItemGroup(placement: Self.chapterButtonsPlacement) {
-            Button(part > 0 ? "Previous Part" : "Previous Chapter", systemImage: "chevron.backward") {
+            Button(stepLabel(forward: false, in: sections), systemImage: "chevron.backward") {
                 goBack()
             }
             .disabled(!hasPrevious)
             Spacer()
-            Button(part < partCount - 1 ? "Next Part" : "Next Chapter", systemImage: "chevron.forward") {
+            Button(stepLabel(forward: true, in: sections), systemImage: "chevron.forward") {
                 goForward()
             }
             .disabled(!hasNext)
@@ -418,16 +431,16 @@ struct HTMLReaderView: View {
     /// The chapter after the ones a saved place counted, when that place is gone.
     private static func nextChapterIndex(
         after place: AO3HTMLLibraryStore.Progress, in sections: [HTMLReaderDocument.Section]
-    ) -> Int? {
+    ) -> (index: Int, pastLast: Bool)? {
         let wanted = (place.chaptersBefore ?? place.chapterNumber ?? 0) + 1
         var chapters = 0
         var lastChapter: Int?
         for (offset, section) in sections.enumerated() where section.isChapter {
             chapters += 1
             lastChapter = offset
-            if chapters == wanted { return offset }
+            if chapters == wanted { return (offset, false) }
         }
-        return lastChapter
+        return lastChapter.map { ($0, true) }
     }
 
     /// The place stays on this device. It never touches `lastReadDate` or
@@ -502,7 +515,8 @@ struct HTMLReaderView: View {
             // A place that Clear Reading Positions emptied (chapter 0, top) opens at the
             // first chapter, not the front matter.
             let saved = AO3HTMLLibraryStore.progress(forWorkID: workUUID).flatMap { place in
-                place.chapter > 0 || place.fraction > 0 ? place : nil
+                // The top of About This Work is a place too (it counts no chapters before it).
+                place.chapter > 0 || place.fraction > 0 || place.chaptersBefore != nil ? place : nil
             }
             let firstChapter = loaded.firstIndex(where: \.isChapter) ?? 0
             // A re-download can add chapters, which moves the Afterword's index: find the
@@ -513,14 +527,16 @@ struct HTMLReaderView: View {
             // next chapter. Only a place from an earlier build, with no chapter numbers,
             // goes by its raw index.
             let namesChapters = saved.map { $0.chapterNumber != nil || $0.chaptersBefore != nil } ?? false
-            let moved = located == nil && namesChapters
+            let next = located == nil && namesChapters
                 ? saved.flatMap { Self.nextChapterIndex(after: $0, in: loaded) } : nil
+            let moved = next?.index
             let start = located ?? moved
                 ?? (namesChapters ? nil : saved.map(\.chapter).flatMap { loaded.indices.contains($0) ? $0 : nil })
                 ?? firstChapter
             index = start
             let keepsFraction = located != nil || (!namesChapters && saved?.chapter == start)
-            let savedFraction = keepsFraction ? (saved?.fraction ?? 0) : 0
+            // Past the last chapter (end notes gone from the new copy): the end of it.
+            let savedFraction = keepsFraction ? (saved?.fraction ?? 0) : (next?.pastLast == true ? 1 : 0)
             var place = loadedParts.indices.contains(start)
                 ? loadedParts[start].place(forSectionFraction: savedFraction) : (part: 0, fraction: savedFraction)
             // The part itself, when the copy still splits the same way: a place at the

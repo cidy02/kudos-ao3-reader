@@ -32,18 +32,10 @@ nonisolated enum AO3HTMLDownloadSanitizer {
 
         var errorDescription: String? {
             switch self {
-            case .emptyDocument:
-                "The HTML download is empty."
-            case .documentTooLarge:
-                "The HTML download exceeds the 64 MiB limit."
-            case .regionTooLarge:
-                "A chapter or section in the HTML download exceeds the 16 MiB limit."
-            case .markupTooDeep:
-                "The HTML download nests markup too deeply."
-            case .invalidUTF8:
-                "The HTML download is not valid UTF-8 text."
-            case .invalidDocumentShape:
-                "The file does not have the structure of an AO3 HTML download."
+            case .documentTooLarge, .regionTooLarge:
+                "This work is too long to save as HTML."
+            case .emptyDocument, .markupTooDeep, .invalidUTF8, .invalidDocumentShape:
+                "AO3's download couldn't be read, so nothing was saved."
             }
         }
     }

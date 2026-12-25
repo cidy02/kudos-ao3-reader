@@ -178,23 +178,52 @@ enum WorkDownload {
             works, in: context, queue: queue, marksSaved: marksSaved, allowsWork: allowsWork
         )
         if let stop = outcome.stoppedBy, !(stop is CancellationError) {
-            let reason = (stop as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: stop)
-            let done = outcome.saved == 1 ? "1 copy" : "\(outcome.saved) copies"
-            report?.showNotice("Downloads stopped after \(done). \(reason)")
+            report?.showNotice(stoppedNotice(saved: outcome.saved, reason: runStopReason(stop)))
         } else if outcome.stoppedBy == nil, outcome.failed > 0 {
             // Works skipped one by one (restricted, downloads off, a cut-off copy) are
             // otherwise silent. Works deleted, hidden or already downloading on their
             // own aren't counted as failures.
-            let tried = outcome.saved + outcome.failed
-            let failures = outcome.failed == 1
-                ? "1 work couldn't be downloaded." : "\(outcome.failed) works couldn't be downloaded."
-            var notice = "Saved \(outcome.saved) of \(tried) copies. " + failures
+            var notice = failedNotice(saved: outcome.saved, failed: outcome.failed)
             if outcome.signInOnly {
-                notice += " Works for registered users download one at a time, from Work Details."
+                notice += " " + registeredWorksHint(signedIn: AO3AuthWindows.shared.anySignedIn() != nil)
             }
             report?.showNotice(notice)
         }
         return (outcome.saved, outcome.stoppedBy)
+    }
+
+    /// Why a run over many works stopped. A page that isn't a work, or refused
+    /// downloads in a row, mean AO3 is likely checking traffic: signing in can't help
+    /// a run, which is always anonymous.
+    static func runStopReason(_ error: Error) -> String {
+        switch error as? AO3DownloadPlan.PlanError {
+        case .notAWorkPage?, .refused?:
+            return "AO3 sent a page that wasn't a work (it may be checking traffic). Try again later."
+        default:
+            return (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
+        }
+    }
+
+    nonisolated static func stoppedNotice(saved: Int, total: Int? = nil, reason: String) -> String {
+        guard saved > 0 else { return "Downloads stopped. \(reason)" }
+        let count = total.map { "\(saved) of \($0)" } ?? "\(saved)"
+        let noun = (total ?? saved) == 1 ? "work" : "works"
+        return "Downloads stopped: \(count) \(noun) downloaded. \(reason)"
+    }
+
+    nonisolated static func failedNotice(saved: Int, failed: Int) -> String {
+        guard saved > 0 else {
+            return failed == 1 ? "Couldn't download the work." : "Couldn't download any of the \(failed) works."
+        }
+        let missed = failed == 1 ? "1 couldn't be downloaded." : "\(failed) couldn't be downloaded."
+        return "Downloaded \(saved) of \(saved + failed) works. " + missed
+    }
+
+    /// Works for registered users skip a run, which is anonymous.
+    nonisolated static func registeredWorksHint(signedIn: Bool) -> String {
+        signedIn
+            ? "Works for registered users download one at a time, from Work Details."
+            : "Some are for registered users. Sign in, then download them one at a time from Work Details."
     }
 
     /// Past this many refused downloads in a row, the run stops: AO3 is likely sending
@@ -302,6 +331,8 @@ enum WorkDownload {
                     WorkLifecycle.setSaved(work, true, in: context)
                 }
             }
+            // Every work already had its copy: nothing to run, and nothing to report.
+            guard !toFetch.isEmpty else { return }
             await downloadCopies(
                 toFetch, in: context, queue: queue, marksSaved: true, report: report, allowsWork: allowed
             )

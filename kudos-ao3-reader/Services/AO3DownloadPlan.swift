@@ -43,14 +43,14 @@ nonisolated enum AO3DownloadPlan {
             case .notAWorkPage:
                 "AO3 didn't send this work's page. If the work is for registered users, sign in and try again."
             case .loginRequired:
-                "This work is for registered AO3 users. Sign in and open it again."
+                "This work is for registered AO3 users. Sign in and try again."
             case .refused:
                 "AO3's download didn't look like this work, so nothing was saved."
             case .epubNotOffered:
                 "AO3 offers only an HTML download of this work right now, so your EPUB wasn't updated."
             case .epubNeedsSignIn:
-                "AO3 sends this work's EPUB only to signed-in readers, which this download can't be yet, "
-                    + "so your EPUB wasn't updated."
+                "AO3 sends this work's EPUB only to signed-in readers, and the app can't fetch EPUBs "
+                    + "signed in yet, so your EPUB wasn't updated."
             }
         }
     }
