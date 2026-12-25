@@ -1148,12 +1148,13 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             )
             .dashboardLeadingRegion()
 
-            // The account's own rows are on screen, older than the reader asked for.
-            if let failure = subscriptionsRefreshFailure, updateRows.isEmpty, !visibleRows.isEmpty {
-                RefreshFailedNotice(title: "Couldn't refresh subscriptions", message: failure) {
-                    subscriptionsRetryTask?.cancel()
-                    subscriptionsRetryTask = Task { await loadSubscriptions() }
-                }
+            // The rows on screen are older than the reader asked for.
+            if let failure = HomeSubscriptionsHandoff.refreshNotice(
+                failure: subscriptionsRefreshFailure, rowCount: rowCount
+            ) {
+                RefreshFailedNotice(
+                    title: "Couldn't refresh subscriptions", message: failure, retry: retrySubscriptions
+                )
                 .padding(.horizontal, 16)
                 .padding(.bottom, 4)
                 .dashboardLeadingRegion()
@@ -1204,13 +1205,22 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             .handoffRow(handoff, phase: phase, index: limit, count: skeletonCount) { EmptyView() }
                     }
                 } else if phase != .loading {
-                    SectionEmptyState(
-                        message: HomeSubscriptionsCopy.emptyMessage(
-                            isLoggedIn: auth.isLoggedIn,
-                            loadFailed: subscriptionsLoadFailed
-                        ),
-                        systemImage: "bell"
-                    )
+                    VStack(alignment: .leading, spacing: 0) {
+                        SectionEmptyState(
+                            message: HomeSubscriptionsCopy.emptyMessage(
+                                isLoggedIn: auth.isLoggedIn,
+                                loadFailed: subscriptionsLoadFailed
+                            ),
+                            systemImage: "bell"
+                        )
+                        if phase == .failed {
+                            Button("Try Again", action: retrySubscriptions)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.accentInk)
+                                .buttonStyle(.borderless)
+                                .minimumHitTarget()
+                        }
+                    }
                     .padding(.horizontal, 16)
                     .handoffRow(handoff, phase: phase, index: 0, count: skeletonCount) {
                         subscriptionSkeleton(at: 0)
@@ -1279,6 +1289,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         subscriptions[index] = enriched
     }
 
+    private func retrySubscriptions() {
+        subscriptionsRetryTask?.cancel()
+        subscriptionsRetryTask = Task { await loadSubscriptions() }
+    }
+
     private func loadSubscriptions() async {
         // No request happens when signed out (accountWorks early-returns), so the
         // signed-out empty state shows immediately. The next session starts unanswered.
@@ -1318,11 +1333,9 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             // With nothing to show, the empty state says the load failed instead —
             // unless the task was cancelled (sign-out, tab switch), which is no failure.
             if !Task.isCancelled {
-                if subscriptions.isEmpty {
-                    subscriptionsLoadFailed = true
-                } else {
-                    subscriptionsRefreshFailure = UserFacingError.message(for: error)
-                }
+                subscriptionsLoadFailed = subscriptions.isEmpty
+                // Kept either way: updates from mail can be on screen without the account's list.
+                subscriptionsRefreshFailure = UserFacingError.message(for: error)
                 hasSubscriptionsAnswer = true
             }
             Log.network.notice(

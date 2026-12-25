@@ -17,6 +17,11 @@ enum HomeSubscriptionsHandoff {
         return loadFailed ? .failed : .empty
     }
 
+    /// What the notice over kept rows says. With no rows the failed state says it instead.
+    static func refreshNotice(failure: String?, rowCount: Int) -> String? {
+        rowCount > 0 ? failure : nil
+    }
+
     /// As many rows as last time, never more than the section shows.
     static func skeletonCount(defaults: UserDefaults = .standard) -> Int {
         SkeletonRowCount.rows(

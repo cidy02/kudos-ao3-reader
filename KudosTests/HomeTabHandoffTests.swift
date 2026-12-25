@@ -27,6 +27,12 @@ struct HomeTabHandoffTests {
         #expect(phase(false, rows: false, answer: false, failed: false) == .empty)
     }
 
+    @Test func aFailedRefreshIsSaidOverAnyRowsThatStayed() {
+        #expect(HomeSubscriptionsHandoff.refreshNotice(failure: "Offline", rowCount: 1) == "Offline")
+        #expect(HomeSubscriptionsHandoff.refreshNotice(failure: "Offline", rowCount: 0) == nil)
+        #expect(HomeSubscriptionsHandoff.refreshNotice(failure: nil, rowCount: 3) == nil)
+    }
+
     @Test func subscriptionsSkeletonNeverOutgrowsItsSection() throws {
         let suite = "HomeTabHandoffTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

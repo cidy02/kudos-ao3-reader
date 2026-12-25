@@ -130,7 +130,7 @@ enum HomeSubscriptionsCopy {
             return "Log in to AO3 to see updates from works and series you subscribe to."
         }
         return loadFailed
-            ? "Couldn't load your subscriptions. Pull down to try again."
+            ? "Couldn't load your subscriptions."
             : "You have no work or series subscriptions yet. When you subscribe on AO3, updates appear here."
     }
 }
