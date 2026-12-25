@@ -122,7 +122,7 @@ private struct LocalWorkReaderDestination: View {
             // Same themed page skeleton as Readium's open path — never
             // `.systemBackground`, which flashes Light/Dark under Sepia/OLED.
             ReaderOpeningSkeleton(
-                accessibilityLabel: phase == .restoring ? "Restoring EPUB" : "Opening"
+                accessibilityLabel: phase == .restoring ? "Downloading work" : "Opening"
             )
         case let .failed(message):
             ContentUnavailableView {
@@ -335,6 +335,7 @@ enum WorkReaderPreparation {
         downloadEPUB: ((Int) async throws -> URL)? = nil,
         signedIn: Bool = true,
         forReading: Bool = true,
+        replacesHTMLCopy: Bool = false,
         allowsWork: (SavedWork) -> Bool = { _ in true }
     ) async throws {
         guard allowsWork(work) else { throw CancellationError() }
@@ -367,7 +368,9 @@ enum WorkReaderPreparation {
                 }
             }
             // A copy that landed while this one waited (an EPUB from a Read, or HTML).
-            if hasReadableCopy(for: work) { return }
+            // Update on an HTML copy fetches the newer one over it.
+            let replacing = replacesHTMLCopy && !hasReadableEPUB(for: work)
+            if hasReadableCopy(for: work), !replacing { return }
             restoresInFlight[workUUID] = []
             defer { restoresInFlight.removeValue(forKey: workUUID)?.forEach { $0.resume() } }
             // `signedIn: false` (bulk) keeps a run of many works off the account.
@@ -409,6 +412,8 @@ enum WorkReaderPreparation {
                 }
                 // Download (not Read) leaves Finished as it is.
                 if forReading { work.isFinished = false }
+                // As an EPUB import does: the first copy's date.
+                if work.downloadedAt == nil { work.downloadedAt = Date() }
                 // The queue's preservation status stays as it is: it describes the
                 // EPUB, and this build adds no HTML state to the store. The copy is in
                 // place, so a failed save (a full disk) doesn't make the download fail.
@@ -522,6 +527,27 @@ enum WorkReaderPreparation {
         if let observationWorkID {
             InsightsEventStore.recordChapters(
                 ao3WorkID: id, workID: observationWorkID, previous: previous,
+                posted: posted, detectedAt: Date(), postedDate: nil, in: context.container
+            )
+        }
+    }
+
+    /// Phone test build: Update on a work read from an HTML copy. Downloads the work
+    /// again from its menu over the copy (signed in, one work), which keeps the place.
+    @MainActor
+    static func updateHTMLCopy(for work: SavedWork, in context: ModelContext) async throws {
+        guard AO3HTMLLibraryGate.isEnabled, work.modelContext != nil, work.hasUpdate,
+              !hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) else { return }
+        let previous = work.knownChapterCount
+        try await restoreReadableEPUB(for: work, in: context, forReading: false, replacesHTMLCopy: true)
+        guard work.modelContext != nil, !work.isPendingDeletion else { return }
+        let posted = work.postedChapterCount
+        work.knownChapterCount = posted
+        work.markModified()
+        context.saveBestEffort(reason: "Saving an updated HTML copy failed")
+        if let id = work.ao3WorkID, InsightsEventIdentity.ao3ID(for: work) == id {
+            InsightsEventStore.recordChapters(
+                ao3WorkID: id, workID: work.id, previous: previous,
                 posted: posted, detectedAt: Date(), postedDate: nil, in: context.container
             )
         }

@@ -44,7 +44,9 @@ struct SettingsBoardCopyTests {
             draftRecoveryBytes: 0
         )
         let titles = StorageBreakdown.segments(footprint).map(\.title)
-        #expect(titles == ["EPUBs", "Original files", "Fonts, cache"])
+        // Phone test build: downloads can be HTML too.
+        let works = AO3HTMLLibraryGate.isEnabled ? "Downloaded works" : "EPUBs"
+        #expect(titles == [works, "Original files", "Fonts, cache"])
 
         #expect(SettingsDownloadsPage.preserveSeriesValue(autoPreserve: true, seriesLimit: 10) == "Up to 10 works")
         #expect(SettingsDownloadsPage.preserveSeriesValue(autoPreserve: false, seriesLimit: 10) == "Ask first")

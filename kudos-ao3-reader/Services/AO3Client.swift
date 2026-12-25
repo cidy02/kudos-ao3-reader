@@ -50,10 +50,13 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         self.persistsRateLimitHold = persistsRateLimitHold
         if persistsRateLimitHold {
             let stored = UserDefaults.standard.double(forKey: Self.rateLimitHoldKey)
-            let until = Date(timeIntervalSince1970: stored)
-            // Never more than the longest hold from now, whatever the stored value says.
-            if stored > 0, until > Date() {
-                self.rateLimitHoldUntil = min(until, Date().addingTimeInterval(Self.maxRateLimitHold))
+            let left = stored.isFinite ? Date(timeIntervalSince1970: stored).timeIntervalSinceNow : -1
+            if left > 0, left <= Self.maxRateLimitHold {
+                self.rateLimitHoldUntil = Date().addingTimeInterval(left)
+                self.rateLimitHoldUptimeEnd = ProcessInfo.processInfo.systemUptime + left
+            } else if stored != 0 {
+                // Over, or longer than any hold could be (a clock that was wrong): gone.
+                UserDefaults.standard.removeObject(forKey: Self.rateLimitHoldKey)
             }
         }
         self.session = session ?? URLSession(
@@ -245,6 +248,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// reopening doesn't send AO3 a request it asked us not to send yet.
     private let persistsRateLimitHold: Bool
     private static let rateLimitHoldKey = "ao3.rateLimitHoldUntil"
+    /// The hold's end on the device's uptime clock, so a wall clock that is changed
+    /// while it runs can't stretch it past what AO3 asked for.
+    private var rateLimitHoldUptimeEnd: TimeInterval?
     /// Hold when a 429's Retry-After is missing, unparsable or not positive (DESIGN.md:
     /// the floor Rank Top 100 already uses), and the most this hold will honour (a
     /// longer Retry-After is still passed to the caller in the error).
@@ -371,7 +377,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// Seconds left on the shared 429 hold, or nil when there is none.
     var rateLimitHoldRemaining: TimeInterval? {
         guard let until = rateLimitHoldUntil else { return nil }
-        let remaining = until.timeIntervalSince(clock())
+        var remaining = until.timeIntervalSince(clock())
+        if let uptimeEnd = rateLimitHoldUptimeEnd {
+            remaining = min(remaining, uptimeEnd - ProcessInfo.processInfo.systemUptime)
+        }
         return remaining > 0 ? remaining : nil
     }
 
@@ -398,6 +407,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         let until = clock().addingTimeInterval(seconds)
         if let current = rateLimitHoldUntil, current >= until { return }
         rateLimitHoldUntil = until
+        rateLimitHoldUptimeEnd = ProcessInfo.processInfo.systemUptime + seconds
         if persistsRateLimitHold {
             UserDefaults.standard.set(until.timeIntervalSince1970, forKey: Self.rateLimitHoldKey)
         }
@@ -2111,10 +2121,12 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             if var authenticated = request {
                 authenticated.url = url
                 authenticated.httpShouldHandleCookies = false
-                (data, response) = try await session.data(for: authenticated, delegate: redirectCookieRelay)
+                // Each hop counted, capped and kept on https AO3, as signed out; the
+                // relay keeps the cookie current on AO3 only.
+                let hops = AO3SignedInDownloadHopGuard(relay: redirectCookieRelay)
+                defer { for _ in 0..<hops.hops { countFollowedRedirect() } }
+                (data, response) = try await session.data(for: authenticated, delegate: hops)
                 evictFromSharedCache(authenticated, responseURL: response.url)
-                // The relay keeps the cookie on AO3 only; the hop is counted here.
-                if Self.wasRedirected(from: url, to: response.url) { countFollowedRedirect() }
             } else {
                 // Counts each hop as a request start, also when the GET then fails,
                 // and refuses any hop off https AO3 or past three hops.

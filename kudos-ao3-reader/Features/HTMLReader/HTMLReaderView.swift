@@ -44,6 +44,7 @@ struct HTMLReaderView: View {
     @AppStorage("readerLineHeight") private var lineHeight: Double = ReaderTextStyle.defaultLineHeight
     @AppStorage("readerMargin") private var pageMargin: Double = ReaderTextStyle.defaultMargin
     @AppStorage("readerJustify") private var justifyText = false
+    @AppStorage("readerCustomize") private var customizeTheme = false
     #if canImport(UIKit)
     @State private var textCache = HTMLReaderTextCache()
     #endif
@@ -111,7 +112,8 @@ struct HTMLReaderView: View {
             )
             #else
             ScrollView {
-                Text(sections[index].blocks.map { $0.prefix + $0.runs.map(\.text).joined() }.joined(separator: "\n\n"))
+                Text(sections[index].blocks[blockRange(in: sections)]
+                    .map { $0.prefix + $0.runs.map(\.text).joined() }.joined(separator: "\n\n"))
                     .padding()
             }
             #endif
@@ -128,14 +130,21 @@ struct HTMLReaderView: View {
 
     #if canImport(UIKit)
     private var textLook: HTMLReaderTextBuilder.Look {
-        HTMLReaderTextBuilder.Look(
-            fontSize: min(max(fontSizePt, ReaderTextStyle.fontSizeRange.lowerBound),
-                          ReaderTextStyle.fontSizeRange.upperBound),
+        // As the EPUB reader: size always applies; spacing, margin and justify only
+        // while Customize is on.
+        let style = ReaderTextStyle(
+            customize: customizeTheme, fontSizePt: fontSizePt, lineHeight: lineHeight,
+            margin: pageMargin, justify: justifyText
+        ).resolved
+        func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double {
+            min(max(value, range.lowerBound), range.upperBound)
+        }
+        return HTMLReaderTextBuilder.Look(
+            fontSize: clamp(style.fontSizePt, ReaderTextStyle.fontSizeRange),
             scale: fontScale,
-            lineHeight: min(max(lineHeight, ReaderTextStyle.lineHeightRange.lowerBound),
-                            ReaderTextStyle.lineHeightRange.upperBound),
-            margin: min(max(pageMargin, 12), 40),
-            justify: justifyText
+            lineHeight: clamp(style.lineHeight, ReaderTextStyle.lineHeightRange),
+            margin: clamp(style.margin, ReaderTextStyle.marginRange),
+            justify: style.justify
         )
     }
     #endif
@@ -246,7 +255,8 @@ struct HTMLReaderView: View {
     // MARK: Actions
 
     private func go(to position: Int) {
-        guard let sections, sections.indices.contains(position), position != index || part != 0 else { return }
+        // Contents on the current chapter goes to its top, wherever the reader is in it.
+        guard let sections, sections.indices.contains(position) else { return }
         saveProgress()
         index = position
         part = 0
@@ -330,6 +340,21 @@ struct HTMLReaderView: View {
         return nil
     }
 
+    /// The chapter after the ones a saved place counted, when that place is gone.
+    private static func nextChapterIndex(
+        after place: AO3HTMLLibraryStore.Progress, in sections: [HTMLReaderDocument.Section]
+    ) -> Int? {
+        let wanted = (place.chaptersBefore ?? place.chapterNumber ?? 0) + 1
+        var chapters = 0
+        var lastChapter: Int?
+        for (offset, section) in sections.enumerated() where section.isChapter {
+            chapters += 1
+            lastChapter = offset
+            if chapters == wanted { return offset }
+        }
+        return lastChapter
+    }
+
     /// The place stays on this device. It never touches `lastReadDate` or
     /// `progressModifiedAt`: sync uses those to pick whose EPUB place wins, and an
     /// HTML stamp would replace the other device's EPUB place with an empty one.
@@ -347,7 +372,8 @@ struct HTMLReaderView: View {
             .init(
                 chapter: index, fraction: sectionFraction, readAt: Date(),
                 chapterNumber: chapterNumber, chapterCount: chapterCount,
-                chaptersBefore: chapterNumber == nil && inRange ? chaptersSoFar : nil
+                chaptersBefore: chapterNumber == nil && inRange ? chaptersSoFar : nil,
+                part: part, partCount: partCount, partFraction: min(max(fraction, 0), 1)
             ),
             forWorkID: work.id
         )
@@ -392,13 +418,28 @@ struct HTMLReaderView: View {
             // A re-download can add chapters, which moves the Afterword's index: find the
             // place by its chapter number, or by how many chapters came before it.
             let located = saved.flatMap { Self.sectionIndex(for: $0, in: loaded) }
-            let start = located
-                ?? saved.map(\.chapter).flatMap { loaded.indices.contains($0) ? $0 : nil }
+            // A place that names its chapters but isn't in this copy any more (an
+            // Afterword place after new chapters were added) opens at the top of the
+            // next chapter. Only a place from an earlier build, with no chapter numbers,
+            // goes by its raw index.
+            let namesChapters = saved.map { $0.chapterNumber != nil || $0.chaptersBefore != nil } ?? false
+            let moved = located == nil && namesChapters
+                ? saved.flatMap { Self.nextChapterIndex(after: $0, in: loaded) } : nil
+            let start = located ?? moved
+                ?? (namesChapters ? nil : saved.map(\.chapter).flatMap { loaded.indices.contains($0) ? $0 : nil })
                 ?? firstChapter
             index = start
-            let savedFraction = located != nil || saved?.chapter == start ? (saved?.fraction ?? 0) : 0
-            let place = loadedParts.indices.contains(start)
+            let keepsFraction = located != nil || (!namesChapters && saved?.chapter == start)
+            let savedFraction = keepsFraction ? (saved?.fraction ?? 0) : 0
+            var place = loadedParts.indices.contains(start)
                 ? loadedParts[start].place(forSectionFraction: savedFraction) : (part: 0, fraction: savedFraction)
+            // The part itself, when the copy still splits the same way: a place at the
+            // very end of a part is also the start of the next one.
+            if keepsFraction, let saved, let savedPart = saved.part, let partFraction = saved.partFraction,
+               loadedParts.indices.contains(start), loadedParts[start].ranges.count == saved.partCount,
+               loadedParts[start].ranges.indices.contains(savedPart) {
+                place = (savedPart, min(max(partFraction, 0), 1))
+            }
             part = place.part
             fraction = place.fraction
             restoreFraction = fraction
@@ -407,6 +448,8 @@ struct HTMLReaderView: View {
             if opensContents { showingContents = true }
             saveProgress()
             returnToHistory()
+            // Settings' "Keep works you read", as the EPUB reader applies it.
+            if let context = work.modelContext { WorkLifecycle.keepIfKeepingWorksYouRead(work, in: context) }
             if requestedReadAloud {
                 toastCenter?.showNotice("Read Aloud isn't available for downloaded HTML copies yet.")
             }
@@ -719,6 +762,9 @@ struct HTMLChapterTextView: UIViewRepresentable {
                 let range = max(Self.scrollRange(view), 0)
                 let target = -view.adjustedContentInset.top + range * min(max(lastFraction, 0), 1)
                 view.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+                // The place is where the restore put it, even if a scroll from the old
+                // text (momentum, say) reported another one in between.
+                onScroll(min(max(lastFraction, 0), 1))
             }
         }
 

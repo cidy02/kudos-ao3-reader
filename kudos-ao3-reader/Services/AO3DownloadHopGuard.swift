@@ -48,3 +48,39 @@ nonisolated final class AO3DownloadHopGuard: NSObject, URLSessionTaskDelegate, @
         completionHandler(newRequest)
     }
 }
+
+/// The signed-in download's redirects: the same count, cap and https-AO3 rule as
+/// `AO3DownloadHopGuard`, then `AO3RedirectCookieRelay` keeps the cookie current on
+/// AO3 (and off anywhere else) for each hop that is followed.
+nonisolated final class AO3SignedInDownloadHopGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let hopGuard = AO3DownloadHopGuard()
+    private let relay: any URLSessionTaskDelegate
+
+    init(relay: any URLSessionTaskDelegate) {
+        self.relay = relay
+    }
+
+    var hops: Int { hopGuard.hops }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        hopGuard.urlSession(
+            session, task: task, willPerformHTTPRedirection: response, newRequest: newRequest
+        ) { [relay] allowed in
+            guard let allowed else {
+                completionHandler(nil)
+                return
+            }
+            let relayed: Void? = relay.urlSession?(
+                session, task: task, willPerformHTTPRedirection: response, newRequest: allowed,
+                completionHandler: completionHandler
+            )
+            if relayed == nil { completionHandler(allowed) }
+        }
+    }
+}

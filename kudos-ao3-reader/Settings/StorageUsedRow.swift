@@ -13,7 +13,7 @@ enum StorageBreakdown {
 
         var title: String {
             switch kind {
-            case .works: "EPUBs"
+            case .works: AO3HTMLLibraryGate.isEnabled ? "Downloaded works" : "EPUBs"
             case .originals: "Original files"
             case .other: "Fonts, cache"
             }

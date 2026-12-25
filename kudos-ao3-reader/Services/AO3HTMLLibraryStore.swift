@@ -24,6 +24,11 @@ enum AO3HTMLLibraryStore {
         /// On a section that isn't a chapter (preface, Afterword): how many chapters
         /// come before it, so the end of a work reads as the end, not chapter one.
         var chaptersBefore: Int? = nil
+        /// The part of a long section on screen, how many parts it had, and the place
+        /// in that part, so a place at a part's very end reopens there.
+        var part: Int? = nil
+        var partCount: Int? = nil
+        var partFraction: Double? = nil
 
         /// The chapter to name on a card: this one, or the last one read.
         var displayChapter: Int? {
@@ -76,6 +81,15 @@ enum AO3HTMLLibraryStore {
         return indexedCopies?.contains(id) == true
     }
 
+    /// Any HTML copy on this device, for messages that say what stays here.
+    nonisolated static var hasAnyCopy: Bool {
+        guard AO3HTMLLibraryGate.isEnabled else { return false }
+        indexLock.lock()
+        defer { indexLock.unlock() }
+        if indexedCopies == nil { indexedCopies = scanCopies() }
+        return indexedCopies?.isEmpty == false
+    }
+
     nonisolated private static func setIndexed(_ id: UUID, _ present: Bool) {
         indexLock.lock()
         defer { indexLock.unlock() }
@@ -107,10 +121,17 @@ enum AO3HTMLLibraryStore {
                 computesDigest: false
             )
         }.value
-        if case .rejected = outcome { throw InstallError.noReadableChapters }
+        guard case let .committed(file) = outcome else { throw InstallError.noReadableChapters }
         setIndexed(workUUID, true)
-        // A fresh copy starts at the beginning. Replacing an earlier copy keeps its place.
-        if !hadCopy { setProgress(nil, forWorkID: workUUID) }
+        // A fresh copy starts at the beginning. Replacing an earlier copy keeps its place,
+        // counted against the new number of chapters so the shelves' progress is right.
+        if !hadCopy {
+            setProgress(nil, forWorkID: workUUID)
+        } else if var place = cachedProgress(workUUID), !file.chapterIndex.isEmpty,
+                  place.chapterCount != nil, place.chapterCount != file.chapterIndex.count {
+            place.chapterCount = file.chapterIndex.count
+            setProgress(place, forWorkID: workUUID)
+        }
         AO3HTMLLibraryActivity.shared.noteChange()
     }
 
@@ -216,7 +237,7 @@ enum AO3HTMLLibraryStore {
 
     nonisolated static func changesShelves(from old: Progress?, to new: Progress?) -> Bool {
         guard let old, let new else { return (old == nil) != (new == nil) }
-        if old.chapter != new.chapter || old.chapterNumber != new.chapterNumber
+        if old.chapter != new.chapter || old.chapterNumber != new.chapterNumber || old.part != new.part
             || old.chapterCount != new.chapterCount || old.chaptersBefore != new.chaptersBefore
             || (old.fraction > 0) != (new.fraction > 0) {
             return true

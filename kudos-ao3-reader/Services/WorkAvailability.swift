@@ -51,7 +51,9 @@ enum WorkAvailability {
         _ work: SavedWork,
         in context: ModelContext,
         fetchMetadata: MetadataFetch? = nil,
-        signedIn: Bool = true
+        // Anonymous unless a caller checks one work the user asked about: an import of
+        // many files must not check each from their account.
+        signedIn: Bool = false
     ) async {
         // The caller fires this as a detached task, so the work can be deleted (or its
         // container torn down in tests) before it runs. Same liveness guard the tag

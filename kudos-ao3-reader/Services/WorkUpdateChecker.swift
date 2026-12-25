@@ -375,7 +375,7 @@ enum WorkUpdateChecker {
 
     private static func isOrderedBefore(_ first: SavedWork, _ second: SavedWork) -> Bool {
         // Matches `LibraryFilters` `.lastRead`: most recently read first, never-read last.
-        switch (first.lastReadDate, second.lastReadDate) {
+        switch (first.shelfLastReadDate, second.shelfLastReadDate) {
         case let (lhs?, rhs?): lhs > rhs
         case (_?, nil): true
         default: false

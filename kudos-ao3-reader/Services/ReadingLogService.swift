@@ -1571,7 +1571,7 @@ extension ReadingLogService {
         guard work.isInProgress else { return false }
         let progress = work.readingProgress ?? 0
         guard progress > 0.05, progress < 0.95 else { return false }
-        guard let lastRead = work.lastReadDate else { return false }
+        guard let lastRead = work.shelfLastReadDate else { return false }
         return now.timeIntervalSince(lastRead) > threshold
     }
 

@@ -587,6 +587,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// grid no longer opens with a Read tile — two controls for one action, a
     /// thumb-length apart, is a coin toss the reader should not have to make.
     private var resumeCardModel: ResumeCardModel {
+        // An HTML place lives outside SwiftData: redraw when it moves (phone test build).
+        let _ = AO3HTMLLibraryActivity.shared.revision
         let coverRecipe: GeneratedCoverRecipe = switch source {
         case .saved(let work): work.generatedCoverRecipe
         case .remote(let work): localWork?.generatedCoverRecipe ?? work.generatedCoverRecipe
@@ -654,7 +656,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     private var resumeUpdate: (() -> Void)? {
         guard let work = localWork, work.hasUpdate,
-              WorkReaderPreparation.hasReadableEPUB(for: work) else { return nil }
+              WorkReaderPreparation.hasReadableEPUB(for: work) || AO3HTMLLibraryStore.hasReadableHTML(for: work)
+        else { return nil }
         return updateDownloadedWork
     }
 
@@ -1236,6 +1239,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             if work.isFavorite {
                 return "This work is a favorite, so its copy stays after you finish."
             }
+            // An HTML copy (phone test build) is never freed on finishing.
+            if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+                return "Reading. Its HTML copy stays on this device."
+            }
             return "Reading. After you finish, its copy is removed unless you download, favorite, "
                 + "or queue it."
         }
@@ -1791,15 +1798,23 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         loadError = nil
         Task {
             do {
-                try await WorkReaderPreparation.updateDownloadedEPUB(
-                    for: work,
-                    in: context,
-                    onProgress: { fraction in
-                        Task { @MainActor in
-                            queue.noteUpdateDownloadProgress(fraction, for: workID)
+                if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+                    // Phone test build: an HTML copy gets its new chapters by downloading again.
+                    try await WorkReaderPreparation.updateHTMLCopy(for: work, in: context)
+                    queue.noteUpdateDownloadProgress(1, for: workID)
+                } else {
+                    try await WorkReaderPreparation.updateDownloadedEPUB(
+                        for: work,
+                        in: context,
+                        onProgress: { fraction in
+                            Task { @MainActor in
+                                queue.noteUpdateDownloadProgress(fraction, for: workID)
+                            }
                         }
-                    }
-                )
+                    )
+                }
+            } catch is CancellationError {
+                // Left or deleted while it downloaded: nothing to report.
             } catch let error as AO3Error {
                 loadError = error.errorDescription
             } catch {

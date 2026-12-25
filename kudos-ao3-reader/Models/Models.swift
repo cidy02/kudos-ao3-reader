@@ -502,7 +502,8 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         // or hidden. A locked or merely failing page leaves it false and retryable,
         // so this never mistakes a network problem for a deletion.
         guard ao3Unavailable else { return .available }
-        return hasEPUB ? .preservedLastCopy : .goneWithNoCopy
+        // An HTML copy (phone test build) is a last copy too.
+        return hasLocalCopy ? .preservedLastCopy : .goneWithNoCopy
     }
 
     /// True once the type-split Work Tags are available (after an AO3 refresh).

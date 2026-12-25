@@ -417,11 +417,12 @@ extension WorkDetailView {
             .myCopyRow()
             myCopyValueRow(
                 "Last opened",
-                work.lastReadDate.map { WorkStat.displayDate($0, time: .shortened) } ?? "Never"
+                work.shelfLastReadDate.map { WorkStat.displayDate($0, time: .shortened) } ?? "Never"
             )
             // Bar and label share one source: `readingProgress`'s chapter
-            // fallback draws a bar for works never opened.
-            if let progress = work.publicationProgress,
+            // fallback draws a bar for works never opened. An HTML place (phone test
+            // build) has no EPUB progress, so it uses its own.
+            if let progress = work.usesHTMLPlace ? work.readingProgress : work.publicationProgress,
                let progressLabel = WorkReadingPosition.cardProgressLabel(progress: progress) {
                 VStack(spacing: 8) {
                     HStack(spacing: 10) {

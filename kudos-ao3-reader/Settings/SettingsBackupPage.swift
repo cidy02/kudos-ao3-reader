@@ -204,6 +204,10 @@ struct SettingsBackupPage: View {
                 + "You may need to download or import the missing files again after restoring "
                 + "this backup.")
         }
+        // Phone test build: HTML copies and their places aren't in the backup.
+        if AO3HTMLLibraryGate.isEnabled, AO3HTMLLibraryStore.hasAnyCopy {
+            parts.append("HTML downloads and their reading places stay on this device.")
+        }
         return parts.joined(separator: "\n\n")
     }
 

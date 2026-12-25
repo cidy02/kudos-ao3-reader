@@ -282,7 +282,7 @@ struct ReadingQueueSettingsView: View {
             SubjectRowSeparator()
             SubjectFormRow(
                 label: "Last Read",
-                value: ReadingQueueFacts.lastRead(works.map(\.lastReadDate))?
+                value: ReadingQueueFacts.lastRead(works.map(\.shelfLastReadDate))?
                     .formatted(.relative(presentation: .named)) ?? "Never"
             )
         }

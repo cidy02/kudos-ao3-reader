@@ -171,7 +171,9 @@ final class DownloadQueue {
             let minutes = max(1, Int((holdingUntil.timeIntervalSinceNow / 60).rounded(.up)))
             return Feedback(
                 title: "Waiting for AO3",
-                subtitle: minutes == 1 ? "About 1 minute" : "About \(minutes) minutes",
+                // A clock time, which stays right while nothing redraws.
+                subtitle: minutes <= 1 ? "About a minute"
+                    : "Until \(holdingUntil.formatted(date: .omitted, time: .shortened))",
                 finishedCount: finished,
                 totalCount: visible.count,
                 hasVisibleTransfer: false
@@ -380,6 +382,8 @@ final class DownloadQueue {
         defer { batch.stopTrackingChanges() }
 
         var requeuedAfterHold = Set<Int>()
+        // As a bulk run: refused downloads in a row (a challenge page on every one) stop it.
+        var refusalsInARow = 0
         while items.contains(where: { $0.status == .queued }) {
             // A 429 holds every request for a while. Wait it out rather than fail
             // each item that is left. The list can change while waiting (a cancel),
@@ -521,6 +525,7 @@ final class DownloadQueue {
                 setFraction(1, for: token)
                 try? await Task.sleep(for: .milliseconds(300))
                 if let current = self.index(of: id) { items[current].status = .done }
+                refusalsInARow = 0
             } catch {
                 if case AO3Error.rateLimited = error, await AO3Client.shared.rateLimitHoldRemaining != nil,
                    !requeuedAfterHold.contains(id), let current = self.index(of: id) {
@@ -535,8 +540,14 @@ final class DownloadQueue {
                 }
                 // The download-menu path stops the run when AO3 pushes back or the phone
                 // is offline, as every run over many works does (DESIGN.md).
+                if case .refused? = error as? AO3DownloadPlan.PlanError {
+                    refusalsInARow += 1
+                } else if !(error is CancellationError) {
+                    refusalsInARow = 0
+                }
+                let tooManyRefusals = refusalsInARow >= WorkDownload.bulkRefusalsInARowLimit
                 if usesDownloadMenu, !(error is CancellationError),
-                   !WorkDownload.bulkDownloadContinues(after: error) {
+                   tooManyRefusals || !WorkDownload.bulkDownloadContinues(after: error) {
                     var left = 0
                     for index in items.indices where items[index].status == .queued {
                         items[index].status = .skipped

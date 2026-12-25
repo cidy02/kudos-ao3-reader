@@ -257,7 +257,11 @@ nonisolated enum AO3DownloadPlan {
                 return .epub(temp)
             } catch {
                 // Update replaces an EPUB with an EPUB: no HTML GET it would throw away.
-                guard !epubOnly else { throw error }
+                // An EPUB AO3 lists but won't send (EPUB off) means only HTML is offered.
+                if epubOnly {
+                    if htmlLink != nil, Self.mayFallBackToHTML(after: error) { throw PlanError.epubNotOffered }
+                    throw error
+                }
                 // AO3 may list EPUB and still refuse it (EPUB downloads off since
                 // 2026-12-04 answer with a redirect to /404). One HTML GET then.
                 // The EPUB GET carries no session, so a signed-in reader's restricted

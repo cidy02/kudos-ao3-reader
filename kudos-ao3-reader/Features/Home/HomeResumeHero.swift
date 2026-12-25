@@ -65,6 +65,11 @@ struct ResumeCardModel {
         if let htmlPlace = work.htmlResumePlace {
             chapterProgress = htmlPlace.chapterProgress
             chapterName = htmlPlace.chapterName
+        } else if work.usesHTMLPlace {
+            // An HTML place outside the chapters (About This Work): an EPUB locator
+            // left from before would name a chapter from another copy.
+            chapterProgress = nil
+            chapterName = nil
         } else {
             chapterProgress = WorkReadingPosition.chapterProgress(from: work.readiumLocator)
             chapterName = WorkReadingPosition.title(from: work.readiumLocator)
