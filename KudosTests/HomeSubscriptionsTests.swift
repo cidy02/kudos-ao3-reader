@@ -39,4 +39,105 @@ struct HomeSubscriptionsTests {
     @Test func recentlyUpdatedEmptyStateDoesNotNameSubscriptions() {
         #expect(!HomeSectionKind.recentlyUpdated.emptyMessage.lowercased().contains("subscri"))
     }
+
+    // MARK: Try Again
+
+    @Test func aSecondTapLeavesTheRunningRetryAlone() async throws {
+        let ao3 = HeldSubscriptions()
+        let loader = HomeSubscriptionsLoader()
+        loader.retry(from: ao3.source)
+        try await ao3.waitForRequests(1)
+        #expect(loader.isRetrying)
+
+        loader.retry(from: ao3.source)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(ao3.requests.count == 1)
+
+        ao3.answer(0, with: .success([ao3.work]))
+        try await ao3.wait { !loader.isRetrying }
+        #expect(loader.works.map(\.id) == [ao3.work.id])
+    }
+
+    /// The account changes while a retry waits: the new session asks for itself, and the
+    /// old answer, which still arrives, changes nothing.
+    @Test func aRetryEndsWithItsSession() async throws {
+        let ao3 = HeldSubscriptions()
+        let loader = HomeSubscriptionsLoader()
+        loader.retry(from: ao3.source)
+        try await ao3.waitForRequests(1)
+        ao3.session = 2
+        loader.sessionChanged(source: ao3.source)
+        try await ao3.waitForRequests(2)
+
+        ao3.answer(0, with: .failure(HeldSubscriptions.Offline()))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!loader.hasAnswer && !loader.loadFailed && loader.refreshFailure == nil)
+        #expect(loader.isRetrying)
+
+        ao3.answer(1, with: .success([ao3.work]))
+        try await ao3.wait { !loader.isRetrying }
+        #expect(loader.works.map(\.id) == [ao3.work.id])
+        #expect(!loader.loadFailed && loader.refreshFailure == nil)
+
+        // Signed out, a waiting retry just ends.
+        loader.retry(from: ao3.source)
+        try await ao3.waitForRequests(3)
+        ao3.session = nil
+        loader.sessionChanged(source: ao3.source)
+        #expect(!loader.isRetrying)
+        ao3.answer(2, with: .failure(HeldSubscriptions.Offline()))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(ao3.requests.count == 3)
+        #expect(loader.refreshFailure == nil)
+    }
+
+    /// Pull to refresh is not cancelled by a new sign-in, so its late failure has to be
+    /// told apart by session.
+    @Test func aLateFailureFromAnOldSessionIsNotShown() async throws {
+        let ao3 = HeldSubscriptions()
+        let loader = HomeSubscriptionsLoader()
+        let load = Task { await loader.load(from: ao3.source) }
+        try await ao3.waitForRequests(1)
+        ao3.session = 2
+        ao3.answer(0, with: .failure(HeldSubscriptions.Offline()))
+        try await ao3.waitForRequests(2)
+        #expect(!loader.hasAnswer && !loader.loadFailed && loader.refreshFailure == nil)
+        ao3.answer(1, with: .success([ao3.work]))
+        await load.value
+        #expect(loader.works.map(\.id) == [ao3.work.id])
+    }
+}
+
+/// AO3's answers, held until the test gives them. Like a request that has already come
+/// back, a held one answers even when its task was cancelled.
+@MainActor
+private final class HeldSubscriptions {
+    struct Offline: Error {}
+
+    var session: Int? = 1
+    let work = AO3WorkSummary.subscription(id: 7, title: "Salt", authors: ["Wren"])
+    private(set) var requests: [CheckedContinuation<[AO3WorkSummary], any Error>] = []
+
+    var source: HomeSubscriptionsLoader.Source {
+        HomeSubscriptionsLoader.Source(
+            session: { self.session },
+            fetch: { try await withCheckedThrowingContinuation { self.requests.append($0) } },
+            count: { nil }
+        )
+    }
+
+    func answer(_ index: Int, with result: Result<[AO3WorkSummary], any Error>) {
+        requests[index].resume(with: result)
+    }
+
+    func waitForRequests(_ count: Int) async throws {
+        try await wait { self.requests.count >= count }
+    }
+
+    func wait(until condition: () -> Bool) async throws {
+        for _ in 0..<200 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(condition())
+    }
 }
