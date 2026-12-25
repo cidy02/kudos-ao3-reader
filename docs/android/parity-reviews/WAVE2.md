@@ -308,3 +308,6 @@ From `docs/android/IOS_DELTA_2026-12-25.md`. PRES-1 (iOS T-684, a live bug: Andr
 T-685: Folder Sync never deletes files it doesn't recognise, such as iOS's coming HTML copies) LAND
 with one P2 fixed (the run after a recovery pruned another device's EPUBs), then LAND. TEST-FLAKES-3
 FIX; the reviewer's two-line reorder applied. P3s are rows A-F26 to A-F28.
+
+Combined run 51834421972 on 43b48ac8: **both jobs passed with no test failures**, lint 0 errors,
+release built.
