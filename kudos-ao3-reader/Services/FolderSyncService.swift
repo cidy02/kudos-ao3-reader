@@ -588,10 +588,11 @@ enum FolderSyncService {
                 if !result.omittedOriginalTitles.isEmpty { markDirty(defaults: defaults) }
                 // Stamp our own manifest write so the next sync-down can skip it
                 // once all asset fetches finish.
-                if writeOmissions.isEmpty, !defaults.bool(forKey: pendingRemoteAssetsKey),
+                if writeOmissions.isEmpty, !write.carriesFontsNotInstalledHere,
+                   !defaults.bool(forKey: pendingRemoteAssetsKey),
                    let stamp = modificationDateNow(of: manifestURL) {
                     defaults.set(stamp, forKey: lastRestoredRemoteStampKey)
-                } else if !writeOmissions.isEmpty {
+                } else if !writeOmissions.isEmpty || write.carriesFontsNotInstalledHere {
                     defaults.removeObject(forKey: lastRestoredRemoteStampKey)
                 }
             }
@@ -1153,6 +1154,9 @@ nonisolated private struct SyncDirectoryWrite: Sendable {
     /// Conflict copies' font records not written on because their file has not reached the
     /// folder yet. They are kept for a later sync-up.
     var waitingConflictFonts: [KudosBackupFont]
+    /// The manifest lists a conflict copy's font this device has not installed. Its date is then
+    /// not stamped, so the next sync-down reads it and installs the font before any prune.
+    var carriesFontsNotInstalledHere: Bool
 }
 
 nonisolated private func coordinatedWriteSyncDirectory(
@@ -1227,12 +1231,14 @@ nonisolated private func writeSyncDirectoryContents(
     // the next sync-down would read its record and install it again.
     let ownFonts = Set(contents.manifest.fonts.map { $0.fileName.lowercased() })
     let keptFonts = fontsToKeep(
-        in: fontsDirectory, notIn: ownFonts.union(fontsInstalledHere), pruning: pruneOrphans
+        in: fontsDirectory, notIn: ownFonts.union(fontsInstalledHere),
+        listedBy: Set(conflictFonts.map { $0.fileName.lowercased() }), pruning: pruneOrphans
     )
     var published = contents
     published.manifest.fonts += fontRecords(in: directoryURL, for: keptFonts, orFrom: conflictFonts)
     // A conflict copy's record waits for its file, unless it is this device's own font, one
-    // removed here, or one whose file is in the folder: that one was just written on, or pruned.
+    // removed here, or one whose file is in the folder: that one was just written on (a link
+    // in its place was pruned).
     let folderFonts = Set(
         ((try? fileManager.contentsOfDirectory(atPath: fontsDirectory.path)) ?? [])
             .compactMap { remoteAssetName($0)?.lowercased() }
@@ -1241,6 +1247,9 @@ nonisolated private func writeSyncDirectoryContents(
         let name = $0.fileName.lowercased()
         return !folderFonts.contains(name) && !ownFonts.contains(name) && !fontsInstalledHere.contains(name)
     }
+    // A record written on for a font this device has not installed: until it reads the manifest
+    // it now writes, and installs the font, it must not take the font for one removed here.
+    let carriesFontsNotInstalledHere = conflictFonts.contains { keptFonts.contains($0.fileName.lowercased()) }
 
     try published.manifestData().write(
         to: directoryURL.appendingPathComponent(FolderSyncService.manifestFileName),
@@ -1267,17 +1276,22 @@ nonisolated private func writeSyncDirectoryContents(
         }
         removeOrphans(in: fontsDirectory, keeping: ownFonts.union(keptFonts))
     }
-    return SyncDirectoryWrite(omittedOriginals: omittedOriginals, waitingConflictFonts: waitingConflictFonts)
+    return SyncDirectoryWrite(
+        omittedOriginals: omittedOriginals, waitingConflictFonts: waitingConflictFonts,
+        carriesFontsNotInstalledHere: carriesFontsNotInstalledHere
+    )
 }
 
 /// The font files in the folder that this device does not list and yet must leave there, in lower
 /// case. When it prunes, those are the fonts another device put there that this app will not
 /// install: not listing one is not the same as the reader having removed it. One whose bytes
 /// aren't on this device yet counts too: nothing can be said about it, so nothing is deleted.
-/// A font it could install and does not have is one the reader removed. When it doesn't prune,
-/// every file stays. `ownFonts` also holds the fonts the reader removed here, which are never kept.
+/// A font it could install and does not have is one the reader removed, unless a merged conflict
+/// copy lists it (`conflictFonts`): another device has it, and this one has not installed it yet.
+/// When it doesn't prune, every file stays. `ownFonts` also holds the fonts the reader removed
+/// here, which are never kept.
 nonisolated private func fontsToKeep(
-    in directory: URL, notIn ownFonts: Set<String>, pruning: Bool
+    in directory: URL, notIn ownFonts: Set<String>, listedBy conflictFonts: Set<String>, pruning: Bool
 ) -> Set<String> {
     let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
     return Set(names.compactMap { name -> String? in
@@ -1286,6 +1300,7 @@ nonisolated private func fontsToKeep(
         let url = directory.appendingPathComponent(name)
         // Never read through a link (M12). It is no font, so pruning drops the link itself.
         if FolderSyncService.isSymbolicLink(at: url) { return pruning ? nil : realName.lowercased() }
+        if conflictFonts.contains(realName.lowercased()) { return realName.lowercased() }
         let status = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
             .ubiquitousItemDownloadingStatus
         if pruning, realName == name, status != .notDownloaded,

@@ -576,15 +576,22 @@ struct FolderSyncTests {
     }
 
     /// A merged conflict copy lists a font whose file has not reached the folder at the first
-    /// sync-up after it. Its record must wait for the file, not go with those written on.
-    @Test func aMergedConflictCopysFontRecordWaitsForItsFile() async throws {
+    /// sync-up after it. Its record must wait for the file, not go with those written on. When the
+    /// file arrives the view is current, so a font this device can read must not be pruned as one
+    /// the reader removed, then or at the next sync-up, before this device has installed it.
+    @Test(arguments: [true, false])
+    func aMergedConflictCopysFontRecordWaitsForItsFile(readable: Bool) async throws {
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let directory = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
         let manifestURL = directory.appendingPathComponent(FolderSyncService.manifestFileName)
-        let fileName = "late-\(UUID().uuidString).ttf"
+        let (validBytes, ext) = try validFontData()
+        let bytes = readable ? validBytes : Data("not a font".utf8)
+        let fileName = "late-\(UUID().uuidString).\(ext)"
         let remote = directory.appendingPathComponent(FolderSyncService.fontsSubdirectoryName)
             .appendingPathComponent(fileName)
+        let installed = Storage.fontsDirectory.appendingPathComponent(fileName)
+        defer { try? FileManager.default.removeItem(at: installed) }
         func listed() throws -> [KudosBackupFont] {
             try KudosBackupContents.decodeManifest(Data(contentsOf: manifestURL)).fonts
         }
@@ -606,11 +613,18 @@ struct FolderSyncTests {
         _ = try await FolderSyncService.syncUp(in: device.mainContext, defaults: defaults)
         #expect(try listed().isEmpty)
 
-        // It arrives, and this device can't read it, so it never installs it.
-        try Data("not a font".utf8).write(to: remote)
+        // It arrives. Nothing else has written, so the sync-down before the write is skipped.
+        try bytes.write(to: remote)
         _ = try await FolderSyncService.syncUp(in: device.mainContext, defaults: defaults)
         #expect(try listed() == copy.fonts)
-        #expect(FileManager.default.fileExists(atPath: remote.path))
+        #expect(try Data(contentsOf: remote) == bytes)
+
+        // The next one reads what it wrote and installs a font it can read; one it can't stays.
+        _ = try await FolderSyncService.syncUp(in: device.mainContext, defaults: defaults)
+        #expect(try listed().map(\.fileName) == [fileName])
+        #expect(try Data(contentsOf: remote) == bytes)
+        let fonts = try device.mainContext.fetch(FetchDescriptor<CustomFont>())
+        #expect(fonts.map(\.fileName) == (readable ? [fileName] : []))
     }
 
     /// The date a device keeps for the manifest it has just written must be the new one, though
