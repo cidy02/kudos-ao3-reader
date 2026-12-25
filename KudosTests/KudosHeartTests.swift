@@ -74,11 +74,24 @@ struct KudosHeartTests {
         #expect(ledger.count(fetched: 10, workID: 42) == 11)
     }
 
-    @Test func aFailureGoesBackToTheOutlineWithARetryAndNoAlert() async {
+    /// The kudos fails in the reader; the Work Detail under it, with its own model, says why and
+    /// sends the retry.
+    @Test func aFailureInTheReaderCanBeRetriedFromWorkDetail() async throws {
         let auth = await signedInAuth()
-        let write = HeldWrite()
-        let model = model(write, KudosLedger())
-        var saves = 0
+        let write = HeldWrite(), ledger = KudosLedger()
+        let model = model(write, ledger), workDetail = self.model(write, ledger)
+        var saves = 0, workDetailSaves = 0
+        func card() -> WorkDetailStatsCard {
+            WorkDetailKudosStatsCard(
+                workID: 42, kudos: 10, actions: workDetail, onKudosSuccess: { workDetailSaves += 1 }
+            ) { kudos, phase in
+                WorkDetailStats.cells(
+                    words: 1, chapters: "1/1", kudos: kudos, kudosGiven: false, kudosPhase: phase, hits: 1,
+                    comments: 1, bookmarks: 1, published: "", updated: "", language: ""
+                )
+            }.card(workID: 42, auth: auth)
+        }
+        #expect(card().kudosFailure == nil)
 
         model.giveKudos(workID: 42, auth: auth) { saves += 1 }
         await write.waitUntilSent()
@@ -92,15 +105,20 @@ struct KudosHeartTests {
         #expect(model.writeFailures == 0)
         #expect(saves == 0)
 
-        #expect(model.canRetryKudos(workID: 42))
-        #expect(!model.canRetryKudos(workID: 43))
-        model.retryKudos(auth: auth)
+        #expect(card().kudosFailure == failed.failureMessage)
+        let retry = try #require(card().onRetryKudos)
+        retry()
+        retry()
         #expect(model.kudosPhase(workID: 42, auth: auth, saved: false) == .pending)
+        #expect(card().kudosFailure == nil)
         await write.waitUntilSent(2)
+        #expect(workDetailSaves == 0)
         write.answer(.success("Kudos left."))
-        await model.waitForCurrentTask()
+        await workDetail.waitForCurrentTask()
+        #expect(write.sent == 2)
         #expect(model.kudosPhase(workID: 42, auth: auth, saved: false) == .given)
-        #expect(saves == 1)
+        #expect(workDetailSaves == 1)
+        #expect(saves == 0)
     }
 
     @Test func signingOutWhilePendingDropsTheHeartAndSavesNothing() async {

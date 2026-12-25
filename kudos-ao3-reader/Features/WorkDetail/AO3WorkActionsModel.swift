@@ -29,8 +29,6 @@ final class AO3WorkActionsModel {
     let kudosLedger: KudosLedger
     /// Bumped when a tap really starts a kudos: the light haptic's trigger.
     private(set) var kudosTaps = 0
-    /// The last kudos this screen sent, so a quiet "Try Again" can repeat it.
-    private var lastKudos: (workID: Int, onSuccess: (() -> Void)?)?
     /// Set as soon as AO3 accepts a bookmark, without waiting for the advisory
     /// work-page refresh that follows the write.
     private var bookmarkedWorkID: Int?
@@ -239,7 +237,6 @@ final class AO3WorkActionsModel {
             return
         }
         guard kudosLedger.begin(workID: workID, auth: auth) else { return }
-        lastKudos = (workID, onSuccess)
         kudosTaps += 1
         let expectedGeneration = auth.sessionGeneration
         run(auth: auth, kudosWorkID: workID) {
@@ -251,13 +248,6 @@ final class AO3WorkActionsModel {
             onSuccess?()
             return message
         }
-    }
-
-    func canRetryKudos(workID: Int) -> Bool { lastKudos?.workID == workID }
-
-    func retryKudos(auth: AO3AuthService) {
-        guard let lastKudos else { return }
-        giveKudos(workID: lastKudos.workID, auth: auth, onSuccess: lastKudos.onSuccess)
     }
 
     func subscribe(workID: Int, to want: Bool, auth: AO3AuthService, onSubscribed: (() -> Void)? = nil) {
