@@ -208,7 +208,7 @@ enum LibraryStoreOpener {
         return true
     }
 
-    nonisolated private struct RetiredColumn: Hashable {
+    nonisolated struct RetiredColumn: Hashable {
         var table: String
         var name: String
         var type: String
@@ -219,7 +219,11 @@ enum LibraryStoreOpener {
     /// the old shapes (`RetiredStoreSchemas.swift` in KudosTests). Match all three
     /// fields: anything else unknown was written by a newer Kudos. Add a row
     /// whenever a stored property is removed, renamed or retyped.
-    private static let retiredColumns: Set<RetiredColumn> = [
+    ///
+    /// No later build may store anything in a (table, name, type) listed here, and
+    /// a row never leaves the list. A build that has the row takes such a store for
+    /// an old one and drops the column's data. Give the new property another name.
+    static let retiredColumns: Set<RetiredColumn> = [
         // `isDeleted`, 56adb3a38 to d808a5e38. Now `isPendingDeletion`.
         RetiredColumn(table: "ZSAVEDWORK", name: "ZISDELETED", type: "INTEGER"),
         RetiredColumn(table: "ZWORKCOLLECTION", name: "ZISDELETED", type: "INTEGER"),

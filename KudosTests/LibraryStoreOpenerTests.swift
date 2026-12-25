@@ -619,6 +619,43 @@ extension LibraryStoreOpenerTests {
         try expectRefusedUnchanged(storeURL, in: directory)
     }
 
+    /// A failure means a stored property reuses a retired column. Rename the
+    /// property: an earlier build would open the store and drop its data.
+    @Test func currentSchemaUsesNoRetiredColumn() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        _ = try openedContainer(storeURL)
+        let db = try openSQLite(storeURL)
+        defer { sqlite3_close(db) }
+        let columns = Set(try sqliteTextColumn(db, """
+        SELECT m.name || ' ' || c.name || ' ' || upper(c.type)
+        FROM sqlite_master m JOIN pragma_table_info(m.name) c
+        WHERE m.type = 'table' AND m.name GLOB 'Z[A-Z]*'
+        """))
+        // The query reads the names in the form compared below.
+        #expect(columns.contains("ZSAVEDSEARCH ZID VARCHAR"))
+        #expect(columns.intersection(retiredColumnNames) == [])
+    }
+
+    /// Add a line here with each new row. Never remove or change one.
+    @Test func retiredColumnsOnlyGrow() {
+        #expect(retiredColumnNames == [
+            "ZSAVEDWORK ZISDELETED INTEGER",
+            "ZWORKCOLLECTION ZISDELETED INTEGER",
+            "ZREADINGQUEUE ZISDELETED INTEGER",
+            "ZREADINGQUEUEMEMBERSHIP ZISDELETED INTEGER",
+            "ZSAVEDSEARCH ZLANGUAGE VARCHAR",
+            "ZSAVEDSEARCH ZID BLOB",
+            "ZSAVEDSEARCH ZTITLE1 VARCHAR",
+            "ZSAVEDSEARCH ZFANDOMUNION BLOB"
+        ])
+    }
+
+    private var retiredColumnNames: Set<String> {
+        Set(LibraryStoreOpener.retiredColumns.map { "\($0.table) \($0.name) \($0.type)" })
+    }
+
     private func writeLanguageTitleStore(at url: URL) throws {
         try writeFixture(types: [LanguageTitleStoreSchema.SavedSearch.self, Kudos.Bookmark.self], at: url) {
             var filters = LanguageTitleStoreSchema.Filters()
