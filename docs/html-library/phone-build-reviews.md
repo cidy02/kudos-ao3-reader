@@ -1042,6 +1042,33 @@ Left (P2): a series download's new record and Want to Read re-read the work page
 already read; signed-in adult chaptered works send a third page GET; a requeued item after a
 429 re-reads its page.
 
+## Round 21 (2026-12-25)
+
+The Mac built 8443cf8: the app compiled and 5,050 tests passed. Three `#require` lines in
+AO3HTMLPhoneBuildTests didn't compile (a key path in the macro); fixed in 04affcd.
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 20 | 0 | 0 | 3 |
+| Work Details in every state | 0 | 1 | 8 |
+| Shared state and ordering | 0 | 0 | 5 |
+| The branch's tests | 0 | 0 | 7 |
+
+Fixed in 04affcd:
+
+- P1: a chapter link opened an HTML copy at its saved place. It now opens that chapter.
+- P2: only a 404 turns EPUB off for a while, and a served EPUB turns it back on; a series run
+  checks the 429 hold only before a request (this also fixes two tests that read a real hold);
+  Want to Read says when AO3 offers no download; Work Details shows the copy's status line
+  for library works and counts an HTML copy as kept; a fresh HTML copy clears "new chapters";
+  Read Aloud isn't offered when the download would be HTML; a failed Download returns a
+  Recently Deleted work there; a tagged or kudosed stub isn't discarded; two tests tightened.
+
+Left (P2): Update on an EPUB work can't succeed while AO3 refuses EPUBs; runs over many works
+aren't exclusive app-wide; a waiting Read re-fetches after the first fetch failed; the queue's
+hold banner can go stale and Cancel doesn't end the hold wait; a notice can replace an Undo;
+the orphan gap is kept after works it didn't fetch; some tests are slow or weak.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
