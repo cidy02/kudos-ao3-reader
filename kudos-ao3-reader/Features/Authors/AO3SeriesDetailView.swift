@@ -411,8 +411,8 @@ struct AO3SeriesDetailView: View {
                 : parts.isEmpty ? "Series works are already preserved."
                 : "Series preservation complete: " + parts.joined(separator: ", ") + "."
                     // A series runs anonymously, so works for registered users fail here.
-                    + (auth.isLoggedIn && result.failed + result.downloadUnavailable > 0
-                        ? " Works for registered users download one at a time, from Work Details." : "")
+                    + (auth.isLoggedIn && result.failed > 0
+                        ? " If any are for registered users, download those one at a time from Work Details." : "")
         }
     }
 

@@ -33,6 +33,8 @@ nonisolated enum AO3DownloadPlan {
         case refused(AO3DownloadGuard.Failure)
         /// Update asked for the EPUB only, and the menu offers HTML alone.
         case epubNotOffered
+        /// Update asked for the EPUB of a work for registered users.
+        case epubNeedsSignIn
 
         var errorDescription: String? {
             switch self {
@@ -46,6 +48,9 @@ nonisolated enum AO3DownloadPlan {
                 "AO3's download didn't look like this work, so nothing was saved."
             case .epubNotOffered:
                 "AO3 offers only an HTML download of this work right now, so your EPUB wasn't updated."
+            case .epubNeedsSignIn:
+                "AO3 sends this work's EPUB only to signed-in readers, which this download can't be yet, "
+                    + "so your EPUB wasn't updated."
             }
         }
     }
@@ -267,6 +272,11 @@ nonisolated enum AO3DownloadPlan {
                 // An EPUB AO3 lists but won't send (EPUB off) means only HTML is offered.
                 if epubOnly {
                     if htmlLink != nil, Self.mayFallBackToHTML(after: error) { throw PlanError.epubNotOffered }
+                    // The EPUB link goes without the session, so a restricted work's
+                    // EPUB can't be updated signed in; the session hasn't expired.
+                    if auth != nil, (error as? AO3Error) == .authenticationRequired {
+                        throw PlanError.epubNeedsSignIn
+                    }
                     throw error
                 }
                 // AO3 may list EPUB and still refuse it (EPUB downloads off since

@@ -550,16 +550,15 @@ final class DownloadQueue {
                 let tooManyRefusals = refusalsInARow >= WorkDownload.bulkRefusalsInARowLimit
                 if usesDownloadMenu, !(error is CancellationError),
                    tooManyRefusals || !WorkDownload.bulkDownloadContinues(after: error) {
-                    var left = 0
+                    // The work that stopped the run, and every work still waiting.
+                    var left = 1
                     for index in items.indices where items[index].status == .queued {
                         items[index].status = .skipped
                         left += 1
                     }
-                    if left > 0 {
-                        let reason = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
-                        let rest = left == 1 ? "1 work wasn't downloaded." : "\(left) works weren't downloaded."
-                        stopNotice = "Downloads stopped. \(rest) \(reason)"
-                    }
+                    let reason = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
+                    let rest = left == 1 ? "1 work wasn't downloaded." : "\(left) works weren't downloaded."
+                    stopNotice = "Downloads stopped. \(rest) \(reason)"
                     break
                 }
                 if !(error is CancellationError) {

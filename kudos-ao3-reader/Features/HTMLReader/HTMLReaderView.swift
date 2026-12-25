@@ -84,11 +84,13 @@ struct HTMLReaderView: View {
                     if sections != nil { ReadingLogService.resumeSession(for: work) }
                 } else {
                     saveProgress()
+                    if let sections { noteEndIfReached(sections) }
                     ReadingLogService.pauseSession(for: work)
                 }
             }
             .onDisappear {
                 saveProgress()
+                if let sections { noteEndIfReached(sections) }
                 ReadingLogService.handleReaderClose(
                     for: work, detachListening: false, isSpeechPlaying: false, playbackRate: 1
                 )
@@ -277,6 +279,7 @@ struct HTMLReaderView: View {
         fraction = 0
         restoreFraction = 0
         saveProgress()
+        if let sections { armEndIfShort(sections) }
         noteReading(force: true)
         announcePlace()
     }
@@ -285,6 +288,10 @@ struct HTMLReaderView: View {
         if part < partCount - 1 {
             showPart(part + 1, at: 0)
         } else {
+            // Next from the last chapter's end (into the Afterword) is reaching the end.
+            if let sections, isOnLastPart(sections), place.endArmed || fraction >= 0.9 {
+                noteEndIfReached(sections, movingPastEnd: true)
+            }
             go(to: index + 1)
         }
     }
@@ -303,6 +310,8 @@ struct HTMLReaderView: View {
     private func noteReading(force: Bool = false) {
         guard let sections, sections.indices.contains(index), work.modelContext != nil,
               !work.isPendingDeletion else { return }
+        // Every scroll: the end check is cheap and must not miss the scroll that gets there.
+        noteEndIfReached(sections)
         let now = Date()
         guard force || now.timeIntervalSince(place.lastActivityNote) >= 5 else { return }
         place.lastActivityNote = now
@@ -310,14 +319,28 @@ struct HTMLReaderView: View {
         ReadingLogService.noteActivity(
             for: work, chapter: .init(spineIndex: index, storyChapter: chapterNumber), now: now
         )
-        noteEndIfReached(sections)
+    }
+
+    /// Whether the reader is on the last part of the last chapter.
+    private func isOnLastPart(_ sections: [HTMLReaderDocument.Section]) -> Bool {
+        guard let lastChapter = sections.lastIndex(where: \.isChapter) else { return false }
+        return index == lastChapter && part >= partCount - 1
+    }
+
+    /// Arms the end of the work once the reader is on its last part and short of the
+    /// end, so a place saved at the end doesn't finish the work again on opening
+    /// (a reread). Called on each scroll and when a part or chapter is shown.
+    private func armEndIfShort(_ sections: [HTMLReaderDocument.Section]) {
+        if isOnLastPart(sections), fraction < 0.95 { place.endArmed = true }
     }
 
     /// The last line of the last chapter finishes a completed work, as the EPUB
-    /// reader's end of work does, without stamping the synced reading date.
-    private func noteEndIfReached(_ sections: [HTMLReaderDocument.Section]) {
-        guard !place.reachedEnd, let lastChapter = sections.lastIndex(where: \.isChapter) else { return }
-        let atEnd = index > lastChapter || (index == lastChapter && part >= partCount - 1 && fraction >= 0.98)
+    /// reader's end of work does, without stamping the synced reading date. Only
+    /// reading there in this sitting counts, not a place restored at the end.
+    private func noteEndIfReached(_ sections: [HTMLReaderDocument.Section], movingPastEnd: Bool = false) {
+        guard !place.reachedEnd else { return }
+        armEndIfShort(sections)
+        let atEnd = movingPastEnd || (place.endArmed && isOnLastPart(sections) && fraction >= 0.98)
         guard atEnd else { return }
         place.reachedEnd = true
         guard ReaderEndOfWorkFacts.shouldAutoFinish(isComplete: work.isComplete, isFinished: work.isFinished) else {
@@ -431,6 +454,16 @@ struct HTMLReaderView: View {
         )
     }
 
+    /// A sitting for the reading log, paused at once if the app has already left the
+    /// foreground (a slow parse), so background time doesn't count.
+    private func openReadingSession() {
+        guard work.modelContext != nil, !work.isPendingDeletion else { return }
+        ReadingLogService.handleReaderOpen(
+            for: work, isSpeechPlaying: false, isSpeechStopped: true, playbackRate: 1
+        )
+        if scenePhase != .active { ReadingLogService.pauseSession(for: work) }
+    }
+
     /// Opening a work again brings it back to History if the reader hid it (1ah),
     /// as the EPUB reader does, without a progress stamp.
     private func returnToHistory() {
@@ -442,7 +475,12 @@ struct HTMLReaderView: View {
     }
 
     private func load() async {
-        guard sections == nil else { return }
+        // Shown again after a privacy relock: the view kept its text, but the sitting
+        // ended when it was hidden, so a new one starts.
+        guard sections == nil else {
+            openReadingSession()
+            return
+        }
         // Read before the wait: the work can be deleted while the file loads.
         let workUUID = work.id
         let url = AO3HTMLLibraryStore.htmlURL(for: work)
@@ -500,9 +538,7 @@ struct HTMLReaderView: View {
             if opensContents { showingContents = true }
             saveProgress()
             returnToHistory()
-            ReadingLogService.handleReaderOpen(
-                for: work, isSpeechPlaying: false, isSpeechStopped: true, playbackRate: 1
-            )
+            openReadingSession()
             // Settings' "Keep works you read", as the EPUB reader applies it.
             if let context = work.modelContext { WorkLifecycle.keepIfKeepingWorksYouRead(work, in: context) }
             if requestedReadAloud {
@@ -522,6 +558,9 @@ final class HTMLReadingPlace {
     var lastActivityNote: Date = .distantPast
     /// The end of the work was reached in this sitting.
     var reachedEnd = false
+    /// The reader was on the last part short of its end in this sitting, so reaching
+    /// the end now counts.
+    var endArmed = false
 }
 
 #if canImport(UIKit)
@@ -823,8 +862,15 @@ struct HTMLChapterTextView: UIViewRepresentable {
                 let target = -view.adjustedContentInset.top + range * min(max(lastFraction, 0), 1)
                 view.setContentOffset(CGPoint(x: 0, y: target), animated: false)
                 // The place is where the restore put it, even if a scroll from the old
-                // text (momentum, say) reported another one in between.
-                onScroll(min(max(lastFraction, 0), 1))
+                // text (momentum, say) reported another one in between. Text that fits
+                // on the screen is all in view: its top, then its end, so a last part
+                // that short still counts as read to the end.
+                if Self.scrollRange(view) <= 0 {
+                    onScroll(0)
+                    onScroll(1)
+                } else {
+                    onScroll(min(max(lastFraction, 0), 1))
+                }
             }
         }
 

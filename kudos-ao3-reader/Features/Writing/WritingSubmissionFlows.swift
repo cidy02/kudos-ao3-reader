@@ -141,7 +141,13 @@ enum OrphanSubmissionFlow {
                 throw error
             }
             WorkLifecycle.setSaved(stub, true, in: context)
-            Task { await WorkAvailability.verify(stub, in: context) }
+            // Title, author and tags from the work's page (one work, the owner's own:
+            // signed in when they are), which the copy itself doesn't fill in.
+            if let auth = AO3AuthWindows.shared.anySignedIn() {
+                _ = try? await WorkMetadataRefresh.refresh(stub, in: context, auth: auth)
+            } else {
+                await WorkAvailability.verify(stub, in: context)
+            }
             return
         }
         let tempURL = if let downloadEPUB {

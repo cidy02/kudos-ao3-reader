@@ -164,8 +164,10 @@ extension WorkDetailView {
     private func myCopyStripSection(for work: SavedWork) -> some View {
         let copy = WorkDetailPresentation.localCopy(for: work)
         let hasFile = copy != nil
+        // A work never opened has no progress, whatever its chapter count suggests.
         let fraction = work.usesHTMLPlace
-            ? work.readingProgress : work.publicationProgress ?? (work.hasEPUB ? nil : work.readingProgress)
+            ? work.readingProgress
+            : work.publicationProgress ?? (work.hasEPUB || !work.hasStartedReading ? nil : work.readingProgress)
         let progress = fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
         let size = copy.flatMap { WorkDetailPresentation.fileSizeLabel(forFileAt: $0.url) } ?? "—"
         let kept = hasFile && work.isProtected

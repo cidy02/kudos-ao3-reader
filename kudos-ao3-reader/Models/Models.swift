@@ -762,7 +762,11 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         // Phone test build: the HTML copy's place, kept on this device only. It wins
         // over an EPUB place left from before the EPUB was freed.
         let htmlPlace = usesHTMLPlace
-        if htmlPlace, let html = AO3HTMLLibraryStore.progress(forWorkID: id)?.storyFraction { return html }
+        if htmlPlace {
+            // A place outside the chapters (About This Work), or from an earlier build,
+            // has no story fraction; the EPUB fields below would be another copy's.
+            return AO3HTMLLibraryStore.progress(forWorkID: id)?.storyFraction
+        }
         // An HTML place from an earlier build has no chapter numbers: skip the EPUB place.
         if !htmlPlace, let progress = publicationProgress { return progress }
         let parts = chapters.split(separator: "/")

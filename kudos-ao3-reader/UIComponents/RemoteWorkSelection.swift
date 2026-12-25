@@ -503,6 +503,9 @@ final class RemoteWorkSelectionController {
     /// the library's bulk Download does: anonymous, 2 s apart, stopping when AO3
     /// pushes back. A record this made that got no copy is removed again.
     private func bulkDownloadFromMenus(_ selected: [AO3WorkSummary], in context: ModelContext) async -> String? {
+        guard !WorkDownload.isRunningBulkDownloads else {
+            return "Downloads are already running. They go one work at a time, so try again when they finish."
+        }
         var works: [SavedWork] = []
         var created: [SavedWork] = []
         for summary in selected {
@@ -522,7 +525,9 @@ final class RemoteWorkSelectionController {
         for work in created where work.modelContext != nil && !WorkReaderPreparation.hasReadableCopy(for: work) {
             ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context)
         }
-        let missed = toFetch.count - outcome.saved + (selected.count - works.count)
+        // Works with no copy at the end, however the others got theirs.
+        let missed = toFetch.count(where: { $0.modelContext == nil || !WorkReaderPreparation.hasReadableCopy(for: $0) })
+            + (selected.count - works.count)
         if let stop = outcome.stoppedBy, !(stop is CancellationError) {
             let reason = (stop as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: stop)
             return "Downloads stopped after \(outcome.saved) of \(toFetch.count). \(reason)"

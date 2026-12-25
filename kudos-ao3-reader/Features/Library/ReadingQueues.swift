@@ -690,6 +690,16 @@ struct AddToQueueView: View {
             ReadingQueueService.append(works, to: queue, state: entryState, origin: origin, in: context)
             return
         }
+        // One work the reader picked downloads signed in, so a work for registered
+        // users is kept too; more than one is a run, anonymous, with a gap and a stop.
+        if works.count == 1, let work = works.first {
+            _ = await ReadingQueueService.addAndPreserve(
+                work, to: queue, state: entryState, origin: origin, in: context,
+                allowsPreservation: { _ in privacy.allows(privacyTarget) },
+                fetchMetadata: WorkAvailability.signedInFetch, signedInDownload: true
+            )
+            return
+        }
         // One run over many works: a gap between works and a stop on pushback.
         await ReadingQueueService.addAndPreserveMany(
             works, to: queue, state: entryState, origin: origin, in: context,

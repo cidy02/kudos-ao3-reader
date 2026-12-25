@@ -85,6 +85,7 @@ func bulkSaveForLaterRemote(
     // Want to Read; only their downloads wait.
     let isLive = downloadEPUB == nil
     var pushedBack = false
+    var stopReason: String?
     for (offset, summary) in selected.enumerated() {
         if isLive, !pushedBack, await AO3Client.shared.rateLimitHoldRemaining != nil { pushedBack = true }
         if pushedBack {
@@ -130,14 +131,16 @@ func bulkSaveForLaterRemote(
                 // AO3 pushed back: this work joined the list if it got that far, and the
                 // works left join without a download.
                 pushedBack = true
+                stopReason = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
                 if !added { failureCount += 1 }
                 continue
             }
             if !added { failureCount += 1 }
         }
     }
-    let waiting = pushedBack
-        ? " AO3 asked the app to slow down, so some downloads wait. Retry them from Work Details." : ""
+    // Why downloads stopped: AO3's hold, or the error that stopped them (offline, say).
+    let why = stopReason ?? "AO3 asked the app to slow down."
+    let waiting = pushedBack ? " \(why) Downloads for the rest wait; retry them from Work Details." : ""
     guard failureCount > 0 else { return pushedBack ? waiting.trimmingCharacters(in: .whitespaces) : nil }
     return (failureCount == selected.count
         ? "Couldn't add any of the selected works to Want to Read. Check your connection and try again."

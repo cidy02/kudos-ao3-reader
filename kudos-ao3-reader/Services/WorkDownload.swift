@@ -160,6 +160,7 @@ enum WorkDownload {
     /// One run at a time, app-wide: a second tap while one runs would fetch the same
     /// works twice and break the gap between works.
     @MainActor private static var isRunningBulk = false
+    @MainActor static var isRunningBulkDownloads: Bool { isRunningBulk }
 
     @MainActor
     @discardableResult
