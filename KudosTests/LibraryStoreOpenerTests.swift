@@ -859,6 +859,52 @@ extension LibraryStoreOpenerTests {
         }
     }
 
+    /// Reviewer's case: the base opened a library that needs no rescue with no copy at all,
+    /// and a probe's copy that did not fit kept it closed. The live file decides instead,
+    /// with the frame in the `-wal` and without.
+    @Test(arguments: [false, true])
+    func aCurrentLibraryOpensWhenTheProbeCopyDoesNotFit(withWalFrame: Bool) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        try execute("PRAGMA wal_checkpoint(TRUNCATE)", at: storeURL)
+        if withWalFrame { try leaveUncheckpointedFrame(at: storeURL) }
+        switch LibraryStoreOpener.open(storeURL: storeURL, probeCopyError: POSIXError(.ENOSPC)) {
+        case .opened(let container):
+            let titles = try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).map(\.title)
+            #expect(titles == [withWalFrame ? "WALFRAME" : "Kept"])
+        case .outOfSpace:
+            Issue.record("a library that needs no copy stayed closed for want of space")
+        case .newerVersion:
+            Issue.record("told the reader a newer version wrote the library")
+        }
+    }
+
+    /// Reviewer's case: SQLite's own full-disk error in the rescue was reported as a damaged
+    /// file, which shows the newer-version screen.
+    @Test func aFullDatabaseInTheRescueIsReportedAsOutOfSpace() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("Full.sqlite")
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK,
+              let db = handle else {
+            sqlite3_close(handle)
+            throw StoreFixtureError("sqlite open \(url.lastPathComponent)")
+        }
+        defer { sqlite3_close(db) }
+        try Rescue.query("CREATE TABLE T (X BLOB)", db)
+        // The file may not grow, as on a full disk: SQLite answers SQLITE_FULL.
+        try Rescue.query("PRAGMA max_page_count = 1", db)
+        do {
+            try Rescue.query("INSERT INTO T VALUES (zeroblob(1000000))", db)
+            Issue.record("a full database took the row")
+        } catch {
+            #expect(LibraryStoreOpener.isOutOfSpace(error), "\(error)")
+        }
+    }
+
     @Test func onlyMainsShapeEntersTheRescue() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1035,6 +1081,69 @@ extension LibraryStoreOpenerTests {
         #expect(try savedSearches(in: container) == expected)
         #expect(FileManager.default.fileExists(atPath: lockPath))
         #expect(!isLockedElsewhere())
+    }
+
+    /// Reviewer's case: another process moved the searches while this one waited for the
+    /// lock. Without the probe under the lock, this one moved them again from a store that
+    /// no longer has `main`'s table.
+    @Test func searchesMovedWhileWaitingForTheLockAreNotMovedAgain() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let expected = try writeMainStore(at: storeURL, searches: 2)
+        var isMovedElsewhere = false
+        let outcome = LibraryStoreOpener.open(
+            storeURL: storeURL,
+            step: { step in Issue.record("moved the searches again: \(step)") },
+            beforeLock: {
+                if case .opened = LibraryStoreOpener.open(storeURL: storeURL) { isMovedElsewhere = true }
+            }
+        )
+        #expect(isMovedElsewhere)
+        guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
+        #expect(try savedSearches(in: container) == expected)
+    }
+
+    /// Reviewer's case: the first probe ran outside the lock, so it could copy a store that
+    /// another process was halfway through moving. A library with a lock file now waits for
+    /// the lock before its first probe. The wait is cut short here.
+    @Test func aLibraryWithALockFileWaitsForTheLockBeforeItsProbe() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        let descriptor = try holdRescueLock(beside: storeURL)
+        defer { close(descriptor) }
+        let wait: TimeInterval = 0.5
+        let start = Date()
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL, lockWait: wait)
+        #expect(Date().timeIntervalSince(start) >= wait)
+        guard case .opened = outcome else { throw StoreFixtureError("refused a current library") }
+    }
+
+    /// Reviewer's case: `flock` waited on the main thread with no limit. A lock another
+    /// process keeps is given up on, and the open goes on without it.
+    @Test func aLockHeldElsewhereIsGivenUpOnAndTheSearchesOpen() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let expected = try writeMainStore(at: storeURL, searches: 2)
+        let descriptor = try holdRescueLock(beside: storeURL)
+        defer { close(descriptor) }
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL, lockWait: 0.3)
+        guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
+        #expect(try savedSearches(in: container) == expected)
+    }
+
+    /// Another process's lock on `<store>.rescue.lock`. Closing the descriptor lets it go.
+    private func holdRescueLock(beside storeURL: URL) throws -> Int32 {
+        let descriptor = Darwin.open(storeURL.path + ".rescue.lock", O_RDWR | O_CREAT, 0o644)
+        guard descriptor >= 0 else { throw StoreFixtureError("lock file") }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            close(descriptor)
+            throw StoreFixtureError("lock")
+        }
+        return descriptor
     }
 
     /// Every export is out of date by the time its rows would go, so none of them go.

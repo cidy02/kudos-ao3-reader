@@ -1,3 +1,4 @@
+import CoreData
 import Foundation
 import OSLog
 import SQLite3
@@ -353,20 +354,23 @@ enum MainSavedSearchRescue {
     ) throws -> Result {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
-            throw CocoaError(.fileReadCorruptFile)
+        let opened = sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil)
+        guard opened == SQLITE_OK, let db else {
+            throw sqliteError(opened)
         }
         sqlite3_busy_timeout(db, 2_000)
         return try body(db)
     }
 
     /// Every value of every row, type first, so two equal results hold the same bytes.
+    /// Internal for tests.
     @discardableResult
-    private static func query(_ sql: String, _ db: OpaquePointer) throws -> [[Data]] {
+    static func query(_ sql: String, _ db: OpaquePointer) throws -> [[Data]] {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw CocoaError(.fileReadCorruptFile)
+        let prepared = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard prepared == SQLITE_OK else {
+            throw sqliteError(prepared)
         }
         var rows: [[Data]] = []
         var result = sqlite3_step(statement)
@@ -388,7 +392,12 @@ enum MainSavedSearchRescue {
             })
             result = sqlite3_step(statement)
         }
-        guard result == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        guard result == SQLITE_DONE else { throw sqliteError(result) }
         return rows
+    }
+
+    /// As Core Data reports SQLite, so `LibraryStoreOpener.isOutOfSpace` sees `SQLITE_FULL`.
+    private static func sqliteError(_ result: Int32) -> NSError {
+        NSError(domain: NSSQLiteErrorDomain, code: Int(result & 0xFF))
     }
 }

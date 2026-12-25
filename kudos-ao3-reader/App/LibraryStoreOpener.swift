@@ -36,13 +36,16 @@ enum LibraryStoreOpener {
     /// An older store is opened, which lightweight-migrates it. The saved searches of a
     /// `main` library go around that migration (`MainSavedSearchRescue`), and are back
     /// before the container is returned. `freeBytes`, `probeCopyError` (thrown in place of
-    /// the probe's copy) and `step` are for tests.
+    /// the probe's copy), `lockWait`, `beforeLock` (run after a probe outside the lock found
+    /// searches to move, before the lock is taken) and `step` are for tests.
     static func open(
         storeURL: URL? = nil,
         inMemory: Bool = false,
         freeBytes: Int? = nil,
         probeCopyError: (any Error)? = nil,
-        step: (MainSavedSearchRescue.Step) -> Void = { _ in }
+        lockWait: TimeInterval = 10,
+        step: (MainSavedSearchRescue.Step) -> Void = { _ in },
+        beforeLock: () -> Void = {}
     ) -> LibraryStoreOpenOutcome {
         let configuration = configuration(storeURL: storeURL, inMemory: inMemory)
         var rescuesSearches = false
@@ -55,17 +58,36 @@ enum LibraryStoreOpener {
                 rescuesSearches: &rescuesSearches, lacksSpace: &lacksSpace
             )
         }
-        if refuses() {
+        // On macOS a second process can open the library at the same time. Both would set
+        // the searches aside, or put them back twice, and a probe that copies the store while
+        // the other one moves them reads a store halfway through. The lock is only taken when
+        // there is something to move, or was, so a library that needs nothing gets no lock file.
+        let onDisk = !configuration.isStoredInMemoryOnly
+        let lockPath = configuration.url.path + ".rescue.lock"
+        let searchesPath = MainSavedSearchRescue.fileURL(for: configuration.url).path
+        var lock: RescueLock?
+        var isLockTried = false
+        defer { lock?.unlock() }
+        func takeLock() {
+            isLockTried = true
+            lock = RescueLock(beside: configuration.url, wait: lockWait)
+        }
+        if onDisk, FileManager.default.fileExists(atPath: lockPath)
+            || FileManager.default.fileExists(atPath: searchesPath) {
+            takeLock()
+        }
+        var isRefused = refuses()
+        // Another process may have started moving the searches after the check above.
+        if isRefused, onDisk, !isLockTried, FileManager.default.fileExists(atPath: lockPath) {
+            takeLock()
+            isRefused = refuses()
+        }
+        if isRefused {
             return lacksSpace ? outOfSpace() : refused()
         }
-        // On macOS a second process can open the library at the same time. Both would set
-        // the searches aside, or put them back twice. The lock is only taken when there
-        // is something to move, so a library that needs nothing gets no lock file.
-        var lock: RescueLock?
-        defer { lock?.unlock() }
-        if !configuration.isStoredInMemoryOnly, rescuesSearches
-            || FileManager.default.fileExists(atPath: MainSavedSearchRescue.fileURL(for: configuration.url).path) {
-            lock = RescueLock(beside: configuration.url)
+        if onDisk, !isLockTried, rescuesSearches || FileManager.default.fileExists(atPath: searchesPath) {
+            beforeLock()
+            takeLock()
             // The other process may have moved the searches while this one waited.
             if refuses() {
                 return lacksSpace ? outOfSpace() : refused()
@@ -104,23 +126,31 @@ enum LibraryStoreOpener {
         }
     }
 
-    /// `flock` on `<store>.rescue.lock`, from the second probe through `putBack`. Nil when
-    /// the file cannot be opened or locked: the open goes on without it.
+    /// `flock` on `<store>.rescue.lock`, from the probe under it through `putBack`. Nil when
+    /// the file cannot be opened, or not locked within `wait` seconds: the open goes on
+    /// without it. The launch runs on the main thread, so it never waits longer.
     private struct RescueLock {
         private let descriptor: Int32
 
-        init?(beside storeURL: URL) {
+        init?(beside storeURL: URL, wait: TimeInterval) {
             let descriptor = Darwin.open(storeURL.path + ".rescue.lock", O_RDWR | O_CREAT, 0o644)
             guard descriptor >= 0 else {
                 Log.library.error("Library rescue lock could not be opened. Going on without it.")
                 return nil
             }
-            var result: Int32
-            repeat {
-                result = flock(descriptor, LOCK_EX)
-            } while result != 0 && errno == EINTR
-            guard result == 0 else {
-                Log.library.error("Library rescue lock could not be taken. Going on without it.")
+            let deadline = Date().addingTimeInterval(wait)
+            var isLocked = false
+            while true {
+                if flock(descriptor, LOCK_EX | LOCK_NB) == 0 {
+                    isLocked = true
+                    break
+                }
+                let failure = errno
+                guard failure == EWOULDBLOCK || failure == EINTR, Date() < deadline else { break }
+                usleep(20_000)
+            }
+            guard isLocked else {
+                Log.library.error("Library rescue lock could not be taken in time. Going on without it.")
                 close(descriptor)
                 return nil
             }
@@ -201,7 +231,15 @@ enum LibraryStoreOpener {
             if let probeCopyError { throw probeCopyError }
             try copyStoreFiles(from: url, to: copyURL)
         } catch {
-            lacksSpace = isOutOfSpace(error)
+            guard isOutOfSpace(error) else { return true }
+            // No room for the copy. A library this schema opens as it is needs neither the
+            // copy nor a rescue, so its metadata is read from the live file instead. Only a
+            // library that needs the copy stays closed for want of space.
+            if let metadata = liveMetadata(at: url, model: model),
+               let refuses = refusesByMetadata(metadata, model: model) {
+                return refuses
+            }
+            lacksSpace = true
             return true
         }
         let metadata: [String: Any]
@@ -213,6 +251,22 @@ enum LibraryStoreOpener {
             // Unreadable metadata. Do not hand the file to the migrator.
             return true
         }
+        if let refuses = refusesByMetadata(metadata, model: model) {
+            return refuses
+        }
+        // Same names, different hashes. An added column is still a newer store:
+        // lightweight migration drops it. Compare a copy with this schema, and
+        // migrate that copy only when every table and column is already here or
+        // is one an older Kudos is known to have written.
+        return !copyKeepsRows(
+            copyURL, in: directory, storeURL: url, freeBytes: freeBytes,
+            rescuesSearches: &rescuesSearches, lacksSpace: &lacksSpace
+        )
+    }
+
+    /// What the metadata alone decides: true to refuse, false to open. Nil when the
+    /// entities match by name and not by hash, which only a copy can decide.
+    private static func refusesByMetadata(_ metadata: [String: Any], model: NSManagedObjectModel) -> Bool? {
         // A higher schema version was written by a newer Kudos, even when the
         // entity hashes happen to match.
         if metadataHasNewerSchemaVersion(metadata) {
@@ -235,14 +289,60 @@ enum LibraryStoreOpener {
         if storeOnlyLacksEntities(storeHashes, modelHashes: modelHashes) {
             return false
         }
-        // Same names, different hashes. An added column is still a newer store:
-        // lightweight migration drops it. Compare a copy with this schema, and
-        // migrate that copy only when every table and column is already here or
-        // is one an older Kudos is known to have written.
-        return !copyKeepsRows(
-            copyURL, in: directory, storeURL: url, freeBytes: freeBytes,
-            rescuesSearches: &rescuesSearches, lacksSpace: &lacksSpace
-        )
+        return nil
+    }
+
+    /// The live store's metadata, read without the probe's copy, or nil to leave the
+    /// decision to that copy. The main file is read `immutable`, which writes nothing, not
+    /// even `-wal` or `-shm`. With frames in the `-wal` that read can be out of date, so a
+    /// main file that says this schema can open it is read again by Core Data, read-only and
+    /// through the `-wal`. That read never writes the rows or the `-wal`; SQLite may rebuild
+    /// `-shm`, its index of the `-wal`, and only for a library the main file says is current.
+    private static func liveMetadata(at url: URL, model: NSManagedObjectModel) -> [String: Any]? {
+        func size(_ suffix: String) -> Int {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path + suffix)
+            return attributes?[.size] as? Int ?? 0
+        }
+        // A rollback journal left behind is not in the main file yet.
+        guard size("-journal") == 0, let main = immutableMetadata(at: url) else { return nil }
+        // 32 bytes is the `-wal` header alone.
+        guard size("-wal") > 32 else { return main }
+        guard refusesByMetadata(main, model: model) == false,
+              let live = try? NSPersistentStoreCoordinator.metadataForPersistentStore(
+                  ofType: NSSQLiteStoreType, at: url, options: [NSReadOnlyPersistentStoreOption: true]
+              ),
+              refusesByMetadata(live, model: model) == false else { return nil }
+        return live
+    }
+
+    /// `Z_METADATA`, where Core Data keeps the store's metadata as a property list.
+    private static func immutableMetadata(at url: URL) -> [String: Any]? {
+        var components = URLComponents()
+        components.scheme = "file"
+        components.path = url.path
+        components.query = "immutable=1"
+        guard let uri = components.string else { return nil }
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK, let db else {
+            if db != nil { sqlite3_close(db) }
+            return nil
+        }
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT Z_PLIST FROM Z_METADATA", -1, &statement, nil) == SQLITE_OK,
+              let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW, let bytes = sqlite3_column_blob(statement, 0) else {
+            return nil
+        }
+        let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0)))
+        var decoded = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+        if decoded?["$archiver"] != nil {
+            let classes: [AnyClass] = [NSDictionary.self, NSArray.self, NSString.self, NSData.self, NSNumber.self]
+            decoded = (try? NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: data)) as? [String: Any]
+        }
+        guard let metadata = decoded, metadata[NSStoreModelVersionHashesKey] != nil else { return nil }
+        return metadata
     }
 
     /// True when `NSStoreModelVersionIdentifiers` contains a `Schema.Version`
