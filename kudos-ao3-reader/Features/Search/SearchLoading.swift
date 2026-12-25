@@ -315,11 +315,7 @@ struct SearchWorkRowSkeleton: View {
         } remainder: {
             Group {
                 tags
-                VStack(alignment: .leading, spacing: 0) {
-                    SkeletonLineBox(font: .subheadline, height: textHeight)
-                    SkeletonLineBox(font: .subheadline, height: textHeight)
-                    SkeletonLineBox(font: .subheadline, height: textHeight, width: 210)
-                }
+                SkeletonTextBox("A\nA\nA", style: .subheadline, lineHeight: 20)
                 figures
             }
             .skeletonShimmer()

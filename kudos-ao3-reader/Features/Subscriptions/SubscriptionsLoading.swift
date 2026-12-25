@@ -103,10 +103,16 @@ struct FollowedWorkRowSkeleton: View {
                 Group {
                     SkeletonLineBox(font: .footnote, height: lineHeight, width: 130)
                     // The chapters move under the byline when the column beside is gone.
+                    // Both lines wrap there, so they are measured with the row's own words.
                     if isAccessibilitySize {
-                        SkeletonLineBox(font: .footnote, height: lineHeight, width: 190)
+                        SkeletonTextBox(
+                            SubscriptionLibraryFacts.spokenChapters(library: nil, posted: nil),
+                            style: .footnote, lineHeight: 18
+                        )
+                        SkeletonTextBox("Not checked yet", style: .footnote, lineHeight: 18)
+                    } else {
+                        SkeletonLineBox(font: .footnote, height: lineHeight, width: 100)
                     }
-                    SkeletonLineBox(font: .footnote, height: lineHeight, width: 100)
                 }
                 .skeletonShimmer()
             }

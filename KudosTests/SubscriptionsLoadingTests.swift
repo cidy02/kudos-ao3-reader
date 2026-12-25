@@ -40,14 +40,14 @@ struct SubscriptionsLoadingTests {
         )
     }
 
-    /// The default size only: at accessibility sizes the row's spoken chapter line
-    /// wraps with its own words.
-    @Test func theWorkSkeletonIsAsTallAsAnUnsavedWorksRow() {
+    /// At accessibility sizes the row's chapter line wraps, and the skeleton's with it.
+    @Test(arguments: [DynamicTypeSize.large, .accessibility5])
+    func theWorkSkeletonIsAsTallAsAnUnsavedWorksRow(size: DynamicTypeSize) {
         let row = FollowedWorkRow(
             work: .subscription(id: 1, title: "Salt", authors: ["Wren"]),
             snapshot: nil, library: nil, state: .stillGoing
         )
-        expectSameHeight(FollowedWorkRowSkeleton(), row, size: .large)
+        expectSameHeight(FollowedWorkRowSkeleton(), row, size: size)
     }
 
     /// The rows from before a failed reload stay, with the notice above them.

@@ -102,6 +102,44 @@ struct SkeletonLineBox: View {
     }
 }
 
+/// Bars for text that takes more than one line. The hidden text sets the height: lines
+/// of one `Text` stand further apart than single-line texts stacked, and wrap with
+/// their own words.
+struct SkeletonTextBox: View {
+    private let text: String
+    private let style: Font.TextStyle
+    @ScaledMetric private var lineHeight: CGFloat
+
+    /// `lineHeight` is the text style's at the default size.
+    init(_ text: String, style: Font.TextStyle, lineHeight: CGFloat) {
+        self.text = text
+        self.style = style
+        _lineHeight = ScaledMetric(wrappedValue: lineHeight, relativeTo: style)
+    }
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.system(style))
+            .fixedSize(horizontal: false, vertical: true)
+            .hidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay {
+                GeometryReader { geometry in
+                    let count = max(1, Int((geometry.size.height / lineHeight).rounded()))
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(0 ..< count, id: \.self) { index in
+                            SkeletonTextLine(
+                                height: lineHeight * 0.55,
+                                width: index == count - 1 ? geometry.size.width * 0.6 : nil
+                            )
+                            .frame(maxHeight: .infinity)
+                        }
+                    }
+                }
+            }
+    }
+}
+
 // MARK: - Shimmer (Reduce-Motion aware)
 
 private struct SkeletonShimmer: ViewModifier {
