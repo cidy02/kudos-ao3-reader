@@ -65,13 +65,15 @@ nonisolated enum ChapterLengthCache {
     }
 
     /// Words per chapter of an HTML download, counted from the chapter text the
-    /// download parser already separates. Local only: no request. HTML has no
-    /// Readium positions, so the word counts also stand in as the progress weights.
+    /// download parser already separates. Local only: no request. The words draw the
+    /// bars' heights only: an HTML work's reading progress counts each chapter as an
+    /// equal share (`SavedWork.readingProgress`), so its progress weights stay equal,
+    /// or the read and current bars would disagree with the reader.
     static func htmlChapterLengths(ofHTMLAt url: URL) throws -> ChapterLengths {
         let chapters = try AO3HTMLDownloadParser.chapters(in: Data(contentsOf: url))
         let words = chapters.map { $0.proseText.split(whereSeparator: \.isWhitespace).count }
         guard !words.isEmpty else { throw EPUBError.noReadableContent }
-        return ChapterLengths(positions: words.map { max($0, 1) }, words: words)
+        return ChapterLengths(positions: words.map { _ in 1 }, words: words)
     }
 
     private static func lengths(

@@ -23,7 +23,8 @@ struct HTMLChapterLengthsTests {
         let file = try savedDownload("ao3_download_multi_chapter")
         let lengths = try ChapterLengthCache.htmlChapterLengths(ofHTMLAt: file)
         #expect(lengths.words == [24, 17])
-        #expect(lengths.positions == [24, 17])
+        // Progress for an HTML work counts chapters equally, so the weights stay equal.
+        #expect(lengths.positions == [1, 1])
     }
 
     @Test func cachesUntilTheFileChanges() throws {
