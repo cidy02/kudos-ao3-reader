@@ -320,6 +320,9 @@ extension View {
     /// handed up by nested cards, comments, and readers in this root tab.
     func ao3AuthorNavigation(path: Binding<NavigationPath>, tab: AppTab) -> some View {
         modifier(AO3AuthorNavigationModifier(path: path, tab: tab))
+        #if KUDOS_SPEED && os(iOS)
+            .modifier(SpeedHook(path: path, tab: tab))
+        #endif
     }
 }
 

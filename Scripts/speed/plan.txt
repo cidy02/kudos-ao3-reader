@@ -1,0 +1,4 @@
+# What the hosted run builds and compares: NAME REF. The first is the baseline. NAME-again needs no ref: it times
+# build NAME a second time, and what those two differ by is chance.
+base origin/claude/kudos-iphone-redesign-74f213
+base-again

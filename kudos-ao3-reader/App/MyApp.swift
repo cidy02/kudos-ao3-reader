@@ -30,6 +30,10 @@ import SwiftUI
     }()
 
     init() {
+        #if KUDOS_SPEED && os(iOS)
+        // Before anything else: the launch is timed from here on (Scripts/speed/README.md).
+        SpeedRun.start()
+        #endif
         #if DEBUG
         // First thing: nothing may reach AO3 in a demo-library run.
         DemoNetworkBlock.installGlobally()
@@ -46,7 +50,11 @@ import SwiftUI
 
     var body: some Scene {
         WindowGroup {
+            #if KUDOS_SPEED && os(iOS)
+            SpeedRoot { ContentView() }
+            #else
             ContentView()
+            #endif
         }
         .modelContainer(Self.sharedModelContainer)
     }

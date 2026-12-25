@@ -1,86 +1,127 @@
-name: Speed build
+name: Speed
 
-# Compiles the speed-test build of the app (release settings plus the KUDOS_SPEED flag) for the simulator.
-# Runs only on the speed-work branches, reads the repository, and publishes nothing.
-# See Scripts/speed/README.md.
+# Builds and times the app for the speed work (Scripts/speed/README.md), on GitHub's hosted Macs. Runs only for the
+# speed branches, reads the repository, and publishes nothing but run artifacts. AO3 is never contacted: the speed
+# build answers every web request itself.
 permissions:
   contents: read
 
 on:
   push:
     branches:
-      - 'claude/rd-speed**'
+      - 'claude/rd-speed-harness'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      builds: ${{ steps.read.outputs.builds }}
+      names: ${{ steps.read.outputs.names }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: |
+          lines="$(grep -vE '^(#|$)' Scripts/speed/plan.txt)"
+          echo "builds=$(printf '%s\n' "$lines" | awk '$1 !~ /-again$/' | jq -Rnc '[inputs | split(" ") | {name: .[0], ref: .[1]}]')" >> "$GITHUB_OUTPUT"
+          echo "names=$(printf '%s\n' "$lines" | awk '{printf "%s ", $1}')" >> "$GITHUB_OUTPUT"
+
   build:
-    name: Build for the simulator
+    needs: plan
     runs-on: xcode-27
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        build: ${{ fromJSON(needs.plan.outputs.builds) }}
+    name: Build ${{ matrix.build.name }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
+          filter: blob:none
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_27.?.app | sort -V | tail -1)"; xcodebuild -version
 
-      - name: Which Xcode and simulators
-        run: |
-          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
-          ls /Applications | grep -i '^Xcode' || true
-          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
-          xcodebuild -version
-          xcodebuild -showsdks | grep -i iphone || true
-          xcrun simctl list runtimes
-          xcrun simctl list devices available | grep -i iphone | head -20
-          df -h / | tail -1
-
-      - name: Cache MuPDF xcframework
-        id: mupdf-cache
-        uses: actions/cache@v4
+      - uses: actions/cache@v4
+        id: mupdf
         with:
           path: Vendor/MuPDF.xcframework
           key: speed-mupdf-${{ hashFiles('Scripts/build-mupdf.sh') }}
-
-      - name: Build MuPDF
-        if: steps.mupdf-cache.outputs.cache-hit != 'true'
+      - if: steps.mupdf.outputs.cache-hit != 'true'
         run: |
-          Scripts/build-mupdf.sh > mupdf.log 2>&1 || { tail -60 mupdf.log; tail -40 build-mupdf/*.log; exit 1; }
+          Scripts/build-mupdf.sh > mupdf.log 2>&1 || { tail -60 mupdf.log; exit 1; }
           mkdir -p Vendor
-          rm -rf Vendor/MuPDF.xcframework
           cp -R build-mupdf/MuPDF.xcframework Vendor/
-
-      - name: Fetch FluidAudio
-        run: Scripts/fetch-fluidaudio.sh
-
-      - name: Cache KudosMail xcframework
-        id: mail-cache
-        uses: actions/cache@v4
+      - run: Scripts/fetch-fluidaudio.sh
+      - uses: actions/cache@v4
+        id: mail
         with:
           path: build/KudosMail.xcframework
           key: speed-kudosmail-${{ hashFiles('kudos-mail-core/**', 'Scripts/build-mail-xcframework.sh') }}
-
-      - name: Build KudosMail xcframework
-        if: steps.mail-cache.outputs.cache-hit != 'true'
+      - if: steps.mail.outputs.cache-hit != 'true'
         run: |
           Scripts/build-mail-xcframework.sh > mail.log 2>&1 || { tail -60 mail.log; exit 1; }
           git checkout -- kudos-ao3-reader/Generated/KudosMail
 
-      - name: Cache packages
-        uses: actions/cache@v4
-        with:
-          path: .build/speed-spm
-          key: speed-spm-${{ hashFiles('AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-
-      - name: Build the app
+      - name: Build
+        env:
+          KUDOS_SPEED_HOME: ${{ runner.temp }}/speed
         run: |
-          set -o pipefail
-          xcodebuild build \
-            -project AO3_App_OpenSource.xcodeproj -scheme AO3_App_OpenSource \
-            -configuration Release -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath .build/speed-derived -clonedSourcePackagesDirPath .build/speed-spm \
-            -skipPackagePluginValidation -skipMacroValidation \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO KUDOS_BUNDLE_ID=com.cidy02.Kudos.speed \
-            > build.log 2>&1 || { grep -E "error:|\*\* BUILD" build.log | sort -u | head -80; tail -30 build.log; exit 1; }
-          tail -3 build.log
+          Scripts/speed/speed.sh build "${{ matrix.build.name }}" "${{ matrix.build.ref }}"
+          cd "$KUDOS_SPEED_HOME"
+          tar -czf "${{ matrix.build.name }}.tgz" \
+            "builds/${{ matrix.build.name }}/derived/Build/Products/Release-iphonesimulator/Kudos.app" \
+            "builds/${{ matrix.build.name }}/commit.txt"
+      - if: failure()
+        run: tail -40 "${{ runner.temp }}/speed/builds/${{ matrix.build.name }}/build.log" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.build.name }}
+          path: ${{ runner.temp }}/speed/${{ matrix.build.name }}.tgz
+          retention-days: 7
+
+  run:
+    needs: [plan, build]
+    runs-on: xcode-27
+    timeout-minutes: 350
+    name: Time and record
+    env:
+      KUDOS_SPEED_HOME: ${{ github.workspace }}/speed-home
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_27.?.app | sort -V | tail -1)"; xcodebuild -version
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-*
+          path: apps
+          merge-multiple: true
+      - run: |
+          mkdir -p "$KUDOS_SPEED_HOME" results
+          for app in apps/*.tgz; do tar -xzf "$app" -C "$KUDOS_SPEED_HOME"; done
+          ls "$KUDOS_SPEED_HOME/builds"
+      - name: Make the library
+        run: Scripts/speed/speed.sh library "$(cat Scripts/speed/works.txt)" "$(jq -r '.[0].name' <<< '${{ needs.plan.outputs.builds }}')"
+      - name: Runs
+        run: |
+          export KUDOS_SPEED_WORKS="$(cat Scripts/speed/works.txt)"
+          Scripts/speed/speed.sh runs results/runs "$(cat Scripts/speed/rounds.txt)" ${{ needs.plan.outputs.names }}
+      - name: Recording
+        if: always()
+        run: |
+          export KUDOS_SPEED_WORKS="$(cat Scripts/speed/works.txt)"
+          for name in $(jq -r '.[].name' <<< '${{ needs.plan.outputs.builds }}'); do
+            Scripts/speed/speed.sh record "results/recording-$name" "$name" || true
+          done
+          rm -rf results/recording-*/*.trace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results
+          path: |
+            results
+            !results/**/*.xml
+          retention-days: 30

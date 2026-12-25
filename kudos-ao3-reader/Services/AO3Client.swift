@@ -91,6 +91,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         #if DEBUG
         DemoNetworkBlock.install(into: config)
         #endif
+        #if KUDOS_SPEED && os(iOS)
+        SpeedNetwork.install(into: config)
+        #endif
         config.httpCookieAcceptPolicy = .always
         // AO3 serves listing pages with `Cache-Control: max-age=600, public`
         // (measured 2026-08-06), so honouring it turns paging back and forth —

@@ -103,6 +103,9 @@ struct LiveAO3SessionValidator: AO3SessionValidating {
         #if DEBUG
         DemoNetworkBlock.install(into: configuration)
         #endif
+        #if KUDOS_SPEED && os(iOS)
+        SpeedNetwork.install(into: configuration)
+        #endif
         session = URLSession(configuration: configuration)
         self.validationURL = unsafeValidationURL
     }
