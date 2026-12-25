@@ -12,4 +12,9 @@ enum CommentsLoading {
         case .loaded: isEmpty ? .empty : .loaded
         }
     }
+
+    /// An empty page of several keeps the pager: it is the way back.
+    static func showsPager(_ phase: LoadingHandoffPhase, totalPages: Int) -> Bool {
+        (phase == .loaded || phase == .empty) && totalPages > 1
+    }
 }

@@ -1124,7 +1124,7 @@ struct CommentsView: View {
             ))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
-        if phase == .loaded, let page = model.page, page.totalPages > 1 {
+        if let page = model.page, CommentsLoading.showsPager(phase, totalPages: page.totalPages) {
             paginationSection(page)
         }
     }

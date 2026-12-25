@@ -17,6 +17,24 @@ struct CommentsLoadingTests {
         #expect(CommentsLoading.phase(.loaded, hasPage: false, isEmpty: true) == .loading)
     }
 
+    @Test func anEmptyPageOfSeveralKeepsItsPager() {
+        #expect(CommentsLoading.showsPager(.empty, totalPages: 3))
+        #expect(CommentsLoading.showsPager(.loaded, totalPages: 3))
+        #expect(!CommentsLoading.showsPager(.empty, totalPages: 1))
+        #expect(!CommentsLoading.showsPager(.loading, totalPages: 3))
+    }
+
+    /// The button itself: a SwiftUI menu's items cannot be pressed from a test, so
+    /// this reads the line that hands them the button's route.
+    @Test func theMenuButtonIsWiredToItsOwnDeleteRoute() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appending(path: "kudos-ao3-reader/Features/Comments/CommentThreadRow.swift")
+        let source = try String(contentsOf: url, encoding: .utf8)
+        #expect(source.contains("commentMenuItems(showsReply: showsReply, handlers: handlers.forOverflowMenu)"))
+    }
+
     /// The "…" button's Delete and the swipe's take different ways to the question.
     @Test func onlyTheMenuButtonsDeleteAsksFromTheButton() {
         var asked: [String] = []
