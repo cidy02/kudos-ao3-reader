@@ -46,6 +46,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// Name-entry alert for saving the current search.
     @State private var showingSaveDialog = false
     @State private var showingResultsSaveDialog = false
+    /// The results' Save Search sheet grows out of its toolbar button.
+    @Namespace private var saveSearchZoomSpace
     @State private var saveName = ""
     @State var results: [AO3WorkSummary] = []
     @State var rankTop100 = RankTop100Controller()
@@ -56,7 +58,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// The page the latest load asked for, until it lands — so Try Again after a
     /// failed next-page request retries that page instead of `runSearch`'s page 1.
     @State var requestedPage: Int?
-    @State private var failedPage: Int?
+    @State private(set) var failedPage: Int?
     /// The filters the results on screen were loaded with; nil while a new
     /// search has none yet. The panel edits the live `filters` before Apply, so
     /// they can differ from what is showing.
@@ -67,8 +69,13 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     @State private(set) var requestedFilters: AO3SearchFilters?
     @State var totalPages = 1
     /// AO3's own result-count heading for the current results, when it sent one.
-    @State private var resultSummary: AO3ResultSummary?
+    @State private(set) var resultSummary: AO3ResultSummary?
     @State var phase: Phase = .idle
+    /// The skeleton handoffs of the "On AO3" section and of a following page.
+    @State var ao3Section = LoadingHandoffModel()
+    @State var nextPage = LoadingHandoffModel()
+    @State var pacingWait = AO3PacingWaitToken()
+    @ScaledMetric var resultRowHeight = SearchLoading.rowHeight
     @State var lastAppendError: String?
     @State private var path = NavigationPath()
     /// Drives the toolbar "expand/collapse all" toggle for the result cards.
@@ -368,7 +375,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                         // Save and Filter sit directly visible after the search field —
                         // everything else (Select, Expand/Collapse) lives behind "...".
                         ActionToolbar(items: [
-                            (!results.isEmpty && (phase == .loaded || phase == .loading))
+                            savesFromToolbar
                                 ? AnyView(ToolbarIconButton(
                                     title: "Save Search",
                                     // Board 18's bookmark glyph. ("bookmark.badge.plus" is not an SF
@@ -418,7 +425,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                                         }
                                     })
                                     : nil
-                        ].compactMap { $0 })
+                        ].compactMap { $0 }, firstItemZoom: savesFromToolbar
+                            ? (FilterResultsBar.saveOrigin, saveSearchZoomSpace) : nil)
                     }
                 }
             #if os(iOS)
@@ -485,7 +493,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                             // 1ax: a part-height sheet with its grabber.
                             .presentationDetents([.medium, .large])
                             .presentationDragIndicator(.visible)
+                            .sheetOriginDestination(FilterResultsBar.saveOrigin)
                         }
+                        .sheetOriginScope()
                 }
                 .sheet(isPresented: $showingResultsSaveDialog, onDismiss: { saveName = "" }) {
                     SaveSearchSheet(
@@ -496,6 +506,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     )
                         .presentationDetents([.medium, .large])
                         .presentationDragIndicator(.visible)
+                        .workCardZoomDestination(FilterResultsBar.saveOrigin, in: saveSearchZoomSpace)
                 }
                 .environment(\.queueMembershipOrigin, bulkSelection.origin)
                 .onChange(of: router.selection) { _, selection in
@@ -532,13 +543,22 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             idleScreen
         } else if phase == .idle {
             localResultsList
-        } else if phase == .loading, results.isEmpty, !hasLibrarySections {
-            // First load of an AO3 search without library matches: show the shape of the incoming results.
-            AO3WorkRowSkeletonList(count: 7)
-        } else if usesUprightTwoColumnResults {
+        } else {
+            resultsPage
+        }
+    }
+
+    /// Library matches, then "On AO3". Its loading states are in SearchLoading.swift.
+    @ViewBuilder
+    var resultsList: some View {
+        if usesUprightTwoColumnResults {
             uprightCombinedResultsView
         } else {
             List {
+                if lastAppendError != nil {
+                    Section { refreshFailedNotice.bareListRow() }
+                }
+
                 if hasLibrarySections {
                     libraryMatchesSections
                 }
@@ -551,35 +571,20 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                             // card insets on top of them pushed it 26pt right of the cards.
                             .pageBodyRow(top: 8, gutter: 0)
                     }
-                } else if phase == .loading && hasLibrarySections {
-                    Section("On AO3") {
-                        ForEach(0 ..< 5, id: \.self) { _ in AO3WorkRowSkeleton() }
-                            .cardRow(chrome: .plain)
-                    }
+                } else if ao3SectionPhase == .loading {
+                    Section { SearchOnAO3LoadingHeader().pageBodyRow(top: 8, gutter: 0) }
                 }
 
-                if phase == .loading && results.isEmpty {
-                    if heroSummary != nil {
-                        Section {
-                            ForEach(0 ..< 5, id: \.self) { _ in AO3WorkRowSkeleton() }
-                                .cardRow(chrome: .plain)
-                        }
-                    }
-                } else if phase == .loaded && results.isEmpty && hasLibrarySections {
+                if results.isEmpty {
                     Section {
-                        ContentUnavailableView.search(text: filters.query)
-                            .bareListRow()
-                    }
-                } else if case let .failed(message) = phase, hasLibrarySections {
-                    Section {
-                        ContentUnavailableView {
-                            Label("Search failed", systemImage: "exclamationmark.triangle")
-                        } description: {
-                            Text(message)
-                        } actions: {
-                            Button("Try Again", action: retryFailedLoad)
+                        if phase == .loaded && hasLibrarySections {
+                            resultRow(ContentUnavailableView.search(text: filters.query), at: 0)
+                                .bareListRow()
+                        } else if case let .failed(message) = phase, hasLibrarySections {
+                            resultRow(searchFailedMessage(message), at: 0)
+                                .bareListRow()
                         }
-                        .bareListRow()
+                        ao3SkeletonRows.cardRow(chrome: .plain)
                     }
                 } else {
                     if rankTop100.showsStatusLine {
@@ -609,63 +614,30 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
                     Section {
                         // Ranked from whatever is loaded, so it re-ranks as `results` changes.
-                        ForEach(partition.ranked) { entry in
-                            SelectableAO3WorkRow(
-                                work: entry.work,
-                                expandAll: expandAllCards,
-                                controller: bulkSelection,
-                                presentation: .fandomTop,
-                                signal: ranking.signal(for: entry),
-                                qualitySignal: ranking.qualitySignal(for: entry),
-                                rankedContext: entry,
-                                badgeTitle: AO3WorkRow.localStatus(
-                                    for: libraryIndex.existingWork(for: entry.work)
-                                ),
-                                showsSummary: showSummaries,
-                                wide: true
-                            )
-                            .cardRow(
-                                isSelected: bulkSelection.isSelecting && bulkSelection.selection.contains(entry.id),
-                                chrome: .plain
-                            )
+                        ForEach(Array(partition.ranked.enumerated()), id: \.element.id) { index, entry in
+                            combinedResultRow(entry, at: index)
                         }
+                        ao3SkeletonRows.cardRow(chrome: .plain)
                     }
 
                     if !partition.unranked.isEmpty {
                         Section {
-                            ForEach(partition.unranked) { entry in
-                                SelectableAO3WorkRow(
-                                    work: entry.work,
-                                    expandAll: expandAllCards,
-                                    controller: bulkSelection,
-                                    presentation: .fandomTop,
-                                    signal: ranking.signal(for: entry),
-                                    qualitySignal: ranking.qualitySignal(for: entry),
-                                    rankedContext: entry,
-                                    badgeTitle: AO3WorkRow.localStatus(
-                                        for: libraryIndex.existingWork(for: entry.work)
-                                    ),
-                                    showsSummary: showSummaries,
-                                    wide: true
-                                )
-                                .cardRow(
-                                    isSelected: bulkSelection.isSelecting && bulkSelection.selection.contains(entry.id),
-                                    chrome: .plain
-                                )
+                            ForEach(Array(partition.unranked.enumerated()), id: \.element.id) { index, entry in
+                                combinedResultRow(entry, at: partition.ranked.count + index)
                             }
                         } header: {
                             combinedHeader("Not ranked", count: partition.unranked.count)
                         }
                     }
 
-                    if (phase == .loading && !results.isEmpty) || lastAppendError != nil {
-                        Section {
+                    Section {
+                        nextPageSkeletonRows.cardRow(chrome: .plain)
+                        if let nextPageError {
                             AO3ResultListEndFooter(
                                 currentPage: currentPage,
                                 totalPages: totalPages,
-                                isLoading: phase == .loading,
-                                targetPage: requestedPage,
-                                errorMessage: lastAppendError,
+                                isLoading: false,
+                                errorMessage: nextPageError,
                                 loadNextPage: retryFailedPage
                             )
                             .bareListRow()
@@ -686,6 +658,35 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             .cancelRefreshOnTabChange($loadTask)
             .overlay { statusOverlay }
             .libraryWorkRemovalConfirmations(pendingDelete: $pendingDelete, pendingRemoval: $pendingRemoval)
+        }
+    }
+
+    private func combinedResultRow(_ entry: RankedWork, at index: Int) -> some View {
+        resultRow(SelectableAO3WorkRow(
+            work: entry.work,
+            expandAll: expandAllCards,
+            controller: bulkSelection,
+            presentation: .fandomTop,
+            signal: ranking.signal(for: entry),
+            qualitySignal: ranking.qualitySignal(for: entry),
+            rankedContext: entry,
+            badgeTitle: AO3WorkRow.localStatus(for: libraryIndex.existingWork(for: entry.work)),
+            showsSummary: showSummaries,
+            wide: true
+        ), at: index)
+        .cardRow(
+            isSelected: bulkSelection.isSelecting && bulkSelection.selection.contains(entry.id),
+            chrome: .plain
+        )
+    }
+
+    func searchFailedMessage(_ message: String) -> some View {
+        ContentUnavailableView {
+            Label("Search failed", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Try Again", action: retryFailedLoad)
         }
     }
 
@@ -1162,13 +1163,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         case .loaded where results.isEmpty && !hasLibrarySections:
             ContentUnavailableView.search(text: filters.query)
         case let .failed(message) where !hasLibrarySections:
-            ContentUnavailableView {
-                Label("Search failed", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(message)
-            } actions: {
-                Button("Try Again", action: retryFailedLoad)
-            }
+            searchFailedMessage(message)
         default:
             EmptyView()
         }
@@ -1378,6 +1373,11 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         showingSaveDialog = true
     }
 
+    /// Save Search is in the toolbar, as its first button.
+    private var savesFromToolbar: Bool {
+        !results.isEmpty && (phase == .loaded || phase == .loading)
+    }
+
     private func presentResultsSaveDialog() {
         saveName = Self.defaultSavedSearchName(for: filters)
         showingResultsSaveDialog = true
@@ -1521,7 +1521,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         load(page: page)
     }
 
-    private func loadPage(_ page: Int) {
+    func loadPage(_ page: Int) {
         guard phase != .loading, page >= 1, page <= totalPages, page != currentPage else { return }
         bulkSelection.selection.removeAll()
         lastAppendError = nil
@@ -1549,7 +1549,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         loadTask?.cancel()
         loadTask = Task {
             do {
-                let result = try await fetchSearchPage(current, page, authenticatedRequest)
+                let result = try await pacingWait.scoped {
+                    try await fetchSearchPage(current, page, authenticatedRequest)
+                }
                 // Backed out to Browse (or a newer search started) while this was in
                 // flight — drop the result so it can't yank the user back to results.
                 // Cancellation is cooperative, so this token check still matters as a

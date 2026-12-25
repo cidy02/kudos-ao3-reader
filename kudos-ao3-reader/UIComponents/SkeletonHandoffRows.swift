@@ -60,21 +60,24 @@ extension EnvironmentValues {
 /// or enough to fill the screen. Only the first can show the waiting line.
 struct SkeletonRows<Row: View>: View {
     @ScaledMetric private var rowHeight: CGFloat
+    private let columns: Int
     private let row: (Int) -> Row
 
     @Environment(\.skeletonRowCountKey) private var countKey
     @Environment(\.skeletonViewportHeight) private var viewportHeight
 
     /// `rowHeight` is one row's at the default text size; it scales from there.
-    init(rowHeight: CGFloat, @ViewBuilder row: @escaping (Int) -> Row) {
+    /// `columns` is a grid's, so a screenful counts every cell.
+    init(rowHeight: CGFloat, columns: Int = 1, @ViewBuilder row: @escaping (Int) -> Row) {
         _rowHeight = ScaledMetric(wrappedValue: rowHeight)
+        self.columns = columns
         self.row = row
     }
 
     var body: some View {
         let count = SkeletonRowCount.rows(
             key: countKey,
-            screenful: SkeletonRowCount.screenful(viewport: viewportHeight, rowHeight: rowHeight)
+            screenful: SkeletonRowCount.screenful(viewport: viewportHeight, rowHeight: rowHeight) * columns
         )
         ForEach(0 ..< count, id: \.self) { index in
             row(index)

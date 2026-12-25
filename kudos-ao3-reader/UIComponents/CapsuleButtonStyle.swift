@@ -9,6 +9,7 @@ import SwiftUI
 ///   icon-only (rule I-9; T-545, owner 2026-11-16: the app colour is for the one main action).
 ///   Destructive keeps its red tint.
 /// - On a gradient: white capsule with an app-colour label.
+/// - Drawn as interactive Liquid Glass over that fill, except where `usesGlass` says not.
 /// - Two sizes per I-9: 50 pt for full-width or sheet confirm (Login, End of work,
 ///   onboarding, Resume) and 44 pt otherwise. `minHeight` is used, never fixed height,
 ///   so text grows to AX5.
@@ -62,9 +63,34 @@ public struct KudosButtonStyle: ButtonStyle {
     /// The system's own bordered-button grey: reads on a page, on a card and in every theme.
     private static var neutralFill: Color { Color(.tertiarySystemFill) }
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isOnGlassPanel) private var isOnGlassPanel
+
+    /// Whether the button is interactive Liquid Glass (UI consensus, AGREED 5) or its flat fill.
+    ///
+    /// Flat where glass would cost legibility (Reduce Transparency, Increase Contrast, disabled),
+    /// where it would be glass on glass, and for the icon circles: those repeat down work lists,
+    /// where a live glass layer per row ghosts in the list's snapshots.
+    static func usesGlass(
+        variant: Variant, isEnabled: Bool, reduceTransparency: Bool,
+        contrast: ColorSchemeContrast, isOnGlassPanel: Bool
+    ) -> Bool {
+        #if os(iOS)
+        return variant != .secondaryCircle && isEnabled && !reduceTransparency
+            && contrast == .standard && !isOnGlassPanel
+        #else
+        return false
+        #endif
+    }
+
     public func makeBody(configuration: Configuration) -> some View {
         let isDestructive = configuration.role == .destructive
         let shape = SubjectMetrics.controlShape(dynamicTypeSize)
+        let usesGlass = Self.usesGlass(
+            variant: variant, isEnabled: isEnabled, reduceTransparency: reduceTransparency,
+            contrast: contrast, isOnGlassPanel: isOnGlassPanel
+        )
 
         Group {
             switch variant {
@@ -77,6 +103,9 @@ public struct KudosButtonStyle: ButtonStyle {
                     .padding(.horizontal, sidePadding)
                     .padding(.vertical, 8)
                     .frame(minHeight: size.minHeight)
+                    // The glass sits on the same fill as before, so the label's contrast
+                    // never depends on what scrolls behind the button.
+                    .glassEffect(usesGlass ? .regular.tint(bg).interactive() : .identity, in: shape)
                     .background(bg, in: shape)
                     .contentShape(shape)
 
@@ -89,6 +118,7 @@ public struct KudosButtonStyle: ButtonStyle {
                     .padding(.horizontal, sidePadding)
                     .padding(.vertical, 8)
                     .frame(minHeight: size.minHeight)
+                    .glassEffect(usesGlass ? .regular.interactive() : .identity, in: shape)
                     .background(bg, in: shape)
                     .contentShape(shape)
 
@@ -111,14 +141,27 @@ public struct KudosButtonStyle: ButtonStyle {
                     .padding(.horizontal, size == .confirm ? 22 : 18)
                     .padding(.vertical, 8)
                     .frame(minHeight: size.minHeight)
+                    .glassEffect(usesGlass ? .regular.tint(.white).interactive() : .identity, in: shape)
                     .background(Color.white, in: shape)
                     .contentShape(shape)
             }
         }
-        .opacity(configuration.isPressed ? 0.78 : 1.0)
+        // Glass answers a press itself; the flat fill dims.
+        .opacity(configuration.isPressed && !usesGlass ? 0.78 : 1.0)
         // Sepia: white on tan at 0.45 reads about 2:1, so its disabled state stays stronger.
         .opacity(isEnabled ? 1.0 : (themeManager?.appTheme == .sepia ? 0.7 : 0.45))
     }
+}
+
+extension EnvironmentValues {
+    /// Set by a container that is itself Liquid Glass (a panel, a toolbar): Kudos buttons inside
+    /// keep their flat fill, because glass does not go on glass.
+    @Entry var isOnGlassPanel = false
+}
+
+extension View {
+    /// Says this view is glass, or sits in a system bar, for the Kudos buttons inside it.
+    func onGlassPanel() -> some View { environment(\.isOnGlassPanel, true) }
 }
 
 public typealias AppCapsuleButtonStyle = KudosButtonStyle

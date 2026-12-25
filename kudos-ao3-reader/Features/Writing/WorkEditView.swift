@@ -2,6 +2,21 @@ import SwiftUI
 import SwiftData
 
 // swiftlint:disable file_length
+/// A question one of the form's rows asks: a value, so the row can be in either of the form's panels.
+private struct WorkEditRowQuestion: ViewModifier {
+    let isPresented: Binding<Bool>
+    let title: String
+    let confirmLabel: String
+    let message: String
+    let perform: () -> Void
+
+    func body(content: Content) -> some View {
+        content.destructiveConfirmation(
+            isPresented: isPresented, title: title, confirmLabel: confirmLabel, message: message, perform: perform
+        )
+    }
+}
+
 struct WorkEditView: View {
     @Environment(\.modelContext) private var privacyContext
     private var privacy = WorkPresentationPrivacy()
@@ -181,32 +196,6 @@ struct WorkEditView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(Self.postConfirmationMessage(for: form, fallbackPseud: auth.username))
-        }
-        .confirmationDialog(
-            form.isDraft ? "Delete this draft?" : "Delete this work?",
-            isPresented: $showDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button(form.isDraft ? "Delete" : "Delete on AO3", role: .destructive) {
-                deleteWork()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            if let imp = deleteImplications {
-                Text(imp.cautionText)
-            }
-        }
-        .confirmationDialog(
-            "Remove yourself as co-creator?",
-            isPresented: $showRemoveMeConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Remove Me as Co-Creator", role: .destructive) {
-                removeMeAsCoCreator()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("AO3 removes you from every chapter of this work as well.")
         }
         .sheet(isPresented: $showingOrphan, onDismiss: {
             guard didOrphan else { return }
@@ -841,6 +830,7 @@ struct WorkEditView: View {
                 ) {
                     showRemoveMeConfirmation = true
                 }
+                .modifier(removeMeQuestion)
                 SubjectRowSeparator()
             }
             if form.canOrphan {
@@ -855,8 +845,31 @@ struct WorkEditView: View {
                 SubjectRowSeparator()
             }
             SubjectFormRow(label: "Delete Work on AO3", value: "", isDestructive: true) { confirmDelete() }
+                .modifier(deleteQuestion)
         }
         .subjectPanel()
+    }
+
+    // Both questions open from the row that asks. `deletePanel` and `postPanel` each have the rows,
+    // but only one of the two panels is ever on the page.
+    private var removeMeQuestion: WorkEditRowQuestion {
+        WorkEditRowQuestion(
+            isPresented: $showRemoveMeConfirmation,
+            title: "Remove yourself as co-creator?",
+            confirmLabel: "Remove Me as Co-Creator",
+            message: "AO3 removes you from every chapter of this work as well.",
+            perform: removeMeAsCoCreator
+        )
+    }
+
+    private var deleteQuestion: WorkEditRowQuestion {
+        WorkEditRowQuestion(
+            isPresented: $showDeleteConfirmation,
+            title: form.isDraft ? "Delete this draft?" : "Delete this work?",
+            confirmLabel: form.isDraft ? "Delete" : "Delete on AO3",
+            message: deleteImplications?.cautionText ?? "",
+            perform: deleteWork
+        )
     }
 
     private func removeMeAsCoCreator() {
@@ -1286,10 +1299,12 @@ extension WorkEditView {
                 postPanelRow("Remove Me as Co-Creator", icon: "person.badge.minus", color: .red) {
                     showRemoveMeConfirmation = true
                 }
+                .modifier(removeMeQuestion)
             }
             if form.workID != nil {
                 SubjectRowSeparator()
                 postPanelRow("Delete Draft", icon: "trash.fill", color: .red) { confirmDelete() }
+                    .modifier(deleteQuestion)
             }
         }
         .subjectPanel()
