@@ -32,6 +32,9 @@ enum AO3HTMLLibraryStore {
         /// The Readium locator at this place, for the exact line. The other fields say the
         /// same place more roughly and outlive a copy whose text changed.
         var locator: String?
+        /// When the place was cleared on purpose, so Read Aloud playing with the reader
+        /// closed doesn't put it back.
+        var clearedAt: Date?
 
         /// The chapter to name on a card: this one, or the last one read.
         var displayChapter: Int? {
@@ -146,19 +149,15 @@ enum AO3HTMLLibraryStore {
         guard case let .committed(file) = outcome else { throw InstallError.noReadableChapters }
         setIndexed(workUUID, true)
         // A fresh copy starts at the beginning. Replacing an earlier copy keeps its place,
-        // counted against the new number of chapters so the shelves' progress is right.
+        // in the chapters the new one has, so the shelves' progress is right.
+        let titles = file.chapterIndex.map(\.title)
         if !hadCopy {
             // An EPUB place (from another device, or a freed EPUB) carries over by its
             // chapter, so the first HTML open goes on from there, not chapter 1.
-            setProgress(seededPlace(from: work, chapterCount: file.chapterIndex.count), forWorkID: workUUID)
-        } else if var place = cachedProgress(workUUID), !file.chapterIndex.isEmpty,
-                  place.chapterCount != nil, place.chapterCount != file.chapterIndex.count {
-            let count = file.chapterIndex.count
-            place.chapterCount = count
-            // Fewer chapters (some taken down): the place stays inside the copy.
-            place.chapterNumber = place.chapterNumber.map { min($0, count) }
-            place.chaptersBefore = place.chaptersBefore.map { min($0, count) }
-            setProgress(place, forWorkID: workUUID)
+            setProgress(seededPlace(from: work, chapterTitles: titles), forWorkID: workUUID)
+        } else if let place = cachedProgress(workUUID), place.isPlace, !titles.isEmpty {
+            let moved = place.moved(toChapters: titles)
+            if moved != place { setProgress(moved, forWorkID: workUUID) }
         }
         AO3HTMLLibraryActivity.shared.noteChange()
         return file.chapterIndex.count
@@ -167,47 +166,59 @@ enum AO3HTMLLibraryStore {
     /// The HTML place for a work's EPUB place: the same page of the book and as far
     /// through it, since both copies hold the same text. Nil when the EPUB has no place.
     /// Read after the install's wait, so a work deleted meanwhile gets none.
-    static func seededPlace(from work: SavedWork, chapterCount: Int) -> Progress? {
-        guard work.modelContext != nil, chapterCount > 0,
+    static func seededPlace(from work: SavedWork, chapterTitles: [String]) -> Progress? {
+        let count = chapterTitles.count
+        guard work.modelContext != nil, count > 0,
               !work.readiumLocator.isEmpty || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
         else { return nil }
-        // The new copy can hold chapters the EPUB didn't.
-        let hadChapters = work.knownChapterCount > 0 ? min(work.knownChapterCount, chapterCount) : chapterCount
+        // How many chapters the EPUB holds: this copy can have more. Counted in the file
+        // where it has been, since the work's own count moves on when AO3's does.
+        let counted = work.chapterWordCounts.count
+        let known = counted > 0 ? counted : work.knownChapterCount
+        let hadChapters = known > 0 ? min(known, count) : count
+
         let title = WorkReadingPosition.title(from: work.readiumLocator) ?? ""
-        let fraction = min(max(WorkReadingPosition.chapterProgress(from: work.readiumLocator) ?? 0, 0), 1)
-        // `chapter` is a page index only as a hint: the reader finds the place by its
-        // chapter number.
-        func place(inChapter number: Int, _ fraction: Double) -> Progress {
-            let chapter = min(number, chapterCount)
+        let fraction = WorkReadingPosition.chapterProgress(from: work.readiumLocator) ?? 0
+        func place(inChapter number: Int?, _ fraction: Double) -> Progress {
+            let chapter = number ?? count
             return Progress(
-                chapter: chapter, fraction: chapter == number ? fraction : 1, readAt: nil,
-                chapterNumber: chapter, chapterCount: chapterCount
+                inChapter: chapter, title: chapterTitles[chapter - 1], fraction: number == nil ? 1 : fraction,
+                chapterCount: count
             )
         }
 
-        switch title.lowercased() {
-        case "preface":
-            return Progress(chapter: 0, fraction: fraction, chapterCount: chapterCount, chaptersBefore: 0)
-        case "summary":
-            // A page of its own in some EPUBs; the preface holds it here.
-            return Progress(chapter: 0, fraction: 0, chapterCount: chapterCount, chaptersBefore: 0)
-        case "afterword":
+        let meaning = ReaderChapterTitles.meaning(of: title)
+        switch meaning {
+        case .preface:
+            let isPreface = ReaderChapterTitles.folded(title) == "preface"
+            return Progress(chapter: 0, fraction: isPreface ? fraction : 0, chapterCount: count, chaptersBefore: 0)
+        case .afterword:
             return Progress(
-                chapter: hadChapters + 1, fraction: fraction, chapterCount: chapterCount, chaptersBefore: hadChapters
+                chapter: hadChapters + 1, fraction: fraction, chapterCount: count, chaptersBefore: hadChapters
             )
-        default: break
+        case .numbered, .onlyChapter, .unknown:
+            break
         }
-        if let match = title.range(of: #"(?i)\bch(?:apter)?\s*(\d+)"#, options: .regularExpression),
-           let number = Int(title[match].filter(\.isNumber)), number > 0 {
-            return place(inChapter: number, fraction)
+        if meaning != .unknown, hadChapters == 1 || title == work.title { return place(inChapter: 1, fraction) }
+        if case .numbered = meaning {
+            return place(inChapter: ReaderChapterTitles(chapterTitles).number(for: title), fraction)
         }
-        // A one-chapter work's only chapter goes by the work's own title.
-        if !title.isEmpty, hadChapters == 1 || title == work.title { return place(inChapter: 1, fraction) }
         // No chapter to go by, only how far through the book.
         guard let overall = work.publicationProgress else { return nil }
+        if hadChapters == 1 { return place(inChapter: 1, overall) }
         let number = ChapterBarGeometry.readingChapter(posted: hadChapters, progress: overall, weights: nil)
-        guard number > 0 else { return nil }
         return place(inChapter: number, overall >= 0.98 && number == hadChapters ? 1 : 0)
+    }
+
+    /// Where the reader opens this copy. Until it has been read, that is still where the
+    /// EPUB is, which can have moved on since the copy was saved.
+    static func placeToOpen(for work: SavedWork, chapterTitles: [String]) -> Progress? {
+        let stored = cachedProgress(work.id)
+        guard stored?.readAt == nil, let seeded = seededPlace(from: work, chapterTitles: chapterTitles) else {
+            return stored
+        }
+        setProgress(seeded, forWorkID: work.id)
+        return seeded
     }
 
     // MARK: Remove
@@ -293,6 +304,13 @@ enum AO3HTMLLibraryStore {
         return cachedProgress(id)?.readAt
     }
 
+    /// When this copy's place last changed, for Read Aloud with the reader closed: a change
+    /// it didn't make wins over what it is about to save.
+    nonisolated static func placeStamp(forWorkID id: UUID) -> Date? {
+        guard AO3HTMLLibraryGate.isEnabled, let place = cachedProgress(id) else { return nil }
+        return [place.readAt, place.clearedAt].compactMap(\.self).max()
+    }
+
     nonisolated static func progress(forWorkID id: UUID) -> Progress? {
         cachedProgress(id)
     }
@@ -346,7 +364,9 @@ enum AO3HTMLLibraryStore {
     /// EPUB side keeps `lastReadDate`, so no shelf empties.
     static func clearPlace(forWorkID id: UUID) {
         let readAt = cachedProgress(id)?.readAt
-        setProgress(readAt.map { Progress(chapter: 0, fraction: 0, readAt: $0) }, forWorkID: id)
+        setProgress(
+            readAt.map { Progress(chapter: 0, fraction: 0, readAt: $0, clearedAt: Date()) }, forWorkID: id
+        )
     }
 }
 

@@ -481,10 +481,15 @@ final class ReaderSpeechController {
     /// their pages differently, so a place in one is nowhere in the other.
     func endSession(workID: UUID, unlessReading copy: ReaderCopy) {
         guard sessionWorkID == workID, isSessionActive || isStartPending,
-              let page = (resumeLocator ?? chapterStartLocators.lazy.compactMap(\.self).first)?.href.string,
-              ReaderCopy(pageHref: page) != copy
+              let sessionCopy, sessionCopy != copy
         else { return }
         tearDown()
+    }
+
+    /// The copy the session is reading, by the names of its pages.
+    private var sessionCopy: ReaderCopy? {
+        (resumeLocator ?? chapterStartLocators.lazy.compactMap(\.self).first)
+            .map { ReaderCopy(pageHref: $0.href.string) }
     }
 
     /// Marks reader presentation immediately, before its publication finishes
@@ -1617,10 +1622,13 @@ final class ReaderSpeechController {
         ) { [weak self] notification in
             // The UUID, not the non-Sendable notification, goes into the main-actor block.
             let changedWorkID = notification.object as? UUID
+            let onlyEPUBChanges = notification.userInfo?[Notification.Name.onlyEPUBChangesKey] as? Bool == true
             MainActor.assumeIsolated {
                 guard let self,
                       let workID = changedWorkID,
-                      workID == self.sessionWorkID
+                      workID == self.sessionWorkID,
+                      // A new EPUB says nothing about the HTML copy being read aloud.
+                      !(onlyEPUBChanges && self.sessionCopy == .html)
                 else { return }
                 self.detachedWritesSuspended = true
                 self.tearDown()

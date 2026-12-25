@@ -805,7 +805,7 @@ struct ContentView: View {
             switch ReaderSpeechSessionPolicy.detachedSaveDecision(
                 isPendingDeletion: work.isPendingDeletion,
                 workProgressStamp: isHTML
-                    ? AO3HTMLLibraryStore.lastRead(forWorkID: workID) : work.progressModifiedAt,
+                    ? AO3HTMLLibraryStore.placeStamp(forWorkID: workID) : work.progressModifiedAt,
                 sessionProgressStamp: sessionProgressStamp
             ) {
             case .endSession:

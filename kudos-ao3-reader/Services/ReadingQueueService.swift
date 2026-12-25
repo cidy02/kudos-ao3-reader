@@ -1640,7 +1640,10 @@ enum ReadingQueueService {
             withIntermediateDirectories: true
         )
         #if os(iOS)
-        NotificationCenter.default.post(name: .kudosWorkEPUBWillChange, object: work.id)
+        NotificationCenter.default.post(
+            name: .kudosWorkEPUBWillChange, object: work.id,
+            userInfo: [Notification.Name.onlyEPUBChangesKey: true]
+        )
         #endif
         if FileManager.default.fileExists(atPath: destination.path) {
             _ = try FileManager.default.replaceItemAt(

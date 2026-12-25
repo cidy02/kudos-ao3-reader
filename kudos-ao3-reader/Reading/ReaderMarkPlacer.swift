@@ -28,10 +28,15 @@ nonisolated struct ReaderMarkPlacer: Sendable {
     struct Place: Equatable, Sendable {
         let locatorString: String
         /// The marked words are there, so the page can show the mark. False for a place
-        /// that is only the right chapter: the words were edited since, or are in it more
-        /// than once.
+        /// that is only the right chapter: the words were edited since, or can't be told
+        /// from others like them.
         let showsMark: Bool
     }
+
+    /// Letters compared on each side of a quote to say it is the same place.
+    private static let context = 24
+    /// Fewer letters than this say nothing: "and" is everywhere.
+    private static let evidence = 8
 
     let pages: [Page]
     /// The markup of a page, nil when it can't be read. Asked for only as needed: most
@@ -59,47 +64,59 @@ nonisolated struct ReaderMarkPlacer: Sendable {
         guard let stored = StoredLocator(mark.locatorString) else { return nil }
         let title = mark.chapterTitle.isEmpty ? stored.title : mark.chapterTitle
         let ownPage = page(named: stored.href)
-        let expected = expectedPage(title: title, chapter: stored.chapterNumber, ownPage: ownPage)
-        let quote = Self.folded(stored.highlight)
+        let expected = expectedPage(title: title, was: stored.chapterNumber, ownPage: ownPage)
+        let asStored = Place(locatorString: mark.locatorString, showsMark: true)
 
+        let quote = Self.letters(stored.highlight)
         guard !quote.isEmpty else {
             // A bookmark is a place in a chapter, with no words to look for.
             guard let expected else { return nil }
-            if expected == ownPage { return Place(locatorString: mark.locatorString, showsMark: true) }
+            if expected == ownPage { return asStored }
             return Place(locatorString: locator(page: expected, progression: stored.progression), showsMark: true)
         }
+        let before = Self.letters(stored.before)
+        let after = Self.letters(stored.after)
 
-        let before = Self.folded(stored.before)
-        let after = Self.folded(stored.after)
         if let expected {
             let page = text(expected)
-            if let hit = page.onlyMatch(quote, before: before, after: after) {
-                if expected == ownPage { return Place(locatorString: mark.locatorString, showsMark: true) }
-                return Place(locatorString: locator(page: expected, passage: page.passage(hit)), showsMark: true)
+            let found = page.matches(quote, before: before, after: after)
+            let clear = found.filter(\.isClear)
+            if let best = Self.best(clear, near: stored.progression) ?? (found.count == 1 ? found.first : nil),
+               best.isClear || best.isLikely {
+                // On its own page the reader puts a stored mark back itself, as in an EPUB.
+                if expected == ownPage { return asStored }
+                return Place(locatorString: locator(page: expected, passage: page.passage(best)), showsMark: true)
             }
         }
         // Not in the chapter it was in: anywhere else, but only as the one place that has
         // the same words around it too, and only when that is enough words to tell.
-        var found: (page: Int, hit: Range<Int>)?
-        let tells = quote.count + min(before.count, Self.flankLength) + min(after.count, Self.flankLength) >= 24
-        for index in pages.indices where tells && index != expected {
-            let hits = text(index).matches(quote, before: before, after: after)
-            guard !hits.isEmpty else { continue }
-            guard found == nil, hits.count == 1 else {
-                found = nil
-                break
+        if quote.count + min(before.count, Self.context) + min(after.count, Self.context) >= Self.context {
+            var found: (page: Int, match: Match)?
+            var count = 0
+            for index in pages.indices where index != expected && count < 2 {
+                for match in text(index).matches(quote, before: before, after: after) where match.isClear {
+                    found = (index, match)
+                    count += 1
+                }
             }
-            found = (index, hits[0])
-        }
-        if let found {
-            return Place(
-                locatorString: locator(page: found.page, passage: text(found.page).passage(found.hit)),
-                showsMark: true
-            )
+            if count == 1, let found {
+                return Place(
+                    locatorString: locator(page: found.page, passage: text(found.page).passage(found.match)),
+                    showsMark: true
+                )
+            }
         }
         return expected.map {
             Place(locatorString: locator(page: $0, progression: stored.progression), showsMark: false)
         }
+    }
+
+    /// The match with the most of the stored words around it. Several can have them all,
+    /// where a passage repeats: then the one nearest to where the mark was.
+    private static func best(_ matches: [Match], near progression: Double) -> Match? {
+        guard let most = matches.map(\.shared).max() else { return nil }
+        return matches.filter { $0.shared == most }
+            .min { abs($0.progression - progression) < abs($1.progression - progression) }
     }
 
     // MARK: Chapters
@@ -109,34 +126,21 @@ nonisolated struct ReaderMarkPlacer: Sendable {
         return pages.firstIndex { ReaderSectionBuilder.hrefKey($0.href) == key }
     }
 
-    /// The page a mark's chapter is on now. A chapter's own name follows it when a new
-    /// chapter goes in before it; a chapter with no name of its own is known by its number.
-    private func expectedPage(title: String, chapter: Int?, ownPage: Int?) -> Int? {
-        let name = Self.chapterName(title)
-        if let ownPage, title.isEmpty || Self.chapterName(pages[ownPage].title) == name { return ownPage }
-        if let name {
-            let named = pages.indices.filter { Self.chapterName(pages[$0].title) == name }
-            if named.count == 1 { return named[0] }
+    /// The page a mark's chapter is on now.
+    private func expectedPage(title: String, was: Int?, ownPage: Int?) -> Int? {
+        let stored = ReaderChapterTitles.folded(title)
+        if let ownPage, stored.isEmpty || ReaderChapterTitles.folded(pages[ownPage].title) == stored {
+            return ownPage
         }
-        if let number = Self.chapterNumber(title) ?? chapter,
-           let numbered = pages.firstIndex(where: { $0.chapterNumber == number }) {
-            return numbered
+        let meaning = ReaderChapterTitles.meaning(of: title)
+        if meaning == .preface || meaning == .afterword, was == nil {
+            return pages.firstIndex {
+                $0.chapterNumber == nil && ReaderChapterTitles.meaning(of: $0.title) == meaning
+            }
         }
-        return ownPage
-    }
-
-    /// "Chapter 3: The Lamp" and "The Lamp" are "the lamp"; "Chapter 3" has no name.
-    static func chapterName(_ title: String) -> String? {
-        var rest = Substring(title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-        if let number = rest.range(of: #"^chapter\s+\d+\s*(?::\s*|$)"#, options: .regularExpression) {
-            rest = rest[number.upperBound...]
-        }
-        return rest.isEmpty ? nil : String(rest)
-    }
-
-    static func chapterNumber(_ title: String) -> Int? {
-        guard let match = title.range(of: #"(?i)^\s*chapter\s+\d+"#, options: .regularExpression) else { return nil }
-        return Int(title[match].filter(\.isNumber))
+        let chapters = pages.indices.filter { pages[$0].chapterNumber != nil }
+        return ReaderChapterTitles(chapters.map { pages[$0].title }).number(for: title, was: was)
+            .map { chapters[$0 - 1] } ?? ownPage
     }
 
     // MARK: Locators
@@ -166,10 +170,14 @@ nonisolated struct ReaderMarkPlacer: Sendable {
         guard let first = StoredLocator(first), let second = StoredLocator(second),
               ReaderSectionBuilder.hrefKey(first.href) == ReaderSectionBuilder.hrefKey(second.href)
         else { return false }
-        let quote = folded(first.highlight)
-        guard !quote.isEmpty, quote == folded(second.highlight) else { return false }
-        return flanks(folded(first.before).reversed(), folded(second.before).reversed())
-            && flanks(folded(first.after), folded(second.after))
+        let quote = letters(first.highlight)
+        guard !quote.isEmpty, quote == letters(second.highlight) else { return false }
+        // As much as both have: a page gives a selection no more than a line or two.
+        func agree(_ one: some Sequence<Unicode.Scalar>, _ other: some Sequence<Unicode.Scalar>) -> Bool {
+            zip(one, other).allSatisfy { $0 == $1 }
+        }
+        return agree(letters(first.before).reversed(), letters(second.before).reversed())
+            && agree(letters(first.after), letters(second.after))
     }
 
     // MARK: Text
@@ -203,28 +211,45 @@ nonisolated struct ReaderMarkPlacer: Sendable {
         }
     }
 
-    /// Letters and marks only. The two copies differ in the space between their tags, and
+    /// Without the white space. The two copies differ in the space between their tags, and
     /// a selection carries whichever its page had.
-    private static func folded(_ text: String) -> [Unicode.Scalar] {
+    private static func letters(_ text: String) -> [Unicode.Scalar] {
         text.unicodeScalars.filter { !isSpace($0) }
     }
 
-    fileprivate static func isSpace(_ scalar: Unicode.Scalar) -> Bool {
+    private static func isSpace(_ scalar: Unicode.Scalar) -> Bool {
         scalar.properties.isWhitespace || scalar.value == 0x200B || scalar.value == 0xFEFF || scalar.value == 0xAD
     }
 
-    private static let flankLength = 24
+    private struct Match {
+        let range: Range<Int>
+        let progression: Double
+        /// How many letters agree on each side, counted out from the quote.
+        let before: Int
+        let after: Int
+        /// The side agrees as far as it is compared, or as far as either has any.
+        let agreesBefore: Bool
+        let agreesAfter: Bool
+        let quoteLength: Int
 
-    /// As much as either side has, up to a few words. A mark at the very start of a page
-    /// has nothing before it to compare.
-    fileprivate static func flanks(
-        _ stored: some Sequence<Unicode.Scalar>, _ here: some Sequence<Unicode.Scalar>
-    ) -> Bool {
-        zip(stored, here).prefix(flankLength).allSatisfy { $0 == $1 }
+        var shared: Int { before + after }
+
+        /// The same place: the words on both sides, and enough of them to mean something.
+        /// A mark at the edge of a page has words on one side only.
+        var isClear: Bool {
+            agreesBefore && agreesAfter
+                && (shared >= ReaderMarkPlacer.evidence || quoteLength >= ReaderMarkPlacer.context)
+        }
+
+        /// The words on one side only: the author may have edited the other.
+        var isLikely: Bool {
+            (agreesBefore && before >= ReaderMarkPlacer.evidence)
+                || (agreesAfter && after >= ReaderMarkPlacer.evidence)
+        }
     }
 
-    /// A page's words, as the reader's page counts them, with the spaces taken out for
-    /// looking and kept for giving the passage back.
+    /// A page's words, as the reader's page counts them, with the white space taken out
+    /// for looking and kept for giving the passage back.
     private struct PageText {
         struct Passage {
             let quote: String
@@ -264,49 +289,43 @@ nonisolated struct ReaderMarkPlacer: Sendable {
             }
         }
 
-        private func occurrences(of quote: [Unicode.Scalar]) -> [Range<Int>] {
+        /// Everywhere the quote is, with how much of the stored context is around it.
+        func matches(_ quote: [Unicode.Scalar], before: [Unicode.Scalar], after: [Unicode.Scalar]) -> [Match] {
             guard let first = quote.first, quote.count <= letters.count else { return [] }
-            var found: [Range<Int>] = []
-            var index = 0
-            while index + quote.count <= letters.count {
-                if letters[index] == first, letters[index..<(index + quote.count)].elementsEqual(quote) {
-                    found.append(index..<(index + quote.count))
-                }
-                index += 1
+            var found: [Match] = []
+            for start in 0 ... letters.count - quote.count where letters[start] == first {
+                let range = start..<(start + quote.count)
+                guard letters[range].elementsEqual(quote) else { continue }
+                let sharedBefore = Self.shared(before.reversed(), letters[..<range.lowerBound].reversed())
+                let sharedAfter = Self.shared(after, letters[range.upperBound...])
+                let compared = ReaderMarkPlacer.context
+                found.append(Match(
+                    range: range,
+                    progression: Double(positions[start]) / Double(max(raw.count, 1)),
+                    before: sharedBefore, after: sharedAfter,
+                    agreesBefore: sharedBefore >= min(compared, before.count, range.lowerBound),
+                    agreesAfter: sharedAfter >= min(compared, after.count, letters.count - range.upperBound),
+                    quoteLength: quote.count
+                ))
             }
             return found
         }
 
-        /// Where the quote is with the same words on both sides.
-        func matches(_ quote: [Unicode.Scalar], before: [Unicode.Scalar], after: [Unicode.Scalar]) -> [Range<Int>] {
-            occurrences(of: quote).filter { hasBefore(before, $0) && hasAfter(after, $0) }
-        }
-
-        /// The one place the quote can be, or nil when it could be more than one. A quote
-        /// that is in the chapter once may have had the words on one side edited.
-        func onlyMatch(
-            _ quote: [Unicode.Scalar], before: [Unicode.Scalar], after: [Unicode.Scalar]
-        ) -> Range<Int>? {
-            let all = occurrences(of: quote)
-            if all.count == 1, let only = all.first {
-                return hasBefore(before, only) || hasAfter(after, only) ? only : nil
+        private static func shared(
+            _ stored: some Sequence<Unicode.Scalar>, _ here: some Sequence<Unicode.Scalar>
+        ) -> Int {
+            var count = 0
+            for (one, other) in zip(stored, here) {
+                guard one == other else { break }
+                count += 1
             }
-            let exact = all.filter { hasBefore(before, $0) && hasAfter(after, $0) }
-            return exact.count == 1 ? exact[0] : nil
-        }
-
-        private func hasBefore(_ before: [Unicode.Scalar], _ hit: Range<Int>) -> Bool {
-            ReaderMarkPlacer.flanks(before.reversed(), letters[..<hit.lowerBound].reversed())
-        }
-
-        private func hasAfter(_ after: [Unicode.Scalar], _ hit: Range<Int>) -> Bool {
-            ReaderMarkPlacer.flanks(after, letters[hit.upperBound...])
+            return count
         }
 
         /// The passage as this page writes it, with a line or so on either side.
-        func passage(_ hit: Range<Int>) -> Passage {
-            let start = positions[hit.lowerBound]
-            let end = positions[hit.upperBound - 1] + 1
+        func passage(_ match: Match) -> Passage {
+            let start = positions[match.range.lowerBound]
+            let end = positions[match.range.upperBound - 1] + 1
             func string(_ range: Range<Int>) -> String {
                 var text = String.UnicodeScalarView()
                 text.append(contentsOf: raw[range])
@@ -316,7 +335,7 @@ nonisolated struct ReaderMarkPlacer: Sendable {
                 quote: string(start..<end),
                 before: string(max(0, start - 200)..<start),
                 after: string(end..<min(raw.count, end + 200)),
-                progression: Double(start) / Double(max(raw.count, 1))
+                progression: match.progression
             )
         }
     }

@@ -11,13 +11,6 @@ struct AO3HTMLReadingPlaceTests {
         try AO3HTMLBook(data: AO3HTMLDownloadSample.numbered(chapters))
     }
 
-    private func sections(_ book: AO3HTMLBook) -> [ReaderSection] {
-        ReaderSectionBuilder.build(
-            tocEntries: book.pages.enumerated().map { .init(title: $1.title, spineIndex: $0) },
-            spineHrefs: book.pages.map(\.href)
-        )
-    }
-
     private func place(
         _ book: AO3HTMLBook, _ page: Int, _ progression: Double, exact: String = "", replacing: Place? = nil
     ) throws -> Place {
@@ -27,7 +20,7 @@ struct AO3HTMLReadingPlaceTests {
         """
         return try #require(Place(
             href: href, progression: progression, locator: locator,
-            sections: sections(book), replacing: replacing, at: Date(timeIntervalSince1970: 1_000)
+            sections: book.sections, replacing: replacing, at: Date(timeIntervalSince1970: 1_000)
         ))
     }
 
@@ -100,7 +93,7 @@ struct AO3HTMLReadingPlaceTests {
         let book = try book(chapters: 2)
         #expect(Place(
             href: "OEBPS/chap_2.xhtml", progression: 0.5, locator: "{}",
-            sections: sections(book), replacing: nil, at: Date()
+            sections: book.sections, replacing: nil, at: Date()
         ) == nil)
     }
 
@@ -128,22 +121,85 @@ struct AO3HTMLReadingPlaceTests {
             == ("kudos-html-chapter-2.html", 0.4))
     }
 
-    // MARK: From the EPUB's place
+    // MARK: Through a real install
 
     @MainActor
-    private func seeded(
-        _ title: String, _ progression: Double, total: Double = 0.5, known: Int, now: Int
-    ) throws -> (href: String, progression: Double)? {
+    private func work(_ epubPlace: String = "") throws -> (SavedWork, ModelContext) {
         let context = try ModelContext(ModelContainer(
             for: SavedWork.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         ))
         let work = SavedWork(title: "Two Nights", author: "Riley")
         context.insert(work)
-        work.knownChapterCount = known
+        work.readiumLocator = epubPlace
+        return (work, context)
+    }
+
+    private func epubPlace(_ title: String, _ progression: Double, total: Double = 0.5) -> String {
         let titleField = title.isEmpty ? "" : #""title":"\#(title)","#
-        work.readiumLocator = #"{"href":"c.xhtml","type":"application/xhtml+xml",\#(titleField)"#
+        return #"{"href":"c.xhtml","type":"application/xhtml+xml",\#(titleField)"#
             + #""locations":{"progression":\#(progression),"totalProgression":\#(total)}}"#
-        return try opened(book(chapters: now), AO3HTMLLibraryStore.seededPlace(from: work, chapterCount: now))
+    }
+
+    @MainActor
+    @Test func aRedownloadThatDropsTheChapterOpensAtTheEndOfWhatIsLeft() async throws {
+        let (work, _) = try work()
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(5), updatedAt: 1, for: work)
+        try AO3HTMLLibraryStore.setProgress(place(book(chapters: 5), 5, 0.2), forWorkID: work.id)
+        try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(3), updatedAt: 2, for: work)
+        let stored = try #require(AO3HTMLLibraryStore.progress(forWorkID: work.id))
+        #expect(stored.chapterNumber == 3)
+        #expect(stored.chapterCount == 3)
+        #expect(stored.readAt != nil)
+        #expect(try #require(try opened(book(chapters: 3), stored)) == ("kudos-html-chapter-3.html", 1))
+    }
+
+    @MainActor
+    @Test func aRedownloadThatPutsAChapterInMovesThePlaceWithItsChapter() async throws {
+        func copy(_ titles: [String]) throws -> Data {
+            try AO3HTMLDownloadSample.saved(chapters: titles.map { ($0, "<p>Text.</p>") })
+        }
+        let old = try copy(["Chapter 1: Lamp", "Chapter 2: Step"])
+        let new = try copy(["Chapter 1: Lamp", "Chapter 2: Letter", "Chapter 3: Step"])
+        let (work, _) = try work()
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        try await AO3HTMLLibraryStore.install(old, updatedAt: 1, for: work)
+        var saved = try place(AO3HTMLBook(data: old), 2, 0.4)
+        saved.locator = AO3HTMLBook.locator(
+            href: "kudos-html-chapter-2.html", title: "Chapter 2: Step", progression: 0.4
+        )
+        AO3HTMLLibraryStore.setProgress(saved, forWorkID: work.id)
+        try await AO3HTMLLibraryStore.install(new, updatedAt: 2, for: work)
+        let stored = try #require(AO3HTMLLibraryStore.progress(forWorkID: work.id))
+        #expect(stored.chapterNumber == 3)
+        #expect(try #require(try opened(AO3HTMLBook(data: new), stored)) == ("kudos-html-chapter-3.html", 0.4))
+    }
+
+    @MainActor
+    @Test func clearingThePlaceIsNewerThanWhatReadAloudKnew() async throws {
+        let (work, _) = try work()
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(2), updatedAt: 1, for: work)
+        try AO3HTMLLibraryStore.setProgress(place(book(chapters: 2), 1, 0.2), forWorkID: work.id)
+        let known = try #require(AO3HTMLLibraryStore.placeStamp(forWorkID: work.id))
+        AO3HTMLLibraryStore.clearPlace(forWorkID: work.id)
+        #expect(!AO3HTMLLibraryStore.hasPlace(forWorkID: work.id))
+        #expect(try #require(AO3HTMLLibraryStore.placeStamp(forWorkID: work.id)) > known)
+        // The shelves still know when it was read.
+        #expect(AO3HTMLLibraryStore.lastRead(forWorkID: work.id) == known)
+    }
+
+    // MARK: From the EPUB's place
+
+    @MainActor
+    private func seeded(
+        _ title: String, _ progression: Double, total: Double = 0.5, known: Int, counted: Int = 0, now: Int
+    ) throws -> (href: String, progression: Double)? {
+        let (work, _) = try work(epubPlace(title, progression, total: total))
+        work.knownChapterCount = known
+        work.chapterWordCounts = Array(repeating: 100, count: counted)
+        let book = try book(chapters: now)
+        return try opened(book, AO3HTMLLibraryStore.seededPlace(from: work, chapterTitles: book.chapterTitles))
     }
 
     @MainActor
@@ -152,8 +208,13 @@ struct AO3HTMLReadingPlaceTests {
         #expect(try #require(try seeded("Chapter 2: Step", 0.6, known: 3, now: 5))
             == ("kudos-html-chapter-2.html", 0.6))
         #expect(try #require(try seeded("Preface", 0.3, known: 3, now: 5)) == ("kudos-html-preface.html", 0.3))
+        #expect(try #require(try seeded("Summary", 0.3, known: 3, now: 5)) == ("kudos-html-preface.html", 0))
+        // A one-chapter work's chapter has the work's title, whatever that says.
         #expect(try #require(try seeded("Two Nights", 0.7, known: 1, now: 1)) == (first, 0.7))
         #expect(try #require(try seeded("Two Nights", 0.7, known: 1, now: 2)) == (first, 0.7))
+        #expect(try #require(try seeded("Chapter 22", 0.1, known: 1, now: 1)) == (first, 0.1))
+        #expect(try #require(try seeded("The Ch 3 Incident", 0.1, known: 1, now: 1)) == (first, 0.1))
+        #expect(try #require(try seeded("", 0, total: 0.7, known: 1, now: 1)) == (first, 0.7))
     }
 
     @MainActor
@@ -162,17 +223,38 @@ struct AO3HTMLReadingPlaceTests {
             == ("kudos-html-chapter-4.html", 0))
         #expect(try #require(try seeded("Afterword", 0.5, total: 1, known: 3, now: 3))
             == ("kudos-html-afterword.html", 0.5))
+        // Work Details counts new chapters as known before they are downloaded. The EPUB's
+        // own count doesn't move.
+        #expect(try #require(try seeded("Afterword", 1, total: 1, known: 5, counted: 3, now: 5))
+            == ("kudos-html-chapter-4.html", 0))
         // No chapter names to go by: the end of what the EPUB had, not of the new chapters.
         #expect(try #require(try seeded("", 1, total: 1, known: 3, now: 5)) == ("kudos-html-chapter-3.html", 1))
     }
 
     @MainActor
+    @Test func theEPUBsPlaceFollowsItsChapterIntoTheNewCopy() throws {
+        let (work, _) = try work(epubPlace("Chapter 2: Step", 0.4))
+        let titles = ["Chapter 1: Lamp", "Chapter 2: Letter", "Chapter 3: Step"]
+        #expect(AO3HTMLLibraryStore.seededPlace(from: work, chapterTitles: titles)?.chapterNumber == 3)
+    }
+
+    @MainActor
+    @Test func untilTheCopyIsReadItsPlaceIsStillTheEPUBs() async throws {
+        let (work, _) = try work(epubPlace("Chapter 1", 0.2))
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(3), updatedAt: 1, for: work)
+        let titles = try book(chapters: 3).chapterTitles
+        // The EPUB's place moved on (another device, by sync) before the first HTML open.
+        work.readiumLocator = epubPlace("Chapter 3", 0.6)
+        #expect(AO3HTMLLibraryStore.placeToOpen(for: work, chapterTitles: titles)?.chapterNumber == 3)
+        AO3HTMLLibraryStore.noteOpened(forWorkID: work.id, chapterCount: 3)
+        work.readiumLocator = epubPlace("Chapter 1", 0.1)
+        #expect(AO3HTMLLibraryStore.placeToOpen(for: work, chapterTitles: titles)?.chapterNumber == 3)
+    }
+
+    @MainActor
     @Test func aWorkNeverOpenedHasNoPlaceToBring() throws {
-        let context = try ModelContext(ModelContainer(
-            for: SavedWork.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        ))
-        let work = SavedWork(title: "Two Nights", author: "Riley")
-        context.insert(work)
-        #expect(AO3HTMLLibraryStore.seededPlace(from: work, chapterCount: 3) == nil)
+        let (work, _) = try work()
+        #expect(AO3HTMLLibraryStore.seededPlace(from: work, chapterTitles: ["Chapter 1", "Chapter 2"]) == nil)
     }
 }

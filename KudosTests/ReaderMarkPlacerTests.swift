@@ -141,7 +141,7 @@ struct ReaderMarkPlacerTests {
 
     @Test func aBookmarkFindsItsChapterByNameThenNumber() throws {
         let placer = try placer(lampAndStep)
-        #expect(try find(mark("The Step"), in: placer)?.href == "kudos-html-chapter-2.html")
+        #expect(try find(mark("Chapter 7: The Step"), in: placer)?.href == "kudos-html-chapter-2.html")
         #expect(try find(mark("Chapter 2: An Older Name"), in: placer)?.href == "kudos-html-chapter-2.html")
         #expect(try find(mark("Preface"), in: placer)?.href == "kudos-html-preface.html")
         #expect(try find(mark("Chapter 9"), in: placer) == nil)
@@ -170,12 +170,77 @@ struct ReaderMarkPlacerTests {
         ))
     }
 
-    @Test func aChapterNameIsTheTitleWithoutItsNumber() {
-        #expect(ReaderMarkPlacer.chapterName("Chapter 3: The Lamp") == "the lamp")
-        #expect(ReaderMarkPlacer.chapterName("The Lamp") == "the lamp")
-        #expect(ReaderMarkPlacer.chapterName("Chapter 12") == nil)
-        #expect(ReaderMarkPlacer.chapterName("Chapter 12 and after") == "chapter 12 and after")
-        #expect(ReaderMarkPlacer.chapterNumber("chapter 12: x 4") == 12)
-        #expect(ReaderMarkPlacer.chapterNumber("The Lamp") == nil)
+    // MARK: Repeated passages
+
+    /// A chorus: sung twice in one chapter and once in the next.
+    private static let chorus = "<p>Hold on to the rail.</p><p>Hold on, hold on.</p><p>The night is long and wide.</p>"
+    private static let sung = [
+        ("Chapter 1: Verse", "<p>Morning came.</p>" + chorus + "<p>Noon came.</p>" + chorus),
+        ("Chapter 2: Coda", "<p>Night came.</p>" + chorus)
+    ]
+
+    @Test func aRepeatedPassageStaysWhereItWasMarkedInItsOwnCopy() throws {
+        let placer = try placer(Self.sung)
+        let mark = try mark(
+            "Chapter 1: Verse", href: "kudos-html-chapter-1.html", progression: 0.2, "Hold on, hold on.",
+            before: "Morning came.Hold on to the rail.", after: "The night is long and wide.Noon came."
+        )
+        #expect(placer.places(for: [mark])[mark.id] == .init(locatorString: mark.locatorString, showsMark: true))
+    }
+
+    @Test func aShortLineSaidThreeTimesKeepsItsHighlightInItsOwnCopy() throws {
+        let asked = "<p>\"Are you still there, Riley?\"</p>"
+        let placer = try placer([("Chapter 1", asked + "<p>\"Yes.\"</p>" + asked + "<p>\"Yes.\"</p>" + asked)])
+        let mark = try mark(
+            "Chapter 1", href: "kudos-html-chapter-1.html", "Yes.", before: "Are you still there, Riley?\"\"",
+            after: "\"\"Are you still there, Riley?\""
+        )
+        #expect(placer.places(for: [mark])[mark.id]?.showsMark == true)
+    }
+
+    @Test func fromTheOtherCopyARepeatedPassageIsTheOneWithMostOfTheSameWordsAround() throws {
+        let placer = try placer(Self.sung)
+        func place(_ progression: Double, before: String, after: String) throws -> Double {
+            let mark = try mark(
+                "Chapter 1: Verse", progression: progression, "Hold on, hold on.", before: before, after: after
+            )
+            let place = try #require(placer.places(for: [mark])[mark.id])
+            #expect(place.showsMark)
+            let object = try JSONSerialization.jsonObject(with: Data(place.locatorString.utf8)) as? [String: Any]
+            #expect(object?["href"] as? String == "kudos-html-chapter-1.html")
+            return try #require((object?["locations"] as? [String: Any])?["progression"] as? Double)
+        }
+        let rail = "Hold on to the rail. ", wide = " The night is long and wide."
+        let first = try place(0, before: "Morning came. " + rail, after: wide + " Noon came.")
+        let second = try place(0, before: "Noon came. " + rail, after: wide)
+        #expect(first < second)
+        // The same words around both: the nearest to where it was.
+        #expect(try place(0.1, before: rail, after: wide) == first)
+        #expect(try place(0.9, before: rail, after: wide) == second)
+    }
+
+    @Test func aWordAtThePagesStartIsNotFoundInsideAnotherOnceItIsGone() throws {
+        let placer = try placer([("Two Nights", "<p>Snow fell on the pier all night.</p><p>Raining, by morning.</p>")])
+        let mark = try mark(
+            "Two Nights", href: "kudos-html-chapter-1.html", "Rain", after: " fell on the pier all night."
+        )
+        #expect(placer.places(for: [mark])[mark.id]?.showsMark == false)
+    }
+
+    // MARK: Pages an EPUB has that an HTML copy doesn't
+
+    @Test func aBookmarkOnTheSummaryPageIsInThePreface() throws {
+        #expect(try find(mark("Summary"), in: placer(lampAndStep))?.href == "kudos-html-preface.html")
+    }
+
+    @Test func aBookmarkInAOneChapterWorkStaysInChapterOneWhenItGrows() throws {
+        let grown = try placer([("Chapter 1", Self.lamp), ("Chapter 2: Two Nights", Self.step)])
+        #expect(try find(mark("Two Nights"), in: grown)?.href == "kudos-html-chapter-1.html")
+        let html = try mark("Two Nights", href: "kudos-html-chapter-1.html")
+        #expect(grown.places(for: [html])[html.id] == .init(locatorString: html.locatorString, showsMark: true))
+    }
+
+    @Test func aPageWithNoTitleIsNotGuessedAt() throws {
+        #expect(try find(mark("Section 5"), in: placer(lampAndStep)) == nil)
     }
 }

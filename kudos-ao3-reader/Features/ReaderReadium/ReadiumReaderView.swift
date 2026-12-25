@@ -22,8 +22,6 @@ struct BookReaderView: View {
     /// A comment deep link starts this reading-order item instead of resuming.
     /// The saved locator remains untouched until the navigator reports movement.
     var initialSpineIndex: Int? = nil
-    /// Which saved copy to open (iOS only). Nil picks the one the work has.
-    var copy: ReaderCopy?
     /// A chapter link's chapter, by its number on AO3. HTML copies only: an EPUB's link
     /// is resolved to `initialSpineIndex` before the reader opens.
     var initialStoryChapter: Int?
@@ -34,11 +32,11 @@ struct BookReaderView: View {
     var remote: AO3WorkSummary?
     @State private var recordedSeriesView = false
     @State private var hasRelocked = false
+    /// Settled when the reader first shows, so an EPUB that arrives meanwhile (sync, an
+    /// import) can't swap the book under the reader.
+    @State private var openedCopy: ReaderCopy?
     #if os(iOS)
     @Environment(ReaderSpeechController.self) private var speech
-    /// Settled when the reader first shows, so a download that lands meanwhile can't
-    /// swap the book under the reader.
-    @State private var openedCopy: ReaderCopy?
     #endif
 
     private var privacyRemote: AO3WorkSummary? {
@@ -79,16 +77,24 @@ struct BookReaderView: View {
         )
         .onAppear { if openedCopy == nil { openedCopy = copyToOpen } }
         #else
-        ReaderView(work: work, initialSpineIndex: openingChapter, remote: remote)
+        Group {
+            if (openedCopy ?? copyToOpen) == .html {
+                HTMLReaderView(
+                    work: work, remote: remote, opensContents: opensContents && !hasRelocked,
+                    startChapter: hasRelocked ? nil : initialStoryChapter
+                )
+            } else {
+                ReaderView(work: work, initialSpineIndex: openingChapter, remote: remote)
+            }
+        }
+        .onAppear { if openedCopy == nil { openedCopy = copyToOpen } }
         #endif
     }
 
-    #if os(iOS)
     private var copyToOpen: ReaderCopy {
-        copy ?? (!WorkReaderPreparation.hasReadableEPUB(for: work)
-            && AO3HTMLLibraryStore.hasReadableHTML(for: work) ? .html : .epub)
+        !WorkReaderPreparation.hasReadableEPUB(for: work)
+            && AO3HTMLLibraryStore.hasReadableHTML(for: work) ? .html : .epub
     }
-    #endif
 }
 
 /// Continue Reading stamps for the Readium reader that leave the macOS percent
@@ -206,7 +212,7 @@ struct ReadiumReaderView: View {
     /// Update that replaces the file doesn't change the book on screen.
     @State private var htmlBook: AO3HTMLBook?
     /// Where marks that weren't made in the file on screen are in it (`ReaderMarkPlacer`).
-    @State private var markPlaces: [UUID: ReaderMarkPlacer.Place] = [:]
+    @State private var placedMarks: [UUID: PlacedMark] = [:]
     /// `opensContents` and the missing-chapter notice happen once, not on every reload.
     @State private var didHandleOpening = false
     @State private var chapterLengths: ChapterLengths?
@@ -1149,8 +1155,9 @@ struct ReadiumReaderView: View {
         return annotations
             .filter { $0.kind == .highlight }
             .first { annotation in
-                if let place = markPlaces[annotation.id], place.showsMark,
-                   ReaderMarkPlacer.isSamePassage(place.locatorString, selectionLocator) { return true }
+                if let placed = placedMarks[annotation.id], placed.showsMark,
+                   let place = placed.locator.persistenceString,
+                   ReaderMarkPlacer.isSamePassage(place, selectionLocator) { return true }
                 return ReadiumReaderPersistence.isSameHighlightPassage(
                     stored: annotation.locatorString,
                     selection: selectionLocator
@@ -2225,8 +2232,11 @@ struct ReadiumReaderView: View {
         if copy == .html, Task.isCancelled || work.modelContext == nil || work.isPendingDeletion { return }
         let html = try? htmlLoad?.get()
         htmlBook = html
-        let htmlPlace = html?.openingLocator(for: AO3HTMLLibraryStore.progress(forWorkID: work.id)) ?? ""
-        let htmlLinkedPage = initialStoryChapter.flatMap { html?.pageIndex(ofChapter: $0) }
+        let htmlPlace = html.map {
+            $0.openingLocator(for: AO3HTMLLibraryStore.placeToOpen(for: work, chapterTitles: $0.chapterTitles))
+        } ?? ""
+        let linkedPage = copy == .html
+            ? initialStoryChapter.flatMap { html?.pageIndex(ofChapter: $0) } ?? initialSpineIndex : initialSpineIndex
 
         // Baseline + one session-open shelf stamp (Continue Reading). Mid-session
         // settles use the debounced path and do not rewrite lastReadDate.
@@ -2246,7 +2256,7 @@ struct ReadiumReaderView: View {
             liveLocator: liveLocator,
             inFlightLocator: inFlightLocator,
             savedLocatorString: copy == .html ? htmlPlace : work.readiumLocator,
-            initialSpineIndex: copy == .html ? htmlLinkedPage : initialSpineIndex,
+            initialSpineIndex: linkedPage,
             legacySpineIndex: copy == .html ? 0 : work.lastSpineIndex,
             allowsPersistence: initialPositionPersistence.allowsPersistence,
             flushLivePosition: { flushProgress(shelfStamp: false) }
@@ -2353,7 +2363,7 @@ struct ReadiumReaderView: View {
             fallbackSpineIndex: fallbackSpineIndex, config: config,
             hideTrailingEndNotes: hidesEndNotes, makePublication: makePublication
         )
-        handleOpening(missingChapter: copy == .html && initialStoryChapter != nil && htmlLinkedPage == nil)
+        handleOpening(missingChapter: copy == .html && initialStoryChapter != nil && linkedPage == nil)
         if preferencesToken != tokenAtOpen {
             applyReaderPreferences()
         }
@@ -2584,16 +2594,39 @@ extension ReadiumReaderView {
             search.cancel()
         }
         guard !Task.isCancelled else { return }
-        markPlaces = places
+        placedMarks = places.compactMapValues { place in
+            Locator(persistenceString: place.locatorString).flatMap(numbered).map {
+                PlacedMark(locator: $0, showsMark: place.showsMark)
+            }
+        }
         refreshHighlightDecorations()
+    }
+
+    private struct PlacedMark {
+        let locator: Locator
+        let showsMark: Bool
+    }
+
+    /// `locator` with the page number it has in the book on screen, counted as the
+    /// navigator counts the page the reader is on. A stored number is the other copy's,
+    /// or from before an earlier chapter changed length. Nil when the page isn't here.
+    private func numbered(_ locator: Locator) -> Locator? {
+        guard let index = spineIndex(for: locator) else { return nil }
+        guard book.positionsByReadingOrder.indices.contains(index) else { return locator }
+        let positions = book.positionsByReadingOrder[index]
+        guard !positions.isEmpty else { return locator }
+        let progression = min(max(locator.locations.progression ?? 0, 0), 1)
+        let here = positions[Int((progression * Double(positions.count - 1)).rounded(.up))].locations
+        return locator.copy(locations: {
+            $0.position = here.position
+            $0.totalProgression = here.totalProgression
+        })
     }
 
     /// Where a mark is in the book on screen, or nil when this copy doesn't have its place.
     private func locator(for annotation: ReadingAnnotation) -> Locator? {
         guard needsPlacing(annotation) else { return Locator(persistenceString: annotation.locatorString) }
-        if let place = markPlaces[annotation.id] {
-            return Locator(persistenceString: place.locatorString).map(resolvedPositionLocator)
-        }
+        if let placed = placedMarks[annotation.id] { return placed.locator }
         // Made a moment ago, or not looked for yet.
         guard let stored = Locator(persistenceString: annotation.locatorString),
               spineIndex(for: stored) != nil else { return nil }
@@ -2602,7 +2635,7 @@ extension ReadiumReaderView {
 
     /// False for a highlight whose words aren't in this copy, or can't be told apart.
     private func showsMark(_ annotation: ReadingAnnotation) -> Bool {
-        markPlaces[annotation.id]?.showsMark ?? true
+        placedMarks[annotation.id]?.showsMark ?? true
     }
 
     private var bookmarkAnnotations: [ReadingAnnotation] {

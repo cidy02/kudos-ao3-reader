@@ -4,39 +4,13 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Reads a work's HTML copy, wherever the app opens one. On iPhone and iPad that is the
-/// same reader an EPUB opens in; on the Mac, whose EPUB reader takes only an EPUB's
-/// files, it is the plain text one below.
-struct HTMLReaderView: View {
-    let work: SavedWork
-    var remote: AO3WorkSummary?
-    var requestedReadAloud = false
-    /// Work Details' Contents button: open on the chapter list.
-    var opensContents = false
-    /// A chapter link's chapter (its number on AO3), opened at its top instead of the saved place.
-    var startChapter: Int?
-
-    var body: some View {
-        #if os(iOS)
-        BookReaderView(
-            work: work, startsReadAloud: requestedReadAloud, copy: .html,
-            initialStoryChapter: startChapter, opensContents: opensContents, remote: remote
-        )
-        #else
-        HTMLTextReaderView(
-            work: work, remote: remote, requestedReadAloud: requestedReadAloud,
-            opensContents: opensContents, startChapter: startChapter
-        )
-        #endif
-    }
-}
-
-/// Plain text reader for a saved HTML download (T-678, PHONE TEST BUILD). The text is drawn by
+/// The Mac's reader for a saved HTML download; iPhone and iPad open one in the reader
+/// EPUBs use (`BookReaderView`). (T-678, PHONE TEST BUILD.) The text is drawn by
 /// a read-only `UITextView` from `HTMLReaderDocument` blocks: no web view, no
 /// script, no network, and links are only coloured, never tappable. One chapter at a
 /// time, with Contents, previous and next, and text size. The reading place is
 /// kept on this device (`AO3HTMLLibraryStore`).
-struct HTMLTextReaderView: View {
+struct HTMLReaderView: View {
     let work: SavedWork
     var remote: AO3WorkSummary?
     /// Read Aloud was asked for (Home's speaker, Work Details). This reader has none
@@ -66,7 +40,7 @@ struct HTMLTextReaderView: View {
         nonmutating set { place.fraction = newValue }
     }
     @State private var restoreFraction: Double?
-    @State private var fontScale: Double = HTMLTextReaderView.storedFontScale()
+    @State private var fontScale: Double = HTMLReaderView.storedFontScale()
     // The app's Reading settings, as the EPUB reader uses them.
     @AppStorage("readerFontPt") private var fontSizePt: Double = ReaderTextStyle.defaultFontSizePt
     @AppStorage("readerLineHeight") private var lineHeight: Double = ReaderTextStyle.defaultLineHeight

@@ -35,7 +35,7 @@ nonisolated struct AO3HTMLBook: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .unreadable: "This saved copy couldn't be read. Update the work to download it again."
+            case .unreadable: "This saved copy couldn't be read."
             case .noText: "This saved copy has no text to show."
             }
         }
@@ -63,9 +63,8 @@ nonisolated struct AO3HTMLBook: Sendable {
             throw LoadError.unreadable
         }
         let bytes = Array(data)
-        guard let layout = try? AO3HTMLDownloadRegionScanner.scanDocument(bytes) else {
-            throw LoadError.unreadable
-        }
+        guard let layout = try? AO3HTMLDownloadRegionScanner.scanDocument(bytes),
+              Self.isSanitised(bytes, layout: layout) else { throw LoadError.unreadable }
         try Task.checkCancellation()
         let pages = Self.pages(of: bytes, layout: layout)
         guard pages.contains(where: { $0.kind.chapterNumber != nil }) else { throw LoadError.noText }
@@ -75,7 +74,20 @@ nonisolated struct AO3HTMLBook: Sendable {
         anchorPages = Self.anchors(in: bytes, pages: pages)
     }
 
-    var chapterCount: Int { pages.count { $0.kind.chapterNumber != nil } }
+    var chapterCount: Int { chapterTitles.count }
+
+    /// The story chapters' titles: chapter N is at N - 1.
+    var chapterTitles: [String] { pages.filter { $0.kind.chapterNumber != nil }.map(\.title) }
+
+    /// The pages as the reader lists them.
+    var sections: [ReaderSection] {
+        ReaderSectionBuilder.build(
+            tocEntries: pages.enumerated().map { .init(title: $1.title, spineIndex: $0) },
+            spineHrefs: pages.map(\.href)
+        )
+    }
+
+    static func href(ofChapter number: Int) -> String { "\(ReaderCopy.htmlPagePrefix)chapter-\(number).html" }
 
     /// Where `chapter` (its number on AO3) is among the pages.
     func pageIndex(ofChapter chapter: Int) -> Int? {
@@ -91,17 +103,15 @@ nonisolated struct AO3HTMLBook: Sendable {
 
     private static func pages(of bytes: [UInt8], layout: AO3HTMLDownloadDocumentLayout) -> [Page] {
         var pages: [Page] = []
-        func add(_ kind: PageKind, name: String, title: String, ranges: [Range<Int>]) {
-            pages.append(Page(
-                kind: kind, href: ReaderCopy.htmlPagePrefix + name + ".html", title: title, ranges: ranges
-            ))
+        func add(_ kind: PageKind, href: String, title: String, ranges: [Range<Int>]) {
+            pages.append(Page(kind: kind, href: href, title: title, ranges: ranges))
         }
 
         // The hidden heading ("Preface", "Afterword") is a hint for AO3's own EPUB
         // conversion. The Contents list names the page, and Read Aloud would speak it.
         let preface = removing(hiddenHeading(in: bytes, range: layout.prefaceRange), from: layout.prefaceRange)
         if preface.contains(where: { hasText(bytes, in: $0) }) {
-            add(.preface, name: "preface", title: "Preface", ranges: preface)
+            add(.preface, href: "\(ReaderCopy.htmlPagePrefix)preface.html", title: "Preface", ranges: preface)
         }
 
         var number = 0
@@ -109,7 +119,7 @@ nonisolated struct AO3HTMLBook: Sendable {
         var ranges: [Range<Int>] = []
         func finishChapter() {
             guard number > 0 else { return }
-            add(.chapter(number), name: "chapter-\(number)", title: title, ranges: ranges)
+            add(.chapter(number), href: href(ofChapter: number), title: title, ranges: ranges)
         }
         for region in layout.chapterRegions {
             switch region {
@@ -134,7 +144,9 @@ nonisolated struct AO3HTMLBook: Sendable {
 
         let afterword = removing(hiddenHeading(in: bytes, range: layout.afterwordRange), from: layout.afterwordRange)
         if afterword.contains(where: { hasText(bytes, in: $0) }) {
-            add(.afterword, name: "afterword", title: "Afterword", ranges: afterword)
+            add(
+                .afterword, href: "\(ReaderCopy.htmlPagePrefix)afterword.html", title: "Afterword", ranges: afterword
+            )
         }
         return pages
     }
@@ -260,6 +272,15 @@ nonisolated struct AO3HTMLBook: Sendable {
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    /// Every tag the reader would show is one the sanitiser writes, with only the
+    /// attributes it writes. Nothing else should be able to change the file; if something
+    /// did, it doesn't open.
+    private static func isSanitised(_ bytes: [UInt8], layout: AO3HTMLDownloadDocumentLayout) -> Bool {
+        guard layout.prefaceRange.lowerBound < layout.afterwordRange.upperBound else { return false }
+        return tags(in: bytes, range: layout.prefaceRange.lowerBound..<layout.afterwordRange.upperBound)
+            .allSatisfy { AO3HTMLDownloadSanitizer.writes(startTag: bytes[$0]) }
     }
 
     // MARK: Reading the sanitiser's markup

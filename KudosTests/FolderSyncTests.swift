@@ -200,19 +200,23 @@ struct FolderSyncTests {
     /// Owner decision 1 (docs/html-library/DESIGN.md): nothing made in an HTML copy goes
     /// into a shared folder yet, and leaving it out doesn't cost this device the mark.
     @Test func marksMadeInAnHTMLCopyStayOnThisDevice() async throws {
-        let schema = Schema([
-            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
-            WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
-            SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self, ReadingAnnotation.self
-        ])
-        let container = try ModelContainer(
-            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
-        )
+        func device() throws -> (ModelContainer, UserDefaults) {
+            let schema = Schema([
+                SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+                WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
+                SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self, ReadingAnnotation.self
+            ])
+            let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+            return try (ModelContainer(for: schema, configurations: [configuration]), testDefaults())
+        }
+        let (container, defaults) = try device()
+        let (otherContainer, otherDefaults) = try device()
         let context = container.mainContext
-        let defaults = try testDefaults()
+        let other = otherContainer.mainContext
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         defer { FolderSyncService.disconnect(defaults: defaults) }
+        defer { FolderSyncService.disconnect(defaults: otherDefaults) }
 
         let work = try insertWork(into: context, title: "Marked in Both", ao3WorkID: 1002)
         let inEPUB = ReadingAnnotation(
@@ -227,18 +231,34 @@ struct FolderSyncTests {
         context.insert(inHTML)
         try context.save()
 
-        try FolderSyncService.connect(to: folder, defaults: defaults)
-        for _ in 1 ... 2 {
-            _ = try await FolderSyncService.syncNow(in: context, defaults: defaults)
-            let contents = try KudosBackupContents.read(
+        func shared() throws -> KudosBackupManifest {
+            try KudosBackupContents.read(
                 from: folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
-            )
-            #expect(contents.manifest.annotations.map(\.id) == [inEPUB.id])
-            #expect(contents.manifest.tombstones.isEmpty)
-            let kept = try context.fetch(FetchDescriptor<ReadingAnnotation>()).filter { !$0.isPendingDeletion }
-            #expect(Set(kept.map(\.id)) == [inEPUB.id, inHTML.id])
-            #expect(kept.first { $0.id == inHTML.id }?.note == "kept here")
+            ).manifest
         }
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+        _ = try await FolderSyncService.syncNow(in: context, defaults: defaults)
+        #expect(try shared().annotations.map(\.id) == [inEPUB.id])
+
+        // The other device takes the EPUB mark, changes it, and writes a list of its own
+        // that has never heard of the HTML one.
+        try FolderSyncService.connect(to: folder, defaults: otherDefaults)
+        _ = try await FolderSyncService.syncNow(in: other, defaults: otherDefaults)
+        let received = try other.fetch(FetchDescriptor<ReadingAnnotation>())
+        #expect(received.map(\.id) == [inEPUB.id])
+        received.first?.note = "written there"
+        received.first?.markModified(Date().addingTimeInterval(60))
+        try other.save()
+        _ = try await FolderSyncService.syncNow(in: other, defaults: otherDefaults)
+
+        _ = try await FolderSyncService.syncNow(in: context, defaults: defaults)
+        let kept = try context.fetch(FetchDescriptor<ReadingAnnotation>()).filter { !$0.isPendingDeletion }
+        #expect(Set(kept.map(\.id)) == [inEPUB.id, inHTML.id])
+        #expect(kept.first { $0.id == inEPUB.id }?.note == "written there")
+        #expect(kept.first { $0.id == inHTML.id }?.note == "kept here")
+        #expect(try shared().annotations.map(\.id) == [inEPUB.id])
+        #expect(try shared().tombstones.isEmpty)
+
         // A backup the reader makes keeps both.
         let backup = try KudosBackupService.makeContents(
             works: [work], bookmarks: [], fonts: [], readingQueues: [],

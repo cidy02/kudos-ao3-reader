@@ -514,7 +514,7 @@ struct CommentsView: View {
     }
 
     private var readableWork: SavedWork? {
-        guard let work = matchingLocalWork, WorkReaderPreparation.hasReadableEPUB(for: work) else { return nil }
+        guard let work = matchingLocalWork, WorkReaderPreparation.hasReadableCopy(for: work) else { return nil }
         return work
     }
 
@@ -540,9 +540,18 @@ struct CommentsView: View {
     }
 
     /// Outside an already-open reader, derive the chapter map from the installed
-    /// EPUB only. Reader callers pass their already-built sections and skip this.
+    /// copy only. Reader callers pass their already-built sections and skip this.
     private func loadReaderSectionsIfNeeded() async {
         guard readerSections.isEmpty, let work = readableWork else { return }
+        guard WorkReaderPreparation.hasReadableEPUB(for: work) else {
+            let copyURL = AO3HTMLLibraryStore.htmlURL(for: work)
+            let sections = await Task.detached(priority: .userInitiated) {
+                (try? AO3HTMLBook(contentsOf: copyURL))?.sections
+            }.value
+            guard readableWork?.id == work.id, let sections else { return }
+            readerSections = sections
+            return
+        }
         let fileURL = work.fileURL
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("comment-chapters-\(UUID().uuidString)", isDirectory: true)

@@ -2,7 +2,7 @@ import Foundation
 
 /// Between the reader's places and the ones kept for HTML copies. A place names its
 /// chapter by number, so it still means the same chapter after a re-download adds more;
-/// the reader's own locator rides along for the exact line.
+/// the reader's own locator rides along for the exact line and the chapter's title.
 nonisolated extension AO3HTMLLibraryStore.Progress {
     /// The place at `progression` (0…1) through the page called `href`, or nil when the
     /// open book has no such page.
@@ -28,10 +28,44 @@ nonisolated extension AO3HTMLLibraryStore.Progress {
         )
     }
 
+    /// A place in a chapter that the reader hasn't been to, from what else is known.
+    init(inChapter number: Int, title: String, fraction: Double, chapterCount: Int) {
+        self.init(
+            // A page index only as a hint: the reader finds the place by its chapter.
+            chapter: number, fraction: fraction, chapterNumber: number, chapterCount: chapterCount,
+            locator: AO3HTMLBook.locator(
+                href: AO3HTMLBook.href(ofChapter: number), title: title, progression: fraction
+            )
+        )
+    }
+
     /// There is a place inside the work to go back to, not only a date it was last read.
     /// The top of the preface is one: it counts the chapters before it (none).
     var isPlace: Bool {
         chapter > 0 || fraction > 0 || chapterNumber != nil || chaptersBefore != nil
+    }
+
+    /// The same place in a copy whose chapters are `titles`, where a chapter may have gone
+    /// in or been taken out since. The end of what is left, for a chapter that is gone.
+    func moved(toChapters titles: [String]) -> Self {
+        var place = self
+        if place.chapterCount != nil { place.chapterCount = titles.count }
+        place.chaptersBefore = chaptersBefore.map { min($0, titles.count) }
+        guard let number = chapterNumber, !titles.isEmpty else { return place }
+        let title = locator.flatMap { WorkReadingPosition.title(from: $0) } ?? ""
+        let now = ReaderChapterTitles(titles).number(for: title, was: number)
+        if now == number { return place }
+        let chapter = now ?? titles.count
+        let moved = Self(
+            inChapter: chapter, title: titles[chapter - 1], fraction: now == nil ? 1 : fraction,
+            chapterCount: titles.count
+        )
+        place.chapter = max(self.chapter + chapter - number, 0)
+        place.chapterNumber = chapter
+        place.fraction = moved.fraction
+        place.locator = moved.locator
+        (place.part, place.partCount, place.partFraction) = (nil, nil, nil)
+        return place
     }
 }
 
@@ -39,7 +73,7 @@ nonisolated extension AO3HTMLBook {
     /// The locator the reader opens a saved place at, empty for the start of the book
     /// (which is where an EPUB that was never opened starts too).
     func openingLocator(for place: AO3HTMLLibraryStore.Progress?) -> String {
-        guard let place, place.isPlace else { return "" }
+        guard let place = place?.moved(toChapters: chapterTitles), place.isPlace else { return "" }
         let (page, progression) = opening(for: place)
         // The exact line, while its page is still the page the place is on.
         if let locator = place.locator, ReaderCopy(locatorString: locator) == .html,
@@ -52,11 +86,7 @@ nonisolated extension AO3HTMLBook {
     private func opening(for place: AO3HTMLLibraryStore.Progress) -> (page: Int, progression: Double) {
         let lastChapter = pageIndex(ofChapter: chapterCount) ?? pages.count - 1
         if let number = place.chapterNumber {
-            // A chapter's own name follows it when a new chapter goes in before it.
-            if let page = page(named: place.locator, numbered: number) { return (page, place.fraction) }
-            // Chapters taken down since: the end of what is left.
-            guard let page = pageIndex(ofChapter: number) else { return (lastChapter, 1) }
-            return (page, place.fraction)
+            return pageIndex(ofChapter: number).map { ($0, place.fraction) } ?? (lastChapter, 1)
         }
         if let before = place.chaptersBefore {
             guard before > 0 else { return (0, place.fraction) }
@@ -67,17 +97,6 @@ nonisolated extension AO3HTMLBook {
         }
         // A place from an early test build, with no chapter numbers.
         return pages.indices.contains(place.chapter) ? (place.chapter, place.fraction) : (0, 0)
-    }
-
-    /// The one page with the name the place's chapter had, when its number isn't that
-    /// chapter's any more.
-    private func page(named locator: String?, numbered number: Int) -> Int? {
-        guard let title = locator.flatMap(WorkReadingPosition.title(from:)),
-              let name = ReaderMarkPlacer.chapterName(title),
-              pageIndex(ofChapter: number).map({ ReaderMarkPlacer.chapterName(pages[$0].title) != name }) ?? true
-        else { return nil }
-        let named = pages.indices.filter { ReaderMarkPlacer.chapterName(pages[$0].title) == name }
-        return named.count == 1 ? named[0] : nil
     }
 
     static func locator(href: String, title: String, progression: Double) -> String {

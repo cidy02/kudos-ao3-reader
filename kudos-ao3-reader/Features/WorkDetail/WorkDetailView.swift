@@ -318,17 +318,11 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         // outside the conceal switch so locking in the background lets BookReaderView
         // conceal itself rather than tearing the pushed reader down.
         .navigationDestination(item: $readerWork) { work in
-            if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
-                HTMLReaderView(
-                    work: work, remote: privacyRemote, requestedReadAloud: readerStartsReadAloud,
-                    opensContents: readerOpensContents, startChapter: readerInitialHTMLChapter
-                )
-            } else {
-                BookReaderView(
-                    work: work, startsReadAloud: readerStartsReadAloud, initialSpineIndex: readerInitialSpineIndex,
-                    remote: privacyRemote
-                )
-            }
+            BookReaderView(
+                work: work, startsReadAloud: readerStartsReadAloud, initialSpineIndex: readerInitialSpineIndex,
+                initialStoryChapter: readerInitialHTMLChapter, opensContents: readerOpensContents,
+                remote: privacyRemote
+            )
         }
     }
 

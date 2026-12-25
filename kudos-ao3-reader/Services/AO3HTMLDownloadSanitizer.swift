@@ -571,6 +571,38 @@ nonisolated extension AO3HTMLDownloadSanitizer {
         return String(scalars)
     }
 
+    /// Whether a start tag is one `serializedFragment` can have written: an allowed
+    /// element, only its allowed attributes, and only links the link policy lets through.
+    /// The reader checks a stored file with it before showing it.
+    static func writes(startTag: ArraySlice<UInt8>) -> Bool {
+        let space = UInt8(ascii: " "), quote = UInt8(ascii: "\"")
+        guard startTag.first == UInt8(ascii: "<"), startTag.last == UInt8(ascii: ">") else { return false }
+        var rest = startTag.dropFirst().dropLast()
+        if rest.last == UInt8(ascii: "/") { rest = rest.dropLast(rest.dropLast().last == space ? 2 : 1) }
+        let tag = String(decoding: rest.prefix { $0 != space }, as: UTF8.self)
+        guard allowedTags.contains(tag) else { return false }
+        rest = rest.drop { $0 != space }
+        while !rest.isEmpty {
+            rest = rest.dropFirst()
+            guard let equals = rest.firstIndex(of: UInt8(ascii: "=")) else { return false }
+            let key = String(decoding: rest[..<equals], as: UTF8.self)
+            guard globalAttributes.contains(key) || tagAttributes[tag]?.contains(key) == true,
+                  rest[equals...].dropFirst().first == quote else { return false }
+            let value = rest[equals...].dropFirst(2)
+            guard let end = value.firstIndex(of: quote) else { return false }
+            if key == "href" || key == "cite" {
+                let link = String(decoding: value[..<end], as: UTF8.self)
+                    .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&lt;", with: "<")
+                    .replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&#xa0;", with: "\u{A0}")
+                    .replacingOccurrences(of: "&amp;", with: "&")
+                guard sanitizeLinkTarget(link) != nil else { return false }
+            }
+            rest = value[end...].dropFirst()
+            guard rest.isEmpty || rest.first == space else { return false }
+        }
+        return true
+    }
+
     static func sanitizeLinkTarget(_ rawValue: String) -> String? {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,

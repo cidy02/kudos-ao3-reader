@@ -86,11 +86,11 @@ Chapter index, one object per posted chapter: 1-based `position` (matching "Chap
 
 ## Reader
 
-Revised 2026-12-25 for the owner's parity request ("start work on bringing it to parity with EPUB"). The HTML copy opens in the reader EPUBs open in. Before that date this section specified a separate `UITextView` reader; the phone test build shipped one, and it is now the macOS reader only (`HTMLTextReaderView`). A second reader would have had to grow its own paging, themes, Find, selection, marks, Read Aloud, page counts, end cards and Duo layouts, and then keep them in step.
+Revised 2026-12-25 for the owner's parity request ("start work on bringing it to parity with EPUB"). The HTML copy opens in the reader EPUBs open in. Before that date this section specified a separate `UITextView` reader; the phone test build shipped one, and it is now the macOS reader only (`HTMLReaderView`). A second reader would have had to grow its own paging, themes, Find, selection, marks, Read Aloud, page counts, end cards and Duo layouts, and then keep them in step.
 
-**How the copy gets into the shared reader.** The Readium fork opens a lone HTML file through no parser of its own (`ReadiumWebPubParser.swift:55-57`, `:97-103`), so the app builds the `Publication` value itself. `HTMLReaderView` asks for `BookReaderView(copy: .html)`; `ReadiumReaderView.openBook` reads the file off the main actor into an `AO3HTMLBook`, and `ReadiumHTMLPublication.make` wraps it. Nothing after that differs from an EPUB.
+**How the copy gets into the shared reader.** The Readium fork opens a lone HTML file through no parser of its own (`ReadiumWebPubParser.swift:55-57`, `:97-103`), so the app builds the `Publication` value itself. `BookReaderView` settles which copy it opens when it first shows, so an EPUB that arrives by sync can't swap the book under the reader. For an HTML copy `ReadiumReaderView.openBook` reads the file off the main actor into an `AO3HTMLBook`, and `ReadiumHTMLPublication.make` wraps it. Nothing after that differs from an EPUB.
 
-- `AO3HTMLBook` runs the T-676 region scanner over the stored bytes and keeps byte ranges: the preface, one page for each posted chapter with its notes, and the afterword. A file the scanner refuses does not open, with a message that says to update the work.
+- `AO3HTMLBook` runs the T-676 region scanner over the stored bytes and keeps byte ranges: the preface, one page for each posted chapter with its notes, and the afterword. A file the scanner refuses does not open; the reader says so, as for a broken EPUB.
 - Pages are named `kudos-html-preface.html`, `kudos-html-chapter-N.html` and `kudos-html-afterword.html`, N counted as AO3 posts them. The prefix is on every locator made in an HTML copy, so a stored locator says by itself which copy it is a place in (`ReaderCopy`).
 - A page is made when Readium asks for it: a head of ours (policy, title, a dozen lines of layout CSS), then the page's ranges copied from the file. Three edits are made on the way. The hidden `h2.toc-heading` hints are left out. A site-relative link gets AO3's origin. A `#fragment` that lives on another page gets that page's name.
 - The services are the ones `EPUBParser` gives a reflowable EPUB: `EPUBPositionsService`, `ContentSearchService`, and `DefaultContentService` with the HTML iterator. An EPUB's position counts come from each chapter's compressed length, so a page reports the zlib length of its own ranges.
@@ -100,8 +100,8 @@ Revised 2026-12-25 for the owner's parity request ("start work on bringing it to
 
 **No script and no remote load.** The reader is a `WKWebView` with JavaScript on, because Readium's own page code lays out columns and reports selections. That is also true of every EPUB. What must hold is that nothing in the *work* runs or loads:
 
-1. The stored file has no script, handler, frame, form, style attribute or remote `src` (Sanitiser). `AO3HTMLBook` re-scans it with the strict tokenizer at every open, and serves nothing it refuses.
-2. Every page starts with `Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'none'; style-src readium: 'unsafe-inline'; font-src readium: data:; img-src readium:`, before any byte of the work. `readium:` is the app's own scheme handler, which answers from this book's pages and the app's bundled reader files. No `http` or `https` source is allowed for anything. An EPUB page has no such policy.
+1. The stored file has no script, handler, frame, form, style attribute or remote `src` (Sanitiser). At every open `AO3HTMLBook` scans the file with the strict tokenizer and checks every tag, attribute and link against the sanitiser's own lists (`AO3HTMLDownloadSanitizer.writes`). A file with anything else in it does not open.
+2. Every page starts with `Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'none'; style-src readium: 'unsafe-inline'; font-src readium: data:; img-src readium:`, before any byte of the work. `readium:` is the app's own scheme handler, which answers from this book's pages, the app's bundled reader files and the fonts the reader added to the app. No `http` or `https` source is allowed for anything. An EPUB page has no such policy.
 3. Readium's scripts are injected by the app as user scripts and evaluated by the app, which a page's policy does not govern.
 4. The web view is the one EPUBs get: a non-persistent store and the navigation guard that cancels every navigation off the book and hands `http(s)` links to the app's own link path (`ReaderWebIsolation`).
 
@@ -109,8 +109,9 @@ Revised 2026-12-25 for the owner's parity request ("start work on bringing it to
 
 **Its reading place.** `AO3HTMLLibraryStore.Progress` in `UserDefaults`, on this device only, until T-677 gives it fields that can sync. It holds the chapter's number, the fraction through it, the chapter count and the Readium locator. `ReadiumReaderPersistence.writePosition` is the one place that saves a position, for the reader and for Read Aloud with the reader closed, and it routes on the locator's page name. An HTML place never reaches `readiumLocator`, `lastSpineIndex`, `lastScrollFraction`, `lastReadDate` or `progressModifiedAt`: sync picks whose EPUB place wins by those dates. Finishing an HTML copy finishes the work and stamps `lastModifiedAt` only. A work with both copies has a place in each.
 
-- Reopening uses the exact locator while its page is still that chapter. A chapter with a name of its own is followed by that name when a new chapter goes in before it. A reader who had finished opens at the first new chapter. A chapter that was taken down opens at the end of what is left.
-- The first HTML open of a work with an EPUB place starts at the same page and fraction (`seededPlace`): both copies hold the same text.
+- Reopening uses the exact locator while its page is still that chapter. A chapter with a name of its own is followed by that name when a new chapter goes in before it (`ReaderChapterTitles`, also used for marks); `install` moves the stored place the same way, so the shelves count it right. A reader who had finished opens at the first new chapter. A chapter that was taken down opens at the end of what is left.
+- The first HTML open of a work with an EPUB place starts at the same page and fraction (`seededPlace`): both copies hold the same text. Until the HTML copy has been read, its place follows the EPUB's (`placeToOpen`).
+- Clear Reading Positions records when it did so. Read Aloud playing with the reader closed compares that with what it last saved, and doesn't put the place back.
 
 **Read Aloud** speaks the same publication the reader shows. Opening the other copy of a work that is being read aloud ends that session, because its places are not in the book that is opening.
 
@@ -130,12 +131,12 @@ As built (2026-12-25), with no new fields. A mark made in an HTML copy stores it
 
 `ReaderMarkPlacer` finds a mark in the book that is open. It runs off the main actor when a book opens or its marks change, for every mark in an HTML copy and for an HTML mark in an EPUB. An EPUB mark in an EPUB is not touched. It is display only: the stored mark is never rewritten, so it stays right for the copy it was made in.
 
-1. The chapter: the page the locator names, if it still has the mark's chapter title; else the one page with that chapter name ("Chapter 3: The Lamp" is "the lamp"); else the chapter number.
-2. The words, in that chapter, compared without white space because the two copies differ between their tags. The quote must be there once, with the stored words on at least one side; or be the only one of several with the stored words on both sides.
-3. Otherwise the words anywhere else in the work, but only as the single place that has them with the same words on both sides, and only when that is 24 letters or more in all.
-4. Otherwise the mark keeps its chapter: it is listed, and tapping it goes there, but nothing is drawn on the page. A repeated quotation is not guessed at. A mark with no chapter here either is listed, and tapping it says so.
+1. The chapter: the page the locator names, if it still has the mark's chapter title; else the page with that whole title; else the nearest chapter with that name ("Chapter 3: The Lamp" is "the lamp"); else the chapter number. A one-chapter work's chapter goes by the work's title, and is chapter 1 once the work grows. A Summary page is the preface.
+2. The words, in that chapter, compared without white space because the two copies differ between their tags. A match is clear when the 24 letters on each side of the quote agree, or as many as there are. On the mark's own page any clear match leaves the stored locator alone, and the reader's own quote matching draws it, as for an EPUB. In the other copy, of several clear matches it is the one that shares the most of the stored context (up to 200 letters a side), then the one nearest to where the mark was. With no clear match, a quote that is there once counts when one side agrees.
+3. Otherwise the words anywhere else in the work, but only as the single clear match, and only when quote and context are 24 letters or more in all. This step is skipped when the chapter has a clear match, however many.
+4. Otherwise the mark keeps its chapter: it is listed, and tapping it goes there, but nothing is drawn on the page. Nothing is guessed at. A mark with no chapter here either is listed, and tapping it says so.
 
-A bookmark has no words. It follows its chapter by rule 1 and keeps its fraction.
+A bookmark has no words. It follows its chapter by rule 1 and keeps its fraction. A placed mark's page number is counted again in the book on screen, because a stored one belongs to the other copy or to an earlier length.
 
 The fields below are the earlier plan, for a reader without Readium locators. T-677 adds only the ones that sync still needs.
 
@@ -258,7 +259,7 @@ Decided 2026-12-12: option (a). Android task T-685 (Android lane) is fixed first
 
 Until T-685 ships, iOS never writes HTML copies, `HTMLOriginals/<uuid>.html`, a v9 manifest, or an HTML annotation into a shared Folder Sync tree. HTML copies stay in the app's own library and in device and Settings backups meanwhile. The rest of T-681 can land, and it turns `AO3HTMLLibraryGate` on once T-674b, T-678 and T-680 are in the build.
 
-Built 2026-12-25: `FolderSyncService.makeLocalContents` leaves out every annotation whose locator is in an HTML copy (`ReaderCopy`). The marks stay on this device, an incoming list without them deletes nothing, and a second sync writes no tombstone for them (`FolderSyncTests.marksMadeInAnHTMLCopyStayOnThisDevice`). Deleting such a mark still records a tombstone, which holds its id and date and none of its text. A Settings backup carries the marks.
+Built 2026-12-25: `FolderSyncService.makeLocalContents` leaves out every annotation whose locator is in an HTML copy (`ReaderCopy`). The marks stay on this device, an incoming list without them deletes nothing, and a second sync writes no tombstone for them (`FolderSyncTests.marksMadeInAnHTMLCopyStayOnThisDevice`, with a second device that has never heard of them). Deleting such a mark still records a tombstone, which holds its id and date and none of its text. A Settings backup carries the marks.
 
 Evidence is the Backups section. Today's Android Folder Sync skips an unreadable manifest and then deletes files it does not know.
 

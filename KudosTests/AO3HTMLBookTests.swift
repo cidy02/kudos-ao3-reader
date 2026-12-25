@@ -35,11 +35,7 @@ struct AO3HTMLBookTests {
                 ("Afterword", "<p>One.</p>"), ("  ", "<p>Two.</p>"), ("Chapter 3: Home &amp; dry", "<p>Three.</p>")
             ]
         ))
-        let sections = ReaderSectionBuilder.build(
-            tocEntries: book.pages.enumerated().map { .init(title: $1.title, spineIndex: $0) },
-            spineHrefs: book.pages.map(\.href)
-        )
-        #expect(sections.map(\.storyChapterIndex) == book.pages.map(\.kind.chapterNumber))
+        #expect(book.sections.map(\.storyChapterIndex) == book.pages.map(\.kind.chapterNumber))
         #expect(book.pages.map(\.title) == [
             "Preface", "Chapter 1: Afterword", "Chapter 2", "Chapter 3: Home & dry", "Afterword"
         ])
@@ -116,6 +112,32 @@ struct AO3HTMLBookTests {
         #expect(throws: AO3HTMLBook.LoadError.unreadable) {
             try AO3HTMLBook(contentsOf: URL(fileURLWithPath: "/nonexistent/kudos.html"))
         }
+    }
+
+    @Test(arguments: [
+        "<script>x()</script>", "<p onclick=\"x()\">a</p>", "<iframe src=\"https://example.com\"></iframe>",
+        "<meta http-equiv=\"refresh\" content=\"0;url=https://example.com\" />", "<style>@import 'x';</style>",
+        "<img src=\"https://example.com/a.png\" />", "<a href=\"javascript:x()\">a</a>",
+        "<a href=\"&#106;avascript:x()\">a</a>", "<base href=\"https://example.com\" />",
+        "<p style=\"background:url(https://example.com)\">a</p>", "<object data=\"x\"></object>",
+        "<video src=\"https://example.com/a.mp4\"></video>", "<link rel=\"stylesheet\" href=\"https://example.com\" />"
+    ])
+    func aFileChangedSinceItWasSavedDoesNotOpen(added: String) throws {
+        let saved = String(decoding: try AO3HTMLDownloadSample.numbered(2), as: UTF8.self)
+        let changed = saved.replacingOccurrences(of: "<p>Text 1.</p>", with: "<p>Text 1.</p>" + added)
+        #expect(changed != saved)
+        #expect(throws: AO3HTMLBook.LoadError.unreadable) { try AO3HTMLBook(data: Data(changed.utf8)) }
+    }
+
+    @Test func everythingTheSanitiserWritesOpens() throws {
+        // Quotes, entities and combining marks beside the quotes of an attribute.
+        let book = try AO3HTMLBook(data: AO3HTMLDownloadSample.saved(chapters: [("Chapter 1", """
+        <p title="\u{301}a &quot;b&quot; &lt;c&gt;&#160;" class="one two" align="center">a<br />b</p><hr width="50%" />
+        <p><a href="https://example.com/?a=1&amp;b=%22" rel="nofollow">x</a><a name="n1">y</a></p>
+        <ol start="3"><li>z</li></ol><p><a href="/users/riley">z</a> <a href="#n1">y</a></p>
+        <details open="open"><summary>s</summary><p>d</p></details>
+        """)]))
+        #expect(book.chapterCount == 1)
     }
 
     // MARK: Which copy a place is in

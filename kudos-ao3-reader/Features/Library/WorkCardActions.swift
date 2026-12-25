@@ -99,11 +99,8 @@ private struct LocalWorkReaderDestination: View {
 
     var body: some View {
         Group {
-            if WorkReaderPreparation.hasReadableEPUB(for: work) {
+            if WorkReaderPreparation.hasReadableCopy(for: work) {
                 BookReaderView(work: work, startsReadAloud: startsReadAloud, remote: remote)
-                    .onAppear { onOpen(work) }
-            } else if AO3HTMLLibraryStore.hasReadableHTML(for: work) {
-                HTMLReaderView(work: work, remote: remote, requestedReadAloud: startsReadAloud)
                     .onAppear { onOpen(work) }
             } else {
                 restorationView.workPrivacyBoundary(.work(CanonicalWork(local: work, remote: remote)))
@@ -1304,11 +1301,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
             // LocalWorkContextMenuModifier. Delete keeps its system red regardless.
             .tint(Color.primary)
             .navigationDestination(item: $readerWork) { saved in
-                if !WorkReaderPreparation.hasReadableEPUB(for: saved), AO3HTMLLibraryStore.hasReadableHTML(for: saved) {
-                    HTMLReaderView(work: saved, remote: work)
-                } else {
-                    BookReaderView(work: saved, remote: work)
-                }
+                BookReaderView(work: saved, remote: work)
             }
             .sheet(item: $queueWork) {
                 AddToQueueView(
