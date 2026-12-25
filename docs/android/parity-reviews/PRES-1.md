@@ -213,6 +213,9 @@ meanwhile is not written back.
   flagged work download once, read the page once and clear the flag (they skipped it before
   PRES-1); signed-in Retry reads the page in the session (one more signed-in read, no anonymous one).
 - `works/WorkAvailabilityTest.refreshMetadataReadsSignedInWhenTheReaderIsSignedIn`.
+- The Compose test uses the v2 rule and `testing/IdlingRoomExecutor`, and removes the screen
+  before closing its database (LESSONS): its first run on 3dff1c96 hit the teardown race
+  ("connection pool has been closed") after its assertions had passed.
 
 ### Decisions (fix round 1), and how to reverse each
 

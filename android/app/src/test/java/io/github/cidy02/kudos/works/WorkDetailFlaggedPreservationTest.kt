@@ -5,8 +5,11 @@ import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -32,6 +35,8 @@ import io.github.cidy02.kudos.network.ao3.work.AO3EpubDownloader
 import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadataRepository
 import io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient
 import io.github.cidy02.kudos.network.ao3.writes.AO3WriteRepository
+import io.github.cidy02.kudos.testing.IdlingRoomExecutor
+import io.github.cidy02.kudos.testing.onExecutor
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
 import java.nio.file.Paths
@@ -75,6 +80,8 @@ class WorkDetailFlaggedPreservationTest {
     private val pageReads = CopyOnWriteArrayList<String>()
     private val signedInReads = CopyOnWriteArrayList<String>()
     private val downloads = CopyOnWriteArrayList<String>()
+    private val roomExecutor = IdlingRoomExecutor()
+    private var showing by mutableStateOf(true)
 
     private val page = "<html><body><h2 class=\"title heading\">Still Here</h2></body></html>"
 
@@ -94,7 +101,9 @@ class WorkDetailFlaggedPreservationTest {
 
     private fun open(id: Long, queued: Boolean = false, signedIn: Boolean = false) = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).allowMainThreadQueries().build()
+        database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).allowMainThreadQueries()
+            .onExecutor(roomExecutor).build()
+        compose.registerIdlingResource(roomExecutor)
         val files = WorkFileStore(Paths.get(folder.root.absolutePath, "works"))
         works = WorkRepository(database, files)
         queues = ReadingQueueRepository(database, epubOnDisk = files::workEpubExists,
@@ -125,7 +134,7 @@ class WorkDetailFlaggedPreservationTest {
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
                 CompositionLocalProvider(LocalPushedShellChrome provides chrome) {
-                    Column {
+                    if (showing) Column {
                         Row { chrome.trailingContent?.invoke(this) }
                         WorkDetailScreen(WorkDetailSource.LocalWork(flagged.id), works, importer, downloadQueue,
                             AO3WriteRepository(session), queues, metadataRepository = metadata,
@@ -149,7 +158,16 @@ class WorkDetailFlaggedPreservationTest {
         compose.onNodeWithContentDescription("More actions").performClick()
     }
 
-    @After fun close() { scope.cancel(); if (::database.isInitialized) database.close() }
+    @After fun close() {
+        // The screen goes first, and every read it started finishes, before the database closes.
+        if (::database.isInitialized) {
+            compose.runOnIdle { showing = false }
+            compose.waitForIdle()
+        }
+        scope.cancel()
+        if (::database.isInitialized) database.close()
+        roomExecutor.shutdown()
+    }
 
     /** iOS `addToSavedForLater` has no flag guard; Android's skipped the flagged work. */
     @Test fun saveForLaterTriesAFlaggedWorkAndItsLivePageClearsTheFlag() {
