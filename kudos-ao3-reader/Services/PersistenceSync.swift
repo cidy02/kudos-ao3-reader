@@ -152,6 +152,7 @@ enum PersistenceMigrationService {
             // Retry on the next launch; never mark an incomplete pass done.
         }
         try? await SavedWorkChapterWordCountBackfill(modelContainer: context.container).run()
+        try? await ImportedChapterCountCorrection(modelContainer: context.container).run(defaults: backfillDefaults)
         await backfillEPUBDigests(in: context)
         let current = PersistenceStatusStore.snapshot(defaults: defaults).migrationState
         if current == .completed {
