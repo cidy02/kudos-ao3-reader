@@ -46,13 +46,15 @@ enum ReadiumHTMLPublication {
     }
 }
 
-/// The book's pages by name. There is nothing else in it to ask for.
+/// The book's pages and its saved pictures by name. There is nothing else in it to ask for.
 private nonisolated final class HTMLPageContainer: Container {
     var sourceURL: AbsoluteURL? { nil }
     let entries: Set<AnyURL>
+    private let book: AO3HTMLBook
     private let pages: [String: HTMLPageResource]
 
     init(book: AO3HTMLBook, language: String?) {
+        self.book = book
         entries = Set(book.pages.compactMap { AnyURL(string: $0.href) })
         pages = Dictionary(
             uniqueKeysWithValues: book.pages.indices.map {
@@ -62,7 +64,41 @@ private nonisolated final class HTMLPageContainer: Container {
     }
 
     subscript(url: any URLConvertible) -> Resource? {
-        pages[ReaderSectionBuilder.hrefKey(url.anyURL.removingQuery().removingFragment().string)]
+        let name = ReaderSectionBuilder.hrefKey(url.anyURL.removingQuery().removingFragment().string)
+        return pages[name] ?? book.picture(named: name).map { HTMLPictureResource(file: $0) }
+    }
+}
+
+/// A saved picture. Its kind comes from its bytes; the file's name says nothing.
+private nonisolated final class HTMLPictureResource: Resource {
+    var sourceURL: AbsoluteURL? { nil }
+    private let file: URL
+
+    init(file: URL) { self.file = file }
+
+    private func bytes() throws -> Data { try Data(contentsOf: file, options: .mappedIfSafe) }
+
+    func estimatedLength() async -> ReadResult<UInt64?> {
+        .success((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap(\.self).map(UInt64.init))
+    }
+
+    func properties() async -> ReadResult<ResourceProperties> {
+        let type = (try? bytes()).flatMap { AO3HTMLPictures.mediaType(of: $0) }.flatMap { MediaType($0) }
+        return .success(ResourceProperties { $0.mediaType = type })
+    }
+
+    func stream(range: Range<UInt64>?, consume: @escaping (Data) -> Void) async -> ReadResult<Void> {
+        do {
+            let data = try bytes()
+            if let range = range?.clamped(to: 0 ..< UInt64(data.count)) {
+                consume(data.subdata(in: Int(range.lowerBound) ..< Int(range.upperBound)))
+            } else {
+                consume(data)
+            }
+            return .success(())
+        } catch {
+            return .failure(.access(.fileSystem(.io(error))))
+        }
     }
 }
 

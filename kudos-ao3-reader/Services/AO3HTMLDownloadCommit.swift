@@ -6,7 +6,7 @@ import Foundation
 /// downloads (`docs/html-library/DESIGN.md`, "Content guard" & "Storage").
 ///
 /// Requires at least one readable chapter (non-whitespace prose in `div.userstuff`,
-/// or a preserved meaningful image `alt` in `span.kudos-missing-image`). When zero
+/// a picture that is kept, or a meaningful image `alt` in `span.kudos-missing-image`). When zero
 /// chapters are readable, nothing is written, any previous file is preserved, and
 /// the stored download timestamp does not move.
 nonisolated enum AO3HTMLDownloadCommit {
@@ -30,6 +30,8 @@ nonisolated enum AO3HTMLDownloadCommit {
         let chapterIndex: [AO3HTMLDownloadParser.ChapterIndexEntry]
         let chapterIndexJSON: String
         let digest: String
+        /// How many of its pictures are still to be fetched (`AO3HTMLPictureSaver`).
+        var wantedPictures = 0
     }
 
     enum CommitOutcome: Equatable, Sendable {
@@ -61,15 +63,21 @@ nonisolated enum AO3HTMLDownloadCommit {
     /// `destinationURL` only when accepted. Leaves `destinationURL` and
     /// `previousUpdatedAt` untouched on rejection, and discards `rawSourceToDiscard`
     /// only after a successful commit (`DESIGN.md` lines 45, 55, 83).
+    /// With `savesPictures` the copy names files for its pictures and asks for them;
+    /// without it, it keeps the ones the copy it replaces already has.
     static func commit(
         rawHTMLData: Data,
         destinationURL: URL,
         updatedAt: Int64,
         previousUpdatedAt: Int64 = 0,
         rawSourceToDiscard: URL? = nil,
+        savesPictures: Bool = false,
         operations: FileOperations = .live
     ) throws -> CommitOutcome {
-        let sanitizedData = try AO3HTMLDownloadSanitizer.sanitize(rawHTMLData)
+        var pictures = AO3HTMLPictures.Collector(
+            asks: savesPictures, saved: AO3HTMLPictures.savedNames(besideCopy: destinationURL)
+        )
+        let sanitizedData = try AO3HTMLDownloadSanitizer.sanitize(rawHTMLData, pictures: &pictures)
         let decision = try decide(sanitizedData: sanitizedData)
 
         switch decision {
@@ -77,7 +85,7 @@ nonisolated enum AO3HTMLDownloadCommit {
             return .rejected(reason, preservedUpdatedAt: previousUpdatedAt)
 
         case let .commit(accepted):
-            let committed = CommittedFile(
+            var committed = CommittedFile(
                 updatedAt: updatedAt,
                 chapterIndex: accepted.chapterIndex,
                 chapterIndexJSON: accepted.chapterIndexJSON,
@@ -93,6 +101,11 @@ nonisolated enum AO3HTMLDownloadCommit {
                     // installed file, including symlinked parents, are retained.
                     _ = Darwin.unlink(source.path)
                 }
+                // After the text, which stands without them: a folder that can't be written
+                // leaves descriptions, not a failed save.
+                committed.wantedPictures = (
+                    try? AO3HTMLPictures.prepare(pictures.pictures, besideCopy: destinationURL)
+                ) ?? 0
                 return .committed(committed)
             }
         }

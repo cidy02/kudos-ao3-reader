@@ -44,6 +44,39 @@ struct ReadiumHTMLPublicationTests {
         #expect(publication.manifest.resources.isEmpty)
     }
 
+    @Test func savedPicturesAreServedAsWhatTheyAre() async throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).html")
+        defer {
+            AO3HTMLPictures.remove(besideCopy: copy)
+            try? FileManager.default.removeItem(at: copy)
+        }
+        _ = try AO3HTMLDownloadCommit.commit(
+            rawHTMLData: AO3HTMLDownloadSample.rawFixture("ao3_download_inline_image"),
+            destinationURL: copy, updatedAt: 1, savesPictures: true
+        )
+        let publication = ReadiumHTMLPublication.make(try AO3HTMLBook(contentsOf: copy), title: "Any", language: nil)
+        let name = try #require(AO3HTMLPictures.wanted(besideCopy: copy).first).name
+        let href = try #require(AnyURL(string: name))
+        #expect(publication.get(href) == nil)
+        #expect(try await page(publication, 1).contains(">A glass plate negative of a street lamp</span>"))
+
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4, 5])
+        try AO3HTMLPictures.save(png, as: name, besideCopy: copy)
+        let picture = try #require(publication.get(href))
+        #expect(try await picture.read().get() == png)
+        #expect(try await picture.read(range: 9 ..< 11).get() == Data([2, 3]))
+        #expect(try await picture.estimatedLength().get() == 13)
+        #expect(try await picture.properties().get().mediaType == .png)
+        #expect(try await page(publication, 1).contains("src=\"\(name)\""))
+        // Read Aloud says the description, as it does for an EPUB's picture.
+        let elements = try #require(publication.content()).iterator()
+        var spoken: [String] = []
+        while let element = try await elements.next() {
+            if let element = element as? ImageContentElement { spoken.append(element.text ?? "") }
+        }
+        #expect(spoken == ["A glass plate negative of a street lamp"])
+    }
+
     @Test func everyPageHasPositionsForPageCountsAndTimeLeft() async throws {
         let publication = ReadiumHTMLPublication.make(try book(), title: "Any", language: nil)
         let chapters = try await publication.positionsByReadingOrder().get()

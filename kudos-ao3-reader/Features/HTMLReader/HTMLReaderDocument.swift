@@ -563,10 +563,11 @@ nonisolated enum HTMLReaderDocument {
             builder.append(" (", style: style)
             walkChildren()
             builder.append(")", style: style)
-        case "span" where element.hasClass("kudos-missing-image"):
+        case "span" where element.hasClass("kudos-missing-image"), "img":
             var image = style
             image.italic = true
-            let alt = collapseWhitespace((try? element.text()) ?? "").trimmingCharacters(in: .whitespaces)
+            let words = tag == "img" ? try? element.attr("alt") : try? element.text()
+            let alt = collapseWhitespace(words ?? "").trimmingCharacters(in: .whitespaces)
             builder.append(alt.isEmpty ? "[Image not included]" : "[Image not included: " + alt + "]", style: image)
         default:
             style = inlineStyle(for: tag, inside: style)

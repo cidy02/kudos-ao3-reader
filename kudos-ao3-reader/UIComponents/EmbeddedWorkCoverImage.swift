@@ -3,7 +3,8 @@ import ImageIO
 import SwiftSoup
 import UniformTypeIdentifiers
 
-/// Finds author-supplied art already inside a downloaded EPUB. Never requests remote images.
+/// Finds author-supplied art already inside a downloaded EPUB, or saved with an HTML copy.
+/// Never requests remote images.
 nonisolated enum EmbeddedWorkCoverImage {
     struct Candidate {
         let data: Data
@@ -24,7 +25,43 @@ nonisolated enum EmbeddedWorkCoverImage {
         return min(width, height) >= 320 && (0.40...1.85).contains(Double(width) / Double(height))
     }
 
-    static func data(at epubURL: URL) -> Data? {
+    /// `url` is an EPUB, or the folder of an HTML copy's pictures.
+    static func data(at url: URL) -> Data? {
+        if url.pathExtension == "pictures" { return data(inPictures: url) }
+        return data(inEPUB: url)
+    }
+
+    /// The same choice from an HTML copy: its pictures up to the end of the first chapter.
+    private static func data(inPictures folder: URL) -> Data? {
+        let copy = folder.deletingPathExtension().appendingPathExtension("html")
+        guard !AO3HTMLPictures.savedNames(besideCopy: copy).isEmpty,
+              let book = try? AO3HTMLBook(contentsOf: copy) else { return nil }
+        var best: Candidate?
+        for (index, page) in book.pages.enumerated() {
+            for name in book.pictureNames(at: index) {
+                if Task.isCancelled { return nil }
+                guard let file = book.picture(named: name),
+                      let candidate = candidate(try? Data(contentsOf: file), frontMatter: page.kind == .preface)
+                else { continue }
+                best = preferred(best, candidate)
+            }
+            if page.kind.chapterNumber != nil { break }
+        }
+        return best?.data
+    }
+
+    private static func candidate(_ data: Data?, frontMatter: Bool) -> Candidate? {
+        guard let data,
+              let imageSource = CGImageSourceCreateWithData(data as CFData,
+                  [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? NSDictionary,
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              accepts(width: width, height: height) else { return nil }
+        return Candidate(data: data, frontMatter: frontMatter, pixelArea: width * height)
+    }
+
+    private static func data(inEPUB epubURL: URL) -> Data? {
         guard let archive = try? Data(contentsOf: epubURL, options: .mappedIfSafe),
               let zip = try? MiniZip(data: archive),
               let container = zip.data(named: "META-INF/container.xml"),
@@ -78,15 +115,8 @@ nonisolated enum EmbeddedWorkCoverImage {
                 guard let name = entryName(url),
                       let bytes = zip.uncompressedSize(named: name),
                       bytes <= 20_000_000,
-                      let data = zip.data(named: name),
-                      let imageSource = CGImageSourceCreateWithData(data as CFData,
-                          [kCGImageSourceShouldCache: false] as CFDictionary),
-                      let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? NSDictionary,
-                      let width = properties[kCGImagePropertyPixelWidth] as? Int,
-                      let height = properties[kCGImagePropertyPixelHeight] as? Int,
-                      accepts(width: width, height: height) else { continue }
-                let candidate = Candidate(data: data, frontMatter: index < firstChapter,
-                                          pixelArea: width * height)
+                      let candidate = candidate(zip.data(named: name), frontMatter: index < firstChapter)
+                else { continue }
                 best = preferred(best, candidate)
             }
         }

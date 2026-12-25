@@ -42,13 +42,13 @@ EPUB arm, when the chooser requested EPUB: Content-Type `application/epub` (`mim
 
 HTML arm: Content-Type `text/html`, charset ignored. Do not require `application/xhtml+xml`. Body has the XHTML 1.0 Strict doctype, `id="preface"`, `id="afterword"`, and `</html>`. `#chapters` is not enough; the work page has it (`works/show.html.erb:44`). The preface's work link (`_download_preface.html.erb:4-9`) is this plan's work id. A valid file for another id is rejected; the previous file and its timestamp stay. Files import has no plan id. A missing preface link does not attach the file to some other row. A preface link that is there becomes that import's `ao3WorkID` (Import).
 
-A later commit check, `AO3HTMLDownloadCommit.decide` (T-676, after the sanitiser): at least one readable chapter. The skeleton fixture has the HTML markers and zero chapters (`downloads/show.html.erb:9-15`, `ao3_download_no_chapters.html`). Sanitising an image-only chapter can also leave no prose. Readable means the chapter's `div.userstuff` still has non-whitespace prose, or a preserved meaningful alt (below). Zero readable chapters: do not write, do not replace, do not move the timestamp. A 200 download of a restricted work that has the HTML shape and a readable chapter passes. The login page fails the URL and the shape.
+A later commit check, `AO3HTMLDownloadCommit.decide` (T-676, after the sanitiser): at least one readable chapter. The skeleton fixture has the HTML markers and zero chapters (`downloads/show.html.erb:9-15`, `ao3_download_no_chapters.html`). Sanitising an image-only chapter can also leave no prose. Readable means the chapter's `div.userstuff` still has non-whitespace prose, a picture that is kept (Pictures), or a preserved meaningful alt (below). Zero readable chapters: do not write, do not replace, do not move the timestamp. A 200 download of a restricted work that has the HTML shape and a readable chapter passes. The login page fails the URL and the shape.
 
 Files import never has a status, a final URL or a MIME type. It calls `AO3HTMLDocument.assess` (shape, known refusal documents, truncation, then the commit check). It does not call `AO3DownloadGuard.assess`. An AO3-shaped file that fails the document check is rejected. It must not fall through to `HTMLWorkConverter.wholeBodyChapter` (`HTMLWorkConverter.swift:177-184`).
 
 ## Storage
 
-One sanitised HTML file at `Application Support/Works/<uuid>.html`, beside `<uuid>.epub`. `Storage.safeEPUBAssetIdentifier` stays EPUB-only. A new helper returns the HTML name. The chapter index is JSON on the row (`htmlChapterIndexJSON`), rebuilt from the sanitised file if missing.
+One sanitised HTML file at `Application Support/Works/<uuid>.html`, beside `<uuid>.epub`, and its pictures in `<uuid>.pictures/` (Pictures). `Storage.safeEPUBAssetIdentifier` stays EPUB-only. A new helper returns the HTML name. The chapter index is JSON on the row (`htmlChapterIndexJSON`), rebuilt from the sanitised file if missing.
 
 `SavedWork` gains additive defaults: `hasHTML: Bool = false`, `readingFormatRaw: String = "epub"`, `epubDownloadUpdatedAt: Int64 = 0`, `htmlDownloadUpdatedAt: Int64 = 0`, `htmlChapterIndexJSON: String = ""`, `htmlDigest: String = ""`, `htmlPending: Bool = false`, `htmlChapterPosition: Int = 0`, `htmlChapterFraction: Double = 0`, `htmlProgressModifiedAt: Date? = nil`, `htmlProgressHash: String = ""`, `htmlProgressQuote: String = ""`, `htmlProgressPrefix: String = ""`, `htmlProgressSuffix: String = ""`, `importRatingUnverified: Bool = false`. `htmlPending` is device-local (Backups). `hasEPUB`, `lastSpineIndex` and `readiumLocator` stay EPUB-only. The reader opens `readingFormatRaw` when that file exists. Saving one format does not delete the other. `ReadingSession` gains the same additive `importRatingUnverified: Bool = false`. `snapshot(from:)` (`ReadingSession.swift:110`) copies `work.importRatingUnverified`. An existing sitting migrates as false.
 
@@ -71,7 +71,7 @@ Do not parse the whole file as one DOM. Regions are the direct children of the d
 
 Allowlist, SwiftSoup, on each region. Keep the skeleton (`#preface`, `#chapters`, `#afterword`, chapter headings, `#endnotes` and `#endnotesN`) so the parser can find chapters. Strip `script`, `iframe`, `object`, `embed`, `form`, `input`, `button`, `textarea`, `audio`, `video`, `source`, `track`, `link`, meta refresh, `on*` attributes, `style` attributes, the head `<style>`, and every CSS `url(`. Replace the document `<title>` with an empty or neutral one. AO3 sets it to `title - authors - fandom` (`download.rb:95-99`). Do not leave the work title, the authors or the fandom in `<title>`.
 
-`img`: do not keep `src`, and do not fetch. Until the owner says otherwise (below), a non-empty `alt` is replaced by escaped text in `span.kudos-missing-image`. Empty or whitespace `alt` is dropped. That span's escaped text is part of the canonical chapter plain text, in document order. The text view, VoiceOver, Read Aloud, the UTF-16 ranges and the content hash all use that one string. Insights' local word recount is the only count that skips the span.
+`img`: the web address in `src` is never kept, and the sanitiser never fetches. A picture the app saves keeps its tag, with the name of its own file as `src` and AO3's `alt`, `width`, `height`, `align`, `border`, `class` and `title` (Pictures, below). Any other picture is replaced: a non-empty `alt` by escaped text in `span.kudos-missing-image`, an empty or whitespace `alt` by nothing. The description, from the span or from a saved picture's `alt`, is part of the canonical chapter plain text, in document order. The text view, VoiceOver, Read Aloud, the UTF-16 ranges and the content hash all use that one string. Insights' local word recount is the only count that skips the span.
 
 Links, from the ARCHIVE protocol list (`sanitizer_config.rb:33-38`):
 
@@ -84,6 +84,29 @@ The network download's raw bytes are discarded after a successful commit. A File
 
 Chapter index, one object per posted chapter: 1-based `position` (matching "Chapter N"), `title`, and a content hash of that chapter's canonical plain text: the `div.userstuff` text, including each `span.kudos-missing-image` in document order. The plain text is not stored a second time. The expected-equals-1 file is one chapter whose title is the work title, even though AO3 hid "Chapter 1". A `div#endnotesN` is notes, not a chapter. A 1/? file uses the chapter partial (`ao3_download_wip_one_chapter.html`); the parser follows the markup, not the preface's chapter count. The skeleton has an empty index and fails the commit check.
 
+## Pictures
+
+Owner decision 4, 2026-12-25: "Always, and make it a setting on by default". AO3's file only names its pictures, nearly all on other sites. Saving a copy gets each one once and keeps it beside the copy. The reader still loads nothing from the network.
+
+**Which.** `AO3HTMLPictures.address` decides, for every `img` and again for every redirect. https only: an `http` address is asked over https, as a browser does on AO3's own page. A public site by name only: no numeric address, no single-word or local name (`router`, `printer.local`), no user name, no other port. On AO3 itself only `/images/`: a work must not be able to make readers request AO3 pages by posing them as pictures. At most 300 pictures in a work, 20 MB each, 200 MB together. The rest keep their description.
+
+**The file.** The sanitiser writes `src="kudos-html-picture-<32 hex digits>"`, from the SHA-256 of the address. `writes(startTag:)` accepts nothing else as a `src`, so a file with a web address in it does not open. The bytes are `Works/<uuid>.pictures/<that name>`. The addresses still to be asked are in `wanted.json` in the same folder, and nowhere else; it goes when the last one is settled. An Update keeps the files the new copy still shows, removes the others and asks only for new ones. `removeCopy` removes the folder with the copy.
+
+**Asking.** `AO3HTMLPictureSaver` starts after the text is in place, so a work can be read before its pictures are here. One request at a time, each through `AO3Client.pace()` and its budget, redirects included, wherever the picture is. After the first eight, two seconds apart, which leaves the budget room for the reader. No cookies, sign-in, cache or referring page go along; the app's own User-Agent does. The body is read only while it is a picture by its first bytes (JPEG, PNG, GIF, WebP, AVIF, HEIC; never SVG) and within the limit.
+
+- A refusal (404, 403, not a picture, too big) settles it: the description stays.
+- No answer (5xx, 429, a timeout) leaves that site alone for the rest of the run and counts one try. After three tries it is settled.
+- No connection, AO3's maintenance page or an AO3 429 ends the run and counts no try.
+- What is left goes on when the app is next opened. `htmlPictures.unfinished` in `UserDefaults` names those works, so a launch with none looks at nothing.
+
+Read waits up to eight seconds for the pictures before it opens a copy it just saved, because a page made without its picture shows the description until it is made again (the next time that page loads).
+
+**Showing.** A page is made with the `img` where the file is there, and with `span.kudos-missing-image` where it isn't. `ReadiumHTMLPublication`'s container serves the files by those names only, typed by their first bytes. Read Aloud says the `alt`, as it does for an EPUB's picture. Covers can use a saved picture under the same rules as an EPUB's (`EmbeddedWorkCoverImage`).
+
+**The setting.** Settings, Downloads, "Save pictures" under "HTML copies", on by default (`savesHTMLPictures`, carried by backups like its neighbours). Its text says that other sites are contacted and what they see. Off: nothing is asked for, new copies hold descriptions only, and pictures already saved stay. The Mac's HTML reader shows descriptions only, so the Mac asks for none.
+
+**Not covered.** A public name that resolves to an address on the reader's own network is not detected. Pictures are not in Settings backups or Folder Sync, as the copy itself isn't yet (T-681).
+
 ## Reader
 
 Revised 2026-12-25 for the owner's parity request ("start work on bringing it to parity with EPUB"). The HTML copy opens in the reader EPUBs open in. Before that date this section specified a separate `UITextView` reader; the phone test build shipped one, and it is now the macOS reader only (`HTMLReaderView`). A second reader would have had to grow its own paging, themes, Find, selection, marks, Read Aloud, page counts, end cards and Duo layouts, and then keep them in step.
@@ -92,20 +115,20 @@ Revised 2026-12-25 for the owner's parity request ("start work on bringing it to
 
 - `AO3HTMLBook` runs the T-676 region scanner over the stored bytes and keeps byte ranges: the preface, one page for each posted chapter with its notes, and the afterword. A file the scanner refuses does not open; the reader says so, as for a broken EPUB.
 - Pages are named `kudos-html-preface.html`, `kudos-html-chapter-N.html` and `kudos-html-afterword.html`, N counted as AO3 posts them. The prefix is on every locator made in an HTML copy, so a stored locator says by itself which copy it is a place in (`ReaderCopy`).
-- A page is made when Readium asks for it: a head of ours (policy, title, a dozen lines of layout CSS), then the page's ranges copied from the file. Three edits are made on the way. The hidden `h2.toc-heading` hints are left out. A site-relative link gets AO3's origin. A `#fragment` that lives on another page gets that page's name.
+- A page is made when Readium asks for it: a head of ours (policy, title, a dozen lines of layout CSS), then the page's ranges copied from the file. Four edits are made on the way. The hidden `h2.toc-heading` hints are left out. A site-relative link gets AO3's origin. A `#fragment` that lives on another page gets that page's name. A picture whose file isn't there becomes its description.
 - The services are the ones `EPUBParser` gives a reflowable EPUB: `EPUBPositionsService`, `ContentSearchService`, and `DefaultContentService` with the HTML iterator. An EPUB's position counts come from each chapter's compressed length, so a page reports the zlib length of its own ranges.
 - The work's language is its AO3 language as a tag (`WorkLanguageCode`). AO3 writes `lang="en"` on every download.
 
-**What stays on disk.** `Works/<uuid>.html`, the sanitiser's output, unchanged. No EPUB, no manifest, no page files and no index are written. The pages live as long as the reader is open. An Update that replaces the file while it is open does not change the book on screen; the next open reads the new file.
+**What stays on disk.** `Works/<uuid>.html`, the sanitiser's output, unchanged, and the pictures in `Works/<uuid>.pictures/`. No EPUB, no manifest, no page files and no index are written. The pages live as long as the reader is open. An Update that replaces the file while it is open does not change the book on screen; the next open reads the new file.
 
 **No script and no remote load.** The reader is a `WKWebView` with JavaScript on, because Readium's own page code lays out columns and reports selections. That is also true of every EPUB. What must hold is that nothing in the *work* runs or loads:
 
 1. The stored file has no script, handler, frame, form, style attribute or remote `src` (Sanitiser). At every open `AO3HTMLBook` scans the file with the strict tokenizer and checks every tag, attribute and link against the sanitiser's own lists (`AO3HTMLDownloadSanitizer.writes`). A file with anything else in it does not open.
-2. Every page starts with `Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'none'; style-src readium: 'unsafe-inline'; font-src readium: data:; img-src readium:`, before any byte of the work. `readium:` is the app's own scheme handler, which answers from this book's pages, the app's bundled reader files and the fonts the reader added to the app. No `http` or `https` source is allowed for anything. An EPUB page has no such policy.
+2. Every page starts with `Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'none'; style-src readium: 'unsafe-inline'; font-src readium: data:; img-src readium:`, before any byte of the work. `readium:` is the app's own scheme handler, which answers from this book's pages and saved pictures, the app's bundled reader files and the fonts the reader added to the app. No `http` or `https` source is allowed for anything. An EPUB page has no such policy.
 3. Readium's scripts are injected by the app as user scripts and evaluated by the app, which a page's policy does not govern.
 4. The web view is the one EPUBs get: a non-persistent store and the navigation guard that cancels every navigation off the book and hands `http(s)` links to the app's own link path (`ReaderWebIsolation`).
 
-`ReadiumHTMLPublicationTests` and `AO3HTMLBookTests` check the policy's position and content on every page, that no page holds `<script` or a remote `src`, and that the container answers for its own page names only. Whether WebKit honours the policy on the `readium:` scheme is checked on a device, not by a unit test.
+`ReadiumHTMLPublicationTests` and `AO3HTMLBookTests` check the policy's position and content on every page, that no page holds `<script` or a remote `src`, and that the container answers for its own pages and saved pictures only. Whether WebKit honours the policy on the `readium:` scheme is checked on a device, not by a unit test.
 
 **Its reading place.** `AO3HTMLLibraryStore.Progress` in `UserDefaults`, on this device only, until T-677 gives it fields that can sync. It holds the chapter's number, the fraction through it, the chapter count and the Readium locator. `ReadiumReaderPersistence.writePosition` is the one place that saves a position, for the reader and for Read Aloud with the reader closed, and it routes on the locator's page name. An HTML place never reaches `readiumLocator`, `lastSpineIndex`, `lastScrollFraction`, `lastReadDate` or `progressModifiedAt`: sync picks whose EPUB place wins by those dates. Finishing an HTML copy finishes the work and stamps `lastModifiedAt` only. A work with both copies has a place in each.
 
@@ -286,10 +309,10 @@ RM-69 and `docs/DATA_AND_PERSISTENCE_INVARIANTS.md:25` include `Application Supp
 
 The file never contains image bytes (FACTS). Fetching each `img` at save time is another AO3 request per image, on top of the work page and the one download, and it stores remote bytes next to the HTML.
 
-- (a) Do not fetch. Keep a meaningful alt as escaped text. Empty alt is dropped. Recommended, and it is what T-676 builds. It stays inside one download request.
-- (b) Fetch each image once at save, count every request on the pacer, store the bytes beside the HTML, and point the sanitised file at those local files only.
+**Decided 2026-12-25: (b), always, with a setting that is on by default.** Built as Pictures, above.
 
-T-676 is not blocked. If (b) is picked before it lands, the lane grows the downloader. Illustrations beyond the alt text are a filed gap either way.
+- (a) Do not fetch. Keep a meaningful alt as escaped text. Empty alt is dropped. This is what T-676 built and what the setting's off state still does.
+- (b) Fetch each image once at save, count every request on the pacer, store the bytes beside the HTML, and point the sanitised file at those local files only.
 
 ## Filed for later lanes
 

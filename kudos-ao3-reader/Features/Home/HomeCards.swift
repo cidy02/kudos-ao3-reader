@@ -113,7 +113,7 @@ struct WorkCoverCard: View {
     var body: some View {
         WorkSummaryCardSurface(
             recipe: work.generatedCoverRecipe,
-            epubURL: work.hasEPUB ? work.fileURL : nil,
+            epubURL: work.coverArtURL,
             epubWorkID: work.id,
             coverArtPreference: work.coverArtPreferenceRaw,
             showsInitial: showsInitial,

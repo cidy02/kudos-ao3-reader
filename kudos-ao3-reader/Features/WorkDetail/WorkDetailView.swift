@@ -363,8 +363,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             #endif
         }
         .task(id: embeddedArtKey) {
-            guard let work = localWork, work.hasEPUB else { hasEmbeddedArt = false; return }
-            let hasArt = await GeneratedCoverArtLoader.shared.image(workID: work.id, fileURL: work.fileURL) != nil
+            guard let work = localWork, let artURL = work.coverArtURL else { hasEmbeddedArt = false; return }
+            let hasArt = await GeneratedCoverArtLoader.shared.image(workID: work.id, fileURL: artURL) != nil
             guard !Task.isCancelled else { return }
             hasEmbeddedArt = hasArt
         }
@@ -529,7 +529,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     private var embeddedArtKey: String {
         guard let work = localWork else { return "" }
         // `replaceEPUB` rewrites the digest with every file it writes, so no file read is needed here.
-        return "\(work.id)|\(work.hasEPUB)|\(work.epubDigest)"
+        return "\(work.id)|\(work.coverArtURL?.lastPathComponent ?? "")|\(work.epubDigest)"
     }
 
     /// T-573: Follow Settings / Work's Art / Generated, saved on the work and applied to every

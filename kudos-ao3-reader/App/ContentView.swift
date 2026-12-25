@@ -156,6 +156,10 @@ struct ContentView: View {
                 if phase == .background {
                     speech.saveDetachedPositionForBackground()
                 }
+                if phase == .active {
+                    // Pictures of HTML copies that were still arriving when the app closed.
+                    Task { await AO3HTMLPictureSaver.shared.resume() }
+                }
             }
             .background {
                 MatureContentSnapshotCover(gate: privacyGate, hasActiveReveals: privacyGate.hasActiveReveals)
@@ -721,7 +725,7 @@ struct ContentView: View {
                     if let work, !concealed {
                         GeneratedCoverView(
                             recipe: work.generatedCoverRecipe, width: 30,
-                            epubURL: work.fileURL, epubWorkID: work.id, height: 40,
+                            epubURL: work.coverArtURL, epubWorkID: work.id, height: 40,
                             showsWords: false, cornerRadius: 6, coverArtPreference: work.coverArtPreferenceRaw
                         )
                         .accessibilityHidden(true)

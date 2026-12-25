@@ -136,11 +136,13 @@ enum AO3HTMLLibraryStore {
         let workUUID = work.id
         let destination = htmlURL(for: work)
         let hadCopy = FileManager.default.fileExists(atPath: destination.path)
+        let savesPictures = AO3HTMLPictures.isOn
         let outcome: AO3HTMLDownloadCommit.CommitOutcome
         do {
             outcome = try await Task.detached(priority: .userInitiated) {
                 try AO3HTMLDownloadCommit.commit(
-                    rawHTMLData: data, destinationURL: destination, updatedAt: updatedAt
+                    rawHTMLData: data, destinationURL: destination, updatedAt: updatedAt,
+                    savesPictures: savesPictures
                 )
             }.value
         } catch let error as AO3HTMLDownloadSanitizer.SanitizeError {
@@ -160,6 +162,7 @@ enum AO3HTMLLibraryStore {
             if moved != place { setProgress(moved, forWorkID: workUUID) }
         }
         AO3HTMLLibraryActivity.shared.noteChange()
+        if savesPictures, file.wantedPictures > 0 { await AO3HTMLPictureSaver.shared.save(forWorkID: workUUID) }
         return file.chapterIndex.count
     }
 
@@ -226,6 +229,7 @@ enum AO3HTMLLibraryStore {
     /// Delete and permanent removal call this with the work's id. Safe to call when
     /// there is no copy.
     nonisolated static func removeCopy(forWorkID id: UUID) {
+        AO3HTMLPictures.remove(besideCopy: htmlURL(forWorkID: id))
         try? FileManager.default.removeItem(at: htmlURL(forWorkID: id))
         setIndexed(id, false)
         UserDefaults.standard.removeObject(forKey: progressKey(id))

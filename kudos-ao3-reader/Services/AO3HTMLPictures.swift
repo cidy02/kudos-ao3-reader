@@ -1,0 +1,213 @@
+import CryptoKit
+import Foundation
+
+/// The pictures of a saved HTML copy: which ones may be asked for, what they are called,
+/// and where they are kept (`docs/html-library/DESIGN.md`, "Pictures"). AO3's HTML download
+/// only names them, almost always on other sites.
+///
+/// `AO3HTMLPictureSaver` gets each one once, when the copy is saved. The copy names only
+/// the files made here, never a web address, and the reader loads nothing else.
+nonisolated enum AO3HTMLPictures {
+    /// Settings, Downloads. On unless the reader turned it off.
+    static let settingKey = "savesHTMLPictures"
+
+    static var isOn: Bool {
+        #if os(iOS)
+        UserDefaults.standard.object(forKey: settingKey) as? Bool ?? true
+        #else
+        // The Mac's HTML reader shows descriptions only, so it asks no site for a picture.
+        false
+        #endif
+    }
+
+    struct Picture: Codable, Equatable, Sendable {
+        /// The file's name beside the copy, and the only thing the copy says about it.
+        let name: String
+        let url: URL
+        /// How often a site didn't answer for it.
+        var tries = 0
+    }
+
+    // MARK: Limits
+
+    static let maxPerWork = 300
+    static let maxBytes = 20 * 1024 * 1024
+    static let maxBytesPerWork = 200 * 1024 * 1024
+
+    // MARK: Names
+
+    static let namePrefix = "\(ReaderCopy.htmlPagePrefix)picture-"
+    private static let nameDigits = 32
+
+    /// From the address, so the same picture keeps its file when the work is updated.
+    static func name(for url: URL) -> String {
+        let digest = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+        return namePrefix + digest.prefix(nameDigits)
+    }
+
+    static func isName(_ value: String) -> Bool {
+        guard value.hasPrefix(namePrefix) else { return false }
+        let digits = value.utf8.dropFirst(namePrefix.utf8.count)
+        return digits.count == nameDigits
+            && digits.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) }
+    }
+
+    // MARK: Addresses
+
+    /// What the app asks for a picture written as `source`, or nil when it asks nobody.
+    /// Only https (an http address is asked over https, as a browser does on AO3's own
+    /// page), and only a public site by name: never an address or a name on the reader's
+    /// own network, and on AO3 only its own images, not a page posing as a picture.
+    static func address(for source: String) -> URL? {
+        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 2_048,
+              let resolved = URL(string: trimmed, relativeTo: URL(string: "https://\(AO3DownloadPlan.archiveHost)/")),
+              var parts = URLComponents(url: resolved, resolvingAgainstBaseURL: true),
+              let scheme = parts.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              parts.user == nil, parts.password == nil,
+              parts.port == nil || parts.port == (scheme == "http" ? 80 : 443),
+              let host = parts.host?.lowercased(), isPublicName(host)
+        else { return nil }
+        parts.scheme = "https"
+        parts.port = nil
+        parts.fragment = nil
+        if host == AO3DownloadPlan.archiveHost || host.hasSuffix(".\(AO3DownloadPlan.archiveHost)") {
+            guard parts.path.hasPrefix("/images/") else { return nil }
+        }
+        return parts.url
+    }
+
+    private static let localEndings: Set<String> = [
+        "arpa", "corp", "home", "internal", "intranet", "invalid", "lan", "local", "localdomain", "localhost", "test"
+    ]
+
+    private static func isPublicName(_ host: String) -> Bool {
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, !host.contains(":"), let last = labels.last, let first = last.utf8.first,
+              labels.allSatisfy({ !$0.isEmpty })
+        else { return false }
+        // A last part that starts with a digit is a numeric address, however it is written.
+        return !(first >= 0x30 && first <= 0x39) && !localEndings.contains(String(last))
+    }
+
+    // MARK: Files
+
+    /// `<work>.pictures`, beside `<work>.html`.
+    static func folder(besideCopy copy: URL) -> URL {
+        copy.deletingPathExtension().appendingPathExtension("pictures")
+    }
+
+    private static let wantedName = "wanted.json"
+
+    /// The pictures already saved for a copy.
+    static func savedNames(besideCopy copy: URL) -> Set<String> {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder(besideCopy: copy).path)) ?? []
+        return Set(names.filter(isName))
+    }
+
+    /// Makes the folder fit a copy that was just written: a picture it still shows stays,
+    /// one it no longer has goes, and the rest are written down to be fetched. Returns how
+    /// many those are.
+    @discardableResult
+    static func prepare(_ pictures: [Picture], besideCopy copy: URL) throws -> Int {
+        let folder = folder(besideCopy: copy)
+        guard !pictures.isEmpty else {
+            try? FileManager.default.removeItem(at: folder)
+            return 0
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let saved = savedNames(besideCopy: copy)
+        for name in saved.subtracting(pictures.map(\.name)) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+        let wanted = pictures.filter { !saved.contains($0.name) }
+        try setWanted(wanted, besideCopy: copy)
+        return wanted.count
+    }
+
+    /// The pictures still to be fetched, in the order the work shows them.
+    static func wanted(besideCopy copy: URL) -> [Picture] {
+        let file = folder(besideCopy: copy).appendingPathComponent(wantedName)
+        return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Picture].self, from: $0) } ?? []
+    }
+
+    /// Writes only into a folder that is there, so a copy removed meanwhile stays removed.
+    static func setWanted(_ pictures: [Picture], besideCopy copy: URL) throws {
+        let file = folder(besideCopy: copy).appendingPathComponent(wantedName)
+        guard !pictures.isEmpty else {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
+        try JSONEncoder().encode(pictures).write(to: file, options: .atomic)
+    }
+
+    static func save(_ data: Data, as name: String, besideCopy copy: URL) throws {
+        try data.write(to: folder(besideCopy: copy).appendingPathComponent(name), options: .atomic)
+    }
+
+    static func savedBytes(besideCopy copy: URL) -> Int {
+        let folder = folder(besideCopy: copy)
+        return savedNames(besideCopy: copy).reduce(0) { total, name in
+            let file = folder.appendingPathComponent(name)
+            return total + ((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+        }
+    }
+
+    static func remove(besideCopy copy: URL) {
+        try? FileManager.default.removeItem(at: folder(besideCopy: copy))
+    }
+
+    // MARK: Kinds
+
+    /// The kind of picture `data` is, by how it starts and never by what a site calls it.
+    /// Nil for anything else, an SVG (which is a document) included.
+    static func mediaType(of data: Data) -> String? {
+        let start = Array(data.prefix(12))
+        func has(_ bytes: [UInt8], at offset: Int = 0) -> Bool {
+            start.count >= offset + bytes.count && Array(start[offset..<(offset + bytes.count)]) == bytes
+        }
+        if has([0xFF, 0xD8, 0xFF]) { return "image/jpeg" }
+        if has([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) { return "image/png" }
+        if has(Array("GIF87a".utf8)) || has(Array("GIF89a".utf8)) { return "image/gif" }
+        if has(Array("RIFF".utf8)), has(Array("WEBP".utf8), at: 8) { return "image/webp" }
+        if has(Array("ftyp".utf8), at: 4), start.count == 12 {
+            switch String(decoding: start[8..<12], as: UTF8.self) {
+            case "avif", "avis": return "image/avif"
+            case "heic", "heix": return "image/heic"
+            default: return nil
+            }
+        }
+        return nil
+    }
+}
+
+nonisolated extension AO3HTMLPictures {
+    /// Collects the pictures of one download while it is sanitised, and names their files.
+    struct Collector {
+        private(set) var pictures: [Picture] = []
+        private var names: Set<String> = []
+        private let asks: Bool
+        private let saved: Set<String>
+
+        /// `saved` are pictures the copy being replaced already has. They stay, also when
+        /// the setting is off: nothing is asked for them.
+        init(asks: Bool, saved: Set<String> = []) {
+            self.asks = asks
+            self.saved = saved
+        }
+
+        /// No picture is kept. Every one becomes its description.
+        static var off: Collector { Collector(asks: false) }
+
+        /// The file for a picture written as `source`; nil to show its description.
+        mutating func name(forSource source: String) -> String? {
+            guard asks || !saved.isEmpty, let url = AO3HTMLPictures.address(for: source) else { return nil }
+            let name = AO3HTMLPictures.name(for: url)
+            if names.contains(name) { return name }
+            guard asks || saved.contains(name), pictures.count < AO3HTMLPictures.maxPerWork else { return nil }
+            names.insert(name)
+            pictures.append(Picture(name: name, url: url))
+            return name
+        }
+    }
+}

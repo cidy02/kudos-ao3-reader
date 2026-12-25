@@ -700,7 +700,7 @@ struct CommentsView: View {
         return HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
             CompactWorkCover(
                 recipe: saved?.generatedCoverRecipe ?? workSummary.generatedCoverRecipe,
-                epubURL: saved?.hasEPUB == true ? saved?.fileURL : nil,
+                epubURL: saved?.coverArtURL,
                 epubWorkID: saved?.id,
                 coverArtPreference: saved?.coverArtPreferenceRaw,
                 showsInitial: true

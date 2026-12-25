@@ -414,6 +414,11 @@ enum WorkReaderPreparation {
             case let .html(data, updatedAt):
                 let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
                 let chapterCount = try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
+                // Read opens the copy next. Give its pictures a moment, so the first pages
+                // have them; the rest arrive while the reader reads.
+                if forReading {
+                    await AO3HTMLPictureSaver.shared.wait(forWorkID: workUUID, atMost: .seconds(8))
+                }
                 // Deleted or hidden while the file was written: take a new copy back out.
                 // A copy that was already there (Update) stays with a work in Recently
                 // Deleted, as any copy does, so Restore brings it back.

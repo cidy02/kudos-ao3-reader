@@ -2463,6 +2463,7 @@ nonisolated struct KudosBackupSettings: Codable, Equatable {
         "showsZeroStats": .bool,
         "downloadOnSubscribe": .bool,
         "keepsWorksYouRead": .bool,
+        "savesHTMLPictures": .bool,
         "browse.fandoms.groupsVariants": .bool,
         "search.showSummaries": .bool,
         "browse.fandomWorks.showSummaries": .bool,
