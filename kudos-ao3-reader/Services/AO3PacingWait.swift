@@ -92,10 +92,10 @@ nonisolated final class AO3PacingWaitHub: @unchecked Sendable {
         }
     }
 
-    /// Holds every watcher of `key` except the task-local token `pace()` holds
-    /// itself. Returns the generation `endJoinedHolds` releases. A nil key
-    /// (a `pace()` that is not inside a keyed fetch) changes nothing.
-    func beginJoinedHolds(key: String?, excluding: UInt64?) -> UInt64? {
+    /// Holds every watcher of `key`. Returns the generation `endJoinedHolds`
+    /// releases. A nil key (a `pace()` that is not inside a keyed fetch) changes
+    /// nothing: `pace()` holds the task-local token itself then.
+    func beginJoinedHolds(key: String?) -> UInt64? {
         guard let key else { return nil }
         lock.lock()
         defer { lock.unlock() }
@@ -104,7 +104,6 @@ nonisolated final class AO3PacingWaitHub: @unchecked Sendable {
         activeSleep[key] = generation
         var owned: Set<UInt64> = []
         for token in watchers[key] ?? [] {
-            if token == excluding { continue }
             if selfHeld.contains(WatchID(key: key, token: token)) { continue }
             beginHoldLocked(token)
             owned.insert(token)

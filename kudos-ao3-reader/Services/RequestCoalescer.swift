@@ -45,7 +45,15 @@ actor RequestCoalescer<Key: Hashable & Sendable, Value: Sendable> {
     /// that one and returns its result. Throws `CancellationError` if the calling
     /// task is cancelled; the underlying work is cancelled too, but only once no
     /// other caller is still waiting on it.
-    func shared(_ key: Key, _ operation: @Sendable @escaping () async throws -> Value) async throws -> Value {
+    ///
+    /// `onCancelled` runs as soon as this caller is cancelled. The call itself does
+    /// not return then while someone else keeps the work alive, so a `defer` in the
+    /// caller is too late for anything that must stop with the caller.
+    func shared(
+        _ key: Key,
+        onCancelled: @Sendable @escaping () -> Void = {},
+        _ operation: @Sendable @escaping () async throws -> Value
+    ) async throws -> Value {
         // Checked here, in the caller's own task, because nothing downstream can:
         // the unstructured Task below runs its body even if `onCancel` cancels it
         // an actor hop later, and that body claims a pacer slot it never returns
@@ -67,6 +75,7 @@ actor RequestCoalescer<Key: Hashable & Sendable, Value: Sendable> {
             defer { Task { await self.release(key, id: id, task: task) } }
             return try await task.value
         } onCancel: {
+            onCancelled()
             Task { await self.release(key, id: id, task: task, cancelled: true) }
         }
     }
