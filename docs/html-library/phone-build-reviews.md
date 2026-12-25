@@ -1012,6 +1012,36 @@ Undo toast; DownloadQueue tests read the real hold; a one-frame flash of the old
 chapter turn is likely; Bold Text and the font choice aren't applied; macOS doesn't track
 the scroll place.
 
+## Round 20 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 19 and the merge | 0 | 0 | 4 |
+| Whole-branch compile sweep | 1 | 0 | 0 |
+| AO3 requests per action | 0 | 1 | 5 |
+| The reading place as data | 0 | 1 | 5 |
+
+- P0, also reported by the Mac build of 4acecc0: HTMLReaderView.swift used
+  `work.modelContext` without `import SwiftData`, an error under member import visibility.
+  Fixed in d3d9f65. No other changed file lacks an import it uses.
+
+Fixed in 5ab72f3:
+
+- P1: an HTML place's progress was worked out against the copy's chapter count but shown
+  against AO3's, so a work in progress whose copy was behind read as further along (up to
+  "100%"). It now counts against the larger of the two.
+- P1: every download whose menu listed EPUB sent an EPUB GET sure to fail while AO3 has EPUB
+  off. After one refusal, downloads go straight to HTML for six hours.
+- P2: caught up needs the last chapter read to its end; EPUB-place seeding only keeps an
+  in-chapter place from a chapter; fewer chapters clamp the place; Clear Reading Positions
+  sees a place at the top of About This Work; the card label has no EPUB fallback; the
+  unfinished-download footer holds during a run; the registered-users hint fits one work;
+  the orphan flow keeps a gap between works.
+
+Left (P2): a series download's new record and Want to Read re-read the work page the plan
+already read; signed-in adult chaptered works send a third page GET; a requeued item after a
+429 re-reads its page.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
