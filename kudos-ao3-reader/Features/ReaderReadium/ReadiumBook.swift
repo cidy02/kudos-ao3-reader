@@ -63,6 +63,13 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// Bumped on every `open` so a stale first-page safety timeout from a prior
     /// open (font reload / re-open) cannot lift the skeleton early.
     private var firstPagePresentationGeneration = 0
+    /// Bumped at the start of every `open`. An open that is no longer the latest,
+    /// or that was cancelled before the new spread exists, must not keep writing
+    /// and must not leave the presented page cleared.
+    private var openGeneration = 0
+    /// Forward edge tap or key. The view sets this to the same end-card decision
+    /// as the swipe. Nil turns the page.
+    var consumeForwardPageTurn: (() -> Bool)?
     /// Flat table of contents (falls back to the reading order / spine).
     private(set) var toc: [ReadiumShared.Link] = []
     /// The full spine, in reading order — kept so synthesized `ReaderSection`s
@@ -79,11 +86,6 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     private(set) var sectionsGeneration = 0
     private(set) var currentLocator: Locator?
 
-    /// The end-of-chapter card's late ratio correction (T-578) rewrites the last settle into prose coordinates;
-    /// the setter stays private to this type.
-    func adoptChapterEndCorrectedLocator(_ locator: Locator) {
-        currentLocator = locator
-    }
     /// Bumped on every navigator-resolved `locationDidChange` that passes the
     /// ingestion gate; 0 until the first real settle after open (the seeded
     /// persisted locator does not count).
@@ -263,6 +265,31 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     @ObservationIgnored private var pendingStandardGeometry: PendingStandardGeometry?
     var pageBoxChromeSafeBottom: CGFloat { pageBoxGeometry.safeInsets.bottom }
 
+    /// Hold the tab's margin even before arrival. Changing page height in response
+    /// to the last page would move the very line that triggered the tab.
+    private(set) var endTabHeight: CGFloat = 44
+    nonisolated static let minimumSeekHeight: CGFloat = 54
+    private(set) var speechSeekHeight = ReadiumBook.minimumSeekHeight
+
+    func setEndTabHeight(_ height: CGFloat) {
+        guard height != endTabHeight else { return }
+        endTabHeight = height
+        if navigator != nil { relayoutPageBox() }
+    }
+
+    func setSpeechSeekHeight(_ height: CGFloat) {
+        let measured = ceil(height)
+        // Relayout replaces a wrapped page/time line with a short measuring label.
+        // Shrinking to that label would immediately trigger another relayout.
+        guard measured > speechSeekHeight else { return }
+        speechSeekHeight = measured
+        if showsSpeechBar { relayoutPageBox() }
+    }
+
+    var pageFooterHeight: CGFloat {
+        endTabHeight + max(pageBoxChromeSafeBottom, heldSpeechBarHeight ?? speechBarHeight)
+    }
+
     /// Read Aloud's bar is up: the page ends above it.
     private(set) var showsSpeechBar = false
     @ObservationIgnored private var speechBarTask: Task<Void, Never>?
@@ -272,7 +299,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// A row of 44 pt buttons and a little air.
     nonisolated static let speechBarRowHeight: CGFloat = 48
     var speechBarHeight: CGFloat {
-        showsSpeechBar ? Self.speechBarHeight(safeBottom: pageBoxChromeSafeBottom) : 0
+        showsSpeechBar ? Self.speechBarHeight(safeBottom: pageBoxChromeSafeBottom, seek: speechSeekHeight) : 0
     }
 
     @ObservationIgnored private(set) var pageBoxRemeasureTask: Task<Void, Never>?
@@ -328,11 +355,11 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     var onReachedPublicationEnd: (() -> Void)?
     /// Hands web links in EPUB content to the app's in-app Browse tab.
     var onOpenExternalURL: ((URL) -> Void)?
-    /// Routes Kudos-only action links (`kudos-chapter-end://...`) from the
-    /// in-chapter end-of-chapter card to the reader's native Comment / Kudos flows.
-    var onChapterEndAction: ((ReaderChapterEndAction) -> Void)?
-    /// Shared kudos/accent/content-ratio state for the in-chapter end-of-chapter card.
-    @ObservationIgnored var chapterEndState = ReaderChapterEndBookState()
+    var endCard = ReaderEndState()
+    /// Copy of the view's `allowsEndCard`. `onChange` writes it, including the
+    /// first value. The forward-key closure reads it at the press: the view that
+    /// closure kept does not see a later `remote`, and that change does not reload.
+    @ObservationIgnored var endCardAllowed = true
 
     /// Fraction through the whole publication (0...1), when known.
     var totalProgression: Double? {
@@ -634,6 +661,14 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         return (chapter: chapterRemaining, work: workRemaining)
     }
 
+    /// Page already on screen for this file. Nil before the first spread, and nil when
+    /// `fileURL` is a different EPUB, so a navigator recreate (card setting, fonts,
+    /// privacy gate) cannot resume another work at this locator.
+    func locatorForSameFileReload(of fileURL: URL) -> Locator? {
+        guard hasPresentedFirstPage, openingFileURL == fileURL else { return nil }
+        return locatorForProgressFlush
+    }
+
     /// Opens the work's EPUB and builds the navigator at `initialLocator` with the
     /// given configuration (preferences + custom-font declarations). The file
     /// already lives in the app sandbox, so (unlike the POC) it's opened in place.
@@ -642,7 +677,20 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// chapter from the old WKWebView reader). Intra-chapter offset isn't recovered.
     func open(fileURL: URL, initialLocator: Locator?, fallbackSpineIndex: Int? = nil,
               config: EPUBNavigatorViewController.Configuration,
-              chapterEnd: ReaderChapterEndWorkContext? = nil) async {
+              hideTrailingEndNotes: Bool = false) async {
+        if Task.isCancelled { return }
+        openGeneration &+= 1
+        let snapshot = OpenSnapshot(
+            generation: openGeneration,
+            openingFileURL: openingFileURL,
+            hasPresentedFirstPage: hasPresentedFirstPage,
+            hasPresentedReadablePage: hasPresentedReadablePage,
+            phase: phase,
+            currentLocator: currentLocator,
+            navigator: navigator,
+            publication: publication,
+            endCard: endCard
+        )
         if openingFileURL != fileURL {
             openingFileURL = fileURL
             hasPresentedReadablePage = false
@@ -657,7 +705,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         resetTurnAutoHideForOpen()
         navigator = nil
         lastSubmittedPreferences = nil
-        chapterEndState.reset(for: chapterEnd)
+        endCard = ReaderEndState()
         hasPresentedFirstPage = false
         firstPagePresentationGeneration += 1
         let presentationGeneration = firstPagePresentationGeneration
@@ -668,16 +716,24 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         isDismissInteractionActive = false
         isDismissExitLatched = false
         #if DEBUG
+        // The hold returns with the cleared state still in place. A cancelled
+        // open restores only after the hold releases it back to this function.
         if let hold = Self.openHoldForTests, await hold(self, fileURL) { return }
         #endif
+        if stopOpenIfSupersededOrCancelled(snapshot) { return }
         do {
             let publication = try await ReadiumPublicationLoader.openEPUB(
-                at: fileURL, chapterEnd: chapterEnd
+                at: fileURL, hideTrailingEndNotes: hideTrailingEndNotes
             )
+            if stopOpenIfSupersededOrCancelled(snapshot) { return }
+            // A saved locator is already in this chapter's coordinates. Do not scale it:
+            // the native card is not part of the resource, and positions written while the
+            // old in-book card was showing were normalised before they were stored.
             var initial = initialLocator
             if initial == nil, let index = fallbackSpineIndex,
                publication.readingOrder.indices.contains(index) {
                 initial = await publication.locate(publication.readingOrder[index])
+                if stopOpenIfSupersededOrCancelled(snapshot) { return }
             }
             let navigator = try EPUBNavigatorViewController(
                 publication: publication,
@@ -700,6 +756,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
                 )
             }
             let tocLinks = await (try? publication.tableOfContents().get()) ?? []
+            if stopOpenIfSupersededOrCancelled(snapshot) { return }
             self.navigator = navigator
             self.publication = publication
             // Seed with the navigator's opening preferences so closing an unchanged
@@ -714,8 +771,10 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             highlightTapsInstalled = false
             readingOrder = publication.readingOrder
             toc = tocLinks.isEmpty ? readingOrder : tocLinks
-            positionsByReadingOrder = await (try? publication.positionsByReadingOrder().get()) ?? []
+            // The first viewport can already be a chapter end while positions load.
             sections = Self.buildSections(toc: toc, readingOrder: readingOrder)
+            positionsByReadingOrder = await (try? publication.positionsByReadingOrder().get()) ?? []
+            if stopOpenIfSupersededOrCancelled(snapshot) { return }
             // Seed locator for chapter/percent; page line waits for swipe-scale measure.
             // Do **not** set `hasPresentedFirstPage` here — seeding is not a rendered
             // spread. Readium still shows its centered activity indicator until the
@@ -735,11 +794,50 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             #endif
             Log.epub.info("Opened EPUB (Readium): \(self.toc.count) TOC entries")
         } catch {
+            // A cancelled recreate is not a broken book. Setting the page presented
+            // here, with no locator, is what lets the next toggle treat the deep
+            // link as a first open.
+            if stopOpenIfSupersededOrCancelled(snapshot, forceCancel: error is CancellationError) {
+                return
+            }
             // Nothing to wait for — drop the skeleton so the failure UI can show.
             hasPresentedFirstPage = true
             phase = .failed(error.localizedDescription)
             Log.epub.error("Couldn't open EPUB (Readium): \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Page that was on screen when `open` started. Restored if that open is
+    /// cancelled before a newer one owns the book.
+    private struct OpenSnapshot {
+        var generation: Int
+        var openingFileURL: URL?
+        var hasPresentedFirstPage: Bool
+        var hasPresentedReadablePage: Bool
+        var phase: Phase
+        var currentLocator: Locator?
+        var navigator: EPUBNavigatorViewController?
+        var publication: Publication?
+        var endCard: ReaderEndState
+    }
+
+    /// True when this open must stop. A newer open owns the book and is left
+    /// untouched. A cancelled open that is still the latest one puts the page
+    /// it cleared back, so the reader is not left half-reset.
+    private func stopOpenIfSupersededOrCancelled(
+        _ snapshot: OpenSnapshot, forceCancel: Bool = false
+    ) -> Bool {
+        guard snapshot.generation == openGeneration else { return true }
+        guard Task.isCancelled || forceCancel else { return false }
+        openingFileURL = snapshot.openingFileURL
+        hasPresentedFirstPage = snapshot.hasPresentedFirstPage
+        hasPresentedReadablePage = snapshot.hasPresentedReadablePage
+        phase = snapshot.phase
+        currentLocator = snapshot.currentLocator
+        navigator = snapshot.navigator
+        publication = snapshot.publication
+        endCard = snapshot.endCard
+        return true
     }
 
     /// If Readium never delivers `locationDidChange` (corrupt resource, stuck
@@ -828,19 +926,24 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         _ positions: [[Locator]],
         current: Locator?,
         visualPage: Int? = nil,
-        visualPageCount: Int? = nil
+        visualPageCount: Int? = nil,
+        presentedFileURL: URL? = nil
     ) {
         positionsByReadingOrder = positions
         currentLocator = current
         self.visualPage = visualPage
         self.visualPageCount = visualPageCount
         pageBarReady = visualPage != nil && visualPageCount != nil
+        if let presentedFileURL {
+            openingFileURL = presentedFileURL
+            hasPresentedFirstPage = true
+            hasPresentedReadablePage = true
+        }
     }
 
     private var pendingDebugGoToEnd = false
 
-    /// `shot:readerchapterend`: the last page of the first story chapter, where the
-    /// in-chapter end-of-chapter card sits with chrome hidden.
+    /// `shot:readerchapterend`: the last page of the first story chapter with chrome hidden.
     func goToFirstChapterEndForDebug() {
         chromeHidden = true
         markFirstPagePresentedIfNeeded()
@@ -863,6 +966,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         chromeHidden = false
         markFirstPagePresentedIfNeeded()
         isAtPublicationEnd = true
+        endCard.arrive(at: .publication)
         guard let last = readingOrder.last, navigator != nil else {
             pendingDebugGoToEnd = true
             return
@@ -879,6 +983,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
                 chromeHidden = false
                 markFirstPagePresentedIfNeeded()
                 isAtPublicationEnd = true
+                endCard.arrive(at: .publication)
             }
         }
     }
@@ -934,7 +1039,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
 
     // MARK: EPUBNavigatorDelegate
 
-    func navigator(_ nav: Navigator, locationDidChange rawLocator: Locator) {
+    func navigator(_ nav: Navigator, locationDidChange locator: Locator) {
         // Belt-and-braces sweep after a page settles. Creation-time wrap
         // is the setter hook in ReaderWebIsolation.
         if let view = navigator?.view {
@@ -953,7 +1058,6 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         // A pre-jump echo must not become the resume point or clear the page bar.
         // Checked before any settle side effect. The heard chapter stays in
         // `speechNavigation` until this locator is the target, or the user navigates.
-        let locator = normalizedLocatorForChapterEnd(rawLocator)
         if speechNavigation.noteLocationDidChange(locator) { return }
         // Hiding on a turn is reported by the input paths (edge tap / key / page-turner,
         // committed drag, trackpad Slide), never inferred from a settle (T-562f).
@@ -962,20 +1066,13 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         // First post-open settle: the spread has painted enough for Readium to
         // report a location — lift the skeleton that was covering its spinner.
         markFirstPagePresentedIfNeeded()
-        // The content-ratio message often arrives after this settle. Keeping the
-        // pre-normalization locator (of an accepted settle, past the speech-echo check)
-        // lets that message rewrite the saved place once, instead of scaling twice.
-        chapterEndState.lastRawLocator = rawLocator
-        let rawProgression = rawLocator.locations.progression
         let previousHref = currentLocator.map { ReaderSectionBuilder.hrefKey($0.href.string) }
         let newHref = ReaderSectionBuilder.hrefKey(locator.href.string)
         if previousHref != newHref {
             // Chapter / resource turn: hide page line until the new resource is
             // measured twice. Do not rewrite digits from intermediate locators.
-            chapterEndState.lastRawLocatorProgression = rawProgression
             clearVisualPageMetrics()
             schedulePageBarRemeasure()
-            syncChapterEndDOMStateIfNeeded()
         } else if pageBarReady, !isScrubbing {
             // Update the page digit right away from leading-edge progression on
             // settled paged turns (e.g. edge tap / key where Readium's transitioning
@@ -984,20 +1081,16 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             // because `scrollHeight / viewportHeight` is not an integer.
             if isPaged, !scrollInteracting,
                let vCount = visualPageCount, vCount > 0,
-               let prog = rawProgression, prog.isFinite,
-               prog != chapterEndState.lastRawLocatorProgression {
+               let prog = locator.locations.progression, prog.isFinite,
+               prog != currentLocator?.locations.progression {
                 let derivedPage = ReaderPageMetrics.pageFromLeadingProgression(prog, pageCount: vCount)
                 publishPageBar(page: derivedPage, pageCount: vCount, allowShrink: false)
             }
-            chapterEndState.lastRawLocatorProgression = rawProgression
             scheduleSettledPageDigitRefresh()
         } else if !pageBarReady, !isScrubbing, pageBoxRemeasureTask == nil {
             // A late first layout can outlive the bounded opening samples. A
             // real same-chapter settle must recover the bar, not leave it dead.
-            chapterEndState.lastRawLocatorProgression = rawProgression
             schedulePageBarRemeasure()
-        } else {
-            chapterEndState.lastRawLocatorProgression = rawProgression
         }
         currentLocator = locator
         settledLocationCount += 1
@@ -1317,14 +1410,19 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         return result
     }
 
-    /// True-end completion check only. Readium updates `viewport` with
-    /// `currentLocation`; we derive a boolean and only publish it when the
-    /// end state flips so scrolled settles don't invalidate SwiftUI for free.
-    /// Rising-edge only for `onReachedPublicationEnd`.
+    /// Arrival offers the tab. Only the exact publication end may finish a work.
     func navigator(_: any ViewportObservingNavigator, viewportDidChange viewport: NavigatorViewport?) {
         // Same freeze/exit gate as locator — dismiss must not flip completion.
         guard !isLocatorIngestionBlocked else { return }
         let atEnd = ReadiumReaderCompletion.isAtEnd(viewport: viewport, readingOrder: readingOrder)
+        let boundary = ReaderEndState.Boundary.resolve(
+            atPublicationEnd: atEnd,
+            endingSpineIndex: ReadiumReaderCompletion.endingSpineIndex(viewport: viewport, readingOrder: readingOrder),
+            sections: sections
+        )
+        if boundary != endCard.boundary {
+            endCard.arrive(at: boundary, scrubbing: isScrubbing)
+        }
         let wasAtEnd = isAtPublicationEnd
         if atEnd != wasAtEnd {
             isAtPublicationEnd = atEnd
@@ -1351,13 +1449,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         phase = .failed(error.localizedDescription)
     }
 
-    /// Readium's default implementation opens every external URL in the system
-    /// browser. Intercept Kudos-only chapter-end action URLs first, keep HTTP(S)
-    /// links inside Kudos, and preserve system behavior for schemes like `mailto:`.
+    /// Keep HTTP(S) in Kudos and preserve system behavior for schemes like mailto.
     func navigator(_: Navigator, presentExternalURL url: URL) {
-        if routeChapterEndActionURL(url) {
-            return
-        }
         if !routeWebURLToBrowse(url) {
             UIApplication.shared.open(url)
         }
@@ -1503,12 +1596,6 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         controller.addUserScript(WKUserScript(
             source: visualPageSource, injectionTime: .atDocumentEnd, forMainFrameOnly: false
         ))
-        let ratioSource = ReaderChapterEndProgress.contentRatioUserScript(
-            handlerName: VisualPageMessageBridge.handlerName
-        )
-        controller.addUserScript(WKUserScript(
-            source: ratioSource, injectionTime: .atDocumentEnd, forMainFrameOnly: false
-        ))
     }
 
     /// Encodes a string as a JavaScript literal via JSON, so quotes, newlines and
@@ -1547,7 +1634,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             viewHeight: height,
             safeTop: pageBoxGeometry.safeInsets.top + Self.topBarReserve(for: hostRegions),
             safeBottom: pageBoxGeometry.safeInsets.bottom,
-            reserve: isPagedReadingMode ? heldSpeechBarHeight ?? speechBarHeight : 0,
+            reserve: isPagedReadingMode ? pageFooterHeight : 0,
             lineHeight: CGFloat(renderedLineHeightPoints),
             // The live horizontal gutter, so bottom breathing room tracks the
             // margin the reader is actually rendering with (Customize → Margins).
@@ -1641,8 +1728,10 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     }
 
     /// Read Aloud's bar: the row, and the home indicator's strip less the air above the row.
-    nonisolated static func speechBarHeight(safeBottom: CGFloat) -> CGFloat {
-        speechBarRowHeight + max(minimumBottomInset, safeBottom - 10)
+    nonisolated static func speechBarHeight(
+        safeBottom: CGFloat, seek: CGFloat = minimumSeekHeight
+    ) -> CGFloat {
+        speechBarRowHeight + seek + max(minimumBottomInset, safeBottom - 10)
     }
 
     /// Legacy name kept for existing page-box tests. Bottom snap with
@@ -1845,13 +1934,6 @@ private final class VisualPageMessageBridge: NSObject, WKScriptMessageHandler {
         guard message.name == Self.handlerName,
               let body = message.body as? [String: Any]
         else { return }
-        if let ratio = (body["contentRatio"] as? Double)
-            ?? (body["contentRatio"] as? NSNumber)?.doubleValue,
-           let href = body["href"] as? String {
-            Task { @MainActor [weak book] in
-                book?.recordChapterContentRatio(ratio, forHref: href)
-            }
-        }
         let page = (body["page"] as? Int)
             ?? (body["page"] as? NSNumber)?.intValue
         let pageCount = (body["pageCount"] as? Int)
@@ -1948,6 +2030,7 @@ extension ReadiumBook {
         guard shows != showsSpeechBar else { return }
         speechBarTask?.cancel()
         let height = speechBarHeight
+        if shows { speechSeekHeight = Self.minimumSeekHeight }
         showsSpeechBar = shows
         guard let navigator, isPagedReadingMode else {
             relayoutPageBox()
@@ -2002,7 +2085,7 @@ extension ReadiumBook {
 
     /// Keeps the first character (or picture) on the page as a live range, which the new
     /// layout moves, and returns the chapter's href. A share of the chapter would not do:
-    /// its last page is never full, and the end-of-chapter card has pages of its own.
+    /// its last page may be only partly full.
     private static let notePageStartScript = """
     (function () {
       const range = document.createRange();
@@ -2034,7 +2117,7 @@ extension ReadiumBook {
     })();
     """
 
-    /// The text on the page, without the end-of-chapter card, which the voice doesn't read.
+    /// The text on the page for Read Aloud.
     func pageText() async -> ReaderPageText? {
         let top = isPagedReadingMode ? 0
             : pageBoxChromeSafeTop - pageBoxCutoutTop + Self.topBarReserve(for: hostRegions)
@@ -2064,7 +2147,6 @@ extension ReadiumBook {
           let last = null;
           while (nodes.nextNode()) {
             const node = nodes.currentNode;
-            if (node.parentElement.closest('#\(ReaderChapterEndHTML.sectionID)')) { break; }
             range.selectNodeContents(node);
             if (!node.data.trim() || !range.getClientRects().length) { continue; }
             if (!isOnPage()) { if (last) { break; } else { continue; } }
@@ -2092,7 +2174,7 @@ extension ReadiumBook {
         guard let navigator, let mediaType = currentLocator?.mediaType, let url = AnyURL(string: href),
               case let .success(value) = await navigator.evaluateJavaScript("""
               [readium.link.href, Math.abs(kudosPageStart()) * window.innerWidth
-                / document.scrollingElement.scrollWidth / kudosContentRatio()];
+                / document.scrollingElement.scrollWidth];
               """),
               let found = value as? [Any], found.first as? String == href,
               let progression = (found.last as? NSNumber)?.doubleValue, progression.isFinite,
@@ -2100,10 +2182,9 @@ extension ReadiumBook {
         else { return }
         let place = Locator(
             href: url, mediaType: mediaType,
-            locations: Locator.Locations(progression: ReaderChapterEndProgress.progressionForRestore(progression))
+            locations: Locator.Locations(progression: min(1, max(0, progression)))
         )
-        // Readium takes the jump, or not, as with any other, but can't reach the card, and
-        // can take the card for text and think it is there already: the column is ours.
+        // Restore the exact column of the live range after the reflow.
         guard await navigate(to: place) else { return }
         _ = await navigator.evaluateJavaScript("""
         document.scrollingElement.scrollTo({ left: kudosPageStart() * window.innerWidth, behavior: 'instant' });
@@ -2144,6 +2225,9 @@ extension ReadiumBook {
             },
             onEndUserTurn: { [weak self] token, moved in
                 self?.endExplicitUserTurn(token, moved: moved)
+            },
+            consumeForward: { [weak self] in
+                self?.consumeForwardPageTurn?() ?? false
             }
         )
     }

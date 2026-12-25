@@ -11,11 +11,28 @@ import UIKit
 
 // MARK: - Primitives
 
+private struct SkeletonPageKey: EnvironmentKey {
+    static let defaultValue: ReaderPageColors? = nil
+}
+
+extension EnvironmentValues {
+    /// Set by reader skeletons so their bars follow the page the reader paints,
+    /// custom paper included. Nil everywhere else, which uses the app theme.
+    var skeletonPage: ReaderPageColors? {
+        get { self[SkeletonPageKey.self] }
+        set { self[SkeletonPageKey.self] = newValue }
+    }
+}
+
 /// A rounded wireframe block. `width: nil` fills the available width.
 struct SkeletonBlock: View {
     var height: CGFloat = 12
     var width: CGFloat?
     var cornerRadius: CGFloat = 6
+
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+    @Environment(\.skeletonPage) private var skeletonPage
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         // `idealWidth` + `maxWidth`, not a hard `.frame(width:)` and not a bare
@@ -33,9 +50,27 @@ struct SkeletonBlock: View {
         //     overlapped the neighbouring one. `maxWidth` with no `minWidth`
         //     lets it shrink.
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(.quaternary)
+            .fill(Self.fill(
+                page: skeletonPage,
+                theme: themeManager?.appTheme,
+                increaseContrast: contrast == .increased
+            ))
             .frame(height: height)
             .frame(idealWidth: width, maxWidth: width ?? .infinity, alignment: .leading)
+    }
+
+    /// A reader skeleton pins its own page. Every other surface uses the app theme's
+    /// tone, or a neutral primary wash when no theme is in the environment
+    /// (a sizing test renders the block on its own). Increase Contrast steps the
+    /// wash the same direction as `ReaderTheme.skeletonFill`.
+    static func fill(page: ReaderPageColors? = nil, theme: ReaderTheme?, increaseContrast: Bool) -> Color {
+        if let page {
+            return page.skeletonFill(increaseContrast: increaseContrast)
+        }
+        if let theme {
+            return theme.skeletonFill(increaseContrast: increaseContrast)
+        }
+        return Color.primary.opacity(increaseContrast ? 0.22 : 0.12)
     }
 }
 
@@ -53,18 +88,36 @@ struct SkeletonTextLine: View {
 
 private struct SkeletonShimmer: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.skeletonPulseClock) private var sharedClock
     @State private var dim = false
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
-            .opacity(reduceMotion ? 0.85 : (dim ? 0.5 : 0.9))
-            .animation(
-                reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: true),
-                value: dim
-            )
-            .onAppear { dim = true }
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
+        if let sharedClock {
+            // One clock for every block inside a handoff. The pulse stops when
+            // that handoff freezes the clock. Screens not on a handoff keep the
+            // per-view animation below until they move over.
+            content
+                .opacity(SkeletonPulse.opacity(
+                    now: sharedClock.now,
+                    startedAt: sharedClock.startedAt,
+                    frozen: sharedClock.frozen,
+                    reduceMotion: sharedClock.reduceMotion
+                ))
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        } else {
+            content
+                .opacity(reduceMotion ? 0.85 : (dim ? 0.5 : 0.9))
+                .animation(
+                    reduceMotion ? nil : .easeInOut(duration: SkeletonHandoffTiming.pulsePeriod)
+                        .repeatForever(autoreverses: true),
+                    value: dim
+                )
+                .onAppear { dim = true }
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -373,6 +426,8 @@ struct FandomRowSkeleton: View {
 /// status bar on top, home indicator on bottom — rather than relying on parent
 /// insets that may be zero.
 struct ReaderPageSkeleton: View {
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+
     static let headingHeight: CGFloat = 22
     static let lineHeight: CGFloat = 13
     static let lineSpacing: CGFloat = 9
@@ -408,6 +463,7 @@ struct ReaderPageSkeleton: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .skeletonShimmer()
+        .environment(\.skeletonPage, themeManager?.readerPage)
     }
 
     /// Window safe-area top/bottom. Parent readers may zero SwiftUI safe regions
@@ -465,18 +521,19 @@ struct ReaderPageSkeleton: View {
 }
 
 /// Full-screen reader open/restore/download placeholder: page skeleton on the
-/// **reader** theme background (not `.systemBackground`, which flashes Light/Dark
-/// OLED black under Sepia and other reader themes during the push handoff).
+/// **reader** page colour, custom paper included (not `.systemBackground`, which
+/// flashes Light/Dark OLED black under Sepia and other reader themes during the
+/// push handoff).
 struct ReaderOpeningSkeleton: View {
     @Environment(ThemeManager.self) private var themeManager
     var accessibilityLabel: String = "Opening"
 
-    private var theme: ReaderTheme { themeManager.readerTheme }
+    private var page: ReaderPageColors { themeManager.readerPage }
 
     var body: some View {
         ReaderPageSkeleton()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.backgroundColor)
+            .background(page.background)
             // Full-bleed on purpose. `ReaderPageSkeleton` pads from the *window*
             // safe area itself, which is right inside the reader (the peel host
             // sets `host.safeAreaRegions = []`) but would be a second inset on top
@@ -484,7 +541,7 @@ struct ReaderOpeningSkeleton: View {
             // and stopped ~34pt short. Matching the reader's full-bleed page box
             // means one skeleton renders identically on both paths.
             .ignoresSafeArea()
-            .preferredColorScheme(theme.colorScheme)
+            .preferredColorScheme(page.colorScheme)
             #if os(iOS)
             .navigationBarBackButtonHidden(true)
             .toolbar(.hidden, for: .navigationBar)
@@ -497,6 +554,8 @@ struct ReaderOpeningSkeleton: View {
 /// Glass bottom-card wireframe so reader chrome layout is stable while the EPUB
 /// opens and before the first locator arrives (page / time / work lines).
 struct ReaderPositionCardSkeleton: View {
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+
     var body: some View {
         VStack(spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
@@ -515,6 +574,7 @@ struct ReaderPositionCardSkeleton: View {
         .frame(maxWidth: .infinity)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
         .skeletonShimmer()
+        .environment(\.skeletonPage, themeManager?.readerPage)
         .accessibilityHidden(true)
     }
 }

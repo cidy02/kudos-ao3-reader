@@ -27,7 +27,8 @@ struct DebugShotRouteTests {
             "availability", "pairing", "revokedevice", "backupimport", "aboutkudos",
             "authorbookmarks", "readerspeech", "libfilter", "libselect", "remoteselect",
             "expandrow", "searchfilters", "collectionaddworks", "libedit", "sortby",
-            "readerend", "readercaughtup", "readerchapterend", "welcome", "protectlibrary", "recentlydeleted",
+            "readerend", "readercaughtup", "readerchapterend", "readerchapterendnote",
+            "welcome", "protectlibrary", "recentlydeleted",
             "chsettings", "challenge",
             // T-529 Sort New; not in A82's list.
             "sortnew",
@@ -38,7 +39,7 @@ struct DebugShotRouteTests {
             // S5 posting sheets (wave 56); not in A82's list.
             "studiopostchapter", "studiopostnew", "studioeditor",
         ]
-        #expect(names.count == 97)
+        #expect(names.count == 98)
         for name in names {
             #expect(DebugShots.byName[name] != nil)
             #expect(!DebugShots.byName[name]!.route.isEmpty)

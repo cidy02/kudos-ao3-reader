@@ -40,7 +40,9 @@ enum ReadiumReaderCompletion {
     /// The reading-order index of the visible resource whose trailing edge rests at its own
     /// end (within `chapterEndTolerance`), or nil. The chapter-end card's trigger.
     static func endingSpineIndex(viewport: NavigatorViewport?, readingOrder: [ReadiumShared.Link]) -> Int? {
-        guard let viewport else { return nil }
+        // Avoid normalizing an entire spine on every intermediate scroll sample.
+        guard let viewport, let last = viewport.resources.last,
+              last.progression.upperBound >= 1.0 - chapterEndTolerance else { return nil }
         return endingSpineIndex(
             visible: viewport.resources.map { ($0.href.normalized.string, $0.progression.upperBound) },
             readingOrderHrefs: readingOrder.map { $0.url().normalized.string }

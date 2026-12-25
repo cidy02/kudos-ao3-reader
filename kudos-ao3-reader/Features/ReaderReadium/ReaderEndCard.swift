@@ -1,11 +1,8 @@
 import SwiftData
 import SwiftUI
 
-/// The end of a work (board 34, T-496).
-///
-/// Complete: "The End", the title, "Read in 1 h 20 min over 3 evenings · moved to Finished" (when finished),
-/// Give Kudos (with a given state), Comment, Bookmark, then "Up next in <queue>" with Start.
-/// WIP: "You're caught up", the title, "Read in 1 h 20 min", Give Kudos, Comment, Bookmark.
+/// One native card for all three stops. The iOS reader supplies the surrounding glass
+/// and controls. The legacy Mac reader keeps its standalone presentation.
 struct ReaderEndCard: View {
     let title: String
     var isComplete: Bool = true
@@ -27,8 +24,7 @@ struct ReaderEndCard: View {
     /// Cap on the card's height (the reader passes what the screen can spare). Past it the content
     /// scrolls inside the card, so no action is ever off-screen at a large text size.
     var maxHeight: CGFloat? = nil
-    /// Offers Subscribe on a WIP (needs an AO3 page, like Kudos). Once subscribed the filled
-    /// button becomes Give Kudos and Subscribe moves into the row as "Subscribed".
+    /// Offers Subscribe on a WIP with an AO3 page.
     var offersSubscribe: Bool = false
     var isSubscribed: Bool = false
     var subscribeEnabled: Bool = true
@@ -40,9 +36,169 @@ struct ReaderEndCard: View {
 
     @Environment(\.accentFill) private var fill
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(macOS)
     @State private var gaveKudos = false
+    #endif
     @ScaledMetric(relativeTo: .title) private var headingSize: CGFloat = 30
 
+    /// "Read in 1 h 20 min over 3 evenings · moved to Finished", or nil when there is nothing to say.
+    var subtitle: String? {
+        ReaderEndOfWorkFacts.subtitle(
+            durationSeconds: log.durationSeconds, isFinished: isFinished, readingDays: log.readingDays
+        )
+    }
+
+    #if os(iOS)
+    var chapter: Chapter?
+    var onNextChapter: (Int) -> Void = { _ in }
+
+    struct Chapter {
+        let end: ReaderChapterEndFacts.ChapterEnd
+        let facts: String
+        let nextTitle: String
+        let nextTime: String?
+        let note: String?
+    }
+
+    private var kind: ReaderEndState.Kind {
+        let boundary = chapter.map { ReaderEndState.Boundary.chapter($0.end) } ?? .publication
+        return boundary.kind(isComplete: isComplete, copyBehind: copyBehind)
+    }
+
+    private var facts: String? {
+        if let chapter { return chapter.facts }
+        return latestChapterLine ?? subtitle
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            VStack(spacing: 4) {
+                if chapter == nil {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondaryInk)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
+                }
+                Text(kind.heading)
+                    .font(.system(size: headingSize, weight: .semibold, design: .serif))
+                    .accessibilityAddTraits(.isHeader)
+                if let facts {
+                    Text(facts)
+                        .font(.footnote)
+                        .foregroundStyle(.secondaryInk)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+
+            if let note = chapter?.note {
+                ReaderChapterEndNote(note: note)
+            }
+            reactions
+            continuation
+        }
+    }
+
+    private var reactions: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            if showsAO3Actions {
+                ReaderEndSecondaryButton(
+                    title: kudosGiven ? ReaderEndCopy.kudosButtonTitle(given: true) : "Kudos",
+                    systemImage: kudosGiven ? "heart.fill" : "heart",
+                    label: ReaderEndCopy.kudosButtonTitle(given: kudosGiven),
+                    isEnabled: kudosEnabled && !kudosGiven,
+                    isSelected: kudosGiven,
+                    action: onKudos
+                )
+                ReaderEndSecondaryButton(
+                    title: "Comment", systemImage: "bubble.left",
+                    label: chapter.map { "Comment on chapter \($0.end.storyChapter)" } ?? "Comment",
+                    action: onComment
+                )
+            }
+            if let onBookmark {
+                ReaderEndSecondaryButton(
+                    title: ReaderEndCopy.bookmarkButtonTitle(isAO3: showsAO3Actions, isBookmarked: isBookmarked),
+                    systemImage: isBookmarked ? "bookmark.fill" : "bookmark",
+                    label: ReaderEndCopy.bookmarkAccessibilityLabel(
+                        isAO3: showsAO3Actions, isBookmarked: isBookmarked
+                    ),
+                    isEnabled: bookmarkEnabled, isSelected: isBookmarked, action: onBookmark
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var continuation: some View {
+        switch kind.target(
+            hasQueue: upNext != nil, canSubscribe: offersSubscribe && showsAO3Actions, subscribed: isSubscribed
+        ) {
+        case let .nextChapter(index):
+            if let chapter {
+                goOn(title: chapter.nextTitle, detail: chapter.nextTime ?? "Next chapter") {
+                    onNextChapter(index)
+                }
+                .accessibilityHint("Goes to the next chapter")
+            }
+        case .subscribe:
+            goOn(title: "Subscribe", detail: "New chapters appear on Home.", action: onSubscribe)
+                .disabled(!subscribeEnabled)
+        case .queue:
+            if let upNext, let onStartNextWork {
+                let next = upNext.nextWork
+                let meta = ReaderEndOfWorkFacts.nextWorkMeta(author: next.author, wordCount: next.wordCount)
+                goOn(
+                    title: next.title, detail: meta, queue: upNext.queueName, work: next
+                ) { onStartNextWork(next) }
+                .accessibilityHint("Starts the next work")
+            }
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func goOn(
+        title: String, detail: String, queue: String? = nil, work: SavedWork? = nil, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                if let work {
+                    WorkStatusIconGrid(
+                        rating: work.rating.isEmpty ? nil : work.rating,
+                        categories: work.workCategories, warnings: work.workWarnings,
+                        completion: work.completionStatus, tileSize: 17,
+                        announcesToVoiceOver: true, backed: true
+                    )
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    if let queue { Text("Up next in \(queue)").font(.caption.weight(.semibold)) }
+                    Text(title)
+                        .font(.headline)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
+                    if !detail.isEmpty { Text(detail).font(.footnote) }
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.forward")
+                    .font(.subheadline.bold())
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(ThemeManager.label(on: fill))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(minHeight: 56)
+            .background(fill, in: RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+    #else
     private var content: some View {
         VStack(spacing: 14) {
             headerBlock
@@ -82,13 +238,6 @@ struct ReaderEndCard: View {
     }
 
     // MARK: - Header
-
-    /// "Read in 1 h 20 min over 3 evenings · moved to Finished", or nil when there is nothing to say.
-    var subtitle: String? {
-        ReaderEndOfWorkFacts.subtitle(
-            durationSeconds: log.durationSeconds, isFinished: isFinished, readingDays: log.readingDays
-        )
-    }
 
     private var headerBlock: some View {
         VStack(alignment: .center, spacing: 4) {
@@ -320,10 +469,10 @@ struct ReaderEndCard: View {
             .frame(minHeight: 36)
             .background(Color.primary.opacity(0.07), in: SubjectMetrics.controlShape(dynamicTypeSize))
     }
+    #endif
 }
 
-/// The neutral pill under an end card's filled button (Comment, Bookmark, Subscribed, Kudos).
-/// Shared by the end-of-work and end-of-chapter cards so the two cannot drift.
+/// Equal reaction tiles on iPhone, full-width rows at accessibility sizes.
 struct ReaderEndSecondaryButton: View {
     let title: String
     let systemImage: String
@@ -342,6 +491,29 @@ struct ReaderEndSecondaryButton: View {
             acted = true
             action()
         } label: {
+            #if os(iOS)
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(HStackLayout(spacing: 10))
+                : AnyLayout(VStackLayout(spacing: 5))
+            layout {
+                Image(systemName: systemImage)
+                    .font(.body.weight(.semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .modifier(ReaderEndActionBounce(isOn: isSelected, acted: acted))
+                    .animation(unlessReduced: .snappy, value: systemImage)
+                Text(title)
+                    .font(.footnote.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 3)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minHeight: 44)
+            .foregroundStyle(.accentInk)
+            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(Rectangle())
+            #else
             HStack(spacing: isCompact ? 5 : 7) {
                 Image(systemName: systemImage)
                     .font(.system(size: isCompact ? 17 : 18, weight: .semibold))
@@ -356,10 +528,13 @@ struct ReaderEndSecondaryButton: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
             .frame(minHeight: 44)
+            #endif
         }
         .buttonStyle(.plain)
+        #if os(macOS)
         .foregroundStyle(isSelected ? AnyShapeStyle(.accentInk) : AnyShapeStyle(.primary))
         .background(Color.primary.opacity(0.07), in: SubjectMetrics.controlShape(dynamicTypeSize))
+        #endif
         .disabled(!isEnabled)
         .minimumHitTarget()
         .accessibilityLabel(label)

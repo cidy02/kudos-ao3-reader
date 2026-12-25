@@ -34,15 +34,14 @@ enum ReadiumPublicationLoader {
     /// `EPUBParser` is used directly (rather than `DefaultPublicationParser`) so
     /// the loader stays EPUB-only and pulls in no PDF/audio dependencies.
     ///
-    /// When `chapterEnd` is provided (reader opens), wraps the container with a
-    /// Readium `TransformingContainer` that appends the in-flow end-of-chapter
-    /// card to every non-final story chapter while keeping the raw EPUB container
-    /// for search, Read Aloud, and positions (`EPUBPositionsService` reads
-    /// original archive lengths through `TransformingResource.properties()`).
-    static func openEPUB(
-        at fileURL: URL,
-        chapterEnd: ReaderChapterEndWorkContext? = nil
-    ) async throws -> Publication {
+    /// `hideTrailingEndNotes` is the chapter-end card. The navigator then hides the
+    /// trailing end-note block on a non-final story chapter, because the card shows
+    /// that same note. The block stays in the XHTML (search and Read Aloud still
+    /// read it). Position counts stay on the archive entry length:
+    /// `TransformingResource.properties()` returns the original resource. The last
+    /// chapter, preface and afterword are not wrapped — they have no chapter card,
+    /// so their notes stay on the page. With the flag off the bytes are the file's.
+    static func openEPUB(at fileURL: URL, hideTrailingEndNotes: Bool = false) async throws -> Publication {
         // Readium uses its own strongly-typed URL family; bridge the Foundation URL.
         guard let absoluteURL = fileURL.fileURL else { throw LoadError.notAFileURL }
 
@@ -55,87 +54,44 @@ enum ReadiumPublicationLoader {
         let asset = try await assetRetriever.retrieve(url: absoluteURL).get()
         // allowUserInteraction:false — we only open unprotected AO3 EPUBs, so
         // there's never a credentials prompt to surface.
-        guard let chapterEnd else {
+        guard hideTrailingEndNotes else {
             return try await opener.open(asset: asset, allowUserInteraction: false).get()
         }
         return try await opener.open(
             asset: asset,
             allowUserInteraction: false,
-            onCreatePublication: { manifest, container, services in
+            onCreatePublication: { manifest, container, _ in
                 guard manifest.metadata.layout != .fixed else { return }
                 let readingOrder = manifest.readingOrder
                 let toc = manifest.tableOfContents.isEmpty ? readingOrder : manifest.tableOfContents
-                let cardByHref = await MainActor.run {
-                    Self.chapterEndCardsByHref(
-                        toc: toc, readingOrder: readingOrder, work: chapterEnd
-                    )
+                let keys = await MainActor.run {
+                    Self.chapterEndResourceKeys(toc: toc, readingOrder: readingOrder)
                 }
-                guard !cardByHref.isEmpty else { return }
-
-                let rawContainer = container
-                let kudosState = chapterEnd.kudosState
-                let styleState = chapterEnd.styleState
-                container = TransformingContainer(container: rawContainer) { href, resource in
-                    guard let baseCard = Self.card(for: href, in: cardByHref) else {
-                        return resource
-                    }
+                guard !keys.isEmpty else { return }
+                container = TransformingContainer(container: container) { href, resource in
+                    guard keys.contains(Self.normalizedResourceKey(href)) else { return resource }
                     return resource.mapAsString { html in
-                        let card = ReaderChapterEndCardContext(
-                            chapter: baseCard.chapter,
-                            nextChapterTitle: baseCard.nextChapterTitle,
-                            nextChapterHref: baseCard.nextChapterHref,
-                            nextChapterTime: baseCard.nextChapterTime,
-                            footer: baseCard.footer,
-                            showsAO3Actions: baseCard.showsAO3Actions,
-                            kudosGiven: kudosState.isGiven,
-                            style: styleState.style
-                        )
-                        return ReaderChapterEndHTML.inject(into: html, card: card)
+                        ReaderChapterEndFacts.servedChapterXHTML(html, hideTrailingEndNote: true)
                     }
                 }
-                // Keep search and Read Aloud reading the original chapter XHTML so
-                // the injected UI card is never searched or spoken aloud.
-                services.set(RawEPUBContainerService.self) { _ in
-                    RawEPUBContainerService(container: rawContainer)
-                }
-                services.setContentServiceFactory(
-                    DefaultContentService.makeFactory(
-                        resourceContentIteratorFactories: [
-                            RawContainerHTMLContentIteratorFactory(container: rawContainer),
-                        ]
-                    )
-                )
             }
         ).get()
     }
 
-    private static func chapterEndCardsByHref(
-        toc: [ReadiumShared.Link],
-        readingOrder: [ReadiumShared.Link],
-        work: ReaderChapterEndWorkContext
-    ) -> [String: ReaderChapterEndCardContext] {
+    /// Href keys of non-final story chapters. Only those get a chapter-end card, so only
+    /// those hide the trailing note the card repeats.
+    private static func chapterEndResourceKeys(
+        toc: [ReadiumShared.Link], readingOrder: [ReadiumShared.Link]
+    ) -> Set<String> {
         let sections = ReadiumBook.buildSections(toc: toc, readingOrder: readingOrder)
-        var cards: [String: ReaderChapterEndCardContext] = [:]
+        var keys: Set<String> = []
         for index in readingOrder.indices {
-            if let mediaType = readingOrder[index].mediaType, !mediaType.isHTML {
-                continue
-            }
-            guard let card = ReaderChapterEndHTML.cardContext(
-                forSpineIndex: index, sections: sections, work: work
-            ) else {
-                continue
-            }
-            let key = normalizedResourceKey(readingOrder[index].url())
-            cards[key] = card
+            guard ReaderChapterEndFacts.chapterEnd(endingSpineIndex: index, sections: sections) != nil
+            else { continue }
+            if let mediaType = readingOrder[index].mediaType, !mediaType.isHTML { continue }
+            keys.insert(normalizedResourceKey(readingOrder[index].url()))
         }
-        return cards
-    }
-
-    nonisolated private static func card(
-        for href: AnyURL,
-        in cards: [String: ReaderChapterEndCardContext]
-    ) -> ReaderChapterEndCardContext? {
-        cards[normalizedResourceKey(href)]
+        return keys
     }
 
     nonisolated private static func normalizedResourceKey(_ url: AnyURL) -> String {
@@ -143,48 +99,18 @@ enum ReadiumPublicationLoader {
         while string.hasPrefix("/") { string.removeFirst() }
         return string
     }
-}
 
-/// Exposes the pre-transform EPUB container so Read Aloud reads original chapter
-/// XHTML rather than the injected end-of-chapter UI card.
-nonisolated final class RawEPUBContainerService: PublicationService {
-    private let container: Container
-
-    init(container: Container) {
-        self.container = container
-    }
-
-    func resource(for link: ReadiumShared.Link) -> Resource? {
-        let url = link.url()
-        return container[url] ?? container[url.removingQuery().removingFragment()]
-    }
-}
-
-/// Feeds `HTMLResourceContentIterator` from the pre-transform container so
-/// `ContentSearchService` (Find in Work) searches only original chapter text.
-nonisolated final class RawContainerHTMLContentIteratorFactory: ResourceContentIteratorFactory {
-    private let container: Container
-    private let htmlFactory = HTMLResourceContentIterator.Factory()
-
-    init(container: Container) {
-        self.container = container
-    }
-
-    func make(
-        publication: Publication,
-        readingOrderIndex: Int,
-        resource: Resource,
-        locator: Locator
-    ) -> ContentIterator? {
-        let rawResource = container[locator.href]
-            ?? container[locator.href.removingQuery().removingFragment()]
-            ?? resource
-        return htmlFactory.make(
-            publication: publication,
-            readingOrderIndex: readingOrderIndex,
-            resource: rawResource,
-            locator: locator
-        )
+    /// Preview just this chapter's note. The page hide rule leaves the note text in
+    /// the chapter, so this is the block the card shows and the page no longer paints.
+    static func endNote(in publication: Publication, spineIndex: Int) async -> String? {
+        guard publication.readingOrder.indices.contains(spineIndex),
+              let resource = publication.get(publication.readingOrder[spineIndex]) else { return nil }
+        let limit = UInt64(ReaderChapterEndFacts.maxNoteSourceBytes)
+        guard let source = try? await resource.read(range: 0 ..< limit + 1).asString().get(),
+              !Task.isCancelled else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            ReaderChapterEndFacts.endNote(fromChapterXHTML: source)
+        }.value
     }
 }
 #endif

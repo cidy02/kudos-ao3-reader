@@ -24,6 +24,14 @@ struct ReaderPageColors: Equatable {
 
     static let luminanceSplit = 0.179
 
+    /// Skeleton bars on this page. A preset keeps its own fill. A custom paper can
+    /// be any colour, a preset's fill included, so its bars are stepped off the
+    /// paper itself, about as far as Dark's are off its page.
+    func skeletonFill(increaseContrast: Bool) -> Color {
+        guard isCustom else { return appearanceTheme.skeletonFill(increaseContrast: increaseContrast) }
+        return background.legible(on: background, minimum: increaseContrast ? 1.6 : 1.3)
+    }
+
     /// Readium theme and links for a page hex. The preset's own background
     /// (no well colour) keeps that preset, so Sepia is not flattened to Light.
     /// Any other hex is a custom paper and follows luminance.

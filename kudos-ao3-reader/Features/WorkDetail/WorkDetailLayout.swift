@@ -69,7 +69,7 @@ extension WorkDetailPresentation {
     }
 
     private static func readablePane(_ pane: CGRect) -> CGRect {
-        let width = min(720, pane.width)
+        let width = min(readablePaneWidth, pane.width)
         return CGRect(x: pane.midX - width / 2, y: pane.minY, width: width, height: pane.height)
     }
 }
@@ -181,7 +181,7 @@ extension WorkDetailView {
                     .frame(width: WorkDetailPresentation.uprightHeroResumeWidth)
                     .padding(.trailing, SubjectMetrics.gutter)
             }
-            .pageBodyRow(top: 20, gutter: 0)
+            .pageBodyRow(top: WorkDetailPresentation.headingTopInset, gutter: 0)
         }
     }
 }
