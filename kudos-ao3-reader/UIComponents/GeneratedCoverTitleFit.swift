@@ -48,7 +48,18 @@ enum GeneratedCoverTitleFit {
             let unit = rawWidth(of: word, size: designedSize, style: style) / designedSize
             guard unit > 0 else { continue }
             let trackingWidth = tracking * CGFloat(word.count)
-            let fits = (room - trackingWidth) / unit
+            var fits = (room - trackingWidth) / unit
+            // The system fonts change their cut with point size (a smaller size is a
+            // little wider per point), so check the solved size itself and step down
+            // again while the word still overflows.
+            var step = 0
+            while fits < size, step < 3 {
+                let candidate = max(fits, designedSize * minimumScale)
+                let drawn = rawWidth(of: word, size: candidate, style: style)
+                guard drawn > 0, drawn + trackingWidth > room else { break }
+                fits = candidate * (room - trackingWidth) / drawn
+                step += 1
+            }
             size = min(size, fits)
         }
         let result = max(size, designedSize * minimumScale)

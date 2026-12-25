@@ -243,11 +243,14 @@ struct AO3SparseWorkEnricherBatchTests {
         #expect(await log.searches.map(\.count) == [20])
     }
 
-    @Test func aServerErrorLeavesRowsSparseWithoutPerWorkPages() async {
+    @Test(arguments: [AO3Error.server(status: 502), AO3Error.network("offline")])
+    func aServerErrorLeavesRowsSparseWithoutPerWorkPages(error: AO3Error) async {
         let log = LookupLog()
-        let enricher = makeEnricher(log: log, searchable: [], searchError: AO3Error.server(status: 502))
-        let rows = (71...72).map(Self.sparse)
+        let clock = TestClock()
+        let enricher = makeEnricher(log: log, searchable: [], searchError: error, clock: clock)
+        let rows = (71...73).map(Self.sparse)
 
+        // The page walk after a failed prefetch: no further search, no work pages.
         await enricher.prefetch(rows)
         for row in rows {
             #expect(await enricher.enrich(row) == nil)
@@ -255,7 +258,8 @@ struct AO3SparseWorkEnricherBatchTests {
         #expect(await log.searches.count == 1)
         #expect(await log.workFetches.isEmpty)
 
-        // Not a pause: the next appearance asks again.
+        // A short hold, not a stop: once it passes, the next appearance asks again.
+        clock.advance(by: AO3SparseWorkEnricher.pauseAfterFailure + 1)
         await enricher.prefetch(rows)
         #expect(await log.searches.count == 2)
     }

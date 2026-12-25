@@ -45,6 +45,10 @@ actor AO3SparseWorkEnricher {
     /// How long nothing goes out after AO3 answered a lookup with maintenance, a
     /// 403, a 429 or a sign-in wall.
     nonisolated static let pauseAfterStop: TimeInterval = 60
+    /// After a server error or lost connection: long enough to cover the rest of the
+    /// page walk that follows a failed prefetch, short enough that a scroll back
+    /// soon after asks again.
+    nonisolated static let pauseAfterFailure: TimeInterval = 20
 
     private let searchByIDs: SearchByIDs
     private let fetchWork: FetchWork
@@ -257,8 +261,10 @@ actor AO3SparseWorkEnricher {
                 }
                 if case AO3Error.parse = error { continue } // An unreadable page: own pages.
                 // A server error or no connection: work pages would meet the same
-                // answer. Nothing more goes out now; the next appearance asks again.
+                // answer. Hold everything briefly, so the rows still being walked
+                // don't each start another search; a later appearance asks again.
                 for rest in chunks[index...] { stopped.formUnion(rest) }
+                pausedUntil = max(pausedUntil ?? .distantPast, now().addingTimeInterval(Self.pauseAfterFailure))
                 break
             }
         }
