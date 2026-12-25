@@ -803,55 +803,46 @@ extension LibraryStoreOpenerTests {
         try expectNotOpenedUnchanged(storeURL, in: directory)
     }
 
-    /// A first launch stopped at any moment of making the library: Core Data's own
-    /// WAL, cut after every frame and inside one. None may block Try Again.
-    @Test func firstLaunchStoppedAtAnyPointOpens() throws {
-        let directory = try makeDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let liveURL = directory.appendingPathComponent("Library.store")
-        let live = try openedContainer(liveURL)
-        let made = directory.appendingPathComponent("made", isDirectory: true)
-        try copyFixtureStore(from: liveURL, to: made)
-        withExtendedLifetime(live) {}
-        let store = try Data(contentsOf: made.appendingPathComponent("Library.store"))
-        let wal = try Data(contentsOf: made.appendingPathComponent("Library.store-wal"))
-        // Everything is still in the WAL, so its prefixes are the moments in between.
-        #expect(store.count == 4096)
-        let frame = 24 + 4096
-        let frames = (wal.count - 32) / frame
-        #expect(frames > 1)
-        for cut in (0 ... frames).map({ 32 + $0 * frame }) + [32 + 10, 32 + frame + 1000] {
-            let folder = directory.appendingPathComponent("cut-\(cut)", isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let url = folder.appendingPathComponent("Library.store")
-            try store.write(to: url)
-            try wal.prefix(cut).write(to: URL(fileURLWithPath: url.path + "-wal"))
-            guard case .opened(let container) = MyApp.openLaunchStore(storeURL: url) else {
-                Issue.record("stopped after \(cut) of \(wal.count) WAL bytes: not opened")
-                continue
-            }
-            let context = ModelContext(container)
-            context.insert(SavedWork(title: "Kept", author: "A"))
-            try context.save()
-        }
+    enum StoppedFirstLaunch: CaseIterable {
+        case makingTheHeaderPage, makingTheTables, tablesPartlyWritten
     }
 
-    /// The moment before that: SQLite's journal for the first page, copied while the
-    /// transaction is open. The store file is still empty.
-    @Test func firstLaunchStoppedWithAJournalOpens() throws {
+    /// Core Data makes a store in two transactions, both under a rollback journal:
+    /// the header page, then the tables. The files are copied while the transaction is
+    /// open, which is what a killed app leaves. None may block Try Again.
+    @Test(arguments: StoppedFirstLaunch.allCases)
+    func firstLaunchStoppedHalfwayOpens(at stage: StoppedFirstLaunch) throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let liveURL = directory.appendingPathComponent("Library.store")
         try Data().write(to: liveURL)
+        if stage != .makingTheHeaderPage { try execute("PRAGMA user_version=1", at: liveURL) }
         let db = try openSQLite(liveURL)
         defer { sqlite3_close(db) }
-        #expect(sqlite3_exec(db, "BEGIN; CREATE TABLE T(A);", nil, nil, nil) == SQLITE_OK)
+        let sql = "BEGIN;" + (0 ..< 20).map { "CREATE TABLE T\($0)(A);" }.joined()
+        #expect(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
         let left = directory.appendingPathComponent("left", isDirectory: true)
         try copyFixtureStore(from: liveURL, to: left)
         let url = left.appendingPathComponent("Library.store")
-        #expect(try Data(contentsOf: url).isEmpty)
+        if stage == .tablesPartlyWritten {
+            // The commit first marks the journal as synced, with one saved page, and
+            // then writes the store's pages in order. This stops it after ten.
+            let journalURL = URL(fileURLWithPath: url.path + "-journal")
+            var journal = try Data(contentsOf: journalURL)
+            #expect(journal.count == 4616)
+            journal.replaceSubrange(0 ..< 12, with: [0xD9, 0xD5, 0x05, 0xF9, 0x20, 0xA1, 0x63, 0xD7, 0, 0, 0, 1])
+            try journal.write(to: journalURL)
+            #expect(sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK)
+            try Data(contentsOf: liveURL).prefix(10 * 4096).write(to: url)
+        }
+        let size = try Data(contentsOf: url).count
+        switch stage {
+        case .makingTheHeaderPage: #expect(size == 0)
+        case .makingTheTables: #expect(size == 4096)
+        case .tablesPartlyWritten: #expect(size > 4096)
+        }
         #expect(try !Data(contentsOf: URL(fileURLWithPath: url.path + "-journal")).isEmpty)
-        _ = try openedContainer(url)
+        try writeCurrentStore(at: url)
     }
 
     /// The tables are in neither file as SQLite reads them, but the WAL holds saves.

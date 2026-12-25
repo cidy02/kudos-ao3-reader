@@ -170,24 +170,24 @@ enum LibraryStoreOpener {
     /// What Core Data wrote about the store, read without copying the library and
     /// without a write beside it. `immutable` makes SQLite ignore the WAL and touch
     /// no other file, so it is used only when the WAL is empty. The app is usually
-    /// stopped with one that is not: then a hard link to the store is read together
-    /// with a copy of the WAL alone, and SQLite's `-shm` lands beside the link. The
-    /// connection is read-only, so it cannot checkpoint into the store. Nil when
-    /// neither works, or a rollback journal is waiting; the caller then copies.
+    /// stopped with one that is not: then an APFS clone of the store, which takes no
+    /// time or space, is read with a copy of the WAL. Not a hard link: SQLite shares
+    /// `-shm` by inode, so a link can write to the live one. Nil when neither works,
+    /// or a rollback journal is waiting; the caller then copies.
     private static func metadataWithoutCopy(of url: URL, in directory: URL) -> [String: Any]? {
         let manager = FileManager.default
         guard isMissingOrEmpty(url.path + "-journal") else { return nil }
         if isMissingOrEmpty(url.path + "-wal") { return storedMetadata(url.absoluteString + "?immutable=1") }
-        let linkDirectory = directory.appendingPathComponent("link", isDirectory: true)
-        let link = linkDirectory.appendingPathComponent(url.lastPathComponent)
+        let cloneDirectory = directory.appendingPathComponent("clone", isDirectory: true)
+        let clone = cloneDirectory.appendingPathComponent(url.lastPathComponent)
         do {
-            try manager.createDirectory(at: linkDirectory, withIntermediateDirectories: true)
-            try manager.linkItem(at: url, to: link)
-            try manager.copyItem(atPath: url.path + "-wal", toPath: link.path + "-wal")
+            try manager.createDirectory(at: cloneDirectory, withIntermediateDirectories: true)
+            guard clonefile(url.path, clone.path, 0) == 0 else { return nil }
+            try manager.copyItem(atPath: url.path + "-wal", toPath: clone.path + "-wal")
         } catch {
             return nil
         }
-        return storedMetadata(link.absoluteString)
+        return storedMetadata(clone.absoluteString)
     }
 
     private static func isMissingOrEmpty(_ path: String) -> Bool {
@@ -195,55 +195,40 @@ enum LibraryStoreOpener {
         return (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) == 0
     }
 
-    /// True only for what an unfinished first launch leaves: at most the header page,
-    /// no table, and sidecars in which nothing was ever committed. SQLite ignores a
-    /// damaged WAL or journal, so a damaged library can also look like it has no
-    /// table, and opening it would write over the sidecar. That is false, as is a
+    /// True only for what an unfinished first launch leaves: once SQLite has undone the
+    /// unfinished transaction in the copy, at most a header page and no table. SQLite
+    /// ignores a damaged WAL or journal, so a damaged library can also look like it has
+    /// no table, and opening it would write over the sidecar. That is false, as is a
     /// larger file or one that is not a database.
     private static func holdsNoTables(_ copyURL: URL, storeURL: URL) -> Bool {
-        let size = try? FileManager.default.attributesOfItem(atPath: storeURL.path)[.size] as? Int
-        guard let size, size <= 4096, sidecarsHoldNoLibrary(storeURL) else { return false }
+        guard sidecarsHoldNoLibrary(storeURL) else { return false }
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(copyURL.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
-            return false
-        }
-        return sqliteRowCount(db, table: "sqlite_master") == 0
+        guard sqlite3_open_v2(copyURL.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db,
+              sqliteRowCount(db, table: "sqlite_master") == 0 else { return false }
+        let size = try? FileManager.default.attributesOfItem(atPath: copyURL.path)[.size] as? Int
+        return size.map { $0 <= 4096 } ?? false
     }
 
+    /// Core Data makes the tables under a rollback journal and only then turns the
+    /// WAL on, so a WAL that is not empty means there was a library.
     private static func sidecarsHoldNoLibrary(_ storeURL: URL) -> Bool {
-        walHasNoCommit(storeURL.path + "-wal") && journalIsFromCreation(storeURL.path + "-journal")
+        isMissingOrEmpty(storeURL.path + "-wal") && journalIsFromCreation(storeURL.path + "-journal")
     }
 
-    /// SQLite writes a transaction's commit mark in its last WAL frame, so a WAL with
-    /// a readable header and no mark never held a finished save. Anything that does
-    /// not read as such a WAL is false. Format: sqlite.org/fileformat2.html#walformat
-    private static func walHasNoCommit(_ path: String) -> Bool {
-        if isMissingOrEmpty(path) { return true }
-        guard let wal = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe),
-              wal.count >= 32, bigEndian(wal, 0) & ~1 == 0x377F_0682 else { return false }
-        let pageSize = Int(bigEndian(wal, 8))
-        guard (512 ... 65536).contains(pageSize) else { return false }
-        var frame = 32
-        while frame + 24 <= wal.count {
-            guard bigEndian(wal, frame + 4) == 0,
-                  bigEndian(wal, frame + 8) == bigEndian(wal, 16),
-                  bigEndian(wal, frame + 12) == bigEndian(wal, 20) else { return false }
-            frame += 24 + pageSize
-        }
-        return true
-    }
-
-    /// A rollback journal records how many pages the database had before. Zero, with
-    /// no page saved after the header, is the journal of making the database. Its
-    /// magic number stays zero until the first sync.
+    /// A rollback journal records how many pages the database had before the unfinished
+    /// transaction, and saves those it changes. Core Data makes the header page first and
+    /// the tables second, so that is none or one. A library has more. The magic number
+    /// is zero until the first sync. Format: sqlite.org/fileformat2.html#rollbackjournal
     private static func journalIsFromCreation(_ path: String) -> Bool {
         if isMissingOrEmpty(path) { return true }
         guard let journal = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe),
               journal.count >= 28 else { return false }
         let magic = [bigEndian(journal, 0), bigEndian(journal, 4)]
-        return (magic == [0xD9D5_05F9, 0x20A1_63D7] || magic == [0, 0])
-            && bigEndian(journal, 16) == 0 && journal.count <= Int(bigEndian(journal, 20))
+        let pages = Int(bigEndian(journal, 16))
+        guard magic == [0xD9D5_05F9, 0x20A1_63D7] || magic == [0, 0], pages <= 1 else { return false }
+        // Header sector, then each saved page with its number and checksum.
+        return journal.count <= Int(bigEndian(journal, 20)) + pages * (Int(bigEndian(journal, 24)) + 8)
     }
 
     private static func bigEndian(_ data: Data, _ offset: Int) -> UInt32 {
