@@ -104,6 +104,10 @@ struct ChapterEditorScreen: View {
     @State var isComparingPostedChanges = false
     @State var showingDiscardChangesConfirmation = false
     @State var activePostSheet: StudioEditorPostSheet?
+    /// Which control asked for each sheet, so it grows out of that one.
+    @State var sheetAskers = SheetAskers<ChapterEditorSheet, ChapterEditorSheetOrigin>()
+    @Namespace private var sheetOriginSpace
+    @Environment(\.duoLayout) private var duoLayout
     @State var postedChangesHTMLSnapshot = ""
 
     struct InitialSnapshot: Equatable {
@@ -266,9 +270,9 @@ struct ChapterEditorScreen: View {
             #if DEBUG
             // screenshot routes for the posting sheets (simulator taps don't reach sheets on iOS 27)
             if DebugLaunchRoute.takeSheet("studiopostchapter") {
-                openPostSheet(.postChapter(workID: 1001, chapterID: nil))
+                openPostSheet(.postChapter(workID: 1001, chapterID: nil), from: nil)
             } else if DebugLaunchRoute.takeSheet("studiopostnew") {
-                openPostSheet(.postNewWork(existingDraftWorkID: nil))
+                openPostSheet(.postNewWork(existingDraftWorkID: nil), from: nil)
             }
             #endif
         }
@@ -290,10 +294,11 @@ struct ChapterEditorScreen: View {
                 onDismiss: {
                     if pendingAddNoteAfterFormatDismiss {
                         pendingAddNoteAfterFormatDismiss = false
-                        beginAddingNote()
+                        // The panel is gone, so its note grows out of what opened the panel.
+                        beginAddingNote(from: sheetAskers[.formatPanel])
                     }
                 }
-            ) {
+            ) { [origin = sheetAskers[.formatPanel]] in
                 FormatPanel(
                     state: session?.formatState ?? FormatState(),
                     onCommand: { command in handleFormatCommand(command) },
@@ -305,8 +310,10 @@ struct ChapterEditorScreen: View {
                 )
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .sheetOriginDestination(origin?.rawValue)
             }
             .sheet(isPresented: $showingLinkSheet) {
+                // Asked for by the keys bar or a key command only, so it rises from the bottom.
                 FormatLinkFormSheet(
                     initialDraft: FormatLinkDraft(
                         address: session?.formatState.currentLinkURL ?? "",
@@ -317,7 +324,7 @@ struct ChapterEditorScreen: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
-            .sheet(item: $notesSheetTab) { tab in
+            .sheet(item: $notesSheetTab) { [origin = sheetAskers[.notes]] tab in
                 ChapterEditorNotesSheet(
                     chapterTitle: $chapterTitle,
                     summary: $summary,
@@ -333,18 +340,22 @@ struct ChapterEditorScreen: View {
                 .workPrivacyBoundary(privacyTarget, close: { notesSheetTab = nil })
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .sheetOriginDestination(origin?.rawValue)
             }
-            .sheet(item: $activeAnnotationSheet) { sheet in
+            .sheet(item: $activeAnnotationSheet) { [origin = sheetAskers[.annotation]] sheet in
                 annotationSheetView(for: sheet)
                     .workPrivacyBoundary(privacyTarget, close: { activeAnnotationSheet = nil })
+                    .sheetOriginDestination(origin?.rawValue)
             }
-            .sheet(isPresented: $showingBetaReadingSheet) {
+            .sheet(isPresented: $showingBetaReadingSheet) { [origin = sheetAskers[.betaReading]] in
                 betaReadingSheetView
                     .workPrivacyBoundary(privacyTarget, close: { showingBetaReadingSheet = false })
+                    .sheetOriginDestination(origin?.rawValue)
             }
-            .sheet(item: $activePostSheet) { sheet in
+            .sheet(item: $activePostSheet) { [origin = sheetAskers[.post]] sheet in
                 studioPostSheetView(for: sheet)
                     .workPrivacyBoundary(privacyTarget, close: { activePostSheet = nil })
+                    .sheetOriginDestination(origin?.rawValue)
             }
             .navigationDestination(isPresented: $showingWorkDetailsDestination) {
                 if let workID = resolvedAO3WorkID {
@@ -384,6 +395,7 @@ struct ChapterEditorScreen: View {
                 showingDeleteConfirmation = false
                 showingDiscardChangesConfirmation = false
             })
+            .sheetOriginScope(sheetOriginSpace)
     }
 }
 
@@ -631,6 +643,18 @@ extension ChapterEditorScreen {
             availableExportFormats: menuCapabilities.availableExportFormats,
             actions: makeMoreMenuActions()
         )
+        // Its own row asked, so the question opens here.
+        .sprintDurationDialog(sprintController, words: currentWordCount, workID: documentBridge.workID)
+    }
+
+    /// What a sheet asked for by a ••• row grows out of.
+    var menuSheetOrigin: ChapterEditorSheetOrigin? {
+        .barButton(.more, onRail: duoLayout.usesSingleRailActionGroup)
+    }
+
+    private func openStoryNotes() {
+        sheetAskers.ask(.notes, from: .barButton(.notesButton, onRail: duoLayout.usesSingleRailActionGroup))
+        notesSheetTab = .storyNotes
     }
 
     /// The editor's own header, used where there is no system navigation bar (macOS). iOS uses
@@ -642,7 +666,7 @@ extension ChapterEditorScreen {
             showsChangesToggle: isPosted,
             isComparingChanges: isComparingPostedChanges,
             onDone: { commitAndClose() },
-            onNotes: { notesSheetTab = .storyNotes },
+            onNotes: { openStoryNotes() },
             onToggleChanges: isPosted ? { togglePostedChangesView() } : nil,
             chapterTrigger: { chapterSwitcher },
             moreTrigger: { moreMenu }
@@ -663,21 +687,38 @@ extension ChapterEditorScreen {
         if !dynamicTypeSize.isAccessibilitySize {
             ToolbarItem(placement: .principal) { titleStack(alignment: .center, lines: 1) }
         }
-        ToolbarItemGroup(placement: .topBarTrailing) {
+        if duoLayout.usesSingleRailActionGroup {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if isPosted { changesToggle }
+                notesButton
+                moreMenu
+            }
+        } else {
+            // Items of their own, still one capsule: a group cannot say which button a sheet grows out of.
             if isPosted {
-                Toggle(isOn: Binding(
-                    get: { isComparingPostedChanges },
-                    set: { _ in togglePostedChangesView() }
-                )) {
-                    Text("Changes")
-                }
-                .toggleStyle(.button)
-                .accessibilityLabel("Compare with the posted chapter")
+                ToolbarItem(placement: .topBarTrailing) { changesToggle }
             }
-            Button { notesSheetTab = .storyNotes } label: {
-                Label("Notes", systemImage: "doc.text")
-            }
-            moreMenu
+            ToolbarItem(placement: .topBarTrailing) { notesButton }
+                .toolbarZoomSource(ChapterEditorSheetOrigin.notesButton.rawValue, in: sheetOriginSpace)
+            ToolbarItem(placement: .topBarTrailing) { moreMenu }
+                .toolbarZoomSource(ChapterEditorSheetOrigin.more.rawValue, in: sheetOriginSpace)
+        }
+    }
+
+    private var changesToggle: some View {
+        Toggle(isOn: Binding(
+            get: { isComparingPostedChanges },
+            set: { _ in togglePostedChangesView() }
+        )) {
+            Text("Changes")
+        }
+        .toggleStyle(.button)
+        .accessibilityLabel("Compare with the posted chapter")
+    }
+
+    private var notesButton: some View {
+        Button { openStoryNotes() } label: {
+            Label("Notes", systemImage: "doc.text")
         }
     }
     #endif

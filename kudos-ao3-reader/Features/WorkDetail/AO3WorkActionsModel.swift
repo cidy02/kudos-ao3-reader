@@ -38,6 +38,8 @@ final class AO3WorkActionsModel {
 
     /// Drives the bookmark composer sheet.
     var showingBookmark = false
+    /// What the composer grows out of. Outlives a close, so the sheet can shrink back into it.
+    private(set) var bookmarkOrigin: String?
     var bookmarkInput = AO3AuthService.BookmarkInput()
     var bookmarkError: String?
     /// An update has no icon state to change, so confirm it briefly in the sheet.
@@ -299,8 +301,10 @@ final class AO3WorkActionsModel {
     }
 
     /// Opens the composer. Save is gated on a successful lookup for this session.
-    func startBookmark(workID: Int, auth: AO3AuthService) {
+    /// `origin` is the `sheetOrigin` id of the button whose menu asked, if the screen has one.
+    func startBookmark(workID: Int, auth: AO3AuthService, origin: String? = nil) {
         clearBookmarkComposer()
+        bookmarkOrigin = origin
         syncSession(auth: auth)
         bookmarkWorkID = workID
         bookmarkGeneration = auth.sessionGeneration
@@ -514,7 +518,7 @@ private struct AO3WorkActionsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: bookmarkPresented) {
+            .sheet(isPresented: bookmarkPresented) { [origin = actions.bookmarkOrigin] in
                 if let workID {
                     AO3BookmarkComposer(
                         actions: actions, workID: workID, auth: auth,
@@ -523,6 +527,7 @@ private struct AO3WorkActionsModifier: ViewModifier {
                     #if os(iOS)
                         .modifier(ScopeSurfaceAccent())
                     #endif
+                        .sheetOriginDestination(origin)
                 }
             }
             .onAppear {

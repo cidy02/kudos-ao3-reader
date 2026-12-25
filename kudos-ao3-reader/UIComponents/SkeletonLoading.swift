@@ -102,6 +102,44 @@ struct SkeletonLineBox: View {
     }
 }
 
+/// Bars for text that takes more than one line. The hidden text sets the height: lines
+/// of one `Text` stand further apart than single-line texts stacked, and wrap with
+/// their own words.
+struct SkeletonTextBox: View {
+    private let text: String
+    private let style: Font.TextStyle
+    @ScaledMetric private var lineHeight: CGFloat
+
+    /// `lineHeight` is the text style's at the default size.
+    init(_ text: String, style: Font.TextStyle, lineHeight: CGFloat) {
+        self.text = text
+        self.style = style
+        _lineHeight = ScaledMetric(wrappedValue: lineHeight, relativeTo: style)
+    }
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.system(style))
+            .fixedSize(horizontal: false, vertical: true)
+            .hidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay {
+                GeometryReader { geometry in
+                    let count = max(1, Int((geometry.size.height / lineHeight).rounded()))
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(0 ..< count, id: \.self) { index in
+                            SkeletonTextLine(
+                                height: lineHeight * 0.55,
+                                width: index == count - 1 ? geometry.size.width * 0.6 : nil
+                            )
+                            .frame(maxHeight: .infinity)
+                        }
+                    }
+                }
+            }
+    }
+}
+
 // MARK: - Shimmer (Reduce-Motion aware)
 
 private struct SkeletonShimmer: ViewModifier {
@@ -163,9 +201,21 @@ extension View {
 /// Wireframe roughly matching `AO3WorkRow` / `WorkRow`: title, author, fandom,
 /// summary lines, and a stats row.
 struct AO3WorkRowSkeleton: View {
+    /// The real row's. `.fandomTop` (Search and Browse results) is measured against
+    /// that row at every text size; the others share the older, looser shape.
+    var presentation: AO3WorkRow.Presentation = .standard
+
     @AppStorage(WorkSymbolPlacement.storageKey) private var symbolPlacement: WorkSymbolPlacement = .defaultValue
 
     var body: some View {
+        if presentation == .fandomTop {
+            SearchWorkRowSkeleton()
+        } else {
+            plainRow
+        }
+    }
+
+    private var plainRow: some View {
         // Matches the plain work row: the 24 pt grid leads (or, Under the Title,
         // a row of four follows the title), then title, author, fandom, summary
         // and stats. The separator is the row's own.
@@ -294,6 +344,8 @@ struct FollowedEntityRowSkeleton: View {
     var titleWidth: CGFloat = 180
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .headline) private var titleHeight: CGFloat = 15
+    @ScaledMetric(relativeTo: .footnote) private var subtitleHeight: CGFloat = 11
 
     var body: some View {
         let avatarSize: CGFloat = isCircle ? 40 : 36
@@ -303,17 +355,20 @@ struct FollowedEntityRowSkeleton: View {
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
             SkeletonBlock(height: avatarSize, width: avatarSize, cornerRadius: cornerRadius)
-            VStack(alignment: .leading, spacing: 6) {
-                SkeletonTextLine(height: 16, width: titleWidth)
+                .skeletonShimmer()
+            VStack(alignment: .leading, spacing: 2) {
+                SkeletonWaitingSlot {
+                    SkeletonLineBox(font: .headline, height: titleHeight, width: titleWidth)
+                }
                 if showsSubtitle {
-                    SkeletonTextLine(height: 12, width: 120)
+                    SkeletonLineBox(font: .footnote, height: subtitleHeight, width: 120)
+                        .skeletonShimmer()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .skeletonShimmer()
     }
 }
 

@@ -61,35 +61,28 @@ extension SearchView {
         )
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                refreshFailedNotice
+                    .padding(.horizontal, SubjectMetrics.gutter)
+
                 if hasLibrarySections {
                     uprightLibrarySections
                 }
 
                 if let heroSummary {
                     resultsHeroView(heroSummary).padding(.top, 8)
-                } else if phase == .loading && hasLibrarySections {
-                    VStack(alignment: .leading, spacing: 4) {
-                        SectionRuleHeader(title: "On AO3")
-                        uprightSkeletonGrid(columns: twoColumns)
-                    }
+                } else if ao3SectionPhase == .loading {
+                    SearchOnAO3LoadingHeader().padding(.top, 8)
                 }
 
-                if phase == .loading && results.isEmpty {
-                    if heroSummary != nil {
-                        uprightSkeletonGrid(columns: twoColumns)
+                if results.isEmpty {
+                    if phase == .loaded && hasLibrarySections {
+                        resultRow(ContentUnavailableView.search(text: filters.query), at: 0)
+                            .padding(.horizontal, SubjectMetrics.gutter)
+                    } else if case let .failed(message) = phase, hasLibrarySections {
+                        resultRow(searchFailedMessage(message), at: 0)
+                            .padding(.horizontal, SubjectMetrics.gutter)
                     }
-                } else if phase == .loaded && results.isEmpty && hasLibrarySections {
-                    ContentUnavailableView.search(text: filters.query)
-                        .padding(.horizontal, SubjectMetrics.gutter)
-                } else if case let .failed(message) = phase, hasLibrarySections {
-                    ContentUnavailableView {
-                        Label("Search failed", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        Button("Try Again", action: retryFailedLoad)
-                    }
-                    .padding(.horizontal, SubjectMetrics.gutter)
+                    LazyVGrid(columns: twoColumns, alignment: .leading, spacing: 0) { ao3SkeletonRows }
                 } else {
                     uprightAO3Sections(columns: twoColumns)
                 }
@@ -205,16 +198,10 @@ extension SearchView {
 
         if !partition.ranked.isEmpty {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
-                ForEach(partition.ranked) { entry in
-                    SearchUprightAO3Row(
-                        entry: entry,
-                        expandAll: expandAllCards,
-                        bulkSelection: bulkSelection,
-                        ranking: ranking,
-                        badgeTitle: AO3WorkRow.localStatus(for: libraryIndex.existingWork(for: entry.work)),
-                        showsSummary: showSummaries
-                    )
+                ForEach(Array(partition.ranked.enumerated()), id: \.element.id) { index, entry in
+                    uprightResultRow(entry, at: index)
                 }
+                ao3SkeletonRows
             }
         }
 
@@ -222,39 +209,37 @@ extension SearchView {
             VStack(alignment: .leading, spacing: 4) {
                 SectionRuleHeader(title: "Not ranked", count: partition.unranked.count)
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
-                    ForEach(partition.unranked) { entry in
-                        SearchUprightAO3Row(
-                            entry: entry,
-                            expandAll: expandAllCards,
-                            bulkSelection: bulkSelection,
-                            ranking: ranking,
-                            badgeTitle: AO3WorkRow.localStatus(for: libraryIndex.existingWork(for: entry.work)),
-                            showsSummary: showSummaries
-                        )
+                    ForEach(Array(partition.unranked.enumerated()), id: \.element.id) { index, entry in
+                        uprightResultRow(entry, at: partition.ranked.count + index)
                     }
                 }
             }
         }
 
-        if (phase == .loading && !results.isEmpty) || lastAppendError != nil {
+        if nextPagePhase == .loading {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 0) { nextPageSkeletonRows }
+        }
+        if let nextPageError {
             AO3ResultListEndFooter(
                 currentPage: currentPage,
                 totalPages: totalPages,
-                isLoading: phase == .loading,
-                targetPage: requestedPage,
-                errorMessage: lastAppendError,
+                isLoading: false,
+                errorMessage: nextPageError,
                 loadNextPage: retryFailedPage
             )
             .padding(.horizontal, SubjectMetrics.gutter)
         }
     }
 
-    private func uprightSkeletonGrid(columns: [GridItem]) -> some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
-            ForEach(0 ..< 4, id: \.self) { _ in
-                AO3WorkRowSkeleton()
-            }
-        }
+    private func uprightResultRow(_ entry: RankedWork, at index: Int) -> some View {
+        resultRow(SearchUprightAO3Row(
+            entry: entry,
+            expandAll: expandAllCards,
+            bulkSelection: bulkSelection,
+            ranking: ranking,
+            badgeTitle: AO3WorkRow.localStatus(for: libraryIndex.existingWork(for: entry.work)),
+            showsSummary: showSummaries
+        ), at: index)
     }
 }
 

@@ -60,21 +60,24 @@ extension EnvironmentValues {
 /// or enough to fill the screen. Only the first can show the waiting line.
 struct SkeletonRows<Row: View>: View {
     @ScaledMetric private var rowHeight: CGFloat
+    private let columns: Int
     private let row: (Int) -> Row
 
     @Environment(\.skeletonRowCountKey) private var countKey
     @Environment(\.skeletonViewportHeight) private var viewportHeight
 
     /// `rowHeight` is one row's at the default text size; it scales from there.
-    init(rowHeight: CGFloat, @ViewBuilder row: @escaping (Int) -> Row) {
+    /// `columns` is a grid's, so a screenful counts every cell.
+    init(rowHeight: CGFloat, columns: Int = 1, @ViewBuilder row: @escaping (Int) -> Row) {
         _rowHeight = ScaledMetric(wrappedValue: rowHeight)
+        self.columns = columns
         self.row = row
     }
 
     var body: some View {
         let count = SkeletonRowCount.rows(
             key: countKey,
-            screenful: SkeletonRowCount.screenful(viewport: viewportHeight, rowHeight: rowHeight)
+            screenful: SkeletonRowCount.screenful(viewport: viewportHeight, rowHeight: rowHeight) * columns
         )
         ForEach(0 ..< count, id: \.self) { index in
             row(index)
@@ -209,6 +212,15 @@ private struct LoadingHandoffRow<Skeleton: View>: ViewModifier {
 }
 
 extension View {
+    /// `cardRow(chrome: .plain)`'s metrics for a group of skeleton rows. Not `cardRow`
+    /// itself: around a group that makes one list row of them all, and a blank one
+    /// when the group is empty.
+    func skeletonListRows() -> some View {
+        listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
     /// Drives a section's handoff. Put it on the `List` (or scroll view), not on the
     /// section: a modifier there is applied to every row. `announces` is true for
     /// the screen's primary content only.

@@ -52,6 +52,7 @@ struct WritingStatsView: View {
                             sortButton(option)
                         }
                     }
+                    .pillGlideRow(selection: sort)
                 }
                 .horizontalScrollViewport()
             }
@@ -90,13 +91,10 @@ struct WritingStatsView: View {
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 8)
+                .pillGlideSelection(isSelected: isSelected) { Capsule().fill(.accentFill) }
                 .background {
-                    if isSelected {
-                        Capsule().fill(.accentFill)
-                    } else {
-                        Capsule().fill(theme.appTheme.glassFill(0.09))
-                            .overlay(Capsule().stroke(theme.appTheme.glassStroke(0.13), lineWidth: 0.5))
-                    }
+                    Capsule().fill(theme.appTheme.glassFill(0.09))
+                        .overlay(Capsule().strokeBorder(theme.appTheme.glassStroke(0.13), lineWidth: 0.5))
                 }
                 .contentShape(Capsule())
         }

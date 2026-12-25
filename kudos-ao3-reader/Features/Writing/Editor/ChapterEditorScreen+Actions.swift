@@ -27,6 +27,7 @@ extension ChapterEditorScreen {
                 handleSaveAsAO3DraftAction()
             },
             chapterMetadata: {
+                sheetAskers.ask(.notes, from: menuSheetOrigin)
                 notesSheetTab = .forAO3
             },
             workDetails: {
@@ -39,12 +40,14 @@ extension ChapterEditorScreen {
                 copyAsAO3HTML()
             },
             sendToBeta: {
+                sheetAskers.ask(.betaReading, from: menuSheetOrigin)
                 showingBetaReadingSheet = true
             },
             addNote: {
-                beginAddingNote()
+                beginAddingNote(from: menuSheetOrigin)
             },
             format: {
+                sheetAskers.ask(.formatPanel, from: menuSheetOrigin)
                 showingFormatPanel = true
             },
             deleteChapter: {
@@ -66,9 +69,11 @@ extension ChapterEditorScreen {
         ).actions()
     }
 
+    /// Commands from the keys bar, the keyboard and the edit menu: none can be a sheet's origin.
     func handleHostCommand(_ command: RichEditorHostCommand) -> Bool {
         switch command {
         case .openFormatPanel:
+            sheetAskers.ask(.formatPanel, from: nil)
             showingFormatPanel = true
             return true
         case .requestLink:
@@ -82,7 +87,7 @@ extension ChapterEditorScreen {
             openTableInHTML()
             return true
         case .requestNote:
-            beginAddingNote()
+            beginAddingNote(from: nil)
             return true
         default:
             session?.apply(command)
@@ -122,9 +127,9 @@ extension ChapterEditorScreen {
                 commitAndClose(then: postOrUpdate)
             }
         case let .postChapter(workID, chapterID):
-            openPostSheet(.postChapter(workID: workID, chapterID: chapterID))
+            openPostSheet(.postChapter(workID: workID, chapterID: chapterID), from: menuSheetOrigin)
         case let .postNewWork(existingDraftWorkID):
-            openPostSheet(.postNewWork(existingDraftWorkID: existingDraftWorkID))
+            openPostSheet(.postNewWork(existingDraftWorkID: existingDraftWorkID), from: menuSheetOrigin)
         case .unavailable:
             break
         }
@@ -137,19 +142,20 @@ extension ChapterEditorScreen {
         }
         switch studioPostRoute {
         case let .postChapter(workID, chapterID):
-            openPostSheet(.postChapter(workID: workID, chapterID: chapterID))
+            openPostSheet(.postChapter(workID: workID, chapterID: chapterID), from: menuSheetOrigin)
         case let .postNewWork(existingDraftWorkID):
-            openPostSheet(.postNewWork(existingDraftWorkID: existingDraftWorkID))
+            openPostSheet(.postNewWork(existingDraftWorkID: existingDraftWorkID), from: menuSheetOrigin)
         case .updatePosted, .fallbackCallback, .unavailable:
             break
         }
     }
 
-    func openPostSheet(_ sheet: StudioEditorPostSheet) {
+    func openPostSheet(_ sheet: StudioEditorPostSheet, from origin: ChapterEditorSheetOrigin?) {
         guard mayActOnWork else { return }
         guard isSignedInToAO3 else { return }
         Task {
             _ = await commitAndPersist(kind: .edit)
+            sheetAskers.ask(.post, from: origin)
             activePostSheet = sheet
         }
     }
