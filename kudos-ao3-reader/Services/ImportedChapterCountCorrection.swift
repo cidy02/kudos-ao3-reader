@@ -110,7 +110,9 @@ actor ImportedChapterCountCorrection {
                 // Write from a fresh read, saved at once: the pass can take a while, and
                 // the user may have opened or changed this work since it began. Stepping
                 // a stale clock would move the record's clock backwards.
-                guard let live = try currentWork(id: work.id), !live.work.isPendingDeletion,
+                // A failed read, like a failed save, leaves this work for a later launch,
+                // so corrections already saved this pass still get their sync upload.
+                guard let live = try? currentWork(id: work.id), !live.work.isPendingDeletion,
                       live.work.chapters == work.chapters
                 else { continue }
                 live.work.chapters = corrected
