@@ -130,22 +130,22 @@ struct AccountInboxScreen: View {
                             action: onSeeAll
                         )
                     }
-                    if model.totalPages > 1 {
-                        SearchPaginationBar(
-                            currentPage: model.currentPage,
-                            totalPages: model.totalPages
-                        ) { page in
-                            model.goToPage(page, auth: auth)
-                        }
-                        // The pill floats, as on every other paged list; a
-                        // card behind it read as a second, empty panel.
-                        .bareListRow()
-                        .disabled(model.isPerformingBulkAction)
-                    }
-                    if case .paginationFailed = model.phase, failureAboveRows == nil {
-                        inboxStatus
-                    }
                 } else if handoff.phase != .loading {
+                    inboxStatus
+                }
+                if AccountInboxHandoff.showsPager(handoff.phase, totalPages: model.totalPages) {
+                    SearchPaginationBar(
+                        currentPage: model.currentPage,
+                        totalPages: model.totalPages
+                    ) { page in
+                        model.goToPage(page, auth: auth)
+                    }
+                    // The pill floats, as on every other paged list; a
+                    // card behind it read as a second, empty panel.
+                    .bareListRow()
+                    .disabled(model.isPerformingBulkAction)
+                }
+                if handoff.phase == .loaded, case .paginationFailed = model.phase, failureAboveRows == nil {
                     inboxStatus
                 }
             }

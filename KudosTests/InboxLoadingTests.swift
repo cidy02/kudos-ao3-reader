@@ -141,6 +141,60 @@ struct InboxLoadingTests {
         #expect(heard == ["Inbox loaded", "Inbox loaded"])
     }
 
+    /// Deleting the only message on page 2 leaves a page with a way back, and asks
+    /// AO3 for nothing more than the reload every delete already makes.
+    @Test func anEmptiedLaterPageKeepsItsWayBack() async throws {
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "alice", password: "password")
+        let fixture = try #require(
+            Bundle(for: BundleAnchor.self).url(forResource: "ao3_inbox_manage", withExtension: "html")
+        )
+        let full = try String(contentsOf: fixture, encoding: .utf8)
+        let list = try #require(full.range(
+            of: "<ol class=\"comment index group\">[\\s\\S]*?</ol>", options: .regularExpression
+        ))
+        let emptied = full.replacingCharacters(in: list, with: "<ol class=\"comment index group\"></ol>")
+        var isDeleted = false
+        var pages: [Int] = []
+        let model = AO3InboxModel(
+            pageLoader: { url, _, _, _, _ in
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                let page = items.first { $0.name == "page" }.flatMap { Int($0.value ?? "") } ?? 1
+                pages.append(page)
+                return AO3AuthorProfileFetcher.Page(
+                    html: page == 2 && isDeleted ? emptied : full, isStale: false
+                )
+            },
+            bulkActionSubmitter: { action, _, _, _, _ in
+                isDeleted = true
+                return action.successMessage
+            }
+        )
+        model.syncAuthenticationContext(auth: auth)
+        await model.refresh(auth: auth)
+        model.goToPage(2, auth: auth)
+        for _ in 0..<150 where model.currentPage != 2 { try await Task.sleep(for: .milliseconds(20)) }
+        let item = try #require(model.items.first)
+        let host = try window(model, auth: auth)
+        defer { host.close() }
+
+        await model.startItemAction(.delete, item: item, auth: auth)?.value
+        #expect(model.items.isEmpty)
+        #expect(pages == [1, 2, 2])
+        #expect(try await host.activate("Previous page"))
+        for _ in 0..<150 where model.items.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.currentPage == 1)
+        #expect(pages == [1, 2, 2, 1])
+    }
+
+    private final class BundleAnchor {}
+
     private func window(
         _ model: AO3InboxModel, auth: AO3AuthService, hears: @escaping (String) -> Void = { _ in }
     ) throws -> SweepWindow {
