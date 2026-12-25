@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 // Version E keeps the 3×3 stats card and folds local facts into a persistent
