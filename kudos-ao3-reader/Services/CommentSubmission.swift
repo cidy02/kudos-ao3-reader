@@ -417,6 +417,12 @@ final class CommentDraftStore {
         return all[key(for: context, identity: identity)] == nil && isOldDraftFree(old, for: identity)
     }
 
+    /// The old draft's text, when `showsOldDraft`. A session it is held for is shown its own
+    /// edits of it, so this is not always the text on screen.
+    func shownOldDraft(for context: AO3CommentContext, identity: String) -> String? {
+        showsOldDraft(for: context, identity: identity) ? drafts()[oldKey(for: context)] : nil
+    }
+
     private func isOldDraftFree(_ old: String, for identity: String) -> Bool {
         guard let holder = held()[old], holder != identity else { return true }
         return !CommentDraftIdentity.isUnnamedInThisLaunch(holder)
@@ -457,27 +463,39 @@ final class CommentDraftStore {
         }
     }
 
-    /// `takingOld`: the text on screen came from an old draft (`showsOldDraft`).
+    /// `takingOld`: the old draft's text as the composer loaded it (`shownOldDraft`). The old
+    /// draft is taken or removed only while it still holds that text: one a sync brought in
+    /// since was never on screen, and is left alone.
     /// `sending`: it is about to be posted, which takes the draft even if it was not changed.
+    /// Returns the old draft's text as this save leaves it, for the composer to pass next time,
+    /// or nil once nothing it holds is the composer's to take.
+    @discardableResult
     func save(
         _ text: String, for context: AO3CommentContext, identity: String = "",
-        takingOld: Bool = false, sending: Bool = false
-    ) {
+        takingOld loadedOld: String? = nil, sending: Bool = false
+    ) -> String? {
         var all = drafts()
         let own = key(for: context, identity: identity)
         let old = oldKey(for: context)
         let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if takingOld, identity.isEmpty, all[old] != nil {
+        let takingOld = loadedOld != nil && all[old] == loadedOld
+        if loadedOld != nil, !takingOld, held()[old] == identity {
+            // Held for edits made from another text: the one there now is not theirs to take.
+            var holders = held()
+            holders[old] = nil
+            setHeld(holders)
+        }
+        if takingOld, identity.isEmpty {
             // Signed out: there is no account to give it to, so it stays where any will find it.
             // Once an account has taken it, a composer still open must not put it back for all.
             all[old] = isEmpty ? nil : text
             defaults.set(all, forKey: storageKey)
-            return
+            return all[old]
         }
         if takingOld, let original = all[old] {
             var holders = held()
             if CommentDraftIdentity.isUnnamed(identity), !isEmpty {
-                guard sending || all[own] != nil || text != original else { return }
+                guard sending || all[own] != nil || text != original else { return original }
                 holders[old] = identity
             } else {
                 all[old] = nil
@@ -487,6 +505,7 @@ final class CommentDraftStore {
         }
         all[own] = isEmpty ? nil : text
         defaults.set(all, forKey: storageKey)
+        return takingOld ? all[old] : nil
     }
 
     /// A verified post is work/parent-scoped on AO3, so clear every chapter

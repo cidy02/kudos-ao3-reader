@@ -813,6 +813,36 @@ extension CommentSubmissionTests {
         #expect(fixture.stored == [own: "again", fixture.oldKey: "from ipad"])
     }
 
+    /// The composer opened on one old draft, and a sync put another in its place before the
+    /// first save. The reader never saw that one, so the save neither removes nor overwrites it,
+    /// signed in or out, and posting leaves it too.
+    @Test func anOldDraftSyncedInBeforeTheFirstSaveIsKept() async {
+        let fixture = OldDraftFixture(workID: 94_015, drafts: ["w94015-c0-p0": "from phone"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let auth = Self.oldDraftAuth()
+        let signedOut = fixture.model()
+        signedOut.startComposer(auth: auth)
+        #expect(signedOut.composerText == "from phone")
+        await auth.login(username: "alice", password: "password")
+        let alices = fixture.model()
+        alices.startComposer(auth: auth)
+        #expect(alices.composerText == "from phone")
+        fixture.defaults.set([fixture.oldKey: "from ipad"], forKey: Self.draftsKey)
+
+        signedOut.composerText = "from phone, typed signed out"
+        signedOut.saveDraft()
+        #expect(fixture.stored == ["|\(fixture.oldKey)": "from phone, typed signed out", fixture.oldKey: "from ipad"])
+        alices.composerText = "from phone, edited"
+        alices.saveDraft()
+        #expect(fixture.stored == [
+            "|\(fixture.oldKey)": "from phone, typed signed out",
+            "alice|\(fixture.oldKey)": "from phone, edited",
+            fixture.oldKey: "from ipad"
+        ])
+        await alices.submit(auth: auth)
+        #expect(fixture.stored == ["|\(fixture.oldKey)": "from phone, typed signed out", fixture.oldKey: "from ipad"])
+    }
+
     /// Where no account has taken it, the composer goes on working on the old draft itself.
     @Test func signedOutAndUnnamedComposersKeepTheirHoldOnAnOldDraft() async {
         let fixture = OldDraftFixture(workID: 94_014, drafts: ["w94014-c0-p0": "old"])

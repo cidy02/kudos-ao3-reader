@@ -167,8 +167,9 @@ final class CommentsModel {
     var composerEditTarget: AO3Comment?
     var composerText = ""
     /// The composer was opened on a draft with no owner, saved before drafts had one
-    /// (`CommentDraftStore.showsOldDraft`): saving it from here gives it to this account.
-    @ObservationIgnored private var composerTakesOldDraft = false
+    /// (`CommentDraftStore.shownOldDraft`): saving it from here gives it to this account.
+    /// Its text as loaded, so that one a sync puts in its place is never taken for it.
+    @ObservationIgnored private var composerOldDraft: String?
     /// The text this composer last loaded or saved; the same text again is nothing newly typed.
     @ObservationIgnored private var composerSavedText = ""
     // Shares the process-lifetime unresolved-submission store across every
@@ -972,7 +973,7 @@ final class CommentsModel {
         composerContext = context
         composerText = drafts.draft(for: context, identity: authContext.identity)
         composerSavedText = composerText
-        composerTakesOldDraft = drafts.showsOldDraft(for: context, identity: authContext.identity)
+        composerOldDraft = drafts.shownOldDraft(for: context, identity: authContext.identity)
         // Unconditional: rehydrates an unresolved earlier attempt for this
         // exact draft (context + text + identity) as blocked again — even
         // from a brand-new guard — instead of resetting to idle.
@@ -1050,16 +1051,15 @@ final class CommentsModel {
         let identity = authContext.identity
         guard composerText != composerSavedText
             || composerText == drafts.draft(for: composerContext, identity: identity) else { return }
-        drafts.save(
+        let oldDraft = drafts.save(
             composerText, for: composerContext, identity: identity,
-            takingOld: composerTakesOldDraft, sending: sending
+            takingOld: composerOldDraft, sending: sending
         )
         composerSavedText = composerText
         // Once an account has taken the old draft, one that turns up in its place (a sync) is
         // another. Never turned on here: with this account's own draft cleared, the store would
         // offer an old one that was not on screen.
-        composerTakesOldDraft = composerTakesOldDraft
-            && drafts.showsOldDraft(for: composerContext, identity: identity)
+        composerOldDraft = drafts.showsOldDraft(for: composerContext, identity: identity) ? oldDraft : nil
     }
 
     /// The full defensive submit flow (see COMMENTS_HANDOFF.md):
@@ -1079,7 +1079,7 @@ final class CommentsModel {
         guard submissionGuard.begin(key) else { return }
         // Posting an old draft takes it before the request leaves: whatever comes of the
         // POST, no other account may be shown the same text to post again.
-        if composerTakesOldDraft { saveDraft(sending: true) }
+        if composerOldDraft != nil { saveDraft(sending: true) }
         var commentMayBeHidden = false
 
         do {
