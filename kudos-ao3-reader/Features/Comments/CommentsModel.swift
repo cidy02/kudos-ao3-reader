@@ -952,38 +952,6 @@ final class CommentsModel {
         }
     }
 
-    private static func submitComment(
-        context: AO3CommentContext,
-        editTarget: AO3Comment?,
-        body: String,
-        expectedGeneration: Int,
-        auth: AO3AuthService,
-        onFormPrepared: @escaping @MainActor (Bool) -> Void
-    ) async throws {
-        if let editTarget {
-            _ = try await auth.editComment(
-                commentID: editTarget.id,
-                content: body,
-                expectedGeneration: expectedGeneration
-            )
-        } else if let parentID = context.parentCommentID {
-            _ = try await auth.postCommentReply(
-                parentCommentID: parentID,
-                content: body,
-                expectedGeneration: expectedGeneration,
-                workID: context.workID,
-                onFormPrepared: onFormPrepared
-            )
-        } else {
-            _ = try await auth.postComment(
-                workID: context.workID,
-                content: body,
-                expectedGeneration: expectedGeneration,
-                onFormPrepared: onFormPrepared
-            )
-        }
-    }
-
     // MARK: Composer
 
     func startComposer(replyingTo parent: AO3Comment? = nil, auth: AO3AuthService) {
@@ -1238,6 +1206,39 @@ final class CommentsModel {
 }
 
 extension CommentsModel {
+    /// The default `CommentSubmitter`: which AO3 write a composer's text goes to.
+    private static func submitComment(
+        context: AO3CommentContext,
+        editTarget: AO3Comment?,
+        body: String,
+        expectedGeneration: Int,
+        auth: AO3AuthService,
+        onFormPrepared: @escaping @MainActor (Bool) -> Void
+    ) async throws {
+        if let editTarget {
+            _ = try await auth.editComment(
+                commentID: editTarget.id,
+                content: body,
+                expectedGeneration: expectedGeneration
+            )
+        } else if let parentID = context.parentCommentID {
+            _ = try await auth.postCommentReply(
+                parentCommentID: parentID,
+                content: body,
+                expectedGeneration: expectedGeneration,
+                workID: context.workID,
+                onFormPrepared: onFormPrepared
+            )
+        } else {
+            _ = try await auth.postComment(
+                workID: context.workID,
+                content: body,
+                expectedGeneration: expectedGeneration,
+                onFormPrepared: onFormPrepared
+            )
+        }
+    }
+
     private func knownTotalPages() -> Int? {
         // Keyed by the current auth scope/generation only — another authentication
         // context's cached page count can legitimately differ (AO3 hides some

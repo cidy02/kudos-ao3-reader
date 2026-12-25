@@ -315,11 +315,13 @@ struct KudosBackupFontRestoreTests {
             }
         }
         let context = try setupSchema()
-        let summary = try KudosBackupService.restore(
-            KudosBackupContents(zipData: contents.zipData()), into: context, defaults: try testDefaults()
-        )
+        let zipped = try KudosBackupContents(zipData: contents.zipData())
+        let summary = try KudosBackupService.restore(zipped, into: context, defaults: try testDefaults())
         #expect(summary.leftOutFonts == ["Font 9"])
         #expect(try context.fetch(FetchDescriptor<CustomFont>()).count == 9)
+        // Its stated size already ruled it out, so it was never extracted.
+        #expect(zipped.extractedZipEntryNames.contains("Fonts/\(archivedFonts[8].fileName)"))
+        #expect(!zipped.extractedZipEntryNames.contains("Fonts/\(archivedFonts[9].fileName)"))
     }
 
     @Test func legacyDirectoryOversizedEntryIsLeftOutUnread() throws {

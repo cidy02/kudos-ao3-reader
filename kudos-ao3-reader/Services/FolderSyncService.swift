@@ -1179,21 +1179,31 @@ nonisolated private func writeSyncDirectoryContents(
                 keepingWorkIDs: Set(contents.manifest.works.map { $0.id.uuidString.lowercased() })
             )
         }
+        let listedFonts = Set(contents.manifest.fonts.map(\.fileName))
         removeOrphans(
             in: fontsDirectory,
-            keeping: Set(contents.manifest.fonts.map(\.fileName)).union(unusableFonts(in: fontsDirectory))
+            keeping: listedFonts.union(unusableFonts(in: fontsDirectory, notIn: listedFonts))
         )
     }
     return omittedOriginals
 }
 
 /// Fonts another device put in the folder that this app will not install. This device's manifest
-/// cannot list them, which is not the same as the reader having removed them.
-nonisolated private func unusableFonts(in directory: URL) -> [String] {
-    ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).filter { name in
-        guard !name.hasPrefix("."), let size = fileSize(of: directory.appendingPathComponent(name))
-        else { return false }
-        return KudosBackupContents.fontRejectionReason(fileName: name, byteCount: size) != nil
+/// cannot list them, which is not the same as the reader having removed them. Only files the
+/// manifest leaves out (`notIn`) are examined, and one whose bytes aren't on this device yet
+/// counts as unusable: nothing can be said about it, so nothing is deleted.
+nonisolated private func unusableFonts(in directory: URL, notIn listed: Set<String>) -> [String] {
+    let foldedListed = Set(listed.map { $0.lowercased() })
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    return names.compactMap { name in
+        guard let realName = remoteAssetName(name), !foldedListed.contains(realName.lowercased())
+        else { return nil }
+        let url = directory.appendingPathComponent(name)
+        let status = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
+            .ubiquitousItemDownloadingStatus
+        if realName == name, status != .notDownloaded,
+           case .usable = KudosBackupContents.installedFont(fileName: name, at: url) { return nil }
+        return realName
     }
 }
 

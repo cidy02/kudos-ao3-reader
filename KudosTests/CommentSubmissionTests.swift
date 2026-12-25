@@ -672,6 +672,61 @@ extension CommentSubmissionTests {
         #expect(model.composerText.isEmpty)
     }
 
+    /// Two composers open on the same old draft; Alice takes it in one, then Bob signs in. The
+    /// other can neither save it as Bob's nor post it as him.
+    @Test func aComposerStillOpenOnATakenOldDraftNeverGivesItToTheNextAccount() async {
+        let fixture = OldDraftFixture(workID: 94_009, drafts: ["w94009-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        var posts = 0
+        let auth = Self.oldDraftAuth()
+        await auth.login(username: "alice", password: "password")
+        let first = fixture.model()
+        let second = fixture.model(submitter: { _, _, _, _, _, _ in posts += 1 })
+        first.startComposer(auth: auth)
+        second.startComposer(auth: auth)
+        #expect(second.composerText == "old")
+        first.composerText = "old, and more"
+        first.saveDraft()
+
+        await auth.logout()
+        await auth.login(username: "bob", password: "password")
+        // The composer's own autosave can fire before the screen hears of the change, and after.
+        second.saveDraft()
+        second.syncAuthenticationContext(auth: auth)
+        #expect(second.composerContext == nil)
+        #expect(second.composerText.isEmpty)
+        second.saveDraft()
+        await second.submit(auth: auth)
+        #expect(posts == 0)
+        #expect(Array(fixture.stored.keys) == ["alice|\(fixture.oldKey)"])
+        second.startComposer(auth: auth)
+        #expect(second.composerText.isEmpty)
+    }
+
+    /// The same with the second composer opened signed out: closing it must not put the draft
+    /// back where any account would find it.
+    @Test func aSignedOutComposerDoesNotPutBackAnOldDraftAnAccountHasTaken() async {
+        let fixture = OldDraftFixture(workID: 94_010, drafts: ["w94010-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let auth = Self.oldDraftAuth()
+        let signedOut = fixture.model()
+        signedOut.startComposer(auth: auth)
+        #expect(signedOut.composerText == "old")
+
+        await auth.login(username: "alice", password: "password")
+        let alices = fixture.model()
+        alices.startComposer(auth: auth)
+        alices.saveDraft()
+        signedOut.syncAuthenticationContext(auth: auth)
+        #expect(fixture.stored[fixture.oldKey] == nil)
+
+        await auth.logout()
+        await auth.login(username: "bob", password: "password")
+        let bobs = fixture.model()
+        bobs.startComposer(auth: auth)
+        #expect(bobs.composerText.isEmpty)
+    }
+
     @Test func anOldDraftClearedByOneAccountIsGoneForEveryone() async {
         let fixture = OldDraftFixture(workID: 94_002, drafts: ["w94002-c0-p0": "old"])
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }

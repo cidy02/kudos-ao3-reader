@@ -340,6 +340,39 @@ struct FolderSyncTests {
         #expect(targetDefaults.string(forKey: "readerFontID") == "custom:local-font.ttf")
     }
 
+    /// A font this app can't read may be fine where it came from: sync-up must not take its
+    /// absence from this device's manifest for a deletion. A font it can read is still pruned.
+    @Test func syncUpKeepsAnotherDevicesFontItCannotReadAndPrunesOneItCan() async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let targetContainer = try container()
+        let targetContext = targetContainer.mainContext
+        let targetDefaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: targetDefaults) }
+
+        let fileName = "unreadable-\(UUID().uuidString).ttf"
+        let bytes = Data([0x00, 0x01, 0x00, 0x00]) + Data("not a font".utf8)
+        let manifest = try fontManifest(fileName: fileName, readerFontID: "custom:\(fileName)")
+        try writeRemoteFont(manifest: manifest, fileName: fileName, data: bytes, to: folder)
+        let fonts = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+            .appendingPathComponent(FolderSyncService.fontsSubdirectoryName)
+        // Unlisted: one this app reads, and one iCloud has not brought down.
+        let (validData, ext) = try validFontData()
+        let removed = fonts.appendingPathComponent("removed-\(UUID().uuidString).\(ext)")
+        try validData.write(to: removed)
+        let placeholder = fonts.appendingPathComponent(".waiting-\(UUID().uuidString).ttf.icloud")
+        try Data("placeholder".utf8).write(to: placeholder)
+        try FolderSyncService.connect(to: folder, defaults: targetDefaults)
+
+        let result = try await FolderSyncService.syncDown(in: targetContext, defaults: targetDefaults)
+        #expect(result.leftOutFonts == ["Remote"])
+        _ = try await FolderSyncService.syncUp(in: targetContext, defaults: targetDefaults)
+
+        #expect(try Data(contentsOf: fonts.appendingPathComponent(fileName)) == bytes)
+        #expect(FileManager.default.fileExists(atPath: placeholder.path))
+        #expect(!FileManager.default.fileExists(atPath: removed.path), "Pruning ran, and took only the readable font.")
+    }
+
     @Test func syncDownSkipsOversizedFontAndRestoresUnrelatedState() async throws {
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }

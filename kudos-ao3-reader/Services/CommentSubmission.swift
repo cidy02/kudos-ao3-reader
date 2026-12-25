@@ -467,8 +467,9 @@ final class CommentDraftStore {
         let own = key(for: context, identity: identity)
         let old = oldKey(for: context)
         let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if takingOld, identity.isEmpty {
+        if takingOld, identity.isEmpty, all[old] != nil {
             // Signed out: there is no account to give it to, so it stays where any will find it.
+            // Once an account has taken it, a composer still open must not put it back for all.
             all[old] = isEmpty ? nil : text
             defaults.set(all, forKey: storageKey)
             return
@@ -491,7 +492,8 @@ final class CommentDraftStore {
     /// A verified post is work/parent-scoped on AO3, so clear every chapter
     /// variant of that same account's draft rather than leaving a stale sibling.
     /// An old draft goes too when this identity had taken it, or when it is the very text
-    /// that was posted; one that says something else is kept.
+    /// that was posted (keeping it would invite a double post); one that says something else
+    /// is kept.
     func clearVariants(for context: AO3CommentContext, identity: String, sentBody: String? = nil) {
         var all = drafts()
         var holders = held()

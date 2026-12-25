@@ -71,6 +71,16 @@ extension KudosBackupContents {
         )
     }
 
+    /// The font's size as its container states it, for limits that apply before any bytes are
+    /// read or extracted.
+    nonisolated func declaredFontSize(of fileName: String) -> Int? {
+        guard Self.isSafeFileName(fileName) else { return nil }
+        if let data = fontFiles[fileName] { return data.count }
+        if let size = zip?.uncompressedSize(named: "Fonts/\(fileName)") { return size }
+        guard let file = directoryURL?.appendingPathComponent("Fonts/\(fileName)") else { return nil }
+        return (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+    }
+
     /// Mirrors `KudosBackupOriginalFiles.exportWarning`.
     nonisolated static func fontExportWarning(for names: [String]) -> String? {
         guard !names.isEmpty else { return nil }

@@ -4924,7 +4924,8 @@ enum KudosBackupService {
         var leftOutFonts: [String] = []
         var aggregateBytes = 0
         func leaveOut(_ archived: KudosBackupFont) {
-            // Still installed here, so the reader has lost nothing.
+            // Still installed here, so the reader has lost nothing. The same file name is taken
+            // to be the same font: the archived one can't be read to tell them apart.
             let isInstalled = existingFonts.contains {
                 $0.fileName == archived.fileName && FileManager.default.fileExists(atPath: $0.fileURL.path)
             }
@@ -4949,9 +4950,11 @@ enum KudosBackupService {
                 throw KudosBackupError.invalidPackage
             }
 
-            // The name is judged before any bytes are read, and `fontData` reads none for a
-            // font over the per-font limit.
-            guard KudosBackupContents.fontRejectionReason(fileName: fileName, byteCount: 0) == nil,
+            // The name and the stated size, against both limits, are judged before any bytes
+            // are read; the bytes are then held to the same limits.
+            let declaredBytes = contents.declaredFontSize(of: fileName) ?? 0
+            guard KudosBackupContents.fontRejectionReason(fileName: fileName, byteCount: declaredBytes) == nil,
+                  declaredBytes <= KudosBackupContents.maxTotalFontBytes - aggregateBytes,
                   let data = contents.fontData(for: fileName),
                   KudosBackupContents.fontRejectionReason(fileName: fileName, data: data) == nil,
                   aggregateBytes <= KudosBackupContents.maxTotalFontBytes - data.count
@@ -5131,7 +5134,8 @@ enum KudosBackupService {
             var settings = contents.manifest.settings
             // M21 still holds for the font the reader is switched to: a built-in family this
             // build knows, or a custom font whose file is here. Anything else leaves this
-            // device's choice alone.
+            // device's choice alone. A font of that file name already here counts as that font,
+            // as in `leaveOut` above.
             if !settings.readerFontID.hasPrefix("custom:"),
                !ReaderFontOption.builtIns.contains(where: { $0.id == settings.readerFontID }) {
                 settings.skipsReaderFont = true
