@@ -857,6 +857,46 @@ mid-download; reading from a remote card can leave an empty record when the down
 HTML copy at its saved place, not the linked chapter; the reader's own font choice is not
 the app's font setting; the rule reads as three bullets to VoiceOver.
 
+## Round 16 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 15 | 0 | 1 | 5 |
+| Moving around the reader and keeping the place | 0 | 2 | 4 |
+| Safety, privacy and AO3 politeness | 0 | 1 | 2 |
+| A week of ordinary use | 0 | 5 | 5 |
+
+Fixed in 791ab5a:
+
+- P1: availability checks after an import used the signed-in session by default, so a
+  multi-file import checked every work from the user's account. Anonymous by default now.
+- P1: an HTML copy could never get new chapters (Update needed an EPUB). Update now
+  downloads the work again over the HTML copy and keeps the place.
+- P1: Update on an EPUB AO3 lists but won't send said "couldn't be found"; it now says only
+  HTML is offered.
+- P1: an Afterword place after a re-download with new chapters opened near the end of the
+  first new chapter. It opens at that chapter's top.
+- P1: Work Details' resume card didn't redraw after reading in the HTML reader.
+- P1: Library's Last Read sort, queue "Last Read", update-check order and Abandoned ignored
+  HTML reads.
+- P1: the Storage and History sheet said "Never" opened, no progress and no download date
+  for an HTML copy.
+- P1: an HTML copy of a work AO3 removed showed as Unavailable, not Last Copy.
+- P1: "Keep works you read" didn't apply in the HTML reader.
+- P2: place kept per part; a restore reports its place; Contents on the current chapter
+  goes to its top; stored chapter count follows a re-download; Home skips an old EPUB
+  locator; Customize and the margin range as in the EPUB reader; macOS shows one part;
+  signed-in download redirects counted, capped and kept on https AO3; the 429 hold also
+  runs on the uptime clock and a bad stored hold is dropped; queue runs stop after two
+  refused downloads; the 429 wait shows its end time; wording for HTML copies (not freed on
+  finishing, queue removal toast, storage bar, backup message).
+
+Left: a remote-card Read that fails can leave an empty record (removing it could pull it
+from under Work Details); Free Up Space neither counts nor frees HTML reading copies; the
+work-page fetch for a download counts a redirect chain as one hop; whether VoiceOver's
+Headings rotor reads heading levels in a text view, and whether the Contents sheet opens
+when loading ends during the push, need a check on the phone.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
