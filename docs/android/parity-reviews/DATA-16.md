@@ -219,3 +219,8 @@ A newer `manifest (1).json` still turns off Android pruning in that folder until
 it, as the review accepted.
 
 ### CI, fix round 1
+
+Run 51821502247 ("Android") on d3238e1f, the last commit with code. Both jobs passed ("Build and
+unit tests" and "Kokoro v1.0 variant"), with no failed test, flaky ones included. Run 51821502220
+("CI") passed. The log prints only failed tests, so the new tests are known to compile and not to
+fail. They were not seen passing by name.
