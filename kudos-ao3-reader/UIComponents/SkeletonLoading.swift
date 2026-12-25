@@ -701,3 +701,77 @@ struct FandomRowSkeletonList: View {
         .cardList()
     }
 }
+
+/// Wireframe matching one Inbox message (`AccountInboxItemRow`): the unread dot's
+/// column left empty, sender and time, the work, two lines of the comment. The
+/// row draws no avatar, so neither does this.
+struct InboxMessageRowSkeleton: View {
+    /// One row at the default text size with its list insets, for how many fill
+    /// the screen.
+    static let defaultHeight: CGFloat = 101
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Color.clear
+                .frame(width: 10, height: 10)
+                .padding(.top, 6)
+            VStack(alignment: .leading, spacing: 2) {
+                byline
+                Group {
+                    // The real line may wrap once at the accessibility sizes.
+                    if dynamicTypeSize.isAccessibilitySize {
+                        twoLines(first: nil, second: 120)
+                    } else {
+                        SkeletonLineBox(font: .subheadline, height: 12, width: 210)
+                    }
+                    twoLines(first: nil, second: 170)
+                }
+                .skeletonShimmer()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private var byline: some View {
+        // The real row stacks the time under the name at the accessibility sizes.
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                sender
+                time.skeletonShimmer()
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                sender
+                time.frame(width: 44).skeletonShimmer()
+            }
+        }
+    }
+
+    private var sender: some View {
+        SkeletonWaitingSlot { SkeletonLineBox(font: .callout, height: 13, width: 130) }
+    }
+
+    private var time: some View {
+        SkeletonLineBox(font: .subheadline, height: 11, width: 36)
+    }
+
+    /// One text of two lines, not two texts: the leading between them counts.
+    private func twoLines(first: CGFloat?, second: CGFloat?) -> some View {
+        Text(verbatim: "A\nA")
+            .font(.subheadline)
+            .lineLimit(2)
+            .hidden()
+            .frame(maxWidth: .infinity)
+            .overlay {
+                VStack(spacing: 0) {
+                    SkeletonTextLine(height: 12, width: first)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    SkeletonTextLine(height: 12, width: second)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                }
+            }
+    }
+}
