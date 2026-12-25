@@ -48,6 +48,10 @@ private const val SYNC_WORK_NAME = "FolderSyncWorker"
 internal const val NEWER_MANIFEST_MESSAGE =
     "This version of Kudos cannot read the sync folder's manifest. Its files were kept."
 
+/** A manifest, live or `.bak`, that is there and that this device cannot read: offline, or over the limit. */
+internal const val UNREADABLE_MANIFEST_MESSAGE =
+    "The sync folder's manifest could not be read. Its files were kept."
+
 /**
  * DATA-6: the digest of the last manifest this build published, kept beside
  * `nativeManifestDigest`. A folder manifest with this digest holds only recovery copies this
@@ -90,6 +94,7 @@ class SyncRepository(
     private val lastManifestStore = SyncLastManifestStore(
         workFileStore.worksDirectory.parent ?: workFileStore.worksDirectory
     )
+    private val recoveryHold = FolderSyncRecoveryHold(context)
     private val pendingImportManifestStore = SyncLastManifestStore(
         workFileStore.worksDirectory.parent ?: workFileStore.worksDirectory,
         fileName = BackupRepository.PENDING_IMPORT_MANIFEST_FILE
@@ -268,6 +273,13 @@ class SyncRepository(
             if (!liveReadable && manifestBytesAtRead != null && isWholeJsonObject(manifestBytesAtRead)) {
                 throw IOException(NEWER_MANIFEST_MESSAGE)
             }
+            // DATA-16 fix round 1 (review P2-1): files a recovery publish could not account for
+            // stay until another device writes over that manifest. A live manifest that decodes
+            // and is not one this device wrote under the hold is that device's view, and ends it.
+            val folderKey = uri.toString()
+            val heldBefore = recoveryHold.load(folderKey)
+            val liveDigestAtRead = manifestBytesAtRead?.let(BackupPaths::sha256)
+            val holdInForce = heldBefore?.takeUnless { liveReadable && liveDigestAtRead !in it.digests }
             val backupManifest = syncDir.findFile(BackupPaths.MANIFEST_BACKUP)
             val foldedConflicts = mutableListOf<DocumentFile>()
             var absorbed = SyncResult.Success()
@@ -320,7 +332,7 @@ class SyncRepository(
                 // a manifest is news. Merged again every time, as it was, it brought back a
                 // download the reader had just removed: this device's own last manifest still
                 // said the work had one.
-                val liveDigest = manifestBytesAtRead?.let(BackupPaths::sha256)
+                val liveDigest = liveDigestAtRead
                 val nativeDigest = context.getSharedPreferences("pronunciation-sync", Context.MODE_PRIVATE)
                     .getString("nativeManifestDigest", null)
                 val ownPronunciations = liveReadable && liveDigest == nativeDigest
@@ -471,6 +483,9 @@ class SyncRepository(
 
                 val expectedWorks = mutableSetOf<String>()
                 val expectedFonts = mutableSetOf<String>()
+                // The listings taken before this run writes, by key (for the recovery hold).
+                var listedWorks: Map<String, DocumentFile> = emptyMap()
+                var listedFonts: Array<out DocumentFile> = emptyArray()
                 val epubDigests = mutableMapOf<String, String>()
 
                 // Assets first, manifest last: the manifest is the commit point, so
@@ -481,6 +496,7 @@ class SyncRepository(
                     // preserved (`FolderSyncService`, after its commit point).
                     manifestOut.works.forEach { expectedWorks.add(BackupPaths.iosEpubAssetIdentifier(it.id)) }
                     val remoteWorks = worksDir.childrenByLowercaseName()
+                    listedWorks = remoteWorks
                     snapshot.works.filter { it.hasEpub }.forEach { work ->
                         val localPath = workFileStore.workEpubPath(work.id)
                         if (Files.isRegularFile(localPath)) {
@@ -506,6 +522,7 @@ class SyncRepository(
                     manifestOut.fonts.forEach { expectedFonts.add(it.fileName) }
                     pendingFonts.values.forEach { expectedFonts.add(it.fileName) }
                     val remoteFonts = fontsDir.listFiles()
+                    listedFonts = remoteFonts
                     snapshot.fonts.forEach { font ->
                         val bytes = fontFileStore.readFont(font.fileName)
                         if (bytes != null && bytes.isNotEmpty()) {
@@ -549,6 +566,34 @@ class SyncRepository(
                 val localWorkIds = manifestOut.works.mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
                 val retryWorks = originalRetryWorks.filterKeys { it !in localWorkIds }.values
                 retryWorks.forEach { expectedWorks.add(BackupPaths.iosEpubAssetIdentifier(it.id)) }
+                val keptOriginalIds = localWorkIds + originalRetryWorks.keys
+
+                // DATA-16 fix round 1 (review P2-1). With no live manifest it could read, this run
+                // publishes what it recovered, and the folder's files this manifest does not list
+                // may be another device's: the manifest that listed them is what was lost. They
+                // are kept from every prune until another device writes over this manifest
+                // ([FolderSyncRecoveryHold]); any other orphan is still pruned.
+                val recoveredHold = if (!liveReadable) {
+                    val expectedWorkKeys = expectedWorks.mapTo(HashSet(), BackupPaths::fontFileNameKey)
+                    val expectedFontKeys = expectedFonts.mapTo(HashSet(), BackupPaths::fontFileNameKey)
+                    FolderSyncRecoveryHold.Held(
+                        digests = emptySet(),
+                        works = listedWorks.filter { (key, file) ->
+                            key !in expectedWorkKeys && file.name?.let(BackupPaths::isSyncEpubFileName) == true
+                        }.keys,
+                        fonts = listedFonts.mapNotNull { it.name }
+                            .filter(BackupPaths::isSyncFontFileName)
+                            .map(BackupPaths::fontFileNameKey)
+                            .filterTo(HashSet()) { it !in expectedFontKeys },
+                        originals = originalGroups?.groups?.keys.orEmpty().filterTo(HashSet()) { it !in keptOriginalIds }
+                    )
+                } else null
+                val holdAfter = when {
+                    holdInForce != null && recoveredHold != null -> holdInForce.adding(recoveredHold)
+                    holdInForce != null -> holdInForce
+                    recoveredHold != null && !recoveredHold.protectsNothing -> recoveredHold
+                    else -> null
+                }
 
                 // iOS `performSyncUp` needs a current index. A provider's dates can be
                 // absent, coarse, or the time of a download, so compare the bytes: if another
@@ -604,9 +649,25 @@ class SyncRepository(
                 if (generation != folderGeneration || getSyncFolderUri() != uri) {
                     throw IOException("Sync folder changed during sync. Try syncing again.")
                 }
+                val publishedDigest = BackupPaths.sha256(manifestBytes)
+                // Before the write: a run that stops between the write and the record below must
+                // not leave this device's own manifest looking like another device's.
+                holdAfter?.let { recoveryHold.save(folderKey, it.copy(digests = it.digests + publishedDigest)) }
                 writeManifest(syncDir, manifestBytes, backup = manifestBytesAtRead.takeIf { liveReadable })
                 if (generation != folderGeneration || getSyncFolderUri() != uri) {
                     throw IOException("Sync folder changed during sync. Try syncing again.")
+                }
+                when {
+                    holdAfter != null -> recoveryHold.save(
+                        folderKey,
+                        holdAfter.copy(
+                            digests = setOfNotNull(
+                                publishedDigest,
+                                liveDigestAtRead?.takeIf { holdInForce != null && it in holdInForce.digests }
+                            )
+                        )
+                    )
+                    heldBefore != null -> recoveryHold.clear(folderKey)
                 }
                 lastManifestStore.save(manifestBytes, folderUri = uri.toString())
                 if (!pendingHeldBack) pendingImportManifestStore.clear()
@@ -638,13 +699,15 @@ class SyncRepository(
                     // DATA-16 (iOS T-685): only files shaped like the ones this app writes. An
                     // HTML copy, another format or anything else in these folders is another
                     // version's or someone else's, and stays.
-                    worksDir?.let { removeOrphans(it, expectedWorks, BackupPaths::isSyncEpubFileName) }
-                    fontsDir?.let { removeOrphans(it, expectedFonts, BackupPaths::isSyncFontFileName) }
+                    // Fix round 1 (P2-1): and none a recovery publish could not account for.
+                    worksDir?.let {
+                        removeOrphans(it, expectedWorks + holdAfter?.works.orEmpty(), BackupPaths::isSyncEpubFileName)
+                    }
+                    fontsDir?.let {
+                        removeOrphans(it, expectedFonts + holdAfter?.fonts.orEmpty(), BackupPaths::isSyncFontFileName)
+                    }
                     originalsDir?.takeIf { omittedOriginalTitles.isEmpty() }?.let { directory ->
-                        removeOrphanedOriginals(
-                            directory,
-                            localWorkIds + originalRetryWorks.keys
-                        )
+                        removeOrphanedOriginals(directory, keptOriginalIds + holdAfter?.originals.orEmpty())
                     }
                 }
                 snapshot.pronunciationsUnreadable
@@ -721,11 +784,20 @@ class SyncRepository(
      */
     private fun decodeBackupManifestOrRefuse(file: DocumentFile?): Pair<KudosBackupManifest, JsonObject?>? {
         if (file == null) return null
-        val bytes = runCatching {
+        val bytes = try {
             context.contentResolver.openInputStream(file.uri)?.use { input ->
                 input.readLimitedBytes(BackupPaths.MANIFEST_BACKUP, BackupLimits.manifestReadLimit())
             }
-        }.getOrNull() ?: return null
+        } catch (_: BackupError.EntryTooLarge) {
+            // Fix round 1 (review P3-1): more than this device reads is not "no manifest". It may
+            // list what the lost live manifest did; a manifest written from this library would
+            // drop that. The run stops as it does for a live manifest over the limit.
+            throw IOException(UNREADABLE_MANIFEST_MESSAGE)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        } ?: return null
         val decoded = runCatching { BackupValidator.decodeManifestWithRaw(bytes) }.getOrNull()
         if (decoded == null && isWholeJsonObject(bytes)) throw IOException(NEWER_MANIFEST_MESSAGE)
         return decoded
@@ -762,7 +834,7 @@ class SyncRepository(
                 it.readLimitedBytes(BackupPaths.MANIFEST, BackupLimits.manifestReadLimit())
             }
         } catch (error: Exception) {
-            throw IOException("The sync folder's manifest could not be read. Its files were kept.")
+            throw IOException(UNREADABLE_MANIFEST_MESSAGE)
         }
     }
 
@@ -773,7 +845,7 @@ class SyncRepository(
         return try {
             (context.contentResolver.openInputStream(file.uri) ?: throw IOException()).use { it.hasExactly(expected) }
         } catch (error: Exception) {
-            throw IOException("The sync folder's manifest could not be read. Its files were kept.")
+            throw IOException(UNREADABLE_MANIFEST_MESSAGE)
         }
     }
 

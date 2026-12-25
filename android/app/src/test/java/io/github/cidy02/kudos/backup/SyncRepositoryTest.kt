@@ -600,6 +600,9 @@ class SyncRepositoryTest {
         val after = requireKudosLibrary()
         BackupValidator.decodeManifest(readDocument(after.findFile(BackupPaths.MANIFEST)!!))
         assertNotNull(epubIn(after.findFile(BackupPaths.WORKS_DIRECTORY)!!, WORK_REMOTE))
+        // DATA-16 fix round 1 (review P2-1): nor the run after it, which reads that manifest.
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+        assertNotNull(epubIn(requireKudosLibrary().findFile(BackupPaths.WORKS_DIRECTORY)!!, WORK_REMOTE))
     }
 
     @Test
@@ -1365,6 +1368,10 @@ class SyncRepositoryTest {
         val after = requireKudosLibrary().findFile(BackupPaths.WORKS_DIRECTORY)!!
         assertNotNull("this device's view was not current, so it prunes nothing", epubIn(after, WORK_REMOTE))
         assertNotNull(epubIn(after, WORK_A))
+        // DATA-16 fix round 1 (review P2-1): the next run reads the manifest the first one wrote,
+        // which lists only this device's library. It still leaves the other device's book.
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+        assertNotNull(epubIn(requireKudosLibrary().findFile(BackupPaths.WORKS_DIRECTORY)!!, WORK_REMOTE))
     }
 
     @Test

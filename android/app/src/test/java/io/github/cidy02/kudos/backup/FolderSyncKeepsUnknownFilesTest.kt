@@ -62,6 +62,8 @@ class FolderSyncKeepsUnknownFilesTest {
     private lateinit var workFileStore: WorkFileStore
     private lateinit var fontFileStore: FontFileStore
     private lateinit var syncRepository: SyncRepository
+    private lateinit var backupRepository: BackupRepository
+    private lateinit var persistenceGate: PersistenceGate
     private lateinit var safRoot: File
     private lateinit var treeUri: Uri
     private lateinit var provider: FakeTempDocumentsProvider
@@ -83,8 +85,8 @@ class FolderSyncKeepsUnknownFilesTest {
         val filesRoot = Files.createTempDirectory("kudos-data16-files")
         workFileStore = WorkFileStore(filesRoot)
         fontFileStore = FontFileStore(filesRoot)
-        val persistenceGate = PersistenceGate()
-        val backupRepository = BackupRepository(
+        persistenceGate = PersistenceGate()
+        backupRepository = BackupRepository(
             database = database,
             workFileStore = workFileStore,
             fontFileStore = fontFileStore,
@@ -97,24 +99,28 @@ class FolderSyncKeepsUnknownFilesTest {
         safRoot = Files.createTempDirectory("kudos-data16-saf").toFile()
         provider = FakeTempDocumentsProvider()
         treeUri = provider.install(context, safRoot)
-        syncRepository = SyncRepository(
-            context = context,
-            settingsRepository = settingsRepository,
-            backupRepository = backupRepository,
-            workFileStore = workFileStore,
-            fontFileStore = fontFileStore,
-            persistenceGate = persistenceGate,
-            clock = { CLOCK },
-            scheduleBackgroundSync = {}
-        )
+        syncRepository = newSyncRepository()
         runBlocking {
             settingsRepository.updateSyncFolderUri(treeUri.toString())
             settingsRepository.updateSyncIsEnabled(true)
         }
     }
 
+    /** A new instance, as after an app restart: nothing but what is stored carries over. */
+    private fun newSyncRepository() = SyncRepository(
+        context = context,
+        settingsRepository = settingsRepository,
+        backupRepository = backupRepository,
+        workFileStore = workFileStore,
+        fontFileStore = fontFileStore,
+        persistenceGate = persistenceGate,
+        clock = { CLOCK },
+        scheduleBackgroundSync = {}
+    )
+
     @After
     fun tearDown() {
+        BackupLimits.manifestReadLimitOverride = null
         database.close()
         settingsScope.cancel()
         safRoot.deleteRecursively()
@@ -313,6 +319,103 @@ class FolderSyncKeepsUnknownFilesTest {
         assertTrue(requireKudosLibrary().findFile(BackupPaths.WORKS_DIRECTORY)!!.findFile(orphan) != null)
     }
 
+    // ------------------------------------------------------------------ fix round 1
+
+    // Review P3-1: a .bak over this device's read limit is not "no manifest". Taken as one, the
+    // run published this library alone over a folder whose index it never read.
+    @Test
+    fun aCutShortManifestWithABakOverTheReadLimitStopsTheSyncAsALiveOneDoes() = runTest {
+        val live = iosManifest(version = BackupVersion.CURRENT).toByteArray()
+        val bak = iosManifest(version = BackupVersion.CURRENT, exportedAt = "2025-12-01T00:00:00Z").toByteArray()
+        BackupLimits.manifestReadLimitOverride = bak.size.toLong() - 1
+        assertRefused(live = live.copyOf(live.size / 4), bak = bak, message = UNREADABLE_MANIFEST_MESSAGE)
+    }
+
+    @Test
+    fun aMissingManifestWithABakOverTheReadLimitStopsTheSync() = runTest {
+        val bak = iosManifest(version = BackupVersion.CURRENT, exportedAt = "2025-12-01T00:00:00Z").toByteArray()
+        BackupLimits.manifestReadLimitOverride = bak.size.toLong() - 1
+        assertRefused(live = null, bak = bak, message = UNREADABLE_MANIFEST_MESSAGE)
+    }
+
+    @Test
+    fun afterARecoveryLaterRunsKeepWhatTheLostManifestListedUntilAnotherDeviceWritesOverIt() = runTest {
+        // Review P2-1. The live manifest is cut short and there is no .bak: the run publishes
+        // this library and prunes nothing. The runs after it read that manifest as current;
+        // they used to prune every EPUB, font and original it does not list, another device's.
+        seedLocalWork(ANDROID_WORK, "Android's work")
+        seedLocalWork(DELETED_HERE, "Deleted here after the recovery")
+        val kudos = ensureKudosLibrary()
+        writeChild(kudos, BackupPaths.MANIFEST, "{ \"version\": 8, \"works\": [".toByteArray())
+        val works = kudos.createDirectory(BackupPaths.WORKS_DIRECTORY)!!
+        val listedLater = "${IOS_WORK.uppercase(Locale.ROOT)}.epub"
+        val neverListed = "${ORPHAN_UPPER.uppercase(Locale.ROOT)}.epub"
+        writeChild(works, listedLater, IOS_EPUB)
+        writeChild(works, neverListed, "the lost manifest listed it".toByteArray())
+        writeChild(kudos.createDirectory(BackupPaths.FONTS_DIRECTORY)!!, "theirs.otf", "a font".toByteArray())
+        val originalName = "${ORPHAN_UPPER.uppercase(Locale.ROOT)}.pdf"
+        writeChild(kudos.createDirectory(BackupPaths.ORIGINALS_DIRECTORY)!!, originalName, "%PDF-1.7".toByteArray())
+        val theirs = listOf(
+            "${BackupPaths.WORKS_DIRECTORY}/$listedLater",
+            "${BackupPaths.WORKS_DIRECTORY}/$neverListed",
+            "${BackupPaths.FONTS_DIRECTORY}/theirs.otf",
+            "${BackupPaths.ORIGINALS_DIRECTORY}/$originalName"
+        )
+        provider.deletions.clear()
+
+        // The recovery.
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+        BackupValidator.decodeManifest(readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!))
+        assertTrue("${provider.deletions}", provider.deletions.isEmpty())
+
+        // Two runs, an app restart before them: the manifest each reads is this device's own.
+        syncRepository = newSyncRepository()
+        repeat(2) { assertTrue(syncRepository.runSync() is SyncResult.Success) }
+        assertTrue("nothing of the other device's is pruned: ${provider.deletions}", provider.deletions.isEmpty())
+        theirs.forEach { assertTrue(it, it in snapshot()) }
+
+        // The hold keeps only those: a work deleted here since still loses its EPUB.
+        database.workDao().deleteById(DELETED_HERE)
+        workFileStore.deleteWorkEpub(DELETED_HERE)
+        syncRepository = newSyncRepository()
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+        assertEquals(listOf(BackupPaths.iosEpubAssetIdentifier(DELETED_HERE)), provider.deletions)
+        theirs.forEach { assertTrue(it, it in snapshot()) }
+        provider.deletions.clear()
+
+        // Another device writes over this device's manifest from its own view of the folder.
+        writeChild(requireKudosLibrary(), BackupPaths.MANIFEST, iosManifest(version = BackupVersion.CURRENT).toByteArray())
+        syncRepository = newSyncRepository()
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+
+        // Pruning is as it was: what that manifest lists stays, and the rest goes.
+        assertEquals(setOf(neverListed, "theirs.otf", originalName), provider.deletions.toSet())
+        assertTrue(snapshot().containsKey("${BackupPaths.WORKS_DIRECTORY}/$listedLater"))
+        assertTrue(snapshot().containsKey("${BackupPaths.WORKS_DIRECTORY}/${BackupPaths.iosEpubAssetIdentifier(ANDROID_WORK)}"))
+        assertTrue(
+            "the hold is gone",
+            context.getSharedPreferences(FolderSyncRecoveryHold.PREFERENCES, Context.MODE_PRIVATE).all.isEmpty()
+        )
+    }
+
+    @Test
+    fun aFolderWithFilesAndNoManifestKeepsThemPastTheRunsAfterItsFirstWrite() = runTest {
+        // Review P2-1, the other way in: EPUBs in the folder and no manifest at all.
+        seedLocalWork(ANDROID_WORK, "Android's work")
+        val works = ensureKudosLibrary().createDirectory(BackupPaths.WORKS_DIRECTORY)!!
+        val theirs = "${ORPHAN_UPPER.uppercase(Locale.ROOT)}.epub"
+        writeChild(works, theirs, "another device's".toByteArray())
+        provider.deletions.clear()
+
+        repeat(3) { run ->
+            if (run == 1) syncRepository = newSyncRepository()
+            assertTrue(syncRepository.runSync() is SyncResult.Success)
+        }
+
+        assertTrue("${provider.deletions}", provider.deletions.isEmpty())
+        assertTrue(snapshot().containsKey("${BackupPaths.WORKS_DIRECTORY}/$theirs"))
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** iOS v9-style folder: Works/ with EPUBs and HTML copies, HTMLOriginals/, a font. */
@@ -330,7 +433,7 @@ class FolderSyncKeepsUnknownFilesTest {
         writeChild(fonts, "unlisted.otf", "a font no manifest this build read lists".toByteArray())
     }
 
-    private suspend fun assertRefused(live: ByteArray?, bak: ByteArray?) {
+    private suspend fun assertRefused(live: ByteArray?, bak: ByteArray?, message: String = NEWER_MANIFEST_MESSAGE) {
         seedLocalWork(ANDROID_WORK, "Android's work")
         seedMixedV9Folder(live = live, bak = bak)
         val before = snapshot()
@@ -339,7 +442,7 @@ class FolderSyncKeepsUnknownFilesTest {
 
         val result = syncRepository.runSync()
 
-        assertEquals(SyncResult.Error(NEWER_MANIFEST_MESSAGE), result)
+        assertEquals(SyncResult.Error(message), result)
         val after = snapshot()
         assertEquals("no file or folder added or removed", before.keys, after.keys)
         before.forEach { (path, bytes) -> assertArrayEquals(path, bytes, after.getValue(path)) }
@@ -434,6 +537,7 @@ class FolderSyncKeepsUnknownFilesTest {
         private const val IOS_WORK = "c0000000-cccc-4ccc-8ccc-00000000000c"
         private const val ORPHAN_UPPER = "d0000000-dddd-4ddd-8ddd-00000000000d"
         private const val ORPHAN_LOWER = "e0000000-eeee-4eee-8eee-00000000000e"
+        private const val DELETED_HERE = "f0000000-ffff-4fff-8fff-00000000000f"
         private const val HTML_DIGEST = "0f0e0d0c0b0a09080706050403020100"
         private val IOS_HTML_ORIGINALS_KEY = Json.parseToJsonElement(
             """[{"workID":"C0000000-CCCC-4CCC-8CCC-00000000000C","fileName":"C0000000-CCCC-4CCC-8CCC-00000000000C.html"}]"""

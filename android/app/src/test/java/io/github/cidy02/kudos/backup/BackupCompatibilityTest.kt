@@ -722,6 +722,43 @@ class BackupRejectsUnsupportedVersionTest {
     }
 }
 
+/**
+ * DATA-16 fix round 1 (review P3-2): an iOS v9 backup holds `Works/<uuid>.html` (T-681,
+ * `docs/html-library/DESIGN.md` "Backups and Folder Sync"). Refused as an unsafe path, it read as a
+ * damaged or hostile file; iOS refuses a newer backup as `KudosBackupError.unsupportedVersion`.
+ * Nothing is restored either way.
+ */
+class BackupRefusesANewerBackupByItsVersionTest {
+    private val htmlEntry = "Works/${WORK_ID.uppercase()}.html" to "<html></html>".toByteArray()
+
+    @Test
+    fun aNewerBackupWithAWorksFileThisBuildDoesNotKnowIsRefusedAsANewerVersion() {
+        val newer = BackupJson.encodeToString(sampleManifest().copy(version = BackupVersion.CURRENT + 1)).toByteArray()
+        // The HTML copy before the manifest, as a ZIP may order them.
+        val error = assertThrows(BackupError.UnsupportedVersion::class.java) {
+            BackupImporter.importV2Zip(rawZip(listOf(htmlEntry, BackupPaths.MANIFEST to newer)))
+        }
+        assertEquals(BackupVersion.CURRENT + 1, error.version)
+        assertTrue(error.message!!, error.message!!.startsWith("This backup uses unsupported format version 9"))
+    }
+
+    @Test
+    fun aCurrentBackupWithAWorksFileThisBuildDoesNotKnowIsStillAnUnsafePath() {
+        val current = BackupJson.encodeToString(sampleManifest()).toByteArray()
+        val error = assertThrows(BackupError.UnsafePath::class.java) {
+            BackupImporter.importV2Zip(rawZip(listOf(BackupPaths.MANIFEST to current, htmlEntry)))
+        }
+        assertEquals(htmlEntry.first, error.path)
+    }
+
+    @Test
+    fun aWorksFileThisBuildDoesNotKnowWithNoManifestIsStillAnUnsafePath() {
+        assertThrows(BackupError.UnsafePath::class.java) {
+            BackupImporter.importV2Zip(rawZip(listOf(htmlEntry)))
+        }
+    }
+}
+
 class BackupRejectsMissingManifestTest {
     @Test
     fun rejectsZipWithoutManifest() {

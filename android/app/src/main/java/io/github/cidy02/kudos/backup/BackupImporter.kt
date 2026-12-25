@@ -8,6 +8,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 object BackupImporter {
     fun decodeManifest(bytes: ByteArray): KudosBackupManifest {
@@ -58,6 +60,10 @@ object BackupImporter {
         var totalFontBytes = 0L
         val seenFontFileNames = mutableSetOf<String>()
         val entryBudget = BackupLimits.inMemoryEntryLimit()
+        // DATA-16 fix round 1 (review P3-2): a `Works/` name this build does not know, such as
+        // iOS v9's `Works/<uuid>.html`. Refused once the manifest is read, so a newer backup says
+        // it is a newer version and not that its path is unsafe. Nothing is written either way.
+        var unknownWorksEntry: String? = null
 
         fun lenient(entry: BackupZipEntry): () -> ByteArray? = {
             try {
@@ -112,7 +118,12 @@ object BackupImporter {
                         fontFiles[fileName] = payload
                     }
                     path.startsWith("${BackupPaths.WORKS_DIRECTORY}/") -> {
-                        val workId = validateWorkEntry(path)
+                        val workId = try {
+                            validateWorkEntry(path)
+                        } catch (_: BackupError.UnsafePath) {
+                            if (unknownWorksEntry == null) unknownWorksEntry = path
+                            continue
+                        }
                         if (entry.uncompressedSize <= entryBudget) epubLoaders[workId] = lenient(entry)
                     }
                     else -> Unit
@@ -122,7 +133,15 @@ object BackupImporter {
             throw BackupError.InvalidPackage("The backup ZIP could not be read: ${error.message}")
         }
 
-        val rawManifestBytes = manifestBytes ?: throw BackupError.MissingManifest
+        val rawManifestBytes = manifestBytes
+            ?: throw unknownWorksEntry?.let { BackupError.UnsafePath(it) } ?: BackupError.MissingManifest
+        unknownWorksEntry?.let { path ->
+            // iOS refuses a newer backup with `KudosBackupError.unsupportedVersion` ("This backup
+            // uses unsupported format version 9."); Android's message for that is the same.
+            val declared = (parseJsonObjectOrNull(rawManifestBytes)?.get("version") as? JsonPrimitive)?.intOrNull
+            if (declared != null && declared > BackupVersion.CURRENT) throw BackupError.UnsupportedVersion(declared)
+            throw BackupError.UnsafePath(path)
+        }
         val (manifest, rawManifestJson) = BackupValidator.decodeManifestWithRaw(rawManifestBytes)
         // Apple writes ZIP for modern manifests (v2–v8). Accept any supported
         // version so a Flip7 can restore a phone's v8 .kudosbackup.
