@@ -249,8 +249,13 @@ struct WorkDetailKudosStatsCard: View {
 
     var body: some View {
         if let workID {
-            card(workID: workID, auth: auth).onChange(of: kudos, initial: true) { _, kudos in
-                actions.kudosLedger.noteShownCount(kudos, workID: workID)
+            card(workID: workID, auth: auth).onChange(of: kudos, initial: true) { old, new in
+                // The two are equal only on the first call, which is not news from AO3.
+                if old == new {
+                    actions.kudosLedger.noteShownCount(new, workID: workID)
+                } else {
+                    actions.kudosLedger.noteRefreshedCount(new, workID: workID)
+                }
             }
         } else {
             WorkDetailStatsCard(cells: cells(kudos, .notGiven))

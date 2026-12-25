@@ -121,6 +121,23 @@ struct KudosHeartTests {
         #expect(saves == 0)
     }
 
+    /// The saved copy said 100; AO3's own page says 21.
+    @Test(arguments: [false, true]) func aNewerCountReplacesAStaleOne(beforeTheAnswer: Bool) async {
+        let auth = await signedInAuth()
+        let write = HeldWrite(), ledger = KudosLedger()
+        let model = model(write, ledger)
+        ledger.noteShownCount(100, workID: 42)
+        model.giveKudos(workID: 42, auth: auth)
+        await write.waitUntilSent()
+        if beforeTheAnswer { ledger.noteRefreshedCount(20, workID: 42) }
+        write.answer(.success("Kudos left."))
+        await model.waitForCurrentTask()
+        #expect(ledger.count(fetched: beforeTheAnswer ? 20 : 100, workID: 42) == (beforeTheAnswer ? 21 : 101))
+        ledger.noteRefreshedCount(21, workID: 42)
+        #expect(ledger.count(fetched: 21, workID: 42) == 21)
+        #expect(model.kudosPhase(workID: 42, auth: auth, saved: false) == .given)
+    }
+
     @Test func signingOutWhilePendingDropsTheHeartAndSavesNothing() async {
         let auth = await signedInAuth()
         let write = HeldWrite()

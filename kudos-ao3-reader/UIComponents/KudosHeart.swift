@@ -50,8 +50,8 @@ final class KudosLedger {
         let account: String?
         var phase: KudosPhase = .pending
         /// The count on screen when the reader tapped.
-        let countBefore: Int?
-        /// AO3 took it now, rather than saying it already had one.
+        var countBefore: Int?
+        /// AO3 took it now, rather than saying it already had one, and no newer count has come.
         var isNew = false
     }
 
@@ -104,6 +104,16 @@ final class KudosLedger {
 
     func noteShownCount(_ count: Int?, workID: Int) {
         shownCounts[workID] = count
+    }
+
+    /// A screen already showing this work got another count: AO3's newer number. After a confirmed
+    /// kudos it replaces the reader's plus one, even when it is lower than the old cached count;
+    /// before the answer, it is the number to add one to.
+    func noteRefreshedCount(_ count: Int?, workID: Int) {
+        noteShownCount(count, workID: workID)
+        guard let count, var entry = entries[workID] else { return }
+        if entry.phase == .given { entry.isNew = false } else { entry.countBefore = count }
+        entries[workID] = entry
     }
 
     /// `fetched`, plus the reader's own kudos until AO3's number has caught up with it.
