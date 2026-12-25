@@ -87,8 +87,13 @@ enum OrphanSubmissionFlow {
             )
         }
         guard !Task.isCancelled else { return .cancelled }
-        for item in items {
+        for (offset, item) in items.enumerated() {
             guard !Task.isCancelled else { return .cancelled }
+            // Copies of several works keep the gap every run over many works keeps.
+            if offset > 0, AO3HTMLLibraryGate.isEnabled {
+                try? await Task.sleep(nanoseconds: ReadingQueueService.preservationRequestPauseNanos)
+                guard !Task.isCancelled else { return .cancelled }
+            }
             do {
                 try await copyWork(item.workID)
             } catch is CancellationError {

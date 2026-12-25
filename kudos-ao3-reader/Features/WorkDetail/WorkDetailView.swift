@@ -1210,7 +1210,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 // or the app was closed), which only Retry picks up again.
                 return preservingStatusIsBusy
                     ? "Want to Read. Its download is waiting to be kept on your device."
-                    : "Want to Read. Its download didn't finish. Tap Retry Queue Preservation to try again."
+                    : "Want to Read. Its download hasn't finished. If no download is running, "
+                        + "tap Retry Queue Preservation."
             case .notPreserved:
                 return "Want to Read."
             }

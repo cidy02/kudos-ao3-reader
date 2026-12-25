@@ -57,6 +57,16 @@ nonisolated enum AO3DownloadPlan {
 
     static let archiveHost = "archiveofourown.org"
 
+    /// When AO3 last refused an EPUB its menu listed (EPUB off answers /404). For a
+    /// while after, a menu that also lists HTML goes straight to it: the EPUB GET would
+    /// only cost AO3 two more requests to fail again.
+    @MainActor static var epubRefusedAt: Date?
+    static let epubRefusalMemory: TimeInterval = 6 * 3600
+
+    @MainActor static var epubLikelyRefused: Bool {
+        epubRefusedAt.map { Date().timeIntervalSince($0) < epubRefusalMemory } ?? false
+    }
+
     /// Reads the download menu from a work or chapter page. Only the
     /// `ul.work.navigation.actions` under `div.work` and outside `#workskin` and
     /// `#chapters` counts: chapter text may carry a copy of the same classes and links
@@ -260,6 +270,10 @@ nonisolated enum AO3DownloadPlan {
             // Updating an HTML copy stays HTML: an EPUB beside it would start the reader
             // over at its own (empty) place.
             if prefersHTML, let htmlLink { return try await fetchHTML(htmlLink) }
+            if epubLikelyRefused, downloadEPUB == nil {
+                if epubOnly, htmlLink != nil { throw PlanError.epubNotOffered }
+                if let htmlLink { return try await fetchHTML(htmlLink) }
+            }
             do {
                 let temp = if let downloadEPUB {
                     try await downloadEPUB(workID)
@@ -268,6 +282,7 @@ nonisolated enum AO3DownloadPlan {
                 }
                 return .epub(temp)
             } catch {
+                if downloadEPUB == nil, Self.mayFallBackToHTML(after: error) { epubRefusedAt = Date() }
                 // Update replaces an EPUB with an EPUB: no HTML GET it would throw away.
                 // An EPUB AO3 lists but won't send (EPUB off) means only HTML is offered.
                 if epubOnly {

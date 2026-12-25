@@ -185,7 +185,9 @@ enum WorkDownload {
             // own aren't counted as failures.
             var notice = failedNotice(saved: outcome.saved, failed: outcome.failed)
             if outcome.signInOnly {
-                notice += " " + registeredWorksHint(signedIn: AO3AuthWindows.shared.anySignedIn() != nil)
+                notice += " " + registeredWorksHint(
+                    signedIn: AO3AuthWindows.shared.anySignedIn() != nil, count: outcome.failed
+                )
             }
             report?.showNotice(notice)
         }
@@ -220,10 +222,15 @@ enum WorkDownload {
     }
 
     /// Works for registered users skip a run, which is anonymous.
-    nonisolated static func registeredWorksHint(signedIn: Bool) -> String {
-        signedIn
-            ? "Works for registered users download one at a time, from Work Details."
-            : "Some are for registered users. Sign in, then download them one at a time from Work Details."
+    nonisolated static func registeredWorksHint(signedIn: Bool, count: Int = 2) -> String {
+        if count == 1 {
+            return signedIn
+                ? "It's for registered users: download it from its Work Details."
+                : "It's for registered users. Sign in, then download it from its Work Details."
+        }
+        return signedIn
+            ? "They're for registered users: download them one at a time, from Work Details."
+            : "They're for registered users. Sign in, then download them one at a time from Work Details."
     }
 
     /// Past this many refused downloads in a row, the run stops: AO3 is likely sending

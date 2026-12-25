@@ -306,7 +306,10 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         guard !isComplete, !isFinished, hasStartedReading, postedChapterCount > 0, !hasUpdate else { return false }
         // Phone test build: an HTML place says how far in by itself.
         if usesHTMLPlace, let place = AO3HTMLLibraryStore.progress(forWorkID: id) {
-            return (place.displayChapter ?? 0) >= postedChapterCount && (place.storyFraction ?? 0) >= 0.99
+            // Every posted chapter reached, and the last one read to its end (or past
+            // it, in the Afterword), as the EPUB path asks of its last chapter.
+            guard (place.displayChapter ?? 0) >= postedChapterCount else { return false }
+            return place.chapterNumber == nil || place.fraction >= 0.99
         }
         return lastSpineIndex + 1 >= postedChapterCount
             && (lastScrollFraction >= 0.99 || publicationProgress == 1)
@@ -765,7 +768,7 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         if htmlPlace {
             // A place outside the chapters (About This Work), or from an earlier build,
             // has no story fraction; the EPUB fields below would be another copy's.
-            return AO3HTMLLibraryStore.progress(forWorkID: id)?.storyFraction
+            return htmlStoryFraction
         }
         // An HTML place from an earlier build has no chapter numbers: skip the EPUB place.
         if !htmlPlace, let progress = publicationProgress { return progress }
@@ -774,6 +777,20 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
             return min(1, Double(lastSpineIndex + 1) / Double(total))
         }
         return lastScrollFraction > 0 ? lastScrollFraction : nil
+    }
+
+    /// Phone test build: how far through the story an HTML place is, counted against
+    /// AO3's chapter count when it has posted more than the copy holds, so the bars and
+    /// labels (which count AO3's chapters) agree with the reader's chapter.
+    var htmlStoryFraction: Double? {
+        guard let place = AO3HTMLLibraryStore.progress(forWorkID: id) else { return nil }
+        let total = max(place.chapterCount ?? 0, postedChapterCount)
+        guard total > 0 else { return place.storyFraction }
+        if let number = place.chapterNumber, number > 0 {
+            return min(1, (Double(number - 1) + min(max(place.fraction, 0), 1)) / Double(total))
+        }
+        if let before = place.chaptersBefore, before > 0 { return min(1, Double(before) / Double(total)) }
+        return nil
     }
 
     /// Phone test build: the resume card's chapter for an HTML place, named by its
@@ -790,8 +807,9 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// Short progress label for the Reading Now / Recently Opened cards: the legacy
     /// reader's chapter, else the Readium reader's overall percent.
     var readingProgressLabel: String? {
-        if usesHTMLPlace, let number = AO3HTMLLibraryStore.progress(forWorkID: id)?.displayChapter {
-            return "Ch \(number)"
+        if usesHTMLPlace {
+            // No EPUB fallback: those fields belong to another copy.
+            return AO3HTMLLibraryStore.progress(forWorkID: id)?.displayChapter.map { "Ch \($0)" }
         }
         if lastSpineIndex > 0 { return "Ch \(lastSpineIndex + 1)" }
         if let readium = readiumProgress { return "\(Int((readium * 100).rounded()))%" }

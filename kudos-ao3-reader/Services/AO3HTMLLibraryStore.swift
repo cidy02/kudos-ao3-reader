@@ -131,30 +131,40 @@ enum AO3HTMLLibraryStore {
             setProgress(seededPlace(from: work, chapterCount: file.chapterIndex.count), forWorkID: workUUID)
         } else if var place = cachedProgress(workUUID), !file.chapterIndex.isEmpty,
                   place.chapterCount != nil, place.chapterCount != file.chapterIndex.count {
-            place.chapterCount = file.chapterIndex.count
+            let count = file.chapterIndex.count
+            place.chapterCount = count
+            // Fewer chapters (some taken down): the place stays inside the copy.
+            place.chapterNumber = place.chapterNumber.map { min($0, count) }
+            place.chaptersBefore = place.chaptersBefore.map { min($0, count) }
             setProgress(place, forWorkID: workUUID)
         }
         AO3HTMLLibraryActivity.shared.noteChange()
     }
 
     /// The HTML place for a work's EPUB place, by chapter number, or nil when it has
-    /// none. The work's record is read before the install's wait, so a deleted work
-    /// gets none.
+    /// none. Read after the install's wait, so a work deleted meanwhile gets none.
     static func seededPlace(from work: SavedWork, chapterCount: Int) -> Progress? {
         guard work.modelContext != nil, chapterCount > 0,
               !work.readiumLocator.isEmpty || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
         else { return nil }
         var number: Int?
+        var fromTitle = false
         if let title = WorkReadingPosition.title(from: work.readiumLocator),
            let match = title.range(of: #"(?i)\bch(?:apter)?\s*(\d+)"#, options: .regularExpression) {
             number = Int(title[match].filter(\.isNumber))
+            fromTitle = number != nil
         }
+        var overallAtEnd = false
         if number == nil, let overall = work.publicationProgress {
             number = ChapterBarGeometry.readingChapter(posted: chapterCount, progress: overall, weights: nil)
+            overallAtEnd = overall >= 0.98
         }
         guard let number, number > 0 else { return nil }
         let chapter = min(number, chapterCount)
-        let inChapter = WorkReadingPosition.chapterProgress(from: work.readiumLocator) ?? 0
+        // The place inside the chapter only when the EPUB was in that chapter: a
+        // Preface or Afterword page's place says nothing about a chapter.
+        let inChapter = fromTitle ? WorkReadingPosition.chapterProgress(from: work.readiumLocator) ?? 0
+            : (overallAtEnd && chapter == chapterCount ? 1 : 0)
         // `chapter` is a section index only as a hint: the reader finds the place by its
         // chapter number.
         return Progress(
@@ -238,7 +248,8 @@ enum AO3HTMLLibraryStore {
     /// True when there is a place inside the work to go back to.
     nonisolated static func hasPlace(forWorkID id: UUID) -> Bool {
         guard AO3HTMLLibraryGate.isEnabled, let progress = cachedProgress(id) else { return false }
-        return progress.chapter > 0 || progress.fraction > 0
+        // The top of About This Work is a place too (it counts no chapters before it).
+        return progress.chapter > 0 || progress.fraction > 0 || progress.chaptersBefore != nil
     }
 
     /// When the HTML reader last read this work on this device. Off with the gate.
