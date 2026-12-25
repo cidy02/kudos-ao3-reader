@@ -173,38 +173,60 @@ enum MainSavedSearchRescue {
         return created.map { Date().timeIntervalSince($0) }
     }
 
-    /// Writes the old rows to the file, checks the file, then deletes the rows.
+    /// Writes the old rows to the file, checks the file, then deletes the rows. When the
+    /// table changed after it was read, the rows stay and are exported again. A table that
+    /// keeps changing is refused with every row still in it.
     @discardableResult
     static func setAside(at storeURL: URL, step: (Step) -> Void = { _ in }) throws -> [Row] {
-        var rows = try oldRows(at: storeURL)
-        let file = fileURL(for: storeURL)
-        if FileManager.default.fileExists(atPath: file.path) {
-            // An earlier run stopped, and a `main` build may have saved searches since.
-            // The file can hold the only copy of the earlier ones. Known limit: one deleted
-            // in that `main` build comes back once. One too many is the safe side.
-            if let earlier = try? load(file) {
-                let ids = Set(rows.map(\.id))
-                rows += earlier.filter { !ids.contains($0.id) }
-            } else {
-                let aside = URL(fileURLWithPath: file.path + ".unreadable-\(UUID().uuidString)")
-                try FileManager.default.moveItem(at: file, to: aside)
+        let earlier = try earlierRows(beside: storeURL)
+        for _ in 1...3 {
+            var (rows, exported) = try oldRows(at: storeURL)
+            let ids = Set(rows.map(\.id))
+            rows += earlier.filter { !ids.contains($0.id) }
+            try write(rows, to: fileURL(for: storeURL))
+            step(.fileWritten)
+            if try deleteRows(ifStill: exported, at: storeURL) {
+                step(.rowsDeleted)
+                return rows
             }
         }
+        throw CocoaError(.fileWriteUnknown)
+    }
+
+    /// What a file from an earlier run holds.
+    private static func earlierRows(beside storeURL: URL) throws -> [Row] {
+        let file = fileURL(for: storeURL)
+        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        // An earlier run stopped, and a `main` build may have saved searches since.
+        // The file can hold the only copy of the earlier ones. Known limit: one deleted
+        // in that `main` build comes back once. One too many is the safe side.
+        if let earlier = try? load(file) { return earlier }
+        let aside = URL(fileURLWithPath: file.path + ".unreadable-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: file, to: aside)
+        return []
+    }
+
+    private static func write(_ rows: [Row], to file: URL) throws {
         try JSONEncoder().encode(rows).write(to: file, options: .atomic)
         let handle = try FileHandle(forUpdating: file)
         defer { try? handle.close() }
         try handle.synchronize()
         guard try load(file) == rows else { throw CocoaError(.fileWriteUnknown) }
-        step(.fileWritten)
-        // Only what the file holds, in one statement. A search saved since stays, and this
-        // launch refuses before the migration. The next one carries it over.
-        let ids = rows.map { "X'\($0.id.uuidString.replacingOccurrences(of: "-", with: ""))'" }
-        try execute("DELETE FROM ZSAVEDSEARCH WHERE ZID IN (\(ids.joined(separator: ",")))", at: storeURL)
-        guard try !execute("SELECT 1 FROM ZSAVEDSEARCH LIMIT 1", at: storeURL) else {
-            throw CocoaError(.fileWriteUnknown)
+    }
+
+    /// Empties the table in one write transaction, only while it holds exactly `exported`.
+    /// A row added, changed or removed since makes this false and changes nothing.
+    private static func deleteRows(ifStill exported: [[Data]], at storeURL: URL) throws -> Bool {
+        try withDatabase(at: storeURL) { db in
+            try query("BEGIN IMMEDIATE", db)
+            guard try query(allRows, db) == exported else {
+                try query("ROLLBACK", db)
+                return false
+            }
+            try query("DELETE FROM ZSAVEDSEARCH", db)
+            try query("COMMIT", db)
+            return true
         }
-        step(.rowsDeleted)
-        return rows
     }
 
     /// Inserts what the file has and the library lacks, then removes the file. A file
@@ -245,22 +267,24 @@ enum MainSavedSearchRescue {
     }
 
     /// Opening the frozen shape drops every other table, so it only ever sees a
-    /// throwaway copy.
-    private static func oldRows(at storeURL: URL) throws -> [Row] {
+    /// throwaway copy. `raw` is the same rows as SQLite stores them.
+    private static func oldRows(at storeURL: URL) throws -> (rows: [Row], raw: [[Data]]) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("kudos-main-searches-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let copyURL = directory.appendingPathComponent(storeURL.lastPathComponent)
         try LibraryStoreOpener.copyStoreFiles(from: storeURL, to: copyURL)
+        let raw = try withDatabase(at: copyURL) { try query(allRows, $0) }
         // The column allows NULL, the enum does not.
         try execute("UPDATE ZSAVEDSEARCH SET ZLANGUAGE = '' WHERE ZLANGUAGE IS NULL", at: copyURL)
         let container = try mainContainer(at: copyURL)
         // A context does not keep its container alive.
-        return try withExtendedLifetime(container) {
+        let rows = try withExtendedLifetime(container) {
             try ModelContext(container).fetch(FetchDescriptor<MainStoreShape.SavedSearch>())
                 .map { Row(id: $0.id, name: $0.name, dateAdded: $0.dateAdded, filters: $0.filters.current) }
         }
+        return (rows, raw)
     }
 
     private static func mainContainer(at url: URL) throws -> ModelContainer {
@@ -272,17 +296,53 @@ enum MainSavedSearchRescue {
     /// Runs one statement. True when it returned a row.
     @discardableResult
     private static func execute(_ sql: String, at url: URL) throws -> Bool {
+        try withDatabase(at: url) { try !query(sql, $0).isEmpty }
+    }
+
+    private static let allRows = "SELECT * FROM ZSAVEDSEARCH ORDER BY Z_PK"
+
+    /// Closing rolls back a transaction that was not committed.
+    private static func withDatabase<Result>(
+        at url: URL, _ body: (OpaquePointer) throws -> Result
+    ) throws -> Result {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        var statement: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
-              sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let result = sqlite3_step(statement)
-        // Finalized before the close above, or the close does nothing.
-        sqlite3_finalize(statement)
-        guard result == SQLITE_ROW || result == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
-        return result == SQLITE_ROW
+        sqlite3_busy_timeout(db, 2_000)
+        return try body(db)
+    }
+
+    /// Every value of every row, type first, so two equal results hold the same bytes.
+    @discardableResult
+    private static func query(_ sql: String, _ db: OpaquePointer) throws -> [[Data]] {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        var rows: [[Data]] = []
+        var result = sqlite3_step(statement)
+        while result == SQLITE_ROW {
+            rows.append((0..<sqlite3_column_count(statement)).map { column in
+                let type = sqlite3_column_type(statement, column)
+                switch type {
+                case SQLITE_NULL: return Data("null".utf8)
+                case SQLITE_INTEGER: return Data("integer \(sqlite3_column_int64(statement, column))".utf8)
+                case SQLITE_FLOAT:
+                    return Data("real \(sqlite3_column_double(statement, column).bitPattern)".utf8)
+                default:
+                    var value = Data((type == SQLITE_TEXT ? "text " : "blob ").utf8)
+                    if let bytes = sqlite3_column_blob(statement, column) {
+                        value.append(Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, column))))
+                    }
+                    return value
+                }
+            })
+            result = sqlite3_step(statement)
+        }
+        guard result == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        return rows
     }
 }

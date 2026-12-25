@@ -854,7 +854,7 @@ extension LibraryStoreOpenerTests {
         let storeURL = directory.appendingPathComponent("Library.store")
         var expected = try writeMainStore(at: storeURL, searches: 2)
         let outcome = LibraryStoreOpener.open(storeURL: storeURL) { step in
-            guard step == .fileWritten else { return }
+            guard step == .fileWritten, expected.count == 2 else { return }
             do {
                 let late = try addMainSearch("Late", at: storeURL)
                 expected[late.id] = late
@@ -863,10 +863,56 @@ extension LibraryStoreOpenerTests {
             }
         }
         #expect(expected.count == 3)
-        if case .opened = outcome { Issue.record("opened with a search left in the old shape") }
-        for launch in 1...2 {
-            #expect(try savedSearches(in: openedContainer(storeURL)) == expected, "launch \(launch)")
+        guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
+        #expect(try savedSearches(in: container) == expected)
+        #expect(try savedSearches(in: openedContainer(storeURL)) == expected)
+    }
+
+    /// Codex's case: another process changes an exported search before its row is deleted.
+    @Test func aSearchChangedAfterTheFileWasWrittenKeepsTheChange() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        var expected = try writeMainStore(at: storeURL, searches: 2)
+        let changed = try #require(expected.values.first { $0.name == "Search 0" })
+        expected[changed.id]?.filters.language = .init(id: "zh")
+        var isChanged = false
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL) { step in
+            guard step == .fileWritten, !isChanged else { return }
+            isChanged = true
+            do {
+                try execute("UPDATE ZSAVEDSEARCH SET ZLANGUAGE = 'zh' WHERE ZNAME = 'Search 0'", at: storeURL)
+            } catch {
+                Issue.record("change: \(error)")
+            }
         }
+        #expect(isChanged)
+        guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
+        #expect(try savedSearches(in: container) == expected)
+    }
+
+    /// Every export is out of date by the time its rows would go, so none of them go.
+    @Test func searchesThatKeepChangingAreLeftInTheStore() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        var expected = try writeMainStore(at: storeURL, searches: 1)
+        let id = try #require(expected.keys.first)
+        var changes = 0
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL) { step in
+            #expect(step == .copyKept || step == .fileWritten, "\(step)")
+            guard step == .fileWritten else { return }
+            changes += 1
+            do {
+                try execute("UPDATE ZSAVEDSEARCH SET ZQUERY = 'change \(changes)'", at: storeURL)
+            } catch {
+                Issue.record("change: \(error)")
+            }
+        }
+        #expect(changes > 1)
+        if case .opened = outcome { Issue.record("opened with searches left in the old shape") }
+        expected[id]?.filters.query = "change \(changes)"
+        #expect(try savedSearches(in: openedContainer(storeURL)) == expected)
     }
 
     /// Stopped after the rows were deleted, then a `main` build saved another search. The
