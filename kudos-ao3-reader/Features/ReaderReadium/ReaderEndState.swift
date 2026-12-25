@@ -118,7 +118,8 @@ struct ReaderEndState: Equatable {
     /// next spine item (Slide, Curl, and an `.other` item between chapters).
     /// The End and caught-up still take the turn. `requireUnpresented` is the
     /// swipe, which only claims the gesture that opens the card; a key or edge
-    /// tap also continues a card that is already up.
+    /// tap also continues a card that is already up, including one the tab opened
+    /// while chapter cards are off.
     static func consumesForwardTurn(
         boundary: Boundary?,
         presented: Boundary?,
@@ -131,7 +132,7 @@ struct ReaderEndState: Equatable {
     ) -> Bool {
         guard hasPresentedFirstPage, let boundary, allowsCard,
               !chromeBlocks, !editingSlider else { return false }
-        if requireUnpresented, presented != nil { return false }
+        if presented != nil { return !requireUnpresented }
         if boundary == .publication { return true }
         return chapterCards
     }
