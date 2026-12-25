@@ -91,6 +91,60 @@ struct HomeSubscriptionsTests {
         #expect(loader.refreshFailure == nil)
     }
 
+    /// A retry and a pull to refresh both wait on the old session when it changes. The
+    /// retry asks for the new one; the pull's late answer must not ask again, whether the
+    /// replacement has finished or is still out.
+    @Test(arguments: [true, false])
+    func aSessionChangeAsksOnceForTheNewSession(replacementFinishesFirst: Bool) async throws {
+        let ao3 = HeldSubscriptions()
+        let loader = HomeSubscriptionsLoader()
+        loader.retry(from: ao3.source)
+        try await ao3.waitForRequests(1)
+        var pullEnded = false
+        Task {
+            await loader.load(from: ao3.source)
+            pullEnded = true
+        }
+        try await ao3.waitForRequests(2)
+
+        ao3.session = 2
+        loader.sessionChanged(source: ao3.source)
+        try await ao3.waitForRequests(3)
+        if replacementFinishesFirst {
+            ao3.answer(2, with: .success([ao3.work]))
+            try await ao3.wait { !loader.isRetrying }
+        }
+        ao3.answer(0, with: .success([]))
+        ao3.answer(1, with: .success([]))
+        // Not `wait`: with the bug the pull is held by a request this test never answers.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(ao3.requests.count == 3)
+        #expect(pullEnded)
+        if !replacementFinishesFirst {
+            ao3.answer(2, with: .success([ao3.work]))
+            try await ao3.wait { !loader.isRetrying }
+        }
+        #expect(loader.works.map(\.id) == [ao3.work.id])
+    }
+
+    /// The old answer can also arrive before Home hears of the new session. The retry has
+    /// then asked for it already, and the news must not make it ask twice.
+    @Test func aRetryThatAlreadyMovedOnIsNotRestarted() async throws {
+        let ao3 = HeldSubscriptions()
+        let loader = HomeSubscriptionsLoader()
+        loader.retry(from: ao3.source)
+        try await ao3.waitForRequests(1)
+        ao3.session = 2
+        ao3.answer(0, with: .success([]))
+        try await ao3.waitForRequests(2)
+        loader.sessionChanged(source: ao3.source)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(ao3.requests.count == 2)
+        ao3.answer(1, with: .success([ao3.work]))
+        try await ao3.wait { !loader.isRetrying }
+        #expect(loader.works.map(\.id) == [ao3.work.id])
+    }
+
     /// Pull to refresh is not cancelled by a new sign-in, so its late failure has to be
     /// told apart by session.
     @Test func aLateFailureFromAnOldSessionIsNotShown() async throws {

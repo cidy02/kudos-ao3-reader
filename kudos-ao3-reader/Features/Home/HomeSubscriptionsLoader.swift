@@ -28,6 +28,10 @@ final class HomeSubscriptionsLoader {
     /// Why the last load failed, for the notice over rows still on screen.
     private(set) var refreshFailure: String?
     private var retryTask: Task<Void, Never>?
+    /// The last session whose own answer, list or error, is in the state above.
+    @ObservationIgnored private var answeredSession: Int?
+    /// Requests still out, by the session that sent them.
+    @ObservationIgnored private var running: [Int: Int] = [:]
 
     var isRetrying: Bool { retryTask != nil }
 
@@ -46,11 +50,17 @@ final class HomeSubscriptionsLoader {
         retryTask = nil
     }
 
-    /// A retry belongs to the session that asked. If one is still signed in, it asks again.
+    /// A retry belongs to the session that asked. If one is still signed in, it asks again,
+    /// unless that session has asked already.
     func sessionChanged(source: Source) {
         guard isRetrying else { return }
+        if let session = source.session(), hasAsked(for: session) { return }
         cancelRetry()
         if source.session() != nil { retry(from: source) }
+    }
+
+    private func hasAsked(for session: Int) -> Bool {
+        answeredSession == session || running[session, default: 0] > 0
     }
 
     func load(from source: Source) async {
@@ -65,6 +75,7 @@ final class HomeSubscriptionsLoader {
             return
         }
         let result: Result<[AO3WorkSummary], any Error>
+        running[session, default: 0] += 1
         do {
             result = .success(try await source.fetch())
         } catch {
@@ -73,17 +84,21 @@ final class HomeSubscriptionsLoader {
                 "Subscriptions refresh failed: \(UserFacingError.message(for: error), privacy: .public)"
             )
         }
+        let stillOut = running[session, default: 1] - 1
+        running[session] = stillOut > 0 ? stillOut : nil
         // A cancelled load (sign-out, tab switch) is no failure, and its answer may still
         // arrive. A cancelled first load is asked again when Home comes back or the
         // session changes.
         guard !Task.isCancelled else { return }
         // Whose answer this is: a late one, list or error, must not land in another
-        // session (audit A19-5). Still signed in (Verify Session moved the session on):
-        // nothing else would ask again, and the skeleton stayed up for good (audit A20-6).
+        // session (audit A19-5). Still signed in (Verify Session moved the session on) and
+        // nobody has asked for the new session: ask here, or the skeleton stays up for good
+        // (audit A20-6).
         guard source.session() == session else {
-            if source.session() != nil { await load(from: source) }
+            if let current = source.session(), !hasAsked(for: current) { await load(from: source) }
             return
         }
+        answeredSession = session
         switch result {
         case .success(let loaded):
             works = loaded
