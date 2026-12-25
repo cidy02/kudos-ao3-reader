@@ -700,17 +700,6 @@ private extension SubscriptionScanService {
         return (results: results, isTruncated: isTruncated)
     }
 
-    static func isFatalBatchError(_ error: Error) -> Bool {
-        if error is CancellationError { return true }
-        guard let ao3 = error as? AO3Error else { return false }
-        switch ao3 {
-        case .maintenance, .forbidden, .authenticationRequired, .rateLimited:
-            return true
-        default:
-            return false
-        }
-    }
-
     func recordFacts(
         _ facts: SubscriptionScanWorkFacts,
         for follow: SubscriptionScanFollow,
@@ -743,6 +732,20 @@ private extension SubscriptionScanService {
                 localPosted: library[follow.workID]?.postedChapters, facts: facts,
                 detectedAt: decision.snapshot.checkedAt, in: insightsModelContainer
             )
+        }
+    }
+}
+
+extension SubscriptionScanService {
+    /// Not private: `AO3SparseWorkEnricherBatchTests` holds `AO3SparseWorkEnricher.stopsFallback` to this same set.
+    static func isFatalBatchError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        guard let ao3 = error as? AO3Error else { return false }
+        switch ao3 {
+        case .maintenance, .forbidden, .authenticationRequired, .rateLimited:
+            return true
+        default:
+            return false
         }
     }
 }
