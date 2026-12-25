@@ -300,3 +300,11 @@ and `SettingsSet1ParityTest` (the Downloads footprint wait, A-F12); attempt 2 a 
 for Robolectric (infrastructure); attempt 3 `AO3ResultsParityComposeTest` again (5,655 tests, 1
 failed). By the gate rule in LESSONS.md this passes, but that test failing twice in one run is why
 TEST-FLAKES-3 (row A-060) now fixes it.
+
+## Twelfth batch: PRES-1, DATA-16, TEST-FLAKES-3 (iOS work since the audit)
+
+From `docs/android/IOS_DELTA_2026-12-25.md`. PRES-1 (iOS T-684, a live bug: Android marked a work
+"no longer on AO3" whenever AO3's disabled EPUB download answered 404) FIX then LAND. DATA-16 (iOS
+T-685: Folder Sync never deletes files it doesn't recognise, such as iOS's coming HTML copies) LAND
+with one P2 fixed (the run after a recovery pruned another device's EPUBs), then LAND. TEST-FLAKES-3
+FIX; the reviewer's two-line reorder applied. P3s are rows A-F26 to A-F28.

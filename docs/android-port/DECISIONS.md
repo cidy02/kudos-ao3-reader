@@ -2,6 +2,12 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-25: iOS work since the audit, first batch (Claude, under the owner's grant of 2026-12-13)
+
+- The owner asked (2026-12-25) whether Android is at parity and to look at iOS's newer work. 52 of the audit's 116 packages are done; iOS added five areas since Dec 13 (`docs/android/IOS_DELTA_2026-12-25.md`, rows A-061 to A-065).
+- PRES-1 (iOS T-684): only a work-page 404 marks a work gone. Work Detail's check and Refresh Metadata read signed in when the reader is, as iOS does; the series run and every bulk or background path stay anonymous. A sign-in redirect is inconclusive, not "present" (iOS counts it present by accident); the owner can change that (A-F27).
+- DATA-16 (iOS T-685): Folder Sync prunes only `Works/<UUID>.epub` and `.ttf`/`.otf` fonts it no longer lists, and after a recovery keeps what the lost manifest might have listed until another device writes over it. A cut-short manifest with no usable `.bak` still publishes, as on iOS, so a folder is never stuck.
+
 ## 2026-12-24: fifth batch under the review process (Claude, under the owner's grant of 2026-12-13)
 
 - READ-14, SHELL-13 and WORK-6 joined wave 2 after independent adversarial reviews.

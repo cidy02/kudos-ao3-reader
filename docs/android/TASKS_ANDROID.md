@@ -88,9 +88,9 @@ note and merge hunks (before 2026-12-20); **adv** means an independent adversari
 | A-057 | READ-14 Honest reader fonts | `claude/android-parity-read-14` | green (51648651805) | adv r1 LAND (4 P3) | 2 | ✅ |
 | A-058 | SHELL-13 External import result and file types | `claude/android-parity-shell-13` | green (51684127000) | adv r1 FIX (P2) → r2 FIX (P3) → r3 FIX (P3) → r4 LAND | 2 | ✅ |
 | A-059 | WORK-6 Mute a commenter from Comments | `claude/android-parity-work-6` | green (51651537281) | adv r1 LAND (4 P3) | 2 | ✅ |
-| A-060 | TEST-FLAKES-3 AO3ResultsParityComposeTest closed database | `claude/android-parity-test-flakes-3` | — | — | 2 | ⏳ |
-| A-061 | PRES-1 Disabled EPUB download is not a deleted work (iOS T-684, live bug) | `claude/android-parity-pres-1` | — | — | 3 | ⏳ |
-| A-062 | DATA-16 Folder Sync keeps files it doesn't know (iOS T-685) | `claude/android-parity-data-16` | — | — | 3 | ⏳ |
+| A-060 | TEST-FLAKES-3 AO3ResultsParityComposeTest closed database | `claude/android-parity-test-flakes-3` | green (51697793108) | adv r1 FIX (P2) → reviewer's fix applied | 2 | ✅ |
+| A-061 | PRES-1 Disabled EPUB download is not a deleted work (iOS T-684, live bug) | `claude/android-parity-pres-1` | main job green (51828565654) | adv r1 FIX (P2) → r2 LAND | 3 | ✅ |
+| A-062 | DATA-16 Folder Sync keeps files it doesn't know (iOS T-685) | `claude/android-parity-data-16` | green (51821502247) | adv r1 LAND + P2 fixed → r2 LAND | 3 | ✅ |
 | A-063 | READ-18 One native end card after an extra swipe (iOS T-END1, T-END3, T-687, T-688) | — | — | — | 3 | ⏳ |
 | A-064 | WORK-16 Skeleton handoff on Work Detail (iOS T-SKEL, T-689) | — | — | — | 3 | ⏳ |
 | A-065 | HTML-1 HTML library guard, sanitiser and parser (iOS T-673, T-675, T-676) | — | — | — | 3 | ⏳ |
@@ -132,6 +132,9 @@ the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
 | A-F23 | READ-14 | Display sheet uses the page family as the font id for one frame (a tap then could store nyserif over palatino); no tests for Customize Theme's font tap or the view model's setter; orphaned doc comment in SettingsPages2; test cites the wrong iOS suite. Owner: bundling stand-in fonts (OFL or other) for the seven Apple fonts. |
 | A-F24 | SHELL-13 | onNewIntent offers without the receiving window, so a stopped window can show the same file's confirmation twice (N7); DOCX and RTF not advertised until the importer converts them; no SEND_MULTIPLE filter; raw write errors can still show from rebuild and AO3 downloads; KudosApp wiring of the result host untested. |
 | A-F25 | WORK-6 | Demo answers every confirm address with one fixture (wrong name in debug); comment parser searches the whole comment for the author link (iOS reads only the byline); no tests of the dialog buttons or the AppNavHost wiring; note wrong about rotation. Comments screen has no privacy boundary (iOS checks before Mute). |
+| A-F26 | TEST-FLAKES-3 | `FandomWorksScreen.kt` and `AuthorWorksScreen.kt` call `observeSavedWorks()` without `remember`, so every recomposition re-runs the whole-library query (the production cause behind the flake). |
+| A-F27 | PRES-1 | Backup and sync merge OR `ao3Unavailable` on both platforms, so a stale device re-flags a healed work (iOS too); sign-in redirect stays inconclusive (owner's call); AO3_NETWORKING_POLICY 404 row now only true for work pages (shared doc); a signed-in read queued just before a sign-out can still go out (older, A17-3 pattern). |
+| A-F28 | DATA-16 | Once iOS writes a v9 manifest, this build refuses every sync: plan Android v9 reading next to iOS T-681; DATA_AND_PERSISTENCE_INVARIANTS line 62 describes iOS's two-run chain only (shared doc); iOS has the same recovery prune chain. |
 | A-F08 | Docs | `docs/KUDOSBACKUP_FORMAT.md` and `docs/SYNC_OPERATION_MATRIX.md` rows 37, 42–46 are out of date (shared docs). |
 
 ## Owner questions open

@@ -30,6 +30,8 @@ despite the round-2 fix.
 
 ## Robolectric and Compose tests
 
+- Before closing a test database, wait for idle and then shut its `IdlingRoomExecutor` down, then close: a Room flow runs on `Dispatchers.IO` until its query reaches the executor, so idle alone can return just before a query starts (TEST-FLAKES-3).
+
 - Prefer the v2 Compose rule (`androidx.compose.ui.test.junit4.v2`) and `testing/IdlingRoomExecutor` for test databases: v1 lets screen coroutines resume on Room or IO threads, and Room's default pool is shared and not waited on (TEST-FLAKES-2).
 - Cancel and join a DataStore's scope before deleting its folder in teardown: DataStore serves the new value before it renames its temp file.
 
