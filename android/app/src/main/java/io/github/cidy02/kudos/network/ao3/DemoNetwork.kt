@@ -232,6 +232,8 @@ internal object DemoNetworkRoutes {
         // AO3's confirm pages for a block and a mute, from an author's page.
         "^/users/[^/]+/blocked/confirm" to "ao3_author_confirm_block",
         "^/users/[^/]+/muted/confirm" to "ao3_author_confirm_mute",
+        // The same mute page from a comment's menu, at the address that names the reader (WORK-6).
+        "^/users/[^/]+/muted/users/confirm_mute" to "ao3_author_confirm_mute",
         "^/users/[^/]+/inbox" to "ao3_inbox_manage",
         "^/users/[^/]+/preferences" to "ao3_preferences",
         "^/users/[^/]+/stats" to "ao3_user_stats",

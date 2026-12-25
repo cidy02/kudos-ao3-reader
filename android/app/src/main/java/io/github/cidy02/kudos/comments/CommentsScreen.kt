@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -71,6 +72,7 @@ import androidx.compose.ui.platform.testTag
 import io.github.cidy02.kudos.ui.subject.subjectPanel
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -131,6 +133,8 @@ fun CommentsScreen(
     initialChapterPosition: Int? = null,
     initialComposes: Boolean = false,
     chapterIndexRepository: AO3ChapterIndexRepository? = null,
+    /** Sends "Mute <name>" from a comment's menu (WORK-6). Null: no row offers Mute. */
+    writeRepository: io.github.cidy02.kudos.network.ao3.writes.AO3WriteRepository? = null,
     isModal: Boolean = false,
     onRequestExpand: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null
@@ -141,7 +145,7 @@ fun CommentsScreen(
     val viewModel: CommentsViewModel = viewModel(
         key = target?.workId?.toString(),
         factory = CommentsViewModel.factory(repository, target, draftStore, focusedCommentId,
-            initialChapterPosition, { latestGeneration }, chapterIndexRepository) { latestUsername }
+            initialChapterPosition, { latestGeneration }, chapterIndexRepository, writeRepository) { latestUsername }
     )
 
     // Before the effects below: a new reader gets the screen read again, and nothing of the last one's.
@@ -182,6 +186,10 @@ fun CommentsScreen(
     val expandedRootIds by viewModel.expandedRootIds.collectAsState()
     val visibleReplyCounts by viewModel.visibleReplyCounts.collectAsState()
     val collapsedRootIds by viewModel.collapsedRootIds.collectAsState()
+    val pendingMute by viewModel.mute.pending.collectAsState()
+    val muteMessage by viewModel.mute.message.collectAsState()
+    // iOS `onDisappear`: a confirm page still being read, or not yet answered, goes with the screen.
+    DisposableEffect(viewModel) { onDispose { viewModel.mute.leave() } }
 
     val tokens = LocalKudosTokens.current
     val clipboard = LocalClipboardManager.current
@@ -232,7 +240,37 @@ fun CommentsScreen(
             onRequestLogin = onLogin,
             onOpenAuthor = onOpenAuthor,
             isSignedIn = currentUsername != null,
-            onOpenWebPage = onOpenWeb
+            onOpenWebPage = onOpenWeb,
+            currentUsername = currentUsername,
+            onMute = if (viewModel.mute.isAvailable) { route -> viewModel.beginMute(route) } else null
+        )
+    }
+
+    // Mute's confirmation, in AO3's own words from its confirm page: its heading, its notice and
+    // what its two buttons say (iOS CommentsView's moderation alert, the author page's dialog).
+    pendingMute?.let { form ->
+        AlertDialog(
+            onDismissRequest = { viewModel.mute.cancel() },
+            title = { Text(form.title) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) { Text(form.message) }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.confirmMute() }) {
+                    Text(form.submitLabel, color = if (form.kind.isUndo) Color.Unspecified else MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.mute.cancel() }) { Text(form.cancelLabel) }
+            }
+        )
+    }
+    muteMessage?.let { text ->
+        AlertDialog(
+            onDismissRequest = { viewModel.mute.clearMessage() },
+            title = { Text("AO3") },
+            text = { Text(text) },
+            confirmButton = { TextButton(onClick = { viewModel.mute.clearMessage() }) { Text("OK") } }
         )
     }
 

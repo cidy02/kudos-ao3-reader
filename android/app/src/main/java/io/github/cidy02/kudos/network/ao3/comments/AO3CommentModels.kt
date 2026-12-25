@@ -1,6 +1,8 @@
 package io.github.cidy02.kudos.network.ao3.comments
 
 import io.github.cidy02.kudos.network.ao3.AO3Constants
+import io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute
+import io.github.cidy02.kudos.network.ao3.author.AO3AuthorWebAction
 import io.github.cidy02.kudos.network.ao3.writes.AO3WriteUrls
 import kotlinx.serialization.Serializable
 import java.net.URLDecoder
@@ -249,6 +251,63 @@ data class AO3Comment(
             }
             return digits.toLongOrNull()?.takeIf { it > 0 }
         }
+
+    /**
+     * iOS `AO3Comment.profileRoute`: the native profile of a registered commenter, from the link
+     * AO3 put on the byline. None for a guest or a deleted placeholder, and none for an address
+     * that is not an AO3 author page (which includes `orphan_account`, see [AO3AuthorRoute.fromUrl]).
+     */
+    val profileRoute: AO3AuthorRoute?
+        get() {
+            if (isDeletedOrHidden || isGuest) return null
+            val url = author.profileUrl?.takeIf { it.isNotBlank() } ?: return null
+            return AO3AuthorRoute.fromUrl(url)
+        }
+
+    /**
+     * iOS `AO3Comment.muteTargetRoute`: the account "Mute <name>" in the comment menu acts on.
+     *
+     * Only for a signed-in reader, on another registered, non-orphan, non-anonymous, non-guest
+     * commenter's live comment (not a deleted placeholder, not AO3's thread cutoff). Only
+     * [editPath] and the account name mark the reader's own comment: a work's creator gets a
+     * [deletePath] on other people's comments too.
+     */
+    fun muteTargetRoute(isLoggedIn: Boolean, currentUsername: String?): AO3AuthorRoute? {
+        if (!isLoggedIn || isDeletedOrHidden || isThreadCutoff || isGuest || isAnonymousCreator) return null
+        if (editPath != null) return null
+        val current = currentUsername?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val route = profileRoute ?: return null
+        if (route.username.equals(AO3CommentMute.ORPHAN_ACCOUNT, ignoreCase = true)) return null
+        if (route.username.equals(current, ignoreCase = true)) return null
+        return route
+    }
+}
+
+/**
+ * The Comments screen's "Mute <name>": the same AO3 confirm page and form an author's page uses
+ * (iOS `AO3AuthorRoute.confirmMuteURL`, `CommentsView.muteAction`).
+ */
+object AO3CommentMute {
+    const val ORPHAN_ACCOUNT = "orphan_account"
+
+    /**
+     * AO3's mute confirmation page, `/users/<muter>/muted/users/confirm_mute?muted_id=<target>`
+     * (otwarchive `config/routes.rb` `confirm_mute_user_muted_users_path`, `mute_helper.rb`
+     * `mute_link`): the path names the signed-in reader, the query the account muted.
+     */
+    fun confirmMuteUrl(target: AO3AuthorRoute, mutingUsername: String): String =
+        AO3Constants.baseHttpUrl.newBuilder()
+            .addPathSegment("users")
+            .addPathSegment(mutingUsername)
+            .addPathSegment("muted")
+            .addPathSegment("users")
+            .addPathSegment("confirm_mute")
+            .addQueryParameter("muted_id", target.username)
+            .build()
+            .toString()
+
+    fun muteAction(target: AO3AuthorRoute, mutingUsername: String): AO3AuthorWebAction =
+        AO3AuthorWebAction(label = "Mute", url = confirmMuteUrl(target, mutingUsername), kind = AO3AuthorWebAction.Kind.Mute)
 }
 
 @Serializable

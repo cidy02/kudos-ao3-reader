@@ -81,6 +81,11 @@ class CommentsViewModel(
     private val submissions: CommentSubmissionStore = CommentSubmissionStore.shared,
     private val chapterIndexRepository: AO3ChapterIndexRepository? = null,
     /**
+     * Sends "Mute <name>" (WORK-6). Null: no row offers Mute. Before [currentUsername], which
+     * callers pass as a trailing lambda.
+     */
+    writeRepository: io.github.cidy02.kudos.network.ao3.writes.AO3WriteRepository? = null,
+    /**
      * Read at each save and load, never kept: the screen's first frame did not yet know who
      * was signed in, the name was captured then, and every signed-in reader's drafts were
      * stored as the guest's, where the next account found them (audit A18-2).
@@ -160,6 +165,24 @@ class CommentsViewModel(
         val draftIdentity get() = CommentDraftIdentity.forViewer(username, generation)
     }
     private fun currentViewer() = Viewer(currentUsername(), sessionGeneration())
+
+    /**
+     * "Mute <name>" from a comment's menu (iOS `CommentsView.beginMute`): the author page's confirm
+     * page read on the tap, a native dialog, and one POST from its button. See [CommentMuteFlow].
+     */
+    val mute = CommentMuteFlow(writeRepository, viewModelScope, { currentUsername() to sessionGeneration() })
+
+    /** The menu's Mute, for the reader now on screen. A reader who changed gets the screen read again first. */
+    fun beginMute(target: io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute) {
+        if (syncViewer()) return
+        mute.begin(target)
+    }
+
+    /** The confirm dialog's button. */
+    fun confirmMute() {
+        if (syncViewer()) return
+        mute.confirm()
+    }
 
     /**
      * The pages read for this screen, kept while it is open and for five minutes each (iOS
@@ -279,6 +302,7 @@ class CommentsViewModel(
             }
         }
         viewer = now
+        mute.reset()
         composer = null
         pendingReplyId = null
         _composerPresented.value = false
@@ -981,12 +1005,13 @@ class CommentsViewModel(
             initialChapterPosition: Int? = null,
             sessionGeneration: () -> Int = { 0 },
             chapterIndexRepository: AO3ChapterIndexRepository? = null,
+            writeRepository: io.github.cidy02.kudos.network.ao3.writes.AO3WriteRepository? = null,
             currentUsername: () -> String? = { null }
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 CommentsViewModel(repository, initialTarget, draftStore, initialFocusedCommentId,
                     initialChapterPosition, sessionGeneration, chapterIndexRepository = chapterIndexRepository,
-                    currentUsername = currentUsername)
+                    currentUsername = currentUsername, writeRepository = writeRepository)
             }
         }
     }
