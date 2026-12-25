@@ -107,6 +107,8 @@ struct ImportedChapterCountCorrectionTests {
         let stepped = before.addingTimeInterval(ImportedChapterCountCorrection.clockStep)
         #expect(byID[oldImport.id]?.lastModifiedAt == stepped)
         #expect(byID[noPreface.id]?.lastModifiedAt == before)
+        // And the next Folder Sync upload is requested, so other devices get it.
+        #expect(FolderSyncService.snapshot(defaults: defaults).isDirty)
     }
 
     /// A sync that brings the old count back, or a work restored later, is corrected

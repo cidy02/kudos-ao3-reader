@@ -102,7 +102,14 @@ actor ImportedChapterCountCorrection {
                 checked[key] = corrected
                 changed = true
             }
-            if changed { try modelContext.save() }
+            if changed {
+                try modelContext.save()
+                // The sync observer looks only at row counts and whole-second stamps, so
+                // a 10 ms step goes unseen: ask for the next upload directly, or another
+                // device keeps reading the old count until something else changes here.
+                nonisolated(unsafe) let syncDefaults = defaults
+                await MainActor.run { FolderSyncService.markDirty(defaults: syncDefaults) }
+            }
             defaults.set(checked, forKey: Self.checkedKey)
         } catch {
             await MainActor.run { PersistenceOperationGate.end(.migration) }
