@@ -5,7 +5,9 @@ import Testing
 
 /// Delete Queue and Delete Collection ask from the ••• button. The question hangs off a
 /// toolbar item now, so these prove it still comes up and still deletes.
-extension ConcealedWorkSweepTests {
+@MainActor
+@Suite(.serialized)
+struct ShellQuestionTests {
     @MainActor @Test func deletingACollectionFromItsMenuAsksThenDeletes() async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: .collection)
         defer { fixture.cleanUp() }
