@@ -379,7 +379,15 @@ struct AO3SparseWorkEnricherBatchTests {
             request.value(forHTTPHeaderField: "User-Agent")
                 == AO3RequestDefaults.userAgent(feature: .workIDSearch)
         )
-        #expect(request.url?.absoluteString.contains("revised_at") == false)
+        // No date filter in the query or its own fields. `sort_column=revised_at` is
+        // expected: the shared builder always sorts, which drops no work.
+        let sentURL = try #require(request.url)
+        let items = try #require(URLComponents(url: sentURL, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(
+            items.first { $0.name == "work_search[query]" }?.value == "(id:1001 OR id:1002 OR id:1003)"
+        )
+        let dateFields: Set = ["work_search[revised_at]", "work_search[date_from]", "work_search[date_to]"]
+        #expect(!items.contains { dateFields.contains($0.name) })
         #expect(page.works.map(\.id) == [1001, 1002])
         #expect(page.works.allSatisfy { !AO3SparseWorkEnricher.isSparse($0) })
     }
