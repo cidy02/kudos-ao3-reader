@@ -303,13 +303,13 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// started, every posted chapter reached (`>= 99%` of its final spine or `100%`
     /// whole-book progress), and no newer chapter posted since `knownChapterCount`.
     var isCaughtUpOnWIP: Bool {
-        !isComplete
-            && !isFinished
-            && hasStartedReading
-            && postedChapterCount > 0
-            && lastSpineIndex + 1 >= postedChapterCount
+        guard !isComplete, !isFinished, hasStartedReading, postedChapterCount > 0, !hasUpdate else { return false }
+        // Phone test build: an HTML place says how far in by itself.
+        if usesHTMLPlace, let place = AO3HTMLLibraryStore.progress(forWorkID: id) {
+            return (place.displayChapter ?? 0) >= postedChapterCount && (place.storyFraction ?? 0) >= 0.99
+        }
+        return lastSpineIndex + 1 >= postedChapterCount
             && (lastScrollFraction >= 0.99 || publicationProgress == 1)
-            && !hasUpdate
     }
 
     var insightsReadingStatus: InsightsReadingStatus {

@@ -80,15 +80,28 @@ func bulkSaveForLaterRemote(
     let batch = RemoteSaveForLaterBatch(in: context)
     defer { batch.stopTrackingChanges() }
     var failureCount = 0
-    // Live AO3 (no stub): a gap between works, and a stop while a 429 hold runs,
-    // as every run over many works keeps (DESIGN.md).
+    // Live AO3 (no stub): a gap between works, and no more downloads once AO3 pushes
+    // back, as every run over many works keeps (DESIGN.md). The works left still join
+    // Want to Read; only their downloads wait.
     let isLive = downloadEPUB == nil
+    var pushedBack = false
     for (offset, summary) in selected.enumerated() {
-        if isLive {
-            if await AO3Client.shared.rateLimitHoldRemaining != nil {
-                failureCount += selected.count - offset
-                break
+        if isLive, !pushedBack, await AO3Client.shared.rateLimitHoldRemaining != nil { pushedBack = true }
+        if pushedBack {
+            do {
+                let work = try ReadingQueueService.ensureLocalMetadata(
+                    for: summary, importSource: WorkImportSource(origin: origin), origin: origin, in: context
+                )
+                _ = await ReadingQueueService.addToSavedForLater(
+                    work, state: .new, origin: origin, in: context, allowsPreservation: { _ in false }
+                )
+                batch.identity.invalidate()
+            } catch {
+                failureCount += 1
             }
+            continue
+        }
+        if isLive {
             if offset > 0 {
                 do {
                     try await Task.sleep(nanoseconds: ReadingQueueService.preservationRequestPauseNanos)
@@ -112,18 +125,24 @@ func bulkSaveForLaterRemote(
             return nil
         } catch {
             batch.identity.invalidate()
-            failureCount += 1
+            let added = ReadingQueueService.existingWork(for: summary, in: context)?.isInSavedForLaterQueue == true
             if isLive, !WorkDownload.bulkDownloadContinues(after: error) {
-                // AO3 pushed back: the works left are not tried.
-                failureCount += selected.count - offset - 1
-                break
+                // AO3 pushed back: this work joined the list if it got that far, and the
+                // works left join without a download.
+                pushedBack = true
+                if !added { failureCount += 1 }
+                continue
             }
+            if !added { failureCount += 1 }
         }
     }
-    guard failureCount > 0 else { return nil }
-    return failureCount == selected.count
+    let waiting = pushedBack
+        ? " AO3 asked the app to slow down, so some downloads wait. Retry them from Work Details." : ""
+    guard failureCount > 0 else { return pushedBack ? waiting.trimmingCharacters(in: .whitespaces) : nil }
+    return (failureCount == selected.count
         ? "Couldn't add any of the selected works to Want to Read. Check your connection and try again."
-        : "\(failureCount) of \(selected.count) selected works couldn't be added to Want to Read and were skipped."
+        : "\(failureCount) of \(selected.count) selected works couldn't be added to Want to Read and were skipped.")
+        + waiting
 }
 
 /// Reuses the normalized queue and its append position between downloads.

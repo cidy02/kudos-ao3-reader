@@ -405,7 +405,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         let asked = retryAfter.flatMap { $0 > 0 ? $0 : nil } ?? Self.defaultRateLimitHold
         let seconds = min(asked, Self.maxRateLimitHold)
         let until = clock().addingTimeInterval(seconds)
-        if let current = rateLimitHoldUntil, current >= until { return }
+        // By time left, not by date: a wall clock moved back can leave an old date
+        // ahead of a new hold that is still running for less.
+        if let remaining = rateLimitHoldRemaining, remaining >= seconds { return }
         rateLimitHoldUntil = until
         rateLimitHoldUptimeEnd = ProcessInfo.processInfo.systemUptime + seconds
         if persistsRateLimitHold {

@@ -184,7 +184,9 @@ nonisolated enum AO3DownloadPlan {
         downloadHTML: HTMLDownload? = nil,
         downloadEPUB: EPUBDownload? = nil,
         epubOnly: Bool = false,
-        onTrustedRating: ((String) -> Void)? = nil
+        prefersHTML: Bool = false,
+        onTrustedRating: ((String) -> Void)? = nil,
+        stillAllowed: () -> Bool = { true }
     ) async throws -> Acquired {
         let workPageRequest = auth.flatMap { auth in
             URL(string: "https://\(archiveHost)/works/\(workID)").flatMap { try? auth.authenticatedRequest(for: $0) }
@@ -242,12 +244,17 @@ nonisolated enum AO3DownloadPlan {
         }
         // A trusted menu means a verified work page: its rating is the one to keep.
         if menu != .notAMenu { onTrustedRating?(rating) }
+        // A verified rating that now hides the work stops before its download GET.
+        if !stillAllowed() { throw CancellationError() }
         switch menu {
         case .notAMenu:
             throw PlanError.notAWorkPage
         case .noDownloads:
             throw PlanError.downloadsOff
         case .epub:
+            // Updating an HTML copy stays HTML: an EPUB beside it would start the reader
+            // over at its own (empty) place.
+            if prefersHTML, let htmlLink { return try await fetchHTML(htmlLink) }
             do {
                 let temp = if let downloadEPUB {
                     try await downloadEPUB(workID)

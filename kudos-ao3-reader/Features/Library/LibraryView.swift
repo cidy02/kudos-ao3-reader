@@ -1197,7 +1197,9 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
 
     private func footer(_ kind: LibrarySectionKind, _ work: SavedWork) -> String? {
         switch kind {
-        case .readingNow: WorkReadingPosition.cardProgressLabel(progress: work.publicationProgress)
+        case .readingNow: WorkReadingPosition.cardProgressLabel(
+            progress: work.usesHTMLPlace ? work.readingProgress : work.publicationProgress
+        )
         case .finished: "Finished"
         case .favorites: rereadFooter(work)
         default: nil

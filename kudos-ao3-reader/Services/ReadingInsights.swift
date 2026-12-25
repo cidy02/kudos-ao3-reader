@@ -2803,7 +2803,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
         let candidateWork: SavedWork? = askAboutUntouched
             ? works.first { (work: SavedWork) -> Bool in
                 ReadingLogService.isAbandoned(work: work, now: now, threshold: untouchedThreshold)
-                    && work.lastReadDate != nil
+                    && work.shelfLastReadDate != nil
                     && !work.isCaughtUpOnWIP
                     && work.insightsReadingStatus != .stopped
                     && work.insightsReadingStatus != .onHold
@@ -2833,7 +2833,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
             }
             let chapterProgress = parts.isEmpty ? "In progress" : parts.joined(separator: " · ")
             let discreetChapterProgress = discreetParts.isEmpty ? "In progress" : discreetParts.joined(separator: " · ")
-            let days = w.lastReadDate.flatMap { calendar.dateComponents([.day], from: $0, to: now).day } ?? 0
+            let days = w.shelfLastReadDate.flatMap { calendar.dateComponents([.day], from: $0, to: now).day } ?? 0
             return StillReadingCandidate(
                 id: w.id,
                 title: w.title,

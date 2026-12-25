@@ -909,7 +909,7 @@ extension WorkResumeCard {
                 VStack(alignment: .leading, spacing: 10) {
                     primaryButton
                     #if os(iOS)
-                    readAloudFullWidthButton
+                    if offersReadAloud { readAloudFullWidthButton }
                     #endif
                     HStack(spacing: 10) {
                         detailSecondaryAccessibilityActions
@@ -923,7 +923,7 @@ extension WorkResumeCard {
                     statusStrip
                     primaryButton
                     #if os(iOS)
-                    readAloudFullWidthButton
+                    if offersReadAloud { readAloudFullWidthButton }
                     #endif
                 }
             } else {
@@ -962,7 +962,7 @@ extension WorkResumeCard {
             statusStrip
             Spacer(minLength: 0)
             #if os(iOS)
-            readAloudCircle
+            if offersReadAloud { readAloudCircle }
             #endif
             primaryButton
         }
@@ -972,7 +972,7 @@ extension WorkResumeCard {
     private var detailCircleActions: some View {
         contentsButton
         #if os(iOS)
-        readAloudCircle
+        if offersReadAloud { readAloudCircle }
         #endif
         if model.newChapterCount > 0, let onUpdate {
             updateCircle(onUpdate)
@@ -1079,6 +1079,14 @@ extension WorkResumeCard {
         .disabled(!isInteractive)
         .accessibilityLabel("Update download")
         .accessibilityValue(percent.map { "Downloading, \($0) percent" } ?? chapterValue)
+    }
+
+    /// The HTML reader (phone test build) has no Read Aloud yet, so an HTML-only
+    /// work offers none.
+    private var offersReadAloud: Bool {
+        guard let localWork else { return true }
+        return WorkReaderPreparation.hasReadableEPUB(for: localWork)
+            || !AO3HTMLLibraryStore.hasReadableHTML(for: localWork)
     }
 
     #if os(iOS)

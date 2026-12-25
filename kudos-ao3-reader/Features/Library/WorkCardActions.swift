@@ -161,7 +161,10 @@ private struct LocalWorkReaderDestination: View {
             phase = .opening
         } catch is CancellationError {
             didPrepare = false
-            phase = .opening
+            // The view's own task ending is silent. A download that stopped by itself
+            // (a sign-out, say) says so, or the page would wait forever.
+            phase = Task.isCancelled
+                ? .opening : .failed("The download stopped before it finished. Try opening the work again.")
         } catch {
             phase = .failed(WorkCardActionError.message(for: error))
         }
@@ -380,16 +383,24 @@ enum WorkReaderPreparation {
             // rating is never written: this build has no unverified-rating flag, and
             // blank would hide less than a known adult rating.
             let ratingBefore = work.rating
-            let acquired = try await AO3DownloadPlan.acquire(
-                workID: id, auth: signedIn ? AO3AuthWindows.shared.anySignedIn() : nil,
-                onTrustedRating: { rating in
-                    guard work.modelContext != nil, !work.isPendingDeletion,
-                          !rating.isEmpty, work.rating != rating else { return }
-                    work.rating = rating
-                    work.markModified()
-                    context.saveBestEffort(reason: "Saving a work's rating from AO3 failed")
-                }
-            )
+            let acquired: AO3DownloadPlan.Acquired
+            do {
+                acquired = try await AO3DownloadPlan.acquire(
+                    workID: id, auth: signedIn ? AO3AuthWindows.shared.anySignedIn() : nil,
+                    prefersHTML: replacing,
+                    onTrustedRating: { rating in
+                        guard work.modelContext != nil, !work.isPendingDeletion,
+                              !rating.isEmpty, work.rating != rating else { return }
+                        work.rating = rating
+                        work.markModified()
+                        context.saveBestEffort(reason: "Saving a work's rating from AO3 failed")
+                    },
+                    stillAllowed: { allowsWork(work) }
+                )
+            } catch is CancellationError where work.modelContext != nil && !allowsWork(work) {
+                // Hidden by the rating AO3 just showed: only a changed rating is "rated up".
+                throw work.rating != ratingBefore ? WorkDownloadHiddenError.ratedUp : CancellationError()
+            }
             guard work.modelContext != nil, !work.isPendingDeletion else {
                 if case let .epub(temp) = acquired { try? FileManager.default.removeItem(at: temp) }
                 throw CancellationError()
@@ -404,10 +415,13 @@ enum WorkReaderPreparation {
             case let .epub(temp):
                 try await installRestoredEPUB(temp, for: work, in: context, forReading: forReading)
             case let .html(data, updatedAt):
+                let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
                 try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
-                // Deleted or hidden while the file was written: take the copy back out.
+                // Deleted or hidden while the file was written: take a new copy back out.
+                // A copy that was already there (Update) stays with a work in Recently
+                // Deleted, as any copy does, so Restore brings it back.
                 guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
-                    AO3HTMLLibraryStore.removeCopy(forWorkID: workUUID)
+                    if !hadCopy || work.modelContext == nil { AO3HTMLLibraryStore.removeCopy(forWorkID: workUUID) }
                     throw CancellationError()
                 }
                 // Download (not Read) leaves Finished as it is.
@@ -539,8 +553,15 @@ enum WorkReaderPreparation {
         guard AO3HTMLLibraryGate.isEnabled, work.modelContext != nil, work.hasUpdate,
               !hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) else { return }
         let previous = work.knownChapterCount
+        let copyURL = AO3HTMLLibraryStore.htmlURL(for: work)
+        func copyDate() -> Date? {
+            (try? FileManager.default.attributesOfItem(atPath: copyURL.path))?[.modificationDate] as? Date
+        }
+        let before = copyDate()
         try await restoreReadableEPUB(for: work, in: context, forReading: false, replacesHTMLCopy: true)
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
+        // Only a copy that was actually written counts the new chapters as seen.
+        guard copyDate() != before || WorkReaderPreparation.hasReadableEPUB(for: work) else { return }
         let posted = work.postedChapterCount
         work.knownChapterCount = posted
         work.markModified()

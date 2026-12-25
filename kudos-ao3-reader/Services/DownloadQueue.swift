@@ -449,6 +449,7 @@ final class DownloadQueue {
                         throw error
                     }
                     if let current = self.index(of: id) { items[current].status = .done }
+                    refusalsInARow = 0
                     continue
                 }
                 if usesDownloadMenu, let source = item.sourceURL {
@@ -479,6 +480,7 @@ final class DownloadQueue {
                         }
                     }
                     if let current = self.index(of: id) { items[current].status = .done }
+                    refusalsInARow = 0
                     continue
                 }
                 let temp = try await downloadEPUB(id) { [weak self] fraction in

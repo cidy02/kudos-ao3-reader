@@ -117,14 +117,31 @@ enum OrphanSubmissionFlow {
             if existing.isPendingDeletion {
                 PreservedWorkService.restore(existing, in: context)
             }
-            if !WorkReaderPreparation.hasReadableEPUB(for: existing) {
+            if !WorkReaderPreparation.hasReadableCopy(for: existing) {
                 try await WorkReaderPreparation.restoreReadableEPUB(
                     for: existing,
                     in: context,
-                    downloadEPUB: downloadEPUB
+                    downloadEPUB: downloadEPUB,
+                    forReading: false
                 )
             }
             WorkLifecycle.setSaved(existing, true, in: context)
+            return
+        }
+        if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
+            // Phone test build: a new record, then its copy from the download menu.
+            let stub = SavedWork(title: "", author: "", sourceURL: sourceURL.absoluteString)
+            stub.ao3WorkID = workID
+            stub.hasEPUB = false
+            context.insert(stub)
+            do {
+                try await WorkReaderPreparation.restoreReadableEPUB(for: stub, in: context, forReading: false)
+            } catch {
+                ReadingQueueService.discardUnattachedMetadataIfNeeded(stub, in: context)
+                throw error
+            }
+            WorkLifecycle.setSaved(stub, true, in: context)
+            Task { await WorkAvailability.verify(stub, in: context) }
             return
         }
         let tempURL = if let downloadEPUB {

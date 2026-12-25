@@ -153,10 +153,7 @@ enum ReadingLogService {
             isPaused: false,
             tzOffsetSeconds: timeZone.secondsFromGMT(for: now),
             // A stored overall fraction is trustworthy; chapter-count fallbacks are not.
-            startProgress: work.publicationProgress ?? (
-                work.readiumLocator.isEmpty && work.lastSpineIndex == 0
-                    && work.lastScrollFraction == 0 ? 0 : nil
-            ),
+            startProgress: startProgress(for: work),
             startSpineIndex: work.lastSpineIndex,
             mode: mode,
             playbackRate: mode == .listen ? playbackRate : nil,
@@ -240,10 +237,7 @@ enum ReadingLogService {
             accumulatedSeconds: 0,
             isPaused: session.isPaused,
             tzOffsetSeconds: session.tzOffsetSeconds,
-            startProgress: work.publicationProgress ?? (
-                work.readiumLocator.isEmpty && work.lastSpineIndex == 0
-                    && work.lastScrollFraction == 0 ? 0 : nil
-            ),
+            startProgress: startProgress(for: work),
             startSpineIndex: work.lastSpineIndex,
             mode: mode,
             playbackRate: mode == .listen ? playbackRate : nil,
@@ -334,7 +328,8 @@ enum ReadingLogService {
         guard durationSeconds >= minimumPersistableDuration else { return }
         guard let context = work.modelContext else { return }
 
-        let chapterTitle = WorkReadingPosition.title(from: work.readiumLocator) ?? ""
+        let chapterTitle = work.htmlResumePlace?.chapterName
+            ?? (work.usesHTMLPlace ? "" : WorkReadingPosition.title(from: work.readiumLocator) ?? "")
         let endingProgress = min(1, max(0, work.readingProgress ?? 0))
         let recordID = session.recordID
         var descriptor = FetchDescriptor<ReadingSession>(predicate: #Predicate { $0.id == recordID })
@@ -465,6 +460,7 @@ enum ReadingLogService {
     /// How far through its chapter the work's saved position is: Readium's fraction of the
     /// current resource, or the legacy reader's scroll fraction; nil when neither exists.
     private static func finalChapterFraction(of work: SavedWork) -> Double? {
+        if work.usesHTMLPlace { return work.htmlResumePlace?.chapterProgress }
         if let fraction = WorkReadingPosition.chapterProgress(from: work.readiumLocator) { return fraction }
         guard work.readiumLocator.isEmpty, work.lastSpineIndex > 0 || work.lastScrollFraction > 0
         else { return nil }
@@ -623,7 +619,9 @@ enum ReadingLogService {
     /// A sitting's starting point: a stored overall fraction is trustworthy;
     /// chapter-count fallbacks are not.
     private static func startProgress(for work: SavedWork) -> Double? {
-        work.publicationProgress ?? (
+        // Phone test build: an HTML place is its own record of how far in.
+        if work.usesHTMLPlace { return work.readingProgress ?? 0 }
+        return work.publicationProgress ?? (
             work.readiumLocator.isEmpty && work.lastSpineIndex == 0
                 && work.lastScrollFraction == 0 ? 0 : nil
         )

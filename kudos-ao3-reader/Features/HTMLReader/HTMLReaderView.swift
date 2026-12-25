@@ -78,9 +78,20 @@ struct HTMLReaderView: View {
             .sheet(isPresented: $showingContents) {
                 if let sections { contentsSheet(sections) }
             }
-            .onChange(of: scenePhase) { _, phase in if phase != .active { saveProgress() } }
+            .onChange(of: scenePhase) { _, phase in
+                // The reading log counts this sitting as the EPUB reader's (DESIGN.md).
+                if phase == .active {
+                    if sections != nil { ReadingLogService.resumeSession(for: work) }
+                } else {
+                    saveProgress()
+                    ReadingLogService.pauseSession(for: work)
+                }
+            }
             .onDisappear {
                 saveProgress()
+                ReadingLogService.handleReaderClose(
+                    for: work, detachListening: false, isSpeechPlaying: false, playbackRate: 1
+                )
                 // Shelves catch up with the last place once the reader closes.
                 AO3HTMLLibraryActivity.shared.noteChange()
             }
@@ -107,7 +118,10 @@ struct HTMLReaderView: View {
                 margin: look.margin,
                 currentFraction: fraction,
                 restoreFraction: restoreFraction,
-                onScroll: { fraction = $0 },
+                onScroll: {
+                    fraction = $0
+                    noteReading()
+                },
                 onRestored: { restoreFraction = nil }
             )
             #else
@@ -263,6 +277,7 @@ struct HTMLReaderView: View {
         fraction = 0
         restoreFraction = 0
         saveProgress()
+        noteReading(force: true)
         announcePlace()
     }
 
@@ -283,12 +298,49 @@ struct HTMLReaderView: View {
         }
     }
 
+    /// Activity for the reading log (time, streaks), at most every few seconds, and
+    /// the end of the work once it is reached.
+    private func noteReading(force: Bool = false) {
+        guard let sections, sections.indices.contains(index), work.modelContext != nil,
+              !work.isPendingDeletion else { return }
+        let now = Date()
+        guard force || now.timeIntervalSince(place.lastActivityNote) >= 5 else { return }
+        place.lastActivityNote = now
+        let chapterNumber = sections[index].isChapter ? sections[...index].count(where: \.isChapter) : nil
+        ReadingLogService.noteActivity(
+            for: work, chapter: .init(spineIndex: index, storyChapter: chapterNumber), now: now
+        )
+        noteEndIfReached(sections)
+    }
+
+    /// The last line of the last chapter finishes a completed work, as the EPUB
+    /// reader's end of work does, without stamping the synced reading date.
+    private func noteEndIfReached(_ sections: [HTMLReaderDocument.Section]) {
+        guard !place.reachedEnd, let lastChapter = sections.lastIndex(where: \.isChapter) else { return }
+        let atEnd = index > lastChapter || (index == lastChapter && part >= partCount - 1 && fraction >= 0.98)
+        guard atEnd else { return }
+        place.reachedEnd = true
+        guard ReaderEndOfWorkFacts.shouldAutoFinish(isComplete: work.isComplete, isFinished: work.isFinished) else {
+            // A work in progress stays Reading; a never-seen chapter count is learned.
+            if !work.isComplete, work.knownChapterCount == 0, work.postedChapterCount > 0 {
+                work.knownChapterCount = work.postedChapterCount
+                work.markModified()
+            }
+            return
+        }
+        work.isFinished = true
+        work.markModified()
+        work.modelContext?.saveBestEffort(reason: "Finishing an HTML work failed")
+        toastCenter?.showNotice("Moved to Finished.")
+    }
+
     private func showPart(_ newPart: Int, at place: Double) {
         guard newPart >= 0, newPart < partCount else { return }
         part = newPart
         fraction = place
         restoreFraction = place
         saveProgress()
+        noteReading(force: true)
         announcePlace()
     }
 
@@ -448,6 +500,9 @@ struct HTMLReaderView: View {
             if opensContents { showingContents = true }
             saveProgress()
             returnToHistory()
+            ReadingLogService.handleReaderOpen(
+                for: work, isSpeechPlaying: false, isSpeechStopped: true, playbackRate: 1
+            )
             // Settings' "Keep works you read", as the EPUB reader applies it.
             if let context = work.modelContext { WorkLifecycle.keepIfKeepingWorksYouRead(work, in: context) }
             if requestedReadAloud {
@@ -462,6 +517,11 @@ struct HTMLReaderView: View {
 /// `HTMLReaderView`'s scroll place; see its `place`.
 final class HTMLReadingPlace {
     var fraction: Double = 0
+    /// When the reading log last heard of activity, so a scroll doesn't tell it
+    /// many times a second.
+    var lastActivityNote: Date = .distantPast
+    /// The end of the work was reached in this sitting.
+    var reachedEnd = false
 }
 
 #if canImport(UIKit)
