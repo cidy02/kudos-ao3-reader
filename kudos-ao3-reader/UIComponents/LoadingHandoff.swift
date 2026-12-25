@@ -82,6 +82,14 @@ final class LoadingHandoffModel {
         resolvedAt = phase.flatMap { LoadingHandoffState.initialResolvedAt(phase: $0, now: opened) }
     }
 
+    /// A model that remembers nothing of the load, for a screen that starts another
+    /// one. The viewport is still the same, and nothing would report it again.
+    func fresh() -> LoadingHandoffModel {
+        let model = LoadingHandoffModel()
+        model.viewportHeight = viewportHeight
+        return model
+    }
+
     // MARK: What to draw
 
     func stage(for phase: LoadingHandoffPhase) -> LoadingHandoffStage {
@@ -299,11 +307,13 @@ struct LoadingHandoffDriver: ViewModifier {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.loadingHandoffAnnounce) private var announce
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: phase, initial: true) { _, newValue in
-                handoff.phaseBecame(newValue, waitingOnAO3: waitingOnAO3)
+            // Keyed on the model too: a screen can hand over a fresh one mid-load.
+            .onChange(of: clockID, initial: true) { _, _ in
+                handoff.phaseBecame(phase, waitingOnAO3: waitingOnAO3)
             }
             .onChange(of: loadingWaitingMemory, initial: true) { _, waiting in
                 if let waiting { handoff.noteWaiting(waiting) }
@@ -314,8 +324,12 @@ struct LoadingHandoffDriver: ViewModifier {
             .onChange(of: settleToken) { _, token in
                 guard token != nil else { return }
                 let text = handoff.arrive(phase: phase, sectionName: sectionName, resultCount: resultCount)
-                guard let text, announces, voiceOver else { return }
-                AccessibilityNotification.Announcement(text).post()
+                guard let text, announces else { return }
+                if let announce {
+                    announce(text)
+                } else if voiceOver {
+                    AccessibilityNotification.Announcement(text).post()
+                }
             }
             .onChange(of: countToRemember, initial: true) { _, count in
                 if let count, let countKey { SkeletonRowCount.remember(count, key: countKey) }
@@ -329,7 +343,7 @@ struct LoadingHandoffDriver: ViewModifier {
     }
 
     private var clockID: String {
-        "\(phase)-\(reduceMotion)"
+        "\(phase)-\(reduceMotion)-\(ObjectIdentifier(handoff).hashValue)"
     }
 
     private var visual: LoadingHandoffVisual {
@@ -401,6 +415,7 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
     var layout: LoadingHandoffLayout
     var waitingOnAO3: Bool
     var resultCount: Int?
+    var announces: Bool
     var countKey: String?
     var rowCount: Int?
     var refreshWaiting: () -> Void
@@ -415,6 +430,7 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
         layout: LoadingHandoffLayout = .page,
         waitingOnAO3: Bool = false,
         resultCount: Int? = nil,
+        announces: Bool = true,
         countKey: String? = nil,
         rowCount: Int? = nil,
         refreshWaiting: @escaping () -> Void = {},
@@ -428,6 +444,7 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
         self.layout = layout
         self.waitingOnAO3 = waitingOnAO3
         self.resultCount = resultCount
+        self.announces = announces
         self.countKey = countKey
         self.rowCount = rowCount
         self.refreshWaiting = refreshWaiting
@@ -446,6 +463,7 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             layout: layout,
             waitingOnAO3: waitingOnAO3,
             resultCount: resultCount,
+            announces: announces,
             countKey: countKey,
             rowCount: rowCount,
             refreshWaiting: refreshWaiting,
@@ -476,6 +494,7 @@ private struct LoadingHandoffSurface<Skeleton: View, Page: View>: View {
     let layout: LoadingHandoffLayout
     let waitingOnAO3: Bool
     let resultCount: Int?
+    let announces: Bool
     let countKey: String?
     let rowCount: Int?
     let refreshWaiting: () -> Void
@@ -489,7 +508,7 @@ private struct LoadingHandoffSurface<Skeleton: View, Page: View>: View {
 
     init(
         phase: LoadingHandoffPhase, sectionName: String, layout: LoadingHandoffLayout,
-        waitingOnAO3: Bool, resultCount: Int?, countKey: String?, rowCount: Int?,
+        waitingOnAO3: Bool, resultCount: Int?, announces: Bool, countKey: String?, rowCount: Int?,
         refreshWaiting: @escaping () -> Void, skeleton: Skeleton, page: Page
     ) {
         self.phase = phase
@@ -497,6 +516,7 @@ private struct LoadingHandoffSurface<Skeleton: View, Page: View>: View {
         self.layout = layout
         self.waitingOnAO3 = waitingOnAO3
         self.resultCount = resultCount
+        self.announces = announces
         self.countKey = countKey
         self.rowCount = rowCount
         self.refreshWaiting = refreshWaiting
@@ -523,6 +543,7 @@ private struct LoadingHandoffSurface<Skeleton: View, Page: View>: View {
             sectionName: sectionName,
             waitingOnAO3: waitingOnAO3,
             resultCount: resultCount,
+            announces: announces,
             countKey: countKey,
             rowCount: rowCount,
             refreshWaiting: refreshWaiting

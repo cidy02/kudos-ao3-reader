@@ -78,6 +78,8 @@ extension SearchView {
             layout: .list,
             waitingOnAO3: pacingWait.isWaiting,
             resultCount: announcedTotal,
+            // Under library matches the "On AO3" section speaks, once AO3 has answered.
+            announces: !hasLibrarySections,
             countKey: SearchLoading.countKey,
             rowCount: hasLibrarySections ? nil : results.count,
             refreshWaiting: { pacingWait.refresh() },
@@ -135,12 +137,24 @@ extension SearchView {
             }
     }
 
+    /// Nil when there is no notice to show.
+    var refreshFailedTitle: String? {
+        guard lastAppendError != nil, phase != .loading else { return nil }
+        return SearchLoading.noticeTitle(failedPage: failedPage, currentPage: currentPage)
+    }
+
     @ViewBuilder
     var refreshFailedNotice: some View {
-        if let lastAppendError, phase != .loading,
-           let title = SearchLoading.noticeTitle(failedPage: failedPage, currentPage: currentPage) {
+        if let lastAppendError, let title = refreshFailedTitle {
             RefreshFailedNotice(title: title, message: lastAppendError, retry: retryFailedPage)
         }
+    }
+
+    /// For a search that starts, comes back or is cleared: what the last one's
+    /// skeletons did must not make this one fade or speak.
+    func startFreshHandoffs() {
+        ao3Section = ao3Section.fresh()
+        nextPage = nextPage.fresh()
     }
 
     /// The message at the end of the list when a later page failed.
@@ -169,6 +183,8 @@ struct SearchHandoffs: ViewModifier {
             .loadingHandoff(
                 section, phase: sectionPhase, sectionName: "Search",
                 waitingOnAO3: pacingWait.isWaiting, resultCount: total,
+                // Without library matches the whole screen's handoff speaks.
+                announces: loadedCount != nil,
                 countKey: SearchLoading.countKey, rowCount: loadedCount,
                 refreshWaiting: { pacingWait.refresh() }
             )

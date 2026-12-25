@@ -52,6 +52,8 @@ extension LoadingHandoffModel {
 extension EnvironmentValues {
     /// The clock a skeleton inside a `List` reads for itself.
     @Entry var skeletonPulseSource: LoadingHandoffModel?
+    /// Hears a handoff's announcements instead of VoiceOver, for a test.
+    @Entry var loadingHandoffAnnounce: (@MainActor (String) -> Void)?
     @Entry var skeletonRowCountKey: String?
     @Entry var skeletonViewportHeight: CGFloat?
 }
