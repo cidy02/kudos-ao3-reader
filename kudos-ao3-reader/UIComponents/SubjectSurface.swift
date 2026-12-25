@@ -350,7 +350,7 @@ enum SubjectMetrics {
         RoundedRectangle(cornerRadius: size.isAccessibilitySize ? cornerRadius : capsuleRadius, style: .continuous)
     }
 
-    /// Floating glass chrome buttons — spec's 34px circles.
+    /// The round buttons on a glass surface (`GlassCircleButton`) — spec's 34px circles.
     static let chromeButton: CGFloat = 34
     /// The short rule under a kicker: 22×2.5 on a card, 26×2.5 on a page header.
     static let kickerRuleWidth: CGFloat = 22

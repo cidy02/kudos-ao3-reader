@@ -209,10 +209,11 @@ struct FilterPanelChrome: ViewModifier {
     private func dockedHeader(actions: DockedActions) -> some View {
         let reset = Button(action: actions.reset) {
             Text("Reset")
-                .foregroundStyle(.accentInk)
                 .frame(minHeight: 44)
         }
-        .buttonStyle(.bordered)
+        // The filters scroll under this header, so Reset is the system's glass with the system's
+        // ink, like "Customize…" in the reader's panel.
+        .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
         .disabled(!actions.canReset)
         let apply = Button(action: actions.apply) {
