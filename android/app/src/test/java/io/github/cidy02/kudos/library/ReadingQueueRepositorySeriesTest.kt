@@ -64,12 +64,16 @@ class ReadingQueueRepositorySeriesTest {
     private class Client(now: () -> Long) : AO3Client {
         val reads = mutableListOf<Pair<String, Long>>()
         val failures = mutableMapOf<Long, AO3Error>()
+        /** Work-page answers by work id (T-684's one confirming read). */
+        val pageFailures = mutableMapOf<Long, AO3Error>()
         val pages = mutableMapOf<String, String>()
         private val clock = now
         private val coordinator = AO3RequestCoordinator(AO3NetworkConfig(), AO3Clock(now), AO3Delay { delay(it) })
         override suspend fun get(url: String, headers: Map<String, String>): AO3Result<AO3HttpResponse> =
             coordinator.coordinate {
                 reads += url to clock()
+                url.substringAfter("/works/", "").substringBefore('?').toLongOrNull()
+                    ?.let { pageFailures[it] }?.let { return@coordinate AO3Result.Failure(it) }
                 val html = pages[url] ?: return@coordinate AO3Result.Failure(AO3Error.Forbidden)
                 AO3Result.Success(AO3HttpResponse(url, 200, emptyMap(), html))
             }
@@ -110,17 +114,23 @@ class ReadingQueueRepositorySeriesTest {
         val unavailable = works.getWork(works.upsert(SavedWork(title = "Unavailable", author = "Author",
             sourceUrl = summary(2).workUrl, ao3Unavailable = true, isSaved = true)).id)!!
         val client = Client { testScheduler.currentTime }
+        // T-684 (iOS ReadingQueueTests): a flagged work is re-checked against its page first;
+        // this page 404s, so the skip stands after that one read and no download.
+        client.pageFailures[2] = AO3Error.NotFound
         val result = repository.preserveSeries(listOf(summary(1), summary(2), summary(3).copy(isRestricted = true)), null, importer(client))
         assertEquals(1, result.alreadyPreserved)
         assertEquals(1, result.unavailable)
         assertEquals(1, result.skipped)
-        assertTrue(client.reads.isEmpty())
+        assertEquals(listOf("https://archiveofourown.org/works/2?view_adult=true"), client.reads.map { it.first })
         assertTrue(repository.isInSavedForLater(held.id))
         val fresh = works.getWork(held.id)!!
         assertTrue(fresh.isSaved && fresh.isFavorite && fresh.isFinished)
         assertEquals("kept locator", fresh.readiumLocator)
         assertTrue(files.workEpubExists(held.id))
-        assertEquals(unavailable, works.getWork(unavailable.id))
+        // Still flagged, with the check's date and the id read from its address; nothing else moved.
+        val checked = works.getWork(unavailable.id)!!
+        assertNotNull(checked.lastAvailabilityCheck)
+        assertEquals(unavailable.copy(ao3WorkID = 2, lastAvailabilityCheck = checked.lastAvailabilityCheck), checked)
         assertTrue(backgroundEnqueues.isEmpty())
     }
 
@@ -256,12 +266,31 @@ class ReadingQueueRepositorySeriesTest {
         val client = Client { testScheduler.currentTime }
         assertEquals(1, repository.preserveSeries(listOf(summary(1)), emptyList(), importer(client)).skipped)
         assertTrue(client.reads.isEmpty())
+        // T-684: the download's 404 alone is not enough; the work page's 404 is.
         client.failures[2] = AO3Error.NotFound
+        client.pageFailures[2] = AO3Error.NotFound
         val result = repository.preserveSeries(listOf(summary(2)), null, importer(client))
         assertEquals(1, result.unavailable)
         val work = repository.listWorks(repository.ensureSavedForLaterQueue().id).single().work!!
         assertTrue(work.ao3Unavailable)
         assertFalse(work.isDeleted)
         assertNotNull(work.lastPreservationAttemptAt)
+        // One download, then one paced work-page read.
+        assertEquals(listOf("https://archiveofourown.org/downloads/2/work.epub",
+            "https://archiveofourown.org/works/2?view_adult=true"), client.reads.map { it.first })
+        assertEquals(600L, client.reads[1].second - client.reads[0].second)
+    }
+
+    @Test fun aDownload404WithALivePageCountsAsNotDownloadableAndKeepsTheWork() = runTest {
+        val client = Client { testScheduler.currentTime }
+        client.failures[3] = AO3Error.NotFound
+        client.pages["https://archiveofourown.org/works/3?view_adult=true"] = "<html><body></body></html>"
+        val result = repository.preserveSeries(listOf(summary(3)), null, importer(client))
+        assertEquals(1, result.downloadUnavailable)
+        assertEquals(0, result.unavailable)
+        assertEquals("Series preservation complete: 1 not downloadable from AO3.", result.completionText())
+        val work = repository.listWorks(repository.ensureSavedForLaterQueue().id).single().work!!
+        assertFalse(work.ao3Unavailable)
+        assertEquals("failed", work.epubPreservationStatusRaw)
     }
 }
