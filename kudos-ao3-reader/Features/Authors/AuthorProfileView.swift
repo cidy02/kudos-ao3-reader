@@ -88,7 +88,9 @@ struct AuthorProfileView: View {
         initialWorksSort: AO3WorksSort? = nil,
         showsDashboard: Bool = false,
         preloadedWorksHTML: String? = nil,
-        onWorksPageOneLoaded: (@MainActor () -> Void)? = nil
+        onWorksPageOneLoaded: (@MainActor () -> Void)? = nil,
+        /// A test's pages, in place of AO3's.
+        pageLoader: AO3AuthorProfileModel.PageLoader? = nil
     ) {
         isContentDestination = initialTab != nil
         let overviewMode = !showsDashboard && initialTab == nil
@@ -96,6 +98,7 @@ struct AuthorProfileView: View {
             route: route,
             dashboardOnly: showsDashboard,
             overviewMode: overviewMode,
+            pageLoader: pageLoader,
             preloadedWorksHTML: preloadedWorksHTML,
             onWorksPageOneLoaded: onWorksPageOneLoaded
         )
@@ -304,6 +307,8 @@ private extension AuthorProfileView {
             sectionName: "Author",
             layout: .list,
             waitingOnAO3: pacingWait.isWaiting,
+            // A list is not there until its rows are: they say so.
+            announces: showsDashboard || isOverview,
             countKey: contentCountKey,
             refreshWaiting: { pacingWait.refresh() },
             skeleton: { AO3AuthorProfileSkeleton(shape: skeletonShape, tab: model.selectedTab) },
@@ -1356,8 +1361,8 @@ private extension AuthorProfileView {
 }
 
 /// The clocks of the rows inside the page. Outside `LoadingHandoff`, so a tab's
-/// skeleton starts with the page's and is already up when the author lands. Only
-/// the page itself is announced.
+/// skeleton starts with the page's and is already up when the author lands. A list
+/// is announced when its rows land; the overview's sections are not.
 private struct AuthorContentHandoffs: ViewModifier {
     let content: LoadingHandoffModel
     let contentPhase: LoadingHandoffPhase
@@ -1375,7 +1380,8 @@ private struct AuthorContentHandoffs: ViewModifier {
             phase: contentPhase,
             sectionName: tab.rawValue,
             waitingOnAO3: pacingWait.isWaiting,
-            announces: false,
+            // The dashboard and the overview have no list to load, so none is heard.
+            announces: true,
             countKey: countKey,
             rowCount: rowCount,
             refreshWaiting: { pacingWait.refresh() }
