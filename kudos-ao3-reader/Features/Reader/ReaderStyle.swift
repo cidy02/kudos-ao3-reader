@@ -231,6 +231,27 @@ enum ReaderTheme: String, CaseIterable, Identifiable {
         case .dark, .oled: Color(hex: "#AEAEB2")
         }
     }
+
+    /// One step off the surface a skeleton sits on. Light is the system grey,
+    /// Dark `#2C2C2E`, OLED a step brighter so a block does not disappear into
+    /// `#000`, Sepia mixed from the warm ink into the paper. Increase Contrast
+    /// steps again: darker on paper, lighter on a dark page.
+    func skeletonFillHex(increaseContrast: Bool) -> String {
+        switch (self, increaseContrast) {
+        case (.light, false): "#E9E9EE"
+        case (.light, true): "#D1D1D6"
+        case (.sepia, false): "#E4D0B0"
+        case (.sepia, true): "#CDB892"
+        case (.dark, false): "#2C2C2E"
+        case (.dark, true): "#3A3A3C"
+        case (.oled, false): "#3A3A3C"
+        case (.oled, true): "#48484A"
+        }
+    }
+
+    func skeletonFill(increaseContrast: Bool) -> Color {
+        Color(hex: skeletonFillHex(increaseContrast: increaseContrast)) ?? Color.primary.opacity(0.12)
+    }
 }
 
 /// A font choice in the reader: either a bundled system family or an imported font.

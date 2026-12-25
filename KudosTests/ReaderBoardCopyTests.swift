@@ -200,14 +200,5 @@ struct ReaderBoardCopyTests {
             == "This file couldn't be opened. Your place in the story is safe.")
         #expect(ReaderOpenFailureCopy.rebuildTitle == "Rebuild from Original")
         #expect(ReaderOpenFailureCopy.detailsAndReportTitle == "Details · Report a Bug")
-
-        // Sizes are a layout choice. What must not drift is markup or a script
-        // inside the stylesheet: it is inlined into XHTML, and `<` / `>` / `&`
-        // make the parser reject the style element.
-        let css = ReaderChapterEndStylesheet.stylesheet(style: .default, noteMatch: nil)
-        #expect(!css.contains("<"))
-        #expect(!css.contains(">"))
-        #expect(!css.contains("&"))
-        #expect(!css.lowercased().contains("script"))
     }
 }

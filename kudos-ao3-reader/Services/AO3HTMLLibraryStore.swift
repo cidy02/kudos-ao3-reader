@@ -47,9 +47,23 @@ enum AO3HTMLLibraryStore {
 
     enum InstallError: LocalizedError, Equatable {
         case noReadableChapters
+        case tooLong
+        case unreadable
 
         var errorDescription: String? {
-            "AO3's download had no chapter text this app can show, so nothing was saved."
+            switch self {
+            case .noReadableChapters: "AO3's download had no chapter text this app can show, so nothing was saved."
+            case .tooLong: "This work is too long to save as HTML."
+            case .unreadable: "AO3's download couldn't be read, so nothing was saved."
+            }
+        }
+
+        /// The sanitiser's errors name bytes, nodes and markup; a reader is told what happened.
+        init(_ error: AO3HTMLDownloadSanitizer.SanitizeError) {
+            self = switch error {
+            case .documentTooLarge, .regionTooLarge, .tooManyNodes: .tooLong
+            case .emptyDocument, .markupTooDeep, .invalidUTF8, .invalidDocumentShape, .invalidMarkup: .unreadable
+            }
         }
     }
 
@@ -115,14 +129,17 @@ enum AO3HTMLLibraryStore {
         // Read the model before the wait: the work can be deleted while the file is written.
         let workUUID = work.id
         let destination = htmlURL(for: work)
-        let sibling = work.fileURL
         let hadCopy = FileManager.default.fileExists(atPath: destination.path)
-        let outcome = try await Task.detached(priority: .userInitiated) {
-            try AO3HTMLDownloadCommit.commit(
-                rawHTMLData: data, destinationURL: destination, updatedAt: updatedAt, attributeSibling: sibling,
-                computesDigest: false
-            )
-        }.value
+        let outcome: AO3HTMLDownloadCommit.CommitOutcome
+        do {
+            outcome = try await Task.detached(priority: .userInitiated) {
+                try AO3HTMLDownloadCommit.commit(
+                    rawHTMLData: data, destinationURL: destination, updatedAt: updatedAt
+                )
+            }.value
+        } catch let error as AO3HTMLDownloadSanitizer.SanitizeError {
+            throw InstallError(error)
+        }
         guard case let .committed(file) = outcome else { throw InstallError.noReadableChapters }
         setIndexed(workUUID, true)
         // A fresh copy starts at the beginning. Replacing an earlier copy keeps its place,

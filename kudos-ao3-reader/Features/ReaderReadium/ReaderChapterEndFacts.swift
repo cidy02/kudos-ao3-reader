@@ -56,14 +56,13 @@ enum ReaderChapterEndFacts {
         return estimate.prefix(1).uppercased() + estimate.dropFirst()
     }
 
-    /// "Chapter 7 of 20 · 12 posted · or keep swiping to read on". "Posted" appears only for
-    /// a work still in progress (total known and larger than the posted count).
+    /// "Chapter 7 of 20 · 12 posted". "Posted" appears only for
+    /// a work still in progress (total unknown or larger than the posted count).
     static func footer(chapter: Int, totalChapters: Int?, postedChapters: Int) -> String {
         var parts = [totalChapters.map { "Chapter \(chapter) of \($0)" } ?? "Chapter \(chapter)"]
-        if let totalChapters, postedChapters > 0, postedChapters < totalChapters {
+        if postedChapters > 0, totalChapters.map({ postedChapters < $0 }) ?? true {
             parts.append("\(postedChapters) posted")
         }
-        parts.append("or keep swiping to read on")
         return parts.joined(separator: " · ")
     }
 
@@ -90,33 +89,67 @@ enum ReaderChapterEndFacts {
     /// Largest chapter source the optional note preview will parse.
     nonisolated static let maxNoteSourceBytes = 2_000_000
 
-    /// The extracted author's end note plus which markup produced it, so the in-chapter
-    /// card hides only the matching block instead of an opening author note.
-    nonisolated struct EndNoteMatch: Equatable, Sendable {
-        let text: String
-        let isConvertedAside: Bool
-    }
+    /// AO3's trailing end-note block. The card's preview and the page's hide rule both use
+    /// this selector, so they agree on which block it is. Opening notes and summaries do not match.
+    nonisolated static let ao3EndNoteSelector = "[id^=endnotes], div.end.notes, div.endnotes"
+
+    /// Hides the AO3 block above. Quoted the same way the old in-book card did; the selector is
+    /// `ao3EndNoteSelector`.
+    nonisolated static let ao3EndNoteHideRule =
+        "[id^=\"endnotes\"], div.end.notes, div.endnotes { display: none !important; }"
+
+    /// Attribute written onto the one trailing `<aside class="author-note">` `endNote`
+    /// returns. The hide rule matches this marker, not `:last-of-type`: an opening aside
+    /// in another parent is also the last aside of its own parent.
+    nonisolated static let trailingEndNoteMarker = "data-kudos-trailing-endnote"
+
+    /// Hides only the marked trailing aside. A leading aside is the opening note and
+    /// must stay on the page.
+    nonisolated static let convertedTrailingEndNoteHideRule =
+        "[\(trailingEndNoteMarker)] { display: none !important; }"
 
     /// The author's end note from one chapter's XHTML, or nil when the chapter has none (the
     /// card then leaves the note out). Same AO3 markers the word counter strips as apparatus.
     nonisolated static func endNote(fromChapterXHTML xhtml: String) -> String? {
-        endNoteMatch(fromChapterXHTML: xhtml)?.text
+        trailingEndNote(in: xhtml)?.text
     }
 
-    /// Extracts the author's end note and whether it came from a converted work's trailing
-    /// `<aside class="author-note">` rather than an AO3 end-notes block.
-    nonisolated static func endNoteMatch(fromChapterXHTML xhtml: String) -> EndNoteMatch? {
+    /// XHTML the navigator serves for one chapter. When `hideTrailingEndNote` is true and this
+    /// chapter has the note the card will show, the trailing block is `display: none` and the
+    /// text stays in the file (search and Read Aloud still see it). Otherwise the bytes are
+    /// unchanged, so a chapter with the card off keeps its note on the page.
+    nonisolated static func servedChapterXHTML(_ xhtml: String, hideTrailingEndNote: Bool) -> String {
+        guard hideTrailingEndNote, let note = trailingEndNote(in: xhtml) else { return xhtml }
+        let marked = note.kind == .convertedAside ? markingTrailingAside(in: xhtml) : xhtml
+        return injectingHideStyle(note.hideRule, into: marked)
+    }
+
+    private nonisolated struct TrailingEndNote {
+        enum Kind { case ao3, convertedAside }
+        let kind: Kind
+        let text: String
+
+        var hideRule: String {
+            switch kind {
+            case .ao3: ReaderChapterEndFacts.ao3EndNoteHideRule
+            case .convertedAside: ReaderChapterEndFacts.convertedTrailingEndNoteHideRule
+            }
+        }
+    }
+
+    /// The same block `endNote` returns, plus which hide rule matches it. Nil for an opening
+    /// note, a bare "End Notes:" heading, or a chapter with no end note.
+    private nonisolated static func trailingEndNote(in xhtml: String) -> TrailingEndNote? {
         guard !xhtml.isEmpty, xhtml.utf8.count <= maxNoteSourceBytes,
               let doc = try? SwiftSoup.parse(xhtml) else { return nil }
-        let selector = "[id^=endnotes], div.end.notes, div.endnotes"
+        let kind: TrailingEndNote.Kind
         let container: Element
-        let isConvertedAside: Bool
-        if let ao3 = try? doc.select(selector).first() {
+        if let ao3 = try? doc.select(ao3EndNoteSelector).first() {
+            kind = .ao3
             container = ao3
-            isConvertedAside = false
         } else if let converted = convertedTrailingNote(in: doc) {
+            kind = .convertedAside
             container = converted
-            isConvertedAside = true
         } else {
             return nil
         }
@@ -129,7 +162,7 @@ enum ReaderChapterEndFacts {
         guard !cleaned.isEmpty, !["notes", "end notes", "endnotes"].contains(heading) else {
             return nil
         }
-        return EndNoteMatch(text: cleaned, isConvertedAside: isConvertedAside)
+        return TrailingEndNote(kind: kind, text: cleaned)
     }
 
     /// A converted (imported) work's author note sits in `<aside class="author-note">`. Only one
@@ -139,5 +172,142 @@ enum ReaderChapterEndFacts {
               let parent = last.parent(), parent.children().count > 1 else { return nil }
         let next: Element? = (try? last.nextElementSibling()) ?? nil
         return next == nil ? last : nil
+    }
+
+    /// Writes `trailingEndNoteMarker` onto the last `aside.author-note` only — the element
+    /// `convertedTrailingNote` returns. The rest of the chapter is not re-serialized.
+    private nonisolated static func markingTrailingAside(in xhtml: String) -> String {
+        guard let tag = lastAuthorNoteAsideOpenTag(in: xhtml) else { return xhtml }
+        if xhtml[tag].localizedCaseInsensitiveContains(trailingEndNoteMarker) { return xhtml }
+        var copy = xhtml
+        copy.insert(contentsOf: " \(trailingEndNoteMarker)=\"\"", at: tag.upperBound)
+        return copy
+    }
+
+    /// Range of the last `<aside class="…author-note…">` open tag, up to but not including `>`.
+    /// An aside inside `<!-- -->` is not an element (SwiftSoup drops it), so it cannot be the one
+    /// `convertedTrailingNote` returns.
+    private nonisolated static func lastAuthorNoteAsideOpenTag(in xhtml: String) -> Range<String.Index>? {
+        var search = xhtml.startIndex..<xhtml.endIndex
+        var last: Range<String.Index>?
+        while search.lowerBound < xhtml.endIndex {
+            let comment = xhtml.range(of: "<!--", range: search)
+            let aside = xhtml.range(of: "<aside", options: [.caseInsensitive], range: search)
+            if let comment, aside == nil || comment.lowerBound < aside?.lowerBound ?? comment.lowerBound {
+                guard let end = xhtml.range(of: "-->", range: comment.upperBound..<xhtml.endIndex) else {
+                    break
+                }
+                search = end.upperBound..<xhtml.endIndex
+                continue
+            }
+            guard let start = aside else { break }
+            let nameEnd = start.upperBound
+            if nameEnd < xhtml.endIndex {
+                let next = xhtml[nameEnd]
+                if next != ">" && next != "/" && !next.isWhitespace {
+                    search = nameEnd..<xhtml.endIndex
+                    continue
+                }
+            }
+            guard let end = openTagEnd(in: xhtml, from: nameEnd) else { break }
+            if tagHasClass(xhtml[start.lowerBound..<end], token: "author-note") {
+                last = start.lowerBound..<end
+            }
+            guard let after = xhtml.index(end, offsetBy: 1, limitedBy: xhtml.endIndex) else { break }
+            search = after..<xhtml.endIndex
+        }
+        return last
+    }
+
+    private nonisolated static func openTagEnd(in xhtml: String, from index: String.Index) -> String.Index? {
+        var cursor = index
+        var quote: Character?
+        while cursor < xhtml.endIndex {
+            let character = xhtml[cursor]
+            if let openQuote = quote {
+                if character == openQuote { quote = nil }
+            } else if character == "\"" || character == "'" {
+                quote = character
+            } else if character == ">" {
+                return cursor
+            }
+            cursor = xhtml.index(after: cursor)
+        }
+        return nil
+    }
+
+    private nonisolated static func tagHasClass(_ tag: Substring, token: String) -> Bool {
+        let source = String(tag)
+        var cursor = source.startIndex
+        while cursor < source.endIndex {
+            guard let key = source.range(of: "class", options: [.caseInsensitive], range: cursor..<source.endIndex) else {
+                return false
+            }
+            if key.lowerBound > source.startIndex {
+                let previous = source[source.index(before: key.lowerBound)]
+                if previous.isLetter || previous.isNumber || previous == "-" || previous == "_" {
+                    cursor = key.upperBound
+                    continue
+                }
+            }
+            var valueStart = key.upperBound
+            while valueStart < source.endIndex, source[valueStart].isWhitespace {
+                valueStart = source.index(after: valueStart)
+            }
+            guard valueStart < source.endIndex, source[valueStart] == "=" else {
+                cursor = key.upperBound
+                continue
+            }
+            valueStart = source.index(after: valueStart)
+            while valueStart < source.endIndex, source[valueStart].isWhitespace {
+                valueStart = source.index(after: valueStart)
+            }
+            // `class=foo` with no quotes is not this attribute (it may be text inside an
+            // earlier one, such as `data-note="class=foo"`). Keep scanning for a real class.
+            guard valueStart < source.endIndex, source[valueStart] == "\"" || source[valueStart] == "'" else {
+                cursor = valueStart
+                continue
+            }
+            let quote = source[valueStart]
+            let tokensStart = source.index(after: valueStart)
+            guard let tokensEnd = source[tokensStart...].firstIndex(of: quote) else { return false }
+            let tokens = source[tokensStart..<tokensEnd].split { $0.isWhitespace }
+            if tokens.contains(where: { $0.caseInsensitiveCompare(token) == .orderedSame }) {
+                return true
+            }
+            cursor = source.index(after: tokensEnd)
+        }
+        return false
+    }
+
+    /// Inserts the hide rule without rewriting the rest of the chapter, so an opening note's
+    /// markup stays byte-for-byte. The rule has no `<`, `>` or `&`. A missing or uppercase
+    /// `</head>` still lands inside the document: before `</head>` when one sits above
+    /// `</body>`, otherwise before `</body>` or `</html>`. Never after `</html>`.
+    private nonisolated static func injectingHideStyle(_ css: String, into xhtml: String) -> String {
+        let style = "<style id=\"kudos-hide-trailing-endnote\">\(css)</style>"
+        if xhtml.contains("id=\"kudos-hide-trailing-endnote\"") { return xhtml }
+        guard let anchor = hideStyleInsertionPoint(in: xhtml) else { return xhtml }
+        var copy = xhtml
+        copy.insert(contentsOf: style, at: anchor)
+        return copy
+    }
+
+    /// Index at which the style element is inserted. Nil when the chapter has no close
+    /// tag the style can sit in front of.
+    private nonisolated static func hideStyleInsertionPoint(in xhtml: String) -> String.Index? {
+        if let body = xhtml.range(of: "</body>", options: [.caseInsensitive, .backwards]) {
+            let headLimit = xhtml.startIndex..<body.lowerBound
+            if let head = xhtml.range(
+                of: "</head>", options: [.caseInsensitive, .backwards], range: headLimit
+            ) {
+                return head.lowerBound
+            }
+            return body.lowerBound
+        }
+        if let html = xhtml.range(of: "</html>", options: [.caseInsensitive, .backwards]) {
+            return html.lowerBound
+        }
+        return nil
     }
 }

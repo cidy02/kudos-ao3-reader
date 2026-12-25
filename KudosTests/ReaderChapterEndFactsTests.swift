@@ -53,11 +53,13 @@ struct ReaderChapterEndFactsTests {
 
     @Test func footerShowsPostedOnlyForAWorkInProgress() {
         #expect(ReaderChapterEndFacts.footer(chapter: 7, totalChapters: 20, postedChapters: 12)
-            == "Chapter 7 of 20 · 12 posted · or keep swiping to read on")
+            == "Chapter 7 of 20 · 12 posted")
         #expect(ReaderChapterEndFacts.footer(chapter: 7, totalChapters: 12, postedChapters: 12)
-            == "Chapter 7 of 12 · or keep swiping to read on")
+            == "Chapter 7 of 12")
         #expect(ReaderChapterEndFacts.footer(chapter: 7, totalChapters: nil, postedChapters: 0)
-            == "Chapter 7 · or keep swiping to read on")
+            == "Chapter 7")
+        #expect(ReaderChapterEndFacts.footer(chapter: 7, totalChapters: nil, postedChapters: 12)
+            == "Chapter 7 · 12 posted")
     }
 
     @Test func latestChapterLineNeverInventsATime() {

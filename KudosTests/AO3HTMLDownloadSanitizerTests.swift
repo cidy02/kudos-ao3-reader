@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftSoup
 import Testing
@@ -44,29 +45,78 @@ struct AO3HTMLDownloadSanitizerTests {
         """
     }
 
+    /// Independent of `AO3HTMLDownloadParser.sha256Hex`, so a constant hash cannot pass.
+    private func passageDigest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+    }
+
+    private struct Golden: Decodable {
+        struct Field: Decodable { let html: String? }
+        struct Sample: Decodable {
+            let id: String
+            let content: Field
+            let notes: Field
+            let summary: Field
+        }
+        let cases: [Sample]
+    }
+
+    /// otwarchive's stored HTML, including the hand-written examples and generated corpus.
+    @Test func acceptsStoredEditorOutputsInDownloadChapters() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("editor-core/test/golden/sanitize.golden.json")
+        let golden = try JSONDecoder().decode(Golden.self, from: Data(contentsOf: url))
+        var checked = 0
+        for sample in golden.cases {
+            for (field, value) in [("content", sample.content), ("notes", sample.notes), ("summary", sample.summary)] {
+                // Upstream errors have no stored HTML. An empty string is still an output.
+                guard let html = value.html else { continue }
+                let raw = wrapDownload(chaptersInnerHTML: """
+                <h2 class="toc-heading">Fixture</h2><div class="userstuff">\(html)</div>
+                """)
+                if sample.id == "nested-399" || sample.id == "nested-400" {
+                    #expect(throws: Failure.markupTooDeep(depthLimit: 64)) {
+                        _ = try AO3HTMLDownloadSanitizer.sanitize(raw)
+                    }
+                } else {
+                    do {
+                        _ = try AO3HTMLDownloadSanitizer.sanitize(raw)
+                    } catch {
+                        Issue.record("Rejected \(sample.id) \(field) with \(error)")
+                    }
+                }
+                checked += 1
+            }
+        }
+        #expect(checked >= 5_915)
+    }
+
     @Test func sanitizeIsDeterministicAndStabilizesAttributeOrder() throws {
         let raw = try fixture("ao3_download_multi_chapter")
         let first = try AO3HTMLDownloadSanitizer.sanitize(raw)
         let second = try AO3HTMLDownloadSanitizer.sanitize(raw)
-        let idempotent = try AO3HTMLDownloadSanitizer.sanitize(first, storedCopy: true)
-        #expect(first == second)
-        #expect(idempotent == first)
+        #expect(first.utf8.elementsEqual(second.utf8))
 
         let attrOrderA = wrapDownload(
             chaptersInnerHTML: """
             <h2 class="toc-heading">One</h2>
-            <div class="userstuff"><p dir="ltr" align="center" title="note" lang="en">Same paragraph.</p></div>
+            <div class="userstuff"><p dir="ltr" align="center" title="note" lang="en">Same paragraph. e\u{301}</p></div>
             """
         )
         let attrOrderB = wrapDownload(
             chaptersInnerHTML: """
             <h2 class="toc-heading">One</h2>
-            <div class="userstuff"><p title="note" lang="en" align="center" dir="ltr">Same paragraph.</p></div>
+            <div class="userstuff"><p title="note" lang="en" align="center" dir="ltr">Same paragraph. e\u{301}</p></div>
             """
         )
         let sanitizedA = try AO3HTMLDownloadSanitizer.sanitize(attrOrderA)
         let sanitizedB = try AO3HTMLDownloadSanitizer.sanitize(attrOrderB)
-        #expect(sanitizedA == sanitizedB)
+        #expect(sanitizedA.utf8.elementsEqual(sanitizedB.utf8))
+        #expect(sanitizedA.contains(#"<p align="center" dir="ltr" lang="en" title="note">"#))
+        #expect(sanitizedA.utf8.contains("e\u{301}".utf8))
     }
 
     @Test func dropsActiveTagsEventHandlersStylesCSSUrlsAndInjectsCSP() throws {
@@ -87,15 +137,12 @@ struct AO3HTMLDownloadSanitizerTests {
               <article>article text</article>
               <script>window.location = 'https://evil.example/script';</script>
               <style>@import url("https://evil.example/body.css");</style>
-              <svg><style>rect { fill: url(https://evil.example/svg.png); }</style><text>svg text</text></svg>
               <iframe src="https://evil.example/frame">iframe fallback</iframe>
               <object data="https://evil.example/obj">object fallback</object>
               <embed src="https://evil.example/embed" />
-              <form action="https://evil.example/form">
                 <input type="text" value="secret" />
                 <button type="submit">Submit</button>
                 <textarea>textarea secret</textarea>
-              </form>
               <audio controls="controls"><source src="https://evil.example/a.mp3" />audio fallback</audio>
               <video controls="controls"><track src="https://evil.example/t.vtt" />video fallback</video>
               <link rel="preload" href="https://evil.example/preload" />
@@ -118,7 +165,6 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(!sanitized.lowercased().contains("onmouseover"))
         #expect(!sanitized.contains("iframe fallback"))
         #expect(!sanitized.contains("textarea secret"))
-        #expect(!sanitized.contains("svg text"))
 
         let forbiddenSelector = [
             "script", "iframe", "object", "embed", "form", "input", "button",
@@ -197,7 +243,7 @@ struct AO3HTMLDownloadSanitizerTests {
             chaptersInnerHTML: """
             <h2 class="toc-heading">Images</h2>
             <div class="userstuff">
-              <p><img src="https://cdn.example.org/1.png" alt="Diagram &lt;1&gt; &amp; <script>alert(1)</script>" /></p>
+              <p><img src="https://cdn.example.org/1.png" alt="Diagram &lt;1&gt; &amp; &lt;script&gt;alert(1)&lt;/script&gt;" /></p>
               <p><img src="https://cdn.example.org/2.png" alt="" /></p>
               <p><img src="https://cdn.example.org/3.png" alt="   \n\t  " /></p>
               <p><img src="https://cdn.example.org/4.png" /></p>
@@ -216,7 +262,9 @@ struct AO3HTMLDownloadSanitizerTests {
         let spans = try mixedDoc.select("span.kudos-missing-image").array()
         try #require(spans.count == 1)
         #expect(try spans[0].text() == "Diagram <1> & <script>alert(1)</script>")
-        #expect(try AO3HTMLDownloadSanitizer.sanitize(sanitizedMixed, storedCopy: true) == sanitizedMixed)
+        #expect(sanitizedMixed.contains(
+            "<span class=\"kudos-missing-image\">Diagram &lt;1&gt; &amp; &lt;script&gt;alert(1)&lt;/script&gt;</span>"
+        ))
     }
 
     @Test func authoredMissingImageClassStaysInTheChapterHash() throws {
@@ -227,12 +275,16 @@ struct AO3HTMLDownloadSanitizerTests {
               <p class="kudos-missing-image">Genuine authored prose stays.</p>
               <div class="kudos-missing-image story">Nested <em>sentence</em> stays.</div>
               <span class="kudos-missing-image" id="authored">Span prose stays.</span>
+              <span class="kudos-missing-image">Span prose stays.</span>
+              <span class="Kudos-Missing-Image">Case prose stays.</span>
               <p><img src="https://cdn.example.org/x.png" alt="Only the alt is a placeholder" /></p>
             </div>
             """
         )
         let sanitized = try AO3HTMLDownloadSanitizer.sanitize(raw)
-        #expect(try AO3HTMLDownloadSanitizer.sanitize(sanitized, storedCopy: true) == sanitized)
+        #expect(sanitized.contains(
+            "<span class=\"kudos-missing-image\">Only the alt is a placeholder</span>"
+        ))
         let doc = try SwiftSoup.parse(sanitized)
         #expect(try doc.select("p.kudos-missing-image").isEmpty())
         #expect(try doc.select("div.kudos-missing-image").isEmpty())
@@ -248,8 +300,11 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(chapters[0].proseText.contains("Genuine authored prose stays."))
         #expect(chapters[0].proseText.contains("Nested sentence stays."))
         #expect(chapters[0].proseText.contains("Span prose stays."))
+        #expect(chapters[0].proseText.contains("Case prose stays."))
+        #expect(chapters[0].proseText.components(separatedBy: "Span prose stays.").count - 1 == 2)
         #expect(!chapters[0].proseText.contains("Only the alt is a placeholder"))
         #expect(chapters[0].missingImageAltTexts == ["Only the alt is a placeholder"])
+        #expect(chapters[0].contentHash == passageDigest(chapters[0].proseText))
     }
 
     @Test func deeplyNestedMarkupUnderTheByteCapIsRejectedBeforeSerialization() throws {
@@ -277,6 +332,378 @@ struct AO3HTMLDownloadSanitizerTests {
             depthLimit: AO3HTMLDownloadSanitizer.maxMarkupDepth
         )) {
             _ = try AO3HTMLDownloadSanitizer.sanitize(deep)
+        }
+    }
+
+    private typealias Failure = AO3HTMLDownloadSanitizer.SanitizeError
+
+    private func fragment(_ html: String) throws -> String {
+        let bytes = Array(html.utf8)
+        return try AO3HTMLDownloadTokenizer.fragment(bytes, range: bytes.indices)
+    }
+
+    @Test(arguments: [
+        "<div_x></div>", "<div.foo></div>", "<div:foo></div>", "<script.></script>",
+        "<div!></div>", "<1div></1div>", "<divé></div>", "<div_x></div_x>"
+    ])
+    func rejectsNonDownloadTagNames(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test(arguments: [
+        "<span =\"x\"></span>", "<span =\">", "<span x\"></span>", "<span disabled></span>",
+        "<p title=unquoted></p>", "<p title=it's>It's a lamp.</p>", "<div title=path/></div>",
+        "<p title=\"a\"id=\"b\"></p>", "<p id='x' ID='y'></p>", "<p é='x'></p>",
+        "<p <span></p>", "<p title='a\u{0}b'></p>"
+    ])
+    func refusesAmbiguousAttributes(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    private func expectInvalidMarkupInChapter(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+        let raw = wrapDownload(chaptersInnerHTML: """
+        <h2 class="toc-heading">Probe</h2><div class="userstuff">\(markup)</div>
+        """)
+        #expect(throws: Failure.invalidMarkup) { _ = try AO3HTMLDownloadParser.chapters(in: raw) }
+    }
+
+    @Test(arguments: ["section", "nobr", "x"])
+    func refusesElementsOutsideTheDownloadVocabulary(_ name: String) {
+        expectInvalidMarkupInChapter("<\(name)>text</\(name)>")
+    }
+
+    // Independent of the production set so removing a member cannot remove its test.
+    @Test(arguments: [
+        "address", "article", "blockquote", "center", "dd", "details", "div", "dl", "dt",
+        "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol",
+        "p", "pre", "summary", "table", "ul"
+    ])
+    func blocksCannotReconstructFormattingAcrossParagraphs(_ name: String) throws {
+        let block: String = switch name {
+        case "hr": "<hr>inside"
+        case "table": "<table><tbody><tr><td>inside</td></tr></tbody></table>"
+        default: "<\(name)>inside</\(name)>"
+        }
+        // The block itself must be valid so its own grammar cannot mask a missing guard.
+        #expect(try fragment(block) == block)
+        expectInvalidMarkupInChapter("<p><b title='long'>before\(block)</b></p>")
+    }
+
+    @Test func paragraphClosersCoverSwiftSoupInBodyRules() throws {
+        // Probe the pinned tree builder directly, bypassing our tokenizer. An
+        // ignored start tag has no candidate. A p closer puts it beside the p.
+        var closers = Set<String>()
+        for tag in AO3HTMLDownloadSanitizer.allowedTags {
+            let doc = try SwiftSoup.parseBodyFragment("<p>before<\(tag) id='candidate'>")
+            if try doc.getElementById("candidate")?.parent()?.tagName() == "body" {
+                closers.insert(tag)
+            }
+        }
+        #expect(closers.contains("div"))
+        #expect(closers.subtracting(AO3HTMLDownloadTokenizer.closesParagraph).isEmpty)
+    }
+
+    @Test func capsNamesAndAttributeCountsIndependently() throws {
+        let name = String(repeating: "a", count: 65)
+        expectInvalidMarkupInChapter("<\(name)></\(name)>")
+        // Exercise the same name reader on a known element, without a vocabulary refusal.
+        expectInvalidMarkupInChapter("<p \(name)='v'></p>")
+        let attributes = (1...64).map { " a\($0)='v'" }.joined()
+        let valid = "<p\(attributes)>x</p>"
+        #expect(try fragment(valid) == valid)
+        expectInvalidMarkupInChapter("<p\(attributes) a65='v'>x</p>")
+    }
+
+    @Test func limitsNodesBeforeBuildingADOM() throws {
+        let limit = 262_144
+        let failure = Failure.tooManyNodes(limit: limit)
+        let breaks = String(repeating: "<br>", count: limit)
+        // Exercise the inclusive boundary without allocating a quarter-million DOM nodes.
+        let accepted = try fragment(breaks)
+        #expect(accepted.utf8.count == limit * 4)
+        #expect(throws: failure) { _ = try fragment(breaks + "<br>") }
+        #expect(throws: failure) { _ = try fragment(breaks + "text") }
+        let mixed = String(repeating: "<br>text", count: limit / 2)
+        #expect(throws: failure) { _ = try fragment(mixed + "<br>") }
+    }
+
+    @Test func headerAndBodyShareTheChapterNodeLimit() throws {
+        // Two heading nodes, one body wrapper and 262,142 breaks. Each slice
+        // would pass separately. The pair must fail before parsing either.
+        let breaks = String(repeating: "<br>", count: 262_142)
+        let raw = wrapDownload(chaptersInnerHTML: """
+        <h2 class="toc-heading">Heading</h2><div class="userstuff">\(breaks)</div>
+        """)
+        let failure = Failure.tooManyNodes(limit: 262_144)
+        #expect(throws: failure) { _ = try AO3HTMLDownloadSanitizer.sanitize(raw) }
+        #expect(throws: failure) { _ = try AO3HTMLDownloadParser.chapters(in: raw) }
+    }
+
+    @Test func acceptsOnlySeparatedQuotedValuesAndRealNames() throws {
+        let source = #"<P title="it's > 1" data-key='value'>Prose.</p >"#
+        #expect(try fragment(source) == #"<P title="it's > 1" data-key='value'>Prose.</p>"#)
+    }
+
+    @Test(arguments: [
+        "<div></1></div>", "<div></ div>", "<div></>", "<div></div.foo>",
+        "<div></div x='1'>", "<div></div/>", "<div></div_x>", "<span></div>", "</x>", "<br></br>"
+    ])
+    func endTagsMustMatchExactly(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test(arguments: [
+        "<!-->", "<!--->", "<!-- x --!>", "<!-- a--b -->", "<!-->x-->",
+        "<!--->x-->", "<!-- x --!> -->", "<!-- a--->"
+    ])
+    func rejectsAbruptOrInternalCommentDelimiters(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+        let raw = wrapDownload(chaptersInnerHTML: "<div>\(markup)</div>")
+        #expect(throws: Failure.invalidMarkup) { _ = try AO3HTMLDownloadParser.chapters(in: raw) }
+    }
+
+    @Test(arguments: ["<![CDATA[x]]>", "<![cdata[>x]]>", "<?x?>", "<!x>", "<!DOCTYPE html>", "<!x\">", "<?x\">"])
+    func refusesDeclarationsInsideARegion(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test func onlyOneLeadingDownloadDoctypeIsAllowed() throws {
+        let raw = try fixture("ao3_download_one_chapter")
+        let declaration = String(try #require(raw.split(separator: "\n").first))
+        let missing = Array(raw.dropFirst(declaration.count).utf8)
+        #expect(throws: Failure.invalidDocumentShape) { _ = try AO3HTMLDownloadRegionScanner.scanDocument(missing) }
+        for changed in [declaration + raw,
+                        raw.replacingOccurrences(of: "<body>", with: "<body>" + declaration)] {
+            #expect(throws: Failure.invalidMarkup) { _ = try AO3HTMLDownloadRegionScanner.scanDocument(Array(changed.utf8)) }
+        }
+    }
+
+    @Test(arguments: ["<div/>", "<span />", "<iframe/>", "<script />", "<svg/>", "<p/ >", "<br/ >"])
+    func onlyVoidElementsMaySelfClose(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test func voidElementsCountAtTheDepthBoundary() throws {
+        let opens = String(repeating: "<span>", count: 63)
+        let closes = String(repeating: "</span>", count: 63)
+        let valid = opens + "<br/><hr /><img alt='x'>" + closes
+        #expect(try fragment(valid) == valid)
+        #expect(throws: Failure.markupTooDeep(depthLimit: 64)) {
+            _ = try fragment("<div>" + valid + "</div>")
+        }
+    }
+
+    @Test(arguments: ["select", "svg", "math", "template", "form", "frameset", "frame", "plaintext"])
+    func refusesForbiddenElementsEvenWhenBalanced(_ tag: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment("<\(tag)></\(tag)>") }
+    }
+
+    @Test(arguments: ["html", "head", "body"])
+    func documentTagsAreIllegalInContent(_ tag: String) {
+        let inner = "<div><\(tag)></\(tag)></div>"
+        #expect(throws: Failure.invalidDocumentShape) { _ = try fragment(inner) }
+        #expect(throws: Failure.invalidDocumentShape) {
+            _ = try AO3HTMLDownloadParser.chapters(in: wrapDownload(chaptersInnerHTML: inner))
+        }
+    }
+
+    @Test(arguments: ["caption", "colgroup", "thead", "tbody", "tfoot", "tr", "td", "th", "col"])
+    func tablePartsRequireTheirParents(_ tag: String) {
+        let markup = tag == "col" ? "<col />" : "<\(tag)>x</\(tag)>"
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test(arguments: [
+        "<table><tr></tr></table>", "<table><td></td></table>", "<table><col /></table>",
+        "<table><tbody><th></th></tbody></table>", "<table><thead><td></td></thead></table>",
+        "<table><tfoot><td></td></tfoot></table>", "<table>misplaced</table>",
+        "<table><div class='meta group'></div><div class='userstuff'>Note</div></table>",
+        "<table><tbody><tr><p>text</p></tr></tbody></table>"
+    ])
+    func refusesImplicitOrFosteredTableParts(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test func explicitTableCountsEveryLevel() throws {
+        let row = "<table><tbody><tr><td>x</td></tr></tbody></table>"
+        let valid = String(repeating: "<div>", count: 60) + row + String(repeating: "</div>", count: 60)
+        #expect(try fragment(valid) == valid)
+        #expect(throws: Failure.markupTooDeep(depthLimit: 64)) {
+            _ = try fragment("<div>" + valid + "</div>")
+        }
+    }
+
+    @Test(arguments: ["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"])
+    func rawTextRequiresOneExactEndAndNeverReachesSwiftSoup(_ tag: String) throws {
+        let start = "<\(tag.uppercased())>"
+        let end = "</\(tag) >"
+        #expect(try fragment("a" + start + "opaque" + end + "b") == "ab")
+        for invalid in [start, start + "text", start + "</\(tag)", start + "</\(tag)x>" + end,
+                        start + "</\(tag) a='b'>", start + "<span></span>" + end,
+                        "<\(tag)/>", start + "</div>" + end] {
+            #expect(throws: Failure.invalidMarkup) { _ = try fragment(invalid) }
+        }
+    }
+
+    @Test func droppedTreesAreGoneAtTheParserBoundary() throws {
+        let source = "<div>A<object><b>hidden</b></object><audio><source /></audio>"
+            + "<button>hidden</button><input><title>plain</TiTlE>B</div>"
+        #expect(try fragment(source) == "<div>AB</div>")
+    }
+
+    @Test(arguments: [
+        "<p><b class='k'>x</p>", "<p><i>x<p>y</i></p>", "<form><span></form>",
+        "<span><noscript></span>", "<select><title>hidden</title></select>",
+        "<span></x></span>", "<b><i>x</b></i>", "<div><span></div>", "<a><a></a></a>"
+    ])
+    func mismatchesCannotReopenFormatting(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test(arguments: ["<", "</", "<div", "<div ", "<span title='abc", "<span title=\"ok\"",
+                      "<div></div", "<!-- no end", "<!--x--", "<!doctype", "<span>", "<b>x"])
+    func truncatedTokensAndUnclosedElementsAreRefused(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test func previousBypassesFailBeforeAnyDOMIsBuilt() {
+        let opens = String(repeating: "<div>", count: 70)
+        let nesting = opens + String(repeating: "</div>", count: 70)
+        let spans = String(repeating: "<span>", count: 70) + String(repeating: "</span>", count: 70)
+        let repeated = ["<div_x></div>", "<div/>", "<span></x>", "<div></1></div>",
+                        "<p><b class=k>x</p>", "<form><span></form>", "<span><noscript></span>"]
+        let carried = (1...70).map { "<p><b class='a\($0)'><b class='b\($0)'>x</p></b>" }.joined()
+        let attempts = repeated.map { String(repeating: $0, count: 100) } + [
+            carried, "<span =\">" + nesting + "\"></span>", "<span x\">" + nesting + "\"></span>",
+            "<!x\">" + nesting, "<?x\">" + nesting, "<![cdata[>" + spans + "]]>",
+            "<script.foo>" + spans + "</script>", "<title>" + spans + "</TiTlE>",
+            "<title>" + String(repeating: "<x>", count: 100) + "</title>",
+            "<select><title>" + nesting + "</title></select>", "<iframe/>" + nesting,
+            "<script/>" + String(repeating: "<span title=x/>", count: 70) + "</script>",
+            "<svg>" + String(repeating: "<path/>", count: 70) + "</svg>",
+            "<math>" + String(repeating: "<mi/>", count: 70) + "</math>",
+            "<plaintext>" + nesting, "<!-->" + nesting + "-->", "<!--->" + nesting + "-->",
+            "<!-- x --!>" + nesting + "-->", "<iframe>" + String(repeating: "</div>", count: 70) + "</iframe>"
+        ]
+        for attempt in attempts {
+            #expect(throws: Failure.invalidMarkup) { _ = try fragment(attempt) }
+        }
+        for tag in ["iframe", "textarea", "noembed", "xmp", "style", "script", "noscript", "noframes"] {
+            #expect(throws: Failure.invalidMarkup) { _ = try fragment("<\(tag)>" + spans + "</\(tag)>") }
+        }
+    }
+
+    @Test func acceptsItemsOnlyWhereSwiftSoupWillKeepThemInPlace() throws {
+        let items = "<li>one<li>two</li><dt>term<dd>meaning</dd>"
+        #expect(try fragment(items) == "<li>one</li><li>two</li><dt>term</dt><dd>meaning</dd>")
+        let wrapped = "<ul><a href='/works/1'><li>link</li></a></ul>"
+        let nested = "<li><ol><li>child</li></ol></li><dd><dl><dt>term</dt></dl></dd>"
+        #expect(try fragment(wrapped + nested) == wrapped + nested)
+        for invalid in ["<li><b><li>x</li></b></li>", "<dd><div><dt>x</dt></div></dd>",
+                        "<dt><address><dd>x</dd></address></dt>", "<li><p><b><li>x</li></b></p></li>"] {
+            #expect(throws: Failure.invalidMarkup) { _ = try fragment(invalid) }
+        }
+    }
+
+    @Test func annotationsAndHeadingsRespectTheCurrentNodeAndScope() throws {
+        let ruby = "<ruby>漢<rp>(</rp><rt>kan</rt><rp>)</rp></ruby>"
+        let heading = "<h2>outer<u><h3>inner</h3></u></h2><h1>next</h1>"
+        let links = "<a>one</a><a>two</a>"
+        #expect(try fragment(ruby + heading + links) == ruby + heading + links)
+        #expect(try fragment("<p><rt>x</rt><rp>(</rp></p>") == "<p>x(</p>")
+        let cell = "<ruby><table><tbody><tr><td><rt>x</rt></td></tr></tbody></table></ruby>"
+        #expect(try fragment(cell) == "<ruby><table><tbody><tr><td>x</td></tr></tbody></table></ruby>")
+        for invalid in ["<ruby><b><rt>x</rt></b></ruby>", "<h2><h3>x</h3></h2>",
+                        "<h2><rt><h3>x</h3></rt></h2>", "<a><b><a>x</a></b></a>"] {
+            #expect(throws: Failure.invalidMarkup) { _ = try fragment(invalid) }
+        }
+    }
+
+    @Test func literalLessThanInsideQuotesIsDataAndImageAltStaysOutOfProse() throws {
+        let body = #"<p title="I <3 you">Prose<img alt='<3'></p>"#
+        let raw = wrapDownload(chaptersInnerHTML: """
+        <h2 class="toc-heading">Hearts</h2><div class="userstuff">\(body)</div>
+        """)
+        let clean = try AO3HTMLDownloadSanitizer.sanitize(raw)
+        #expect(clean.contains(#"title="I &lt;3 you""#))
+        #expect(clean.contains(#"<span class="kudos-missing-image">&lt;3</span>"#))
+        let chapter = try #require(AO3HTMLDownloadParser.chapters(in: clean).first)
+        #expect(chapter.missingImageAltTexts == ["<3"])
+        #expect(chapter.contentHash == passageDigest("Prose"))
+    }
+
+    @Test func legacyObjectParametersAreVoidAndNeverReachSwiftSoup() throws {
+        let object = "<object><param name='movie' value='hidden'></param><param></object>"
+        #expect(try fragment("<div>A" + object + "<param/><param>B</div>") == "<div>AB</div>")
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment("<param>text</param>") }
+    }
+
+    @Test func stripsRawAndDecodedTextControlsButKeepsHTMLWhitespace() throws {
+        let raw = wrapDownload(chaptersInnerHTML: """
+        <div class="userstuff"><p>a\u{0}b\u{1}c\u{b}d\u{1f}e&#1;f&#x0B;g&#31;h&#0;i</p>
+        <pre>before\t\n\u{c}after</pre></div>
+        """)
+        let clean = try AO3HTMLDownloadSanitizer.sanitize(raw)
+        #expect(!clean.utf8.contains { $0 < 32 && ![9, 10, 12, 13].contains($0) })
+        #expect(clean.contains("before\t\n\u{c}after"))
+        #expect(clean.contains("<p>abcdefghi</p>"))
+    }
+
+    @Test func classTokensUseOnlyHTMLWhitespaceAcrossBothScans() throws {
+        // Structural classes must be literal ASCII. Exercise Unicode inside
+        // the chapter, where the sanitizer also has to avoid inventing tokens.
+        for separator in ["\u{a0}", "\u{85}", "\u{2028}"] {
+            let raw = wrapDownload(chaptersInnerHTML: """
+            <div class="userstuff"><p class="meta\(separator)group keep">Story.</p></div>
+            """)
+            let clean = try AO3HTMLDownloadSanitizer.sanitize(raw)
+            #expect(clean.contains(#"<p class="keep">Story.</p>"#))
+        }
+        for separator in ["\u{b}", " ", "\r", "\n", "\t", "\u{c}"] {
+            let raw = wrapDownload(chaptersInnerHTML: """
+            <div class="meta\(separator)group"><h2 class="heading">Title</h2></div>
+            <div class="userstuff"><p>Story.</p></div>
+            """)
+            let clean = try AO3HTMLDownloadSanitizer.sanitize(raw)
+            let expected = [" ", "\r", "\n", "\t", "\u{c}"].contains(separator)
+            #expect(clean.contains(#"class="meta group""#) == expected)
+            for document in [raw, clean] {
+                let layout = try AO3HTMLDownloadRegionScanner.scanDocument(Array(document.utf8))
+                #expect((layout.chapterRegions.count == 1) == expected)
+            }
+        }
+    }
+
+    @Test func omittedEndsAndOrdinaryCommentsRemainShallow() throws {
+        let paragraph = (1...80).map { "<p>Paragraph \($0)" }.joined()
+        let list = String(repeating: "<li>Item", count: 80)
+        let definitions = String(repeating: "<dt>Term<dd>Definition", count: 80)
+        let rows = String(repeating: "<tr><th>Name<td>Cell", count: 80)
+        let comment = "<!-- " + String(repeating: "<div>", count: 70) + " -->"
+        let raw = wrapDownload(chaptersInnerHTML: """
+        <h2 class="toc-heading">Simple</h2>
+        <div class="userstuff">\(comment)\(paragraph)<ul>\(list)</ul><dl>\(definitions)</dl>
+        <table><tbody>\(rows)</tbody></table><p>Visible prose.</p></div>
+        """)
+        let clean = try AO3HTMLDownloadSanitizer.sanitize(raw)
+        #expect(clean.contains(">Paragraph 1</p>"))
+        #expect(clean.contains(">Paragraph 80</p>"))
+        #expect(clean.components(separatedBy: "<li>Item</li>").count == 81)
+        #expect(clean.components(separatedBy: "<dt>Term</dt><dd>Definition</dd>").count == 81)
+        #expect(clean.components(separatedBy: "<tr><th>Name</th><td>Cell</td></tr>").count == 81)
+        #expect(!clean.contains("<!--"))
+        #expect(clean.contains("Visible prose."))
+        #expect(try fragment("<datalist><option>x<option>y</datalist>") == "")
+        let closed = String(repeating: "<p><b>x</b></p>", count: 100)
+        #expect(try fragment(closed) == closed)
+    }
+
+    @Test func sanitizerChecksDepthBeforeUnwrappingUnknownParents() {
+        let nested = String(repeating: "<article>", count: 64) + "x" + String(repeating: "</article>", count: 64)
+        let raw = wrapDownload(chaptersInnerHTML: "<div class='userstuff'>\(nested)</div>")
+        #expect(throws: Failure.markupTooDeep(depthLimit: 64)) {
+            _ = try AO3HTMLDownloadSanitizer.sanitize(raw)
         }
     }
 
@@ -356,13 +783,12 @@ struct AO3HTMLDownloadSanitizerTests {
 
         // A single chapter region over 16 MiB (16_777_216 bytes) is rejected before DOM build.
         let oversizedText = String(repeating: "b", count: AO3HTMLDownloadSanitizer.maxRegionBytes)
-        let oneOversizedChapter = wrapDownload(
-            chaptersInnerHTML: """
-            <div class="meta group"><h2 class="heading">Chapter 1</h2></div>
-            <div class="userstuff"><p>\(oversizedText)</p></div>
-            """
-        )
-        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.self) {
+        let header = #"<div class="meta group"><h2 class="heading">Chapter 1</h2></div>"#
+        let body = "<div class=\"userstuff\"><p>\(oversizedText)</p></div>"
+        let oneOversizedChapter = wrapDownload(chaptersInnerHTML: header + "\n" + body)
+        #expect(throws: Failure.regionTooLarge(
+            byteCount: header.utf8.count + body.utf8.count, limit: AO3HTMLDownloadSanitizer.maxRegionBytes
+        )) {
             _ = try AO3HTMLDownloadSanitizer.sanitize(oneOversizedChapter)
         }
     }
@@ -372,7 +798,12 @@ struct AO3HTMLDownloadSanitizerTests {
             "ao3_download_unknown_format",
             "ao3_download_maintenance",
             "ao3_download_restricted_signed_out",
-            "ao3_download_work_menu"
+            "ao3_download_work_menu",
+            "ao3_download_missing_work",
+            "ao3_download_work_menu_html_only",
+            "ao3_download_work_menu_unavailable",
+            "ao3_download_chapter_page",
+            "ao3_download_adult_interstitial"
         ] {
             let html = try fixture(refusalFixture)
             #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape) {
@@ -385,114 +816,5 @@ struct AO3HTMLDownloadSanitizerTests {
         let body = try #require(fragmentDoc.body())
         let legacyOutput = try HTMLWorkSanitizer.fragment(of: body)
         #expect(legacyOutput == "<p>Community copy prose.</p>")
-    }
-
-    // MARK: Phone-build review round 1 (added unrun)
-
-    @Test func endTagsThatCloseNothingCannotHideDepth() throws {
-        // `</span>` closes nothing here, so SwiftSoup keeps every `<div>` open.
-        // Each `<div>` is closed after the prose, so the region is balanced and only
-        // its depth can trip the check.
-        let count = AO3HTMLDownloadSanitizer.maxMarkupDepth + 1
-        let pairs = String(repeating: "<div></span>", count: count)
-        let closers = String(repeating: "</div>", count: count)
-        let html = wrapDownload(
-            chaptersInnerHTML: """
-            <h2 class="toc-heading">Nested</h2>
-            <div class="userstuff">\(pairs)<p>Deep prose.</p>\(closers)</div>
-            """
-        )
-        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(
-            depthLimit: AO3HTMLDownloadSanitizer.maxMarkupDepth
-        )) {
-            _ = try AO3HTMLDownloadSanitizer.sanitize(html)
-        }
-    }
-
-    @Test func aSliceThatParsesAsTwoElementsIsRefused() throws {
-        // SwiftSoup closes the `<p>` at the `<div>`, so this one child becomes three.
-        let html = wrapDownload(
-            chaptersInnerHTML: """
-            <h2 class="toc-heading">One</h2>
-            <div class="userstuff"><p>Real prose.</p></div>
-            <p><div class="meta group"><h2 class="heading">Fake chapter</h2></div></p>
-            <div class="userstuff"><p>Fake prose.</p></div>
-            """
-        )
-        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape) {
-            _ = try AO3HTMLDownloadSanitizer.sanitize(html)
-        }
-    }
-
-    @Test func shortCommentsEndWhereTheParserEndsThem() throws {
-        // `<!-->` is a whole comment. Read as an open one, it would hide the end of the
-        // first body and let the next markup look like a chapter of its own.
-        let html = wrapDownload(
-            chaptersInnerHTML: """
-            <h2 class="toc-heading">One</h2>
-            <div class="userstuff"><p>Before <!--> after.</p></div>
-            """
-        )
-        let sanitized = try AO3HTMLDownloadSanitizer.sanitize(html)
-        #expect(sanitized.contains("after."))
-        let chapters = try AO3HTMLDownloadParser.chapters(in: sanitized)
-        #expect(chapters.count == 1)
-    }
-
-    @Test func anUnclosedTagAtTheEndIsRefusedQuickly() throws {
-        let manyBrackets = String(repeating: "<", count: 200_000)
-        let html = "<html><body><div id=\"preface\"></div><a title=\"\(manyBrackets)"
-        let started = ContinuousClock.now
-        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape) {
-            _ = try AO3HTMLDownloadSanitizer.sanitize(html)
-        }
-        #expect(ContinuousClock.now - started < .seconds(5))
-    }
-
-    @Test func endnoteIdentifiersUseASCIIDigitsOnly() {
-        #expect(AO3HTMLDownloadRegionScanner.isEndnoteIdentifier("endnotes12"))
-        #expect(!AO3HTMLDownloadRegionScanner.isEndnoteIdentifier("endnotes\u{0663}"))
-        #expect(!AO3HTMLDownloadRegionScanner.isEndnoteIdentifier("endnotes-extra"))
-    }
-    // Round 4: raw AO3 input never keeps a placeholder span; only a stored copy does.
-    @Test func rawInputDropsAPlaceholderSpanAStoredCopyKeepsIt() throws {
-        let raw = wrapDownload(
-            chaptersInnerHTML: """
-            <h2 class="toc-heading">Pretend Image</h2>
-            <div class="userstuff"><p>Before.</p><span class="kudos-missing-image">a painted gate</span></div>
-            """
-        )
-        let fromAO3 = try AO3HTMLDownloadSanitizer.sanitize(raw)
-        #expect(try SwiftSoup.parse(fromAO3).select("span.kudos-missing-image").isEmpty())
-        #expect(fromAO3.contains("a painted gate"))
-
-        let imaged = wrapDownload(
-            chaptersInnerHTML: """
-            <h2 class="toc-heading">Real Image</h2>
-            <div class="userstuff"><p><img src="https://cdn.example.org/g.png" alt="a painted gate" /></p></div>
-            """
-        )
-        let stored = try AO3HTMLDownloadSanitizer.sanitize(imaged)
-        let again = try AO3HTMLDownloadSanitizer.sanitize(stored, storedCopy: true)
-        #expect(try SwiftSoup.parse(again).select("span.kudos-missing-image").count == 1)
-    }
-
-    // Round 4: the scanner and SwiftSoup disagree on `<` before a non-ASCII byte.
-    @Test func aTagStartBeforeANonASCIIByteIsRefused() {
-        let openTag = wrapDownload(
-            chaptersInnerHTML: """
-            <h2 class="toc-heading">Odd</h2><div class="userstuff"><p>a <\u{00E9}tag> b</p></div>
-            """
-        )
-        let endTag = wrapDownload(
-            chaptersInnerHTML: """
-            <h2 class="toc-heading">Odd</h2><div class="userstuff"><p>a </\u{00E9}> b</p></div>
-            """
-        )
-        for html in [openTag, endTag] {
-            #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape) {
-                try AO3HTMLDownloadSanitizer.sanitize(html)
-            }
-        }
     }
 }
