@@ -188,7 +188,9 @@ enum WorkDownload {
             run.cancel()
         }
         queue?.endBulkRun()
-        if let stop = outcome.stoppedBy, !(stop is CancellationError) {
+        if outcome.stoppedBy is CancellationError, outcome.saved > 0 || outcome.failed > 0 {
+            report?.showNotice(stoppedNotice(saved: outcome.saved, total: works.count, reason: "Cancelled."))
+        } else if let stop = outcome.stoppedBy, !(stop is CancellationError) {
             report?.showNotice(stoppedNotice(saved: outcome.saved, reason: runStopReason(stop)))
         } else if outcome.stoppedBy == nil, outcome.failed > 0 {
             // Works skipped one by one (restricted, downloads off, a cut-off copy) are

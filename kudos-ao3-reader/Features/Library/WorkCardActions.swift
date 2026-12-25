@@ -362,7 +362,8 @@ enum WorkReaderPreparation {
                 guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
                     throw CancellationError()
                 }
-                if hasReadableCopy(for: work) {
+                // An Update that waited goes on to fetch its newer copy.
+                if hasReadableCopy(for: work), !replacesHTMLCopy {
                     // A Read that waited behind a Download still starts the work again.
                     if forReading, work.isFinished {
                         work.isFinished = false
@@ -618,8 +619,8 @@ enum WorkReaderPreparation {
         // still behind.
         guard copyDate() != before else { return }
         // The chapters the copy holds, which AO3's last count may trail or lead.
-        let held = AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterCount ?? work.postedChapterCount
-        let posted = max(previous, held)
+        // The install already counted the copy's chapters (`knownChapterCount`).
+        let posted = max(previous, work.knownChapterCount)
         work.knownChapterCount = posted
         work.markModified()
         context.saveBestEffort(reason: "Saving an updated HTML copy failed")
