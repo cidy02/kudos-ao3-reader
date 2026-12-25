@@ -123,14 +123,20 @@ struct InboxLoadingTests {
         try await Task.sleep(for: .milliseconds(500))
         #expect(heard.isEmpty)
         isHeld = false
-        try await Task.sleep(for: .milliseconds(700))
+        for _ in 0..<150 where heard.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         #expect(heard == ["Inbox loaded"])
+
+        #expect(try await host.read(until: "5 comments", attempts: 12).contains("5 comments"))
 
         isHeld = true
         model.applyFilters(AO3InboxPill.replied.values, auth: auth)
         try await Task.sleep(for: .milliseconds(500))
+        // The last filter's counts do not stand over the new one's skeleton.
+        #expect(!(try await host.read(until: "Loading Inbox", attempts: 12).contains("5 comments")))
         isHeld = false
-        try await Task.sleep(for: .milliseconds(700))
+        for _ in 0..<150 where heard.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        // Long enough to hear a second one that should not come.
+        try await Task.sleep(for: .milliseconds(300))
         #expect(model.items.isEmpty)
         #expect(heard == ["Inbox loaded", "Inbox loaded"])
     }
