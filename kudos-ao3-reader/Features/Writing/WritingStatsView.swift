@@ -88,10 +88,10 @@ struct WritingStatsView: View {
         return Button { sort = option } label: {
             Text(option.rawValue)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .foregroundStyle(isSelected ? ThemeManager.label(on: theme.effectiveTint) : Color.primary)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 8)
-                .pillGlideSelection(isSelected: isSelected) { Capsule().fill(.accentFill) }
+                .pillGlideSelection(isSelected: isSelected) { Capsule().fill(theme.effectiveTint) }
                 .background {
                     Capsule().fill(theme.appTheme.glassFill(0.09))
                         .overlay(Capsule().strokeBorder(theme.appTheme.glassStroke(0.13), lineWidth: 0.5))

@@ -412,10 +412,16 @@ struct SubjectFormValue: View {
 ///     } }
 ///     .pillGlideRow(selection: selection)
 ///
-/// Never `clipShape` the pill: that clips the fill while it is still outside. Outside a
-/// `pillGlideRow` the fill is simply there, as under Reduce Motion.
+/// Outside a `pillGlideRow` the fill is simply there, as under Reduce Motion.
+///
+/// While it slides, the highlight must lie over every resting fill and under every label, but each
+/// pill holds both. So every pill draws the part of the one moving highlight that is inside its own
+/// bounds, between its fill and its label, and the row draws the part that is between pills. All of
+/// them follow the selected pill's frame. At rest the selected pill just draws its fill.
 extension EnvironmentValues {
     @Entry var pillGlideNamespace: Namespace.ID? = nil
+    /// Counts the row's slides. Animated, so it is between two whole numbers exactly while one runs.
+    @Entry var pillGlideSlide: Double = 0
 }
 
 extension View {
@@ -433,29 +439,133 @@ extension View {
 private struct PillGlideRow<Selection: Equatable>: ViewModifier {
     let selection: Selection
     @Namespace private var namespace
+    @State private var slide: Double = 0
+    @State private var selectedPill: UUID?
 
     func body(content: Content) -> some View {
         content
-            .motion(.pillGlide, value: selection)
+            .overlayPreferenceValue(PillGlidePills.self) { pills in
+                PillGlideGaps(pills: pills, namespace: namespace, slide: slide)
+            }
+            .onPreferenceChange(PillGlideSelectedPill.self) { pill in
+                // From or to no selection there is nothing to slide between.
+                if selectedPill != nil, pill != nil, pill != selectedPill { slide += 1 }
+                selectedPill = pill
+            }
+            .environment(\.pillGlideSlide, slide)
             .environment(\.pillGlideNamespace, namespace)
+            .motion(.pillGlide, value: selection)
+            .motion(.pillGlide, value: slide)
     }
 }
 
+private let pillGlideID = "PillGlideSelection"
+
 private struct PillGlideSelection<Fill: View>: ViewModifier {
     @Environment(\.pillGlideNamespace) private var namespace
+    @Environment(\.pillGlideSlide) private var slide
+    @State private var pill = UUID()
     let isSelected: Bool
     let fill: Fill
 
     func body(content: Content) -> some View {
         content.background {
-            if isSelected {
-                if let namespace {
-                    fill.matchedGeometryEffect(id: "PillGlideSelection", in: namespace)
-                } else {
+            if let namespace {
+                ZStack {
+                    Color.clear
+                        .matchedGeometryEffect(id: pillGlideID, in: namespace, isSource: isSelected)
                     fill
+                        .modifier(PillGlideVisibility(slide: slide, isShown: { !$0 && isSelected }))
+                    Color.clear
+                        .overlay {
+                            fill.matchedGeometryEffect(id: pillGlideID, in: namespace, isSource: false)
+                        }
+                        .clipped()
+                        .modifier(PillGlideVisibility(slide: slide, isShown: { $0 }))
                 }
+                .preference(key: PillGlideSelectedPill.self, value: isSelected ? pill : nil)
+                .anchorPreference(key: PillGlidePills.self, value: .bounds) {
+                    PillGlidePills.Value(bounds: [$0], fill: isSelected ? AnyView(fill) : nil)
+                }
+            } else if isSelected {
+                fill
             }
         }
+    }
+}
+
+/// The moving highlight where it crosses the space between pills. Never drawn over a pill: that
+/// would cover its label.
+private struct PillGlideGaps: View {
+    let pills: PillGlidePills.Value
+    let namespace: Namespace.ID
+    let slide: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let fill = pills.fill {
+                Color.clear
+                    .overlay {
+                        fill.matchedGeometryEffect(id: pillGlideID, in: namespace, isSource: false)
+                    }
+                    .mask {
+                        ZStack {
+                            Rectangle()
+                            ForEach(pills.bounds.indices, id: \.self) { index in
+                                let frame = proxy[pills.bounds[index]]
+                                Rectangle()
+                                    .frame(width: frame.width, height: frame.height)
+                                    .position(x: frame.midX, y: frame.midY)
+                                    .blendMode(.destinationOut)
+                            }
+                        }
+                        .compositingGroup()
+                    }
+            }
+        }
+        .modifier(PillGlideVisibility(slide: slide, isShown: { $0 }))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Shows its content only while a slide runs, or only at rest. Switches at once, never fading.
+private struct PillGlideVisibility: ViewModifier, Animatable {
+    var slide: Double
+    let isShown: (_ isSliding: Bool) -> Bool
+
+    var animatableData: Double {
+        get { slide }
+        set { slide = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let opacity: Double = isShown(slide != slide.rounded()) ? 1 : 0
+        content.animation(nil) { $0.opacity(opacity) }
+    }
+}
+
+private struct PillGlideSelectedPill: PreferenceKey {
+    static let defaultValue: UUID? = nil
+
+    static func reduce(value: inout UUID?, nextValue: () -> UUID?) {
+        value = value ?? nextValue()
+    }
+}
+
+private struct PillGlidePills: PreferenceKey {
+    struct Value {
+        var bounds: [Anchor<CGRect>] = []
+        /// The selected pill's.
+        var fill: AnyView?
+    }
+
+    static var defaultValue: Value { Value() }
+
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        let next = nextValue()
+        value.bounds += next.bounds
+        value.fill = value.fill ?? next.fill
     }
 }
 
