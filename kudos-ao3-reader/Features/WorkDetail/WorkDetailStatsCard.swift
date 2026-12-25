@@ -130,7 +130,7 @@ struct WorkDetailStatsCard: View {
         .subjectPanel(showsHairline: themeManager.appTheme == .light)
     }
 
-    private var kudosFailure: String? { cells.lazy.compactMap { $0.heart?.failureMessage }.first }
+    var kudosFailure: String? { cells.lazy.compactMap { $0.heart?.failureMessage }.first }
 
     /// Why the kudos did not go through, in the card rather than an alert.
     private func kudosRetryRow(message: String, action: @escaping () -> Void) -> some View {
@@ -229,21 +229,33 @@ struct WorkDetailKudosStatsCard: View {
     /// AO3's count, as last fetched.
     let kudos: Int?
     let actions: AO3WorkActionsModel
+    /// Saves a kudos retried from here to the library, once AO3 has confirmed it.
+    let onKudosSuccess: () -> Void
     let cells: (_ kudos: Int?, _ phase: KudosPhase) -> [WorkDetailStats.Cell]
 
     @Environment(AO3AuthService.self) private var auth
 
+    /// The retry is this screen's own, so it is there for a kudos that failed in the reader too.
+    /// The card shows it only while the shared phase is failed.
+    func card(workID: Int, auth: AO3AuthService) -> WorkDetailStatsCard {
+        let ledger = actions.kudosLedger
+        return WorkDetailStatsCard(
+            cells: cells(
+                ledger.count(fetched: kudos, workID: workID), ledger.phase(workID: workID, auth: auth)
+            ),
+            onRetryKudos: { actions.giveKudos(workID: workID, auth: auth, onSuccess: onKudosSuccess) }
+        )
+    }
+
     var body: some View {
         if let workID {
-            let ledger = actions.kudosLedger
-            WorkDetailStatsCard(
-                cells: cells(
-                    ledger.count(fetched: kudos, workID: workID), ledger.phase(workID: workID, auth: auth)
-                ),
-                onRetryKudos: actions.canRetryKudos(workID: workID) ? { actions.retryKudos(auth: auth) } : nil
-            )
-            .onChange(of: kudos, initial: true) { _, kudos in
-                ledger.noteShownCount(kudos, workID: workID)
+            card(workID: workID, auth: auth).onChange(of: kudos, initial: true) { old, new in
+                // The two are equal only on the first call, which is not news from AO3.
+                if old == new {
+                    actions.kudosLedger.noteShownCount(new, workID: workID)
+                } else {
+                    actions.kudosLedger.noteRefreshedCount(new, workID: workID)
+                }
             }
         } else {
             WorkDetailStatsCard(cells: cells(kudos, .notGiven))

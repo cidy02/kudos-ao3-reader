@@ -1448,7 +1448,7 @@ struct ReadiumReaderView: View {
                     duoSettingsScrimLayer.motion(.grow, value: showsDuoSettingsPanel)
                 }
                 .onChange(of: showsDuoSettingsPanel) { _, shows in
-                    if !shows, router.panel == .none { sheetAnchors.returnFocus(to: .settings) }
+                    if !shows, router.panel == .none { sheetAnchors.panelClosed() }
                 }
                 .overlay(alignment: .top) { duoTopLayer }
                 .overlay {
@@ -2445,9 +2445,8 @@ extension ReadiumReaderView {
 
     private func readerPanelDismissed() {
         // Opened again before the last one had gone: the new sheet's origin stays.
-        if !readerPanelBinding.wrappedValue {
-            if pendingNoteAfterPanelDismiss == nil { sheetAnchors.returnFocus(to: sheetAnchors.panel) }
-            sheetAnchors.panel = nil
+        if !readerPanelBinding.wrappedValue, !showsDuoSettingsPanel {
+            sheetAnchors.panelClosed(returnsFocus: pendingNoteAfterPanelDismiss == nil)
         }
         presentPendingNoteEditor()
     }
@@ -2971,7 +2970,13 @@ extension ReadiumReaderView {
             items.append(ReaderDuoGroupItem(
                 id: settings.id, accessibilityLabel: settings.title, text: "Aa",
                 isOn: router.panel == .readerDisplay,
-                action: { router.toggle(.readerDisplay) }
+                action: {
+                    if router.panel == .readerDisplay {
+                        router.panel = .none
+                    } else {
+                        openPanel(.readerDisplay, from: .settings)
+                    }
+                }
             ))
         }
         if let contents = pills.first(where: { $0.id == "contents" }) {

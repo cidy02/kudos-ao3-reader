@@ -28,6 +28,19 @@ struct ReaderSheetAnchorsTests {
         #expect(anchors.focusReturn != first)
     }
 
+    @Test(arguments: [ReaderSheetOrigin.settings, .more])
+    func aClosedPanelReturnsFocusToTheControlThatAsked(origin: ReaderSheetOrigin) {
+        let anchors = ReaderSheetAnchors()
+        anchors.panel = origin
+        anchors.panelClosed()
+        #expect(anchors.focusReturn?.origin == origin)
+        #expect(anchors.panel == nil)
+        // Nothing on screen asked for the next one, so focus is not sent anywhere.
+        let last = anchors.focusReturn
+        anchors.panelClosed()
+        #expect(anchors.focusReturn == last)
+    }
+
     /// The fan, hosted as the reader hosts it: ••• reports the same place open and folded.
     @Test func theFanReportsWhereItsButtonStands() async throws {
         let anchors = ReaderSheetAnchors()
