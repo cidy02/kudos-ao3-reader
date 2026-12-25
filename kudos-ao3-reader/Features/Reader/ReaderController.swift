@@ -14,6 +14,9 @@ final class ReaderController: NSObject {
     /// 1-based page position within the current chapter (paged mode).
     var page = 1
     var pageTotal = 1
+    /// The opening chapter is styled and at its restored place (or failed to load). Until then
+    /// the reader keeps its skeleton over the web view.
+    var hasLaidOutPage = false
 
     /// Called when paging forward past the last page / back before the first.
     var onReachedEnd: (() -> Void)?
@@ -173,6 +176,18 @@ extension ReaderController: WKNavigationDelegate {
             pendingRestoreFraction = nil
             webView.evaluateJavaScript("window.readerRestore && window.readerRestore(\(fraction));")
         }
+        guard !hasLaidOutPage else { return }
+        // Scripts run in order, so this one answers once the layout and the restore have run.
+        webView.evaluateJavaScript("true") { [weak self] _, _ in self?.hasLaidOutPage = true }
+    }
+
+    /// A chapter that cannot load must not leave the skeleton up for good.
+    func webView(_: WKWebView, didFail _: WKNavigation!, withError _: Error) {
+        hasLaidOutPage = true
+    }
+
+    func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError _: Error) {
+        hasLaidOutPage = true
     }
 
     /// Web links in EPUB content (AO3 work/author/tag pages, external sites) should

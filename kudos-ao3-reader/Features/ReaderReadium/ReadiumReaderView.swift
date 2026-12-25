@@ -1,4 +1,3 @@
-import Accessibility
 import OSLog
 import SwiftData
 import SwiftUI
@@ -781,10 +780,10 @@ struct ReadiumReaderView: View {
                     .accessibilityHidden(fanMenuOpen || book.endCard.presented != nil)
                     if !book.hasPresentedFirstPage {
                         ReaderPageSkeletonFill(background: readerPageColors.background)
-                            .transition(.opacity)
+                            .transition(ReaderOpeningFade.cover)
                     }
                 }
-                .animation(unlessReduced: .easeOut(duration: 0.15), value: book.hasPresentedFirstPage)
+                .animation(ReaderOpeningFade.animation(reduceMotion: reduceMotion), value: book.hasPresentedFirstPage)
             } else {
                 // Keep a full-size host even if the navigator is momentarily nil
                 // so chrome overlays never re-collapse to a zero-size anchor.
@@ -1888,10 +1887,37 @@ struct ReadiumReaderView: View {
     /// Position card. While the EPUB is still opening (or before the first locator),
     /// the iPhone shows the title over an empty track (`States-Loading`) and the Duo
     /// bars a glass skeleton, so the bottom chrome occupies its final layout immediately.
-    @ViewBuilder
+    /// The two cross on the page's own opening fade.
     private var positionCard: some View {
+        let ready = positionSummary != nil && book.hasPresentedFirstPage
+        let duration = ReaderOpeningFade.duration(reduceMotion: reduceMotion)
+        let animation = ReaderOpeningFade.animation(reduceMotion: reduceMotion)
+        return ZStack(alignment: .bottom) {
+            ReaderChromeFadePresence(isVisible: !ready, fadeDuration: duration, animation: animation) {
+                openingPositionCard
+            }
+            .allowsHitTesting(!ready)
+            .accessibilityHidden(ready)
+            ReaderChromeFadePresence(isVisible: ready, fadeDuration: duration, animation: animation) {
+                readyPositionCard
+            }
+            .accessibilityHidden(!ready)
+        }
+    }
+
+    @ViewBuilder
+    private var openingPositionCard: some View {
+        if chromeLayout == .standard {
+            ReaderPositionCardOpening(title: work.title)
+        } else {
+            ReaderPositionCardSkeleton()
+        }
+    }
+
+    @ViewBuilder
+    private var readyPositionCard: some View {
         Group {
-            if let summary = positionSummary, book.hasPresentedFirstPage {
+            if let summary = positionSummary {
                 if dynamicTypeSize.isAccessibilitySize || verticalSizeClass == .compact {
                     // Long work titles can push the last row under the home indicator.
                     let available = book.pageBoxGeometry.size.height - book.pageBoxChromeSafeTop
@@ -1906,10 +1932,6 @@ struct ReadiumReaderView: View {
                 } else {
                     positionCardContent(summary: summary)
                 }
-            } else if chromeLayout == .standard {
-                ReaderPositionCardOpening(title: work.title)
-            } else {
-                ReaderPositionCardSkeleton()
             }
         }
     }

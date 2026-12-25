@@ -1,0 +1,25 @@
+import Foundation
+@testable import Kudos
+import Testing
+
+@MainActor
+struct ReaderOpeningFadeTests {
+    @Test func theReaderOpensOnTheSkeletonHandoffClock() {
+        #expect(ReaderOpeningFade.duration(reduceMotion: false) == 0.180)
+        #expect(ReaderOpeningFade.duration(reduceMotion: true) == 0.150)
+    }
+
+    #if os(macOS)
+    /// The legacy reader's skeleton leaves on this flag: a chapter that cannot load must raise it.
+    @Test func aChapterThatCannotLoadStillUncoversTheReader() async throws {
+        let controller = ReaderController()
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID())/none.xhtml")
+        #expect(!controller.hasLaidOutPage)
+        controller.load(missing, readAccess: missing.deletingLastPathComponent(), landOnLast: false)
+        for _ in 0 ..< 100 where !controller.hasLaidOutPage {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(controller.hasLaidOutPage)
+    }
+    #endif
+}

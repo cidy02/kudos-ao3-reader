@@ -43,6 +43,8 @@ nonisolated enum ReaderChromeAutoHide {
 struct ReaderChromeFadePresence<Content: View>: View {
     let isVisible: Bool
     var fadeDuration: TimeInterval = ReaderChromeAutoHide.fadeDuration
+    /// The fade's curve, `fadeDuration` long. Nil uses the chrome's own ease-in-out.
+    var animation: Animation?
     @ViewBuilder var content: () -> Content
 
     @State private var isMounted: Bool
@@ -52,10 +54,12 @@ struct ReaderChromeFadePresence<Content: View>: View {
     init(
         isVisible: Bool,
         fadeDuration: TimeInterval = ReaderChromeAutoHide.fadeDuration,
+        animation: Animation? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.isVisible = isVisible
         self.fadeDuration = fadeDuration
+        self.animation = animation
         self.content = content
         _isMounted = State(initialValue: isVisible)
         _isOpaque = State(initialValue: isVisible)
@@ -66,7 +70,7 @@ struct ReaderChromeFadePresence<Content: View>: View {
             if isMounted {
                 content()
                     .opacity(isOpaque ? 1 : 0)
-                    .animation(.easeInOut(duration: fadeDuration), value: isOpaque)
+                    .animation(animation ?? .easeInOut(duration: fadeDuration), value: isOpaque)
             } else {
                 // Keep a zero-size node in the graph so `.onChange(of:)` stays attached while unmounted.
                 Color.clear
