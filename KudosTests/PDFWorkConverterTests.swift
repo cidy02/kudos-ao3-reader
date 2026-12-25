@@ -652,25 +652,32 @@ struct PDFWorkConverterTests {
         #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She left.", "* * *", sceneStart]])
     }
 
-    @Test(arguments: ["* * *", "***", "** *", "~~~", "---", "❦", "❧", "⁂", "**", "~~", "§", "★★", "❖ ❖"])
+    @Test(arguments: ["* * *", "***", "** *", "~~~", "---", "❦", "❧", "⁂", "**", "~~", "§§", "★★", "❖ ❖"])
     func anOCRdBreakIsItsOwnParagraph(_ line: String) {
         // The prose lines fill the measure, so nothing but the break itself ends the paragraph before it.
         let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, line, sceneStart]).filter { !$0.isEmpty }
         #expect(joined == [sceneEnd, "* * *", sceneStart])
     }
 
-    @Test(arguments: ["*", "❖", "◆", "★", "✦", "~", "#"])
+    @Test(arguments: ["*", "§", "❖", "◆", "★", "✦", "~", "#"])
     func aLoneBulletOrFootnoteMarkIsNotABreak(_ mark: String) {
         // Vision returns a list bullet, a footnote mark or a speck as a line of its own.
         let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, mark, sceneStart]).filter { !$0.isEmpty }
         #expect(joined == [sceneEnd + " " + mark, sceneStart])
     }
 
-    @Test(arguments: ["xXx", "o0o", "-x-x-x-", "~o0o~"])
+    @Test(arguments: ["xXx", "oOo", "XxX", "o0o", "-x-x-x-", "~o0o~"])
     func aLetterOrnamentAfterAFullWidthSentenceIsABreak(_ ornament: String) {
         // `sceneEnd` fills the measure, so only its full stop says the paragraph has ended.
         let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, ornament, sceneStart]).filter { !$0.isEmpty }
         #expect(joined == [sceneEnd, "* * *", sceneStart])
+    }
+
+    @Test(arguments: ["Oooo", "xxx", "OOO"])
+    func aWordInOneCaseAfterAFullWidthSentenceStaysProse(_ word: String) {
+        // Kisses or a gasp at the end of a letter, not an ornament: the word stays.
+        let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, word, sceneStart]).filter { !$0.isEmpty }
+        #expect(joined == [sceneEnd + " " + word, sceneStart])
     }
 
     @Test func aLetterOrnamentAfterALineEndingInALetterStaysProse() {

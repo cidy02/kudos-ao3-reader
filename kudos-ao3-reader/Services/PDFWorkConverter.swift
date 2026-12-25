@@ -389,9 +389,9 @@ nonisolated enum PDFWorkConverter {
     }
 
     /// Whether one OCR'd line can only be a scene break: symbols only, no letter or digit, and
-    /// either a lone mark that is never a bullet (`❦`, `❧`, `⁂`, `§`), two or more ornaments
-    /// (`**`, `~~`, `★★`), or three or more symbols. A lone `*`, `❖`, `◆`, `★` or `~` stays in
-    /// the prose: Vision returns a list bullet, a footnote mark or a speck as a line of its own.
+    /// either a lone mark that is never a bullet (`❦`, `❧`, `⁂`), two or more ornaments
+    /// (`**`, `~~`, `★★`, `§§`), or three or more symbols. A lone `*`, `§`, `❖`, `◆`, `★` or `~`
+    /// stays in the prose: Vision returns a list bullet, a footnote mark or a speck as a line of its own.
     /// `isSeparator` judges whole paragraphs, so it also accepts what can sit inside a sentence:
     /// `Oooo—`, "line break", a cut-off `—` or `--`, a bullet or speck read as `•`. Those stay in
     /// the prose here; standing alone, `PDFParagraphRepair` makes them a break. Prose that starts
@@ -407,22 +407,28 @@ nonisolated enum PDFWorkConverter {
     }
 
     /// Marks that are never a bullet or a footnote mark, so one alone on a line is a break.
-    private static let loneBreakMarks: Set<Character> = Set("❦❧⁂§")
+    private static let loneBreakMarks: Set<Character> = Set("❦❧⁂")
 
     /// Marks that never sit inside a sentence, so two or more of them on a line are a break.
     /// The rest (`•·-–—` and the like) need three or more.
-    private static let clearOrnaments: Set<Character> = loneBreakMarks.union("✦✧★☆◆◇❖*~#=")
+    private static let clearOrnaments: Set<Character> = loneBreakMarks.union("✦✧★☆◆◇❖§*~#=")
 
     /// Whether one OCR'd line is a letter ornament (`xXx`, `o0o`, `-x-x-x-`, `~o0o~`) that
     /// `isSeparator` accepts. Its only letters are `o` and `x`, and it has no symbols or two or
-    /// more, so a cut-off `Oooo—` and "line break" are not one.
+    /// more, so a cut-off `Oooo—` and "line break" are not one. With only letters it needs a
+    /// capital after the first letter and a small one too (`xXx`, `oOo`): "xxx", "OOO" and
+    /// "Oooo" are kisses or a gasp at the end of a sentence, and stay words.
     private static func isLetterOrnamentLine(_ line: String) -> Bool {
         guard PDFParagraphRepair.isSeparator(line),
               line.contains(where: { $0.isLetter }),
               line.allSatisfy({ !$0.isLetter || ornamentLetters.contains($0) })
         else { return false }
         let symbols = line.filter { !$0.isWhitespace && !$0.isLetter && !$0.isNumber }
-        return symbols.count != 1
+        guard symbols.count != 1 else { return false }
+        if !symbols.isEmpty || line.contains(where: { $0.isNumber }) { return true }
+        let letters = line.filter { $0.isLetter }
+        return letters.contains(where: { $0.isLowercase })
+            && letters.dropFirst().contains(where: { $0.isUppercase })
     }
 
     private static let ornamentLetters: Set<Character> = Set("oOxX")
