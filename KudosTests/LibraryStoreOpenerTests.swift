@@ -863,17 +863,23 @@ extension LibraryStoreOpenerTests {
         try expectNotOpenedUnchanged(storeURL, in: directory)
     }
 
-    /// `true` is a well-formed journal that says the database had five pages.
-    @Test(arguments: [false, true])
-    func emptyStoreWithAJournalIsNotOpenedAndKeepsBytes(journalIsReadable: Bool) throws {
+    enum LibraryJournal: CaseIterable {
+        case damaged, fivePagesBefore, morePagesThanItSays
+    }
+
+    @Test(arguments: LibraryJournal.allCases)
+    func emptyStoreWithAJournalIsNotOpenedAndKeepsBytes(kind: LibraryJournal) throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         try Data().write(to: storeURL)
-        var journal = Data(repeating: 7, count: 512)
-        if journalIsReadable {
-            journal = Data([0xD9, 0xD5, 0x05, 0xF9, 0x20, 0xA1, 0x63, 0xD7, 0, 0, 0, 0, 0, 0, 0, 0])
-            journal += Data([0, 0, 0, 5, 0, 0, 2, 0, 0, 0, 16, 0]) + Data(count: 484)
+        // Magic number, saved pages, nonce, pages before, sector size, page size.
+        var journal = Data([0xD9, 0xD5, 0x05, 0xF9, 0x20, 0xA1, 0x63, 0xD7, 0, 0, 0, 0, 0, 0, 0, 0])
+        journal += Data([0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 16, 0]) + Data(count: 484)
+        switch kind {
+        case .damaged: journal[0] = 7
+        case .fivePagesBefore: journal[19] = 5
+        case .morePagesThanItSays: journal += Data(repeating: 7, count: 4104)
         }
         try journal.write(to: URL(fileURLWithPath: storeURL.path + "-journal"))
         try expectNotOpenedUnchanged(storeURL, in: directory)
@@ -904,6 +910,7 @@ extension LibraryStoreOpenerTests {
     /// must not be skipped. 0xFF is never UTF-8.
     @Test(arguments: [
         Array("ALTER TABLE ZBOOKMARK ADD COLUMN ZBAD".utf8) + [0xFF],
+        Array("ALTER TABLE ZBOOKMARK ADD COLUMN ZBAD T".utf8) + [0xFF],
         Array("CREATE TABLE \"Z BAD\" (A)".utf8)
     ])
     func unreadableNameIsNotOpenedAndKeepsBytes(sql: [UInt8]) throws {
