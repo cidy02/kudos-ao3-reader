@@ -2759,6 +2759,30 @@ struct KudosBackupTests {
             == Dictionary(uniqueKeysWithValues: links.map { ($0.id, $0.title) }))
     }
 
+    /// Only "Alpha" is here. An archive with both adds "Beta" beside it, not over it, so a
+    /// deletion of "Alpha" that arrives later leaves "Beta".
+    @Test func aMergeAddsTheOtherLinkInsteadOfWritingOverOne() throws {
+        let defaults = try testDefaults()
+        let peer = TombstoneSigning.makePrivateKey()
+        #expect(TombstoneTrustStore.add(TombstoneSigning.publicKeyHex(of: peer), defaults: defaults))
+        let context = try coverContext()
+        let shared = UUID()
+        context.insert(siblings(shared)[0])
+        try context.save()
+        let both = try linkArchive(siblings(shared), defaults: defaults)
+        for _ in 1...2 {
+            _ = try KudosBackupService.restore(both, into: context, defaults: defaults, mode: .merge)
+            #expect(try context.fetch(FetchDescriptor<Bookmark>()).map(\.title).sorted() == ["Alpha", "Beta"])
+        }
+        let deletion = SyncTombstone(
+            recordID: siblings(shared)[0].id, recordType: .bookmark, createdAt: Date(timeIntervalSince1970: 400)
+        )
+        TombstoneSigning.sign(deletion, key: peer)
+        let later = try linkArchive([siblings(shared)[1]], tombstones: [deletion], defaults: defaults)
+        _ = try KudosBackupService.restore(later, into: context, defaults: defaults, mode: .merge)
+        #expect(try context.fetch(FetchDescriptor<Bookmark>()).map(\.title) == ["Beta"])
+    }
+
     /// Renumbered here, then its title and date changed. An older archive lists it alone
     /// with the shared id and a deletion of that id, which must not reach it.
     @Test func aChangedLinkIsStillKnownToAnOlderArchive() throws {

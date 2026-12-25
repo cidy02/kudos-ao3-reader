@@ -4903,7 +4903,7 @@ enum KudosBackupService {
                 sharedID: bookmark.id
             )
         }
-        let bookmarksByID = Dictionary(existingBookmarks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var bookmarksByID = Dictionary(existingBookmarks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // Judged by the first half of the id: the title or date here may have changed since.
         let bookmarkGroups = Set(existingBookmarks.map { BookmarkIdentity.group(of: $0.id) })
         var suppressedBookmarkIDsByURL: [String: UUID] = [:]
@@ -4931,13 +4931,20 @@ enum KudosBackupService {
             // The same link before another one at its address, which would take its title.
             if let same = bookmarksByID[archivedID], same.urlString == archived.urlString {
                 bookmark = same
-            } else if let existing = bookmarksByURL[archived.urlString] {
+            } else if let existing = bookmarksByURL[archived.urlString],
+                      BookmarkIdentity.group(of: existing.id) != BookmarkIdentity.group(of: archivedID)
+                      || (wasShared && existing.title == archived.title
+                          && abs(existing.dateAdded.timeIntervalSince(archived.dateAdded)) < 1) {
+                // One group means another link that shared the old id. Written over, it would
+                // carry this link's title under its own id, and its deletion would take both.
+                // The exception is the same link with its date rounded across a second.
                 bookmark = existing
             } else {
                 bookmark = Bookmark(title: archived.title, urlString: archived.urlString)
                 bookmark.id = archivedID
                 context.insert(bookmark)
                 bookmarksByURL[archived.urlString] = bookmark
+                bookmarksByID[archivedID] = bookmark
             }
             bookmark.title = archived.title
             bookmark.dateAdded = archived.dateAdded
