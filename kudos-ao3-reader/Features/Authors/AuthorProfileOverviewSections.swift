@@ -13,6 +13,7 @@ struct AuthorProfileOverviewHeader: View {
     let onSelectScope: (AO3AuthorRoute) -> Void
     var avatarSize: CGFloat = 72
     var topSpacing: CGFloat = 16
+    var unsubscribe = AuthorUnsubscribeQuestion()
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -219,6 +220,7 @@ struct AuthorProfileOverviewHeader: View {
                 ? "Applies to \(model.route.username)'s whole account, not only this pseud."
                 : ""
         )
+        .modifier(AuthorUnsubscribeDialog(question: unsubscribe, username: model.route.username))
     }
 
     private func moderationButton(
@@ -379,6 +381,7 @@ struct AuthorProfileOverviewSections: View {
     let onSeeAll: (AO3AuthorProfileTab) -> Void
     let onSeeAllMostKudos: () -> Void
     let onOpenFandom: (AO3AuthorFandom) -> Void
+    let handoffs: AuthorOverviewHandoffs
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(ThemeManager.self) private var theme
@@ -528,32 +531,79 @@ struct AuthorProfileOverviewSections: View {
             )
             .pageBodyRow(top: 24, gutter: 0)
             Group {
-                switch model.popularPhase {
-                case .idle, .loading:
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
-                        .accentFill()
-                case .unavailable:
-                    overviewMessage("Most Kudos is unavailable.")
-                case let .failed(message):
-                    AuthorProfileOverviewFailure(
-                        model: model,
-                        section: .popular,
-                        title: "Couldn't load Most Kudos",
-                        message: message
-                    )
-                    .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
-                    if !works.isEmpty { popularShelf(works, remainingCount: remaining) }
-                case .loaded:
-                    if works.isEmpty {
-                        overviewMessage("No works visible on AO3.")
+                let phase = Self.popularPhase(model)
+                switch phase {
+                case .loading:
+                    EmptyView()
+                case .failed:
+                    if case let .failed(message) = model.popularPhase {
+                        fading(AuthorProfileOverviewFailure(
+                            model: model,
+                            section: .popular,
+                            title: "Couldn't load Most Kudos",
+                            message: message
+                        ), in: handoffs.popular, phase: phase) { AuthorPopularShelfSkeleton() }
+                            .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
+                        // The dashboard's recent works stand in, under the failure.
+                        if !works.isEmpty {
+                            popularShelf(works, remainingCount: remaining).pageBodyRow(top: 10, gutter: 0)
+                        }
                     } else {
-                        popularShelf(works, remainingCount: remaining)
+                        overviewMessage("Most Kudos is unavailable.")
                     }
+                case .empty:
+                    overviewMessage("No works visible on AO3.", in: handoffs.popular) {
+                        AuthorPopularShelfSkeleton()
+                    }
+                case .loaded:
+                    refreshNotice(model.popularPhase, section: .popular)
+                    fading(popularShelf(works, remainingCount: remaining), in: handoffs.popular, phase: phase) {
+                        AuthorPopularShelfSkeleton()
+                    }
+                    .pageBodyRow(top: 10, gutter: 0)
                 }
+                LoadingHandoffSkeletonRows(
+                    handoffs.popular, phase: phase, sectionName: "Most Kudos", count: 1, landed: 1
+                ) { _ in AuthorPopularShelfSkeleton() }
+                    .pageBodyRow(top: 10, gutter: 0)
             }
             .onAppear { model.ensureSectionVisible(.popular, auth: auth) }
+        }
+    }
+
+    static func popularPhase(_ model: AO3AuthorProfileModel) -> LoadingHandoffPhase {
+        AuthorProfileLoading.section(model.popularPhase, isEmpty: model.popularWorks.isEmpty)
+    }
+
+    /// Normally `.loaded` from the start: the author's own page lists recent series.
+    /// Only when it did not is there a request, and a skeleton, for them.
+    static func seriesPhase(_ model: AO3AuthorProfileModel) -> LoadingHandoffPhase {
+        guard model.header?.recentSeries == nil else { return model.overviewSeries.isEmpty ? .empty : .loaded }
+        return AuthorProfileLoading.section(model.seriesPhase, isEmpty: model.series.isEmpty)
+    }
+
+    static func bookmarksPhase(_ model: AO3AuthorProfileModel) -> LoadingHandoffPhase {
+        guard model.header?.recentBookmarks == nil else {
+            return model.overviewBookmarks.isEmpty ? .empty : .loaded
+        }
+        return AuthorProfileLoading.section(model.bookmarksPhase, isEmpty: model.bookmarks.isEmpty)
+    }
+
+    /// Every section here is one row over a one-row skeleton.
+    private func fading(
+        _ row: some View, in handoff: LoadingHandoffModel, phase: LoadingHandoffPhase,
+        @ViewBuilder skeleton: @escaping () -> some View
+    ) -> some View {
+        row.handoffRow(handoff, phase: phase, index: 0, count: 1, skeleton: skeleton)
+    }
+
+    @ViewBuilder
+    private func refreshNotice(
+        _ phase: AO3AuthorProfileModel.Phase, section: AuthorProfileOverviewSection
+    ) -> some View {
+        if let message = AuthorProfileLoading.refreshFailure(phase, hasContent: true) {
+            RefreshFailedNotice(message: message) { model.retrySection(section, auth: auth) }
+                .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
         }
     }
 
@@ -589,7 +639,6 @@ struct AuthorProfileOverviewSections: View {
             }
             .padding(.horizontal, SubjectMetrics.accountGutter)
         }
-        .pageBodyRow(top: 10, gutter: 0)
     }
 
     private var series: some View {
@@ -613,34 +662,33 @@ struct AuthorProfileOverviewSections: View {
             )
             .pageBodyRow(top: 24, gutter: 0)
             Group {
-                if case let .failed(message) = model.seriesPhase {
-                    AuthorProfileOverviewFailure(
-                        model: model,
-                        section: .series,
-                        title: "Couldn't load Series",
-                        message: message
-                    )
-                    .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
-                }
-                if model.header?.recentSeries == nil, model.series.isEmpty {
-                    if model.seriesPhase == .idle || model.seriesPhase == .loading {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .accentFill()
-                    } else if model.seriesPhase == .loaded {
-                        overviewMessage("No series visible on AO3.")
+                let phase = Self.seriesPhase(model)
+                switch phase {
+                case .loading:
+                    EmptyView()
+                case .failed:
+                    if case let .failed(message) = model.seriesPhase {
+                        fading(AuthorProfileOverviewFailure(
+                            model: model,
+                            section: .series,
+                            title: "Couldn't load Series",
+                            message: message
+                        ), in: handoffs.series, phase: phase) { AuthorSeriesCardsSkeleton() }
+                            .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
                     }
-                } else if items.isEmpty {
-                    overviewMessage("No series visible on AO3.")
-                } else {
-                    LazyVGrid(columns: columns, spacing: 12) {
+                case .empty:
+                    overviewMessage("No series visible on AO3.", in: handoffs.series) {
+                        AuthorSeriesCardsSkeleton()
+                    }
+                case .loaded:
+                    refreshNotice(model.seriesPhase, section: .series)
+                    fading(LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(items) { item in
                             AuthorProfileSeriesCard(series: item)
                                 .cardNavigation(to: item, accessibilityLabel: item.title)
                         }
-                    }
-                    .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
+                    }, in: handoffs.series, phase: phase) { AuthorSeriesCardsSkeleton() }
+                        .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
                     if let remaining {
                         Button { onSeeAll(.series) } label: {
                             HStack(spacing: 6) {
@@ -658,6 +706,10 @@ struct AuthorProfileOverviewSections: View {
                         .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
                     }
                 }
+                LoadingHandoffSkeletonRows(
+                    handoffs.series, phase: phase, sectionName: "Series", count: 1, landed: 1
+                ) { _ in AuthorSeriesCardsSkeleton() }
+                    .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
             }
             .onAppear { model.ensureSectionVisible(.series, auth: auth) }
         }
@@ -681,28 +733,27 @@ struct AuthorProfileOverviewSections: View {
             )
             .pageBodyRow(top: 24, gutter: 0)
             Group {
-                if case let .failed(message) = model.bookmarksPhase {
-                    AuthorProfileOverviewFailure(
-                        model: model,
-                        section: .bookmarks,
-                        title: "Couldn't load Bookmarks",
-                        message: message
-                    )
-                    .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
-                }
-                if model.header?.recentBookmarks == nil, model.bookmarks.isEmpty {
-                    if model.bookmarksPhase == .idle || model.bookmarksPhase == .loading {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .accentFill()
-                    } else if model.bookmarksPhase == .loaded {
-                        overviewMessage("No bookmarks visible on AO3.")
+                let phase = Self.bookmarksPhase(model)
+                switch phase {
+                case .loading:
+                    EmptyView()
+                case .failed:
+                    if case let .failed(message) = model.bookmarksPhase {
+                        fading(AuthorProfileOverviewFailure(
+                            model: model,
+                            section: .bookmarks,
+                            title: "Couldn't load Bookmarks",
+                            message: message
+                        ), in: handoffs.bookmarks, phase: phase) { AuthorBookmarkCardsSkeleton() }
+                            .pageBodyRow(top: 10, gutter: SubjectMetrics.accountGutter)
                     }
-                } else if items.isEmpty {
-                    overviewMessage("No bookmarks visible on AO3.")
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
+                case .empty:
+                    overviewMessage("No bookmarks visible on AO3.", in: handoffs.bookmarks) {
+                        AuthorBookmarkCardsSkeleton()
+                    }
+                case .loaded:
+                    refreshNotice(model.bookmarksPhase, section: .bookmarks)
+                    fading(ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(items) { bookmark in
                                 SensitiveRemoteWorkCard(work: bookmark.work) {
@@ -711,22 +762,38 @@ struct AuthorProfileOverviewSections: View {
                             }
                         }
                         .padding(.horizontal, SubjectMetrics.accountGutter)
-                    }
-                    .pageBodyRow(top: 10, gutter: 0)
+                    }, in: handoffs.bookmarks, phase: phase) { AuthorBookmarkCardsSkeleton() }
+                        .pageBodyRow(top: 10, gutter: 0)
                 }
+                LoadingHandoffSkeletonRows(
+                    handoffs.bookmarks, phase: phase, sectionName: "Bookmarks", count: 1, landed: 1
+                ) { _ in AuthorBookmarkCardsSkeleton() }
+                    .pageBodyRow(top: 10, gutter: 0)
             }
             .onAppear { model.ensureSectionVisible(.bookmarks, auth: auth) }
         }
     }
 
     private func overviewMessage(_ text: String) -> some View {
+        messagePanel(text)
+            .pageBodyRow(top: 8, gutter: SubjectMetrics.accountGutter)
+    }
+
+    /// The empty state of a section that had a skeleton up.
+    private func overviewMessage(
+        _ text: String, in handoff: LoadingHandoffModel, @ViewBuilder skeleton: @escaping () -> some View
+    ) -> some View {
+        fading(messagePanel(text), in: handoff, phase: .empty, skeleton: skeleton)
+            .pageBodyRow(top: 8, gutter: SubjectMetrics.accountGutter)
+    }
+
+    private func messagePanel(_ text: String) -> some View {
         Text(text)
             .font(.subheadline)
             .foregroundStyle(.secondaryInk)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .subjectPanel()
-            .pageBodyRow(top: 8, gutter: SubjectMetrics.accountGutter)
     }
 
 }
