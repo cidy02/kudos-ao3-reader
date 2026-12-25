@@ -104,6 +104,8 @@ enum LibraryStoreOpener {
         let url = configuration.url
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+            // Making a store file here would delete a WAL that still holds a library.
+            guard sidecarsHoldNoLibrary(url) else { throw CocoaError(.fileReadCorruptFile) }
             return false
         }
         // A directory is not a store file. Opening it would create one inside.
@@ -193,16 +195,59 @@ enum LibraryStoreOpener {
         return (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) == 0
     }
 
-    /// False for a file that is not a database. Also false for an empty file with a
-    /// WAL beside it: opening the store would make SQLite delete that WAL.
+    /// True only for what an unfinished first launch leaves: at most the header page,
+    /// no table, and sidecars in which nothing was ever committed. SQLite ignores a
+    /// damaged WAL or journal, so a damaged library can also look like it has no
+    /// table, and opening it would write over the sidecar. That is false, as is a
+    /// larger file or one that is not a database.
     private static func holdsNoTables(_ copyURL: URL, storeURL: URL) -> Bool {
-        if isMissingOrEmpty(storeURL.path), !isMissingOrEmpty(storeURL.path + "-wal") { return false }
+        let size = try? FileManager.default.attributesOfItem(atPath: storeURL.path)[.size] as? Int
+        guard let size, size <= 4096, sidecarsHoldNoLibrary(storeURL) else { return false }
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
         guard sqlite3_open_v2(copyURL.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
             return false
         }
         return sqliteRowCount(db, table: "sqlite_master") == 0
+    }
+
+    private static func sidecarsHoldNoLibrary(_ storeURL: URL) -> Bool {
+        walHasNoCommit(storeURL.path + "-wal") && journalIsFromCreation(storeURL.path + "-journal")
+    }
+
+    /// SQLite writes a transaction's commit mark in its last WAL frame, so a WAL with
+    /// a readable header and no mark never held a finished save. Anything that does
+    /// not read as such a WAL is false. Format: sqlite.org/fileformat2.html#walformat
+    private static func walHasNoCommit(_ path: String) -> Bool {
+        if isMissingOrEmpty(path) { return true }
+        guard let wal = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe),
+              wal.count >= 32, bigEndian(wal, 0) & ~1 == 0x377F_0682 else { return false }
+        let pageSize = Int(bigEndian(wal, 8))
+        guard (512 ... 65536).contains(pageSize) else { return false }
+        var frame = 32
+        while frame + 24 <= wal.count {
+            guard bigEndian(wal, frame + 4) == 0,
+                  bigEndian(wal, frame + 8) == bigEndian(wal, 16),
+                  bigEndian(wal, frame + 12) == bigEndian(wal, 20) else { return false }
+            frame += 24 + pageSize
+        }
+        return true
+    }
+
+    /// A rollback journal records how many pages the database had before. Zero, with
+    /// no page saved after the header, is the journal of making the database. Its
+    /// magic number stays zero until the first sync.
+    private static func journalIsFromCreation(_ path: String) -> Bool {
+        if isMissingOrEmpty(path) { return true }
+        guard let journal = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe),
+              journal.count >= 28 else { return false }
+        let magic = [bigEndian(journal, 0), bigEndian(journal, 4)]
+        return (magic == [0xD9D5_05F9, 0x20A1_63D7] || magic == [0, 0])
+            && bigEndian(journal, 16) == 0 && journal.count <= Int(bigEndian(journal, 20))
+    }
+
+    private static func bigEndian(_ data: Data, _ offset: Int) -> UInt32 {
+        data[offset ..< offset + 4].reduce(0) { $0 << 8 | UInt32($1) }
     }
 
     private static func storedMetadata(_ uri: String) -> [String: Any]? {
@@ -406,9 +451,9 @@ enum LibraryStoreOpener {
         var columns: [SQLiteColumn] = []
         var result = sqlite3_step(statement)
         while result == SQLITE_ROW {
-            guard let name = sqliteColumnText(statement, 1) else { return nil }
-            let type = (sqliteColumnText(statement, 2) ?? "").uppercased()
-            columns.append(SQLiteColumn(name: name, type: type))
+            guard let name = sqliteColumnText(statement, 1),
+                  let type = sqliteColumnText(statement, 2) else { return nil }
+            columns.append(SQLiteColumn(name: name, type: type.uppercased()))
             result = sqlite3_step(statement)
         }
         return result == SQLITE_DONE ? columns : nil
@@ -459,7 +504,9 @@ enum LibraryStoreOpener {
         var result = sqlite3_step(statement)
         while result == SQLITE_ROW {
             guard let text = sqliteColumnText(statement, 0) else { return nil }
-            if text.hasPrefix("Z") && !text.hasPrefix("Z_") && sqliteIdentifier(text) {
+            if text.hasPrefix("Z") && !text.hasPrefix("Z_") {
+                // A name this cannot query is not skipped: the check would miss it.
+                guard sqliteIdentifier(text) else { return nil }
                 names.append(text)
             }
             result = sqlite3_step(statement)
@@ -479,11 +526,12 @@ enum LibraryStoreOpener {
         return Int(sqlite3_column_int(statement, 0))
     }
 
+    /// Nil for text that is not UTF-8, so a damaged name fails the check.
     private static func sqliteColumnText(_ statement: OpaquePointer, _ column: Int32) -> String? {
         guard let bytes = sqlite3_column_text(statement, column) else { return nil }
         let count = Int(sqlite3_column_bytes(statement, column))
         let buffer = UnsafeBufferPointer(start: bytes, count: count)
-        return String(decoding: buffer, as: UTF8.self)
+        return String(bytes: buffer, encoding: .utf8)
     }
 
     private static func sqliteIdentifier(_ name: String) -> Bool {

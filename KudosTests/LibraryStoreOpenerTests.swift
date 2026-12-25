@@ -803,6 +803,143 @@ extension LibraryStoreOpenerTests {
         try expectNotOpenedUnchanged(storeURL, in: directory)
     }
 
+    /// A first launch stopped at any moment of making the library: Core Data's own
+    /// WAL, cut after every frame and inside one. None may block Try Again.
+    @Test func firstLaunchStoppedAtAnyPointOpens() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let liveURL = directory.appendingPathComponent("Library.store")
+        let live = try openedContainer(liveURL)
+        let made = directory.appendingPathComponent("made", isDirectory: true)
+        try copyFixtureStore(from: liveURL, to: made)
+        withExtendedLifetime(live) {}
+        let store = try Data(contentsOf: made.appendingPathComponent("Library.store"))
+        let wal = try Data(contentsOf: made.appendingPathComponent("Library.store-wal"))
+        // Everything is still in the WAL, so its prefixes are the moments in between.
+        #expect(store.count == 4096)
+        let frame = 24 + 4096
+        let frames = (wal.count - 32) / frame
+        #expect(frames > 1)
+        for cut in (0 ... frames).map({ 32 + $0 * frame }) + [32 + 10, 32 + frame + 1000] {
+            let folder = directory.appendingPathComponent("cut-\(cut)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent("Library.store")
+            try store.write(to: url)
+            try wal.prefix(cut).write(to: URL(fileURLWithPath: url.path + "-wal"))
+            guard case .opened(let container) = MyApp.openLaunchStore(storeURL: url) else {
+                Issue.record("stopped after \(cut) of \(wal.count) WAL bytes: not opened")
+                continue
+            }
+            let context = ModelContext(container)
+            context.insert(SavedWork(title: "Kept", author: "A"))
+            try context.save()
+        }
+    }
+
+    /// The moment before that: SQLite's journal for the first page, copied while the
+    /// transaction is open. The store file is still empty.
+    @Test func firstLaunchStoppedWithAJournalOpens() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let liveURL = directory.appendingPathComponent("Library.store")
+        try Data().write(to: liveURL)
+        let db = try openSQLite(liveURL)
+        defer { sqlite3_close(db) }
+        #expect(sqlite3_exec(db, "BEGIN; CREATE TABLE T(A);", nil, nil, nil) == SQLITE_OK)
+        let left = directory.appendingPathComponent("left", isDirectory: true)
+        try copyFixtureStore(from: liveURL, to: left)
+        let url = left.appendingPathComponent("Library.store")
+        #expect(try Data(contentsOf: url).isEmpty)
+        #expect(try !Data(contentsOf: URL(fileURLWithPath: url.path + "-journal")).isEmpty)
+        _ = try openedContainer(url)
+    }
+
+    /// The tables are in neither file as SQLite reads them, but the WAL holds saves.
+    @Test(arguments: [false, true])
+    func headerOnlyStoreWithAnotherWALIsNotOpenedAndKeepsBytes(walHeaderIsDamaged: Bool) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        try leaveUncheckpointedFrame(at: storeURL)
+        try writeHeaderOnlyStore(at: storeURL)
+        if walHeaderIsDamaged {
+            let walURL = URL(fileURLWithPath: storeURL.path + "-wal")
+            var wal = try Data(contentsOf: walURL)
+            wal[0] = 0
+            try wal.write(to: walURL)
+        }
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    /// `true` is a well-formed journal that says the database had five pages.
+    @Test(arguments: [false, true])
+    func emptyStoreWithAJournalIsNotOpenedAndKeepsBytes(journalIsReadable: Bool) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try Data().write(to: storeURL)
+        var journal = Data(repeating: 7, count: 512)
+        if journalIsReadable {
+            journal = Data([0xD9, 0xD5, 0x05, 0xF9, 0x20, 0xA1, 0x63, 0xD7, 0, 0, 0, 0, 0, 0, 0, 0])
+            journal += Data([0, 0, 0, 5, 0, 0, 2, 0, 0, 0, 16, 0]) + Data(count: 484)
+        }
+        try journal.write(to: URL(fileURLWithPath: storeURL.path + "-journal"))
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    /// Making a new store file would delete the WAL.
+    @Test func missingStoreWithAWALIsNotOpenedAndKeepsBytes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        try leaveUncheckpointedFrame(at: storeURL)
+        try FileManager.default.removeItem(at: storeURL)
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    /// A library whose first page was replaced by an empty one still has its rows.
+    @Test func largeStoreWithNoTablesIsNotOpenedAndKeepsBytes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeHeaderOnlyStore(at: storeURL)
+        try (Data(contentsOf: storeURL) + Data(repeating: 7, count: 8192)).write(to: storeURL)
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    /// A name that cannot be read or queried says nothing about a newer Kudos, and
+    /// must not be skipped. 0xFF is never UTF-8.
+    @Test(arguments: [
+        Array("ALTER TABLE ZBOOKMARK ADD COLUMN ZBAD".utf8) + [0xFF],
+        Array("CREATE TABLE \"Z BAD\" (A)".utf8)
+    ])
+    func unreadableNameIsNotOpenedAndKeepsBytes(sql: [UInt8]) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeLanguageTitleStore(at: storeURL)
+        let db = try openSQLite(storeURL)
+        let result = sqlite3_exec(db, sql.map { CChar(bitPattern: $0) } + [0], nil, nil, nil)
+        sqlite3_close(db)
+        #expect(result == SQLITE_OK)
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    private func writeHeaderOnlyStore(at url: URL) throws {
+        let side = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kudos-header-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: side) }
+        try FileManager.default.createDirectory(at: side, withIntermediateDirectories: true)
+        let header = side.appendingPathComponent("Header.store")
+        try Data().write(to: header)
+        try execute("PRAGMA journal_mode=WAL; PRAGMA user_version=1", at: header)
+        let page = try Data(contentsOf: header)
+        #expect(page.count == 4096)
+        try page.write(to: url)
+    }
+
     #if os(iOS)
     /// Folder Sync's background task is registered before a retry can happen, so it
     /// asks for the library when it runs.
