@@ -558,6 +558,11 @@ struct AccountInboxHandoff {
     static func failsAboveRows(requestedPage: Int, currentPage: Int, sameFilter: Bool) -> Bool {
         requestedPage == currentPage || !sameFilter
     }
+
+    /// A page emptied by a delete keeps the pager: it is the way back.
+    static func showsPager(_ phase: LoadingHandoffPhase, totalPages: Int) -> Bool {
+        (phase == .loaded || phase == .empty) && totalPages > 1
+    }
 }
 
 private struct AccountInboxFade: ViewModifier {
