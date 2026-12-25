@@ -675,9 +675,12 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// `fallbackSpineIndex` migrates legacy progress: when there's no saved Readium
     /// `Locator`, resume at the start of that reading-order item (the work's last
     /// chapter from the old WKWebView reader). Intra-chapter offset isn't recovered.
+    /// `makePublication` builds the book when `fileURL` isn't an EPUB (an HTML copy,
+    /// `ReadiumHTMLPublication`); everything after it is the same reader.
     func open(fileURL: URL, initialLocator: Locator?, fallbackSpineIndex: Int? = nil,
               config: EPUBNavigatorViewController.Configuration,
-              hideTrailingEndNotes: Bool = false) async {
+              hideTrailingEndNotes: Bool = false,
+              makePublication: (() async throws -> Publication)? = nil) async {
         if Task.isCancelled { return }
         openGeneration &+= 1
         let snapshot = OpenSnapshot(
@@ -722,9 +725,13 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         #endif
         if stopOpenIfSupersededOrCancelled(snapshot) { return }
         do {
-            let publication = try await ReadiumPublicationLoader.openEPUB(
-                at: fileURL, hideTrailingEndNotes: hideTrailingEndNotes
-            )
+            let publication = if let makePublication {
+                try await makePublication()
+            } else {
+                try await ReadiumPublicationLoader.openEPUB(
+                    at: fileURL, hideTrailingEndNotes: hideTrailingEndNotes
+                )
+            }
             if stopOpenIfSupersededOrCancelled(snapshot) { return }
             // A saved locator is already in this chapter's coordinates. Do not scale it:
             // the native card is not part of the resource, and positions written while the
@@ -792,7 +799,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
                 goToPublicationEndForDebug()
             }
             #endif
-            Log.epub.info("Opened EPUB (Readium): \(self.toc.count) TOC entries")
+            Log.epub.info("Opened book (Readium): \(self.toc.count) TOC entries")
         } catch {
             // A cancelled recreate is not a broken book. Setting the page presented
             // here, with no locator, is what lets the next toggle treat the deep
@@ -803,7 +810,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             // Nothing to wait for — drop the skeleton so the failure UI can show.
             hasPresentedFirstPage = true
             phase = .failed(error.localizedDescription)
-            Log.epub.error("Couldn't open EPUB (Readium): \(error.localizedDescription, privacy: .public)")
+            Log.epub.error("Couldn't open book (Readium): \(error.localizedDescription, privacy: .public)")
         }
     }
 

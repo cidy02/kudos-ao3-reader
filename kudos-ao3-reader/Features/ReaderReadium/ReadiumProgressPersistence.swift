@@ -86,6 +86,9 @@ final class ReadiumProgressPersistence {
     private(set) var latestTotalProgression: Double?
     /// Identity of the EPUB copy this session opened, when bound to a `SavedWork`.
     private(set) var epubWriteGuard: WorkEPUBWriteGuard?
+    /// A reading session has begun, so there is a place to flush. An HTML copy's session
+    /// has no `epubWriteGuard`: replacing the EPUB says nothing about the HTML place.
+    private(set) var hasSession = false
 
     private var lastPersistedString: String?
     private var lastPersistedProgression: Double?
@@ -108,6 +111,7 @@ final class ReadiumProgressPersistence {
     func seed(persistedLocatorString: String?, epubGuard: WorkEPUBWriteGuard? = nil) {
         let seeded = persistedLocatorString.flatMap { $0.isEmpty ? nil : $0 }
         epubWriteGuard = epubGuard
+        hasSession = true
         latestLocatorString = seeded
         lastPersistedString = seeded
         latestTotalProgression = nil

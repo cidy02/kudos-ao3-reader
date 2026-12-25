@@ -477,6 +477,16 @@ final class ReaderSpeechController {
         self.status = .stopped
     }
 
+    /// Ends a session that is reading another copy of this work. The two copies name
+    /// their pages differently, so a place in one is nowhere in the other.
+    func endSession(workID: UUID, unlessReading copy: ReaderCopy) {
+        guard sessionWorkID == workID, isSessionActive || isStartPending,
+              let page = (resumeLocator ?? chapterStartLocators.lazy.compactMap(\.self).first)?.href.string,
+              ReaderCopy(pageHref: page) != copy
+        else { return }
+        tearDown()
+    }
+
     /// Marks reader presentation immediately, before its publication finishes
     /// opening, so the app mini player cannot remain under an open reader.
     func readerDidOpen(workID: UUID) {

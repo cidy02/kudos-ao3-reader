@@ -68,19 +68,27 @@ enum ReadiumPublicationLoader {
                     Self.chapterEndResourceKeys(toc: toc, readingOrder: readingOrder)
                 }
                 guard !keys.isEmpty else { return }
-                container = TransformingContainer(container: container) { href, resource in
-                    guard keys.contains(Self.normalizedResourceKey(href)) else { return resource }
-                    return resource.mapAsString { html in
-                        ReaderChapterEndFacts.servedChapterXHTML(html, hideTrailingEndNote: true)
-                    }
-                }
+                container = Self.hidingTrailingEndNotes(in: container, onPages: keys)
             }
         ).get()
     }
 
+    /// `container` with the trailing end note hidden on the pages in `keys`. EPUBs and
+    /// HTML copies (`ReadiumHTMLPublication`) both serve their chapters through it.
+    nonisolated static func hidingTrailingEndNotes(
+        in container: Container, onPages keys: Set<String>
+    ) -> Container {
+        TransformingContainer(container: container) { href, resource in
+            guard keys.contains(Self.normalizedResourceKey(href)) else { return resource }
+            return resource.mapAsString { html in
+                ReaderChapterEndFacts.servedChapterXHTML(html, hideTrailingEndNote: true)
+            }
+        }
+    }
+
     /// Href keys of non-final story chapters. Only those get a chapter-end card, so only
     /// those hide the trailing note the card repeats.
-    private static func chapterEndResourceKeys(
+    static func chapterEndResourceKeys(
         toc: [ReadiumShared.Link], readingOrder: [ReadiumShared.Link]
     ) -> Set<String> {
         let sections = ReadiumBook.buildSections(toc: toc, readingOrder: readingOrder)

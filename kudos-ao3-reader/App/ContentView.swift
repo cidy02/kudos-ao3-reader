@@ -800,9 +800,12 @@ struct ContentView: View {
             guard let works = try? context.fetch(descriptor), let work = works.first else {
                 return .endSession
             }
+            // An HTML copy keeps its place, and the date of it, on this device only.
+            let isHTML = ReaderCopy(locatorString: locatorString) == .html
             switch ReaderSpeechSessionPolicy.detachedSaveDecision(
                 isPendingDeletion: work.isPendingDeletion,
-                workProgressStamp: work.progressModifiedAt,
+                workProgressStamp: isHTML
+                    ? AO3HTMLLibraryStore.lastRead(forWorkID: workID) : work.progressModifiedAt,
                 sessionProgressStamp: sessionProgressStamp
             ) {
             case .endSession:
@@ -812,12 +815,13 @@ struct ContentView: View {
             case .write:
                 break
             }
-            ReadiumReaderPersistence.writePosition(
+            let wrote = ReadiumReaderPersistence.writePosition(
                 locatorString,
                 to: work,
                 sections: sections,
                 at: date
             )
+            if isHTML { return wrote ? .wrote(progressStamp: date) : .endSession }
             if event.stampsShelf {
                 work.markProgressModified(date)
             }

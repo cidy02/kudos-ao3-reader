@@ -40,6 +40,33 @@ enum ReadiumReaderPersistence {
         return gate
     }
 
+    /// The same for an HTML copy, whose place stays on this device
+    /// (`AO3HTMLLibraryStore`). It never stamps the work's progress dates: sync picks
+    /// whose EPUB place wins by them.
+    static func beginHTMLSession(
+        for work: SavedWork,
+        progressPersistence: ReadiumProgressPersistence,
+        opensLinkedChapter: Bool,
+        chapterCount: Int,
+        sections: @escaping @MainActor () -> [ReaderSection],
+        in modelContext: ModelContext
+    ) -> ReadiumInitialPositionPersistenceGate {
+        progressPersistence.seed(
+            persistedLocatorString: AO3HTMLLibraryStore.progress(forWorkID: work.id)?.locator
+        )
+        AO3HTMLLibraryStore.noteOpened(forWorkID: work.id, chapterCount: chapterCount)
+        // Reading it again returns a work the reader removed from History (1ah).
+        if work.hiddenFromHistoryAt != nil {
+            work.hiddenFromHistoryAt = nil
+            work.markModified()
+            modelContext.saveBestEffort(reason: "Returning an HTML work to History failed")
+        }
+        progressPersistence.onDebouncedWrite = { locatorString in
+            writePosition(locatorString, to: work, sections: sections())
+        }
+        return ReadiumInitialPositionPersistenceGate(protectsOpeningPosition: opensLinkedChapter)
+    }
+
     /// The locator a saved `readiumLocator` opens at. The string is stored as the
     /// navigator reported it. This does not divide progression by a content ratio,
     /// and it does not rewrite a chapter-end progression of `1 - 1e-6`.
@@ -159,6 +186,9 @@ enum ReadiumReaderPersistence {
         return resume
     }
 
+    /// Saves a place where the copy it is in keeps its places. Every writer goes through
+    /// here, the reader's and detached Read Aloud's, so a place in an HTML copy can't
+    /// reach the work's synced fields.
     @discardableResult
     static func writePosition(
         _ locatorString: String,
@@ -167,6 +197,9 @@ enum ReadiumReaderPersistence {
         epubGuard: WorkEPUBWriteGuard? = nil,
         at date: Date = Date()
     ) -> Bool {
+        if ReaderCopy(locatorString: locatorString) == .html {
+            return writeHTMLPosition(locatorString, to: work, sections: sections, at: date)
+        }
         if let epubGuard, !epubGuard.allowsWrite(to: work) {
             return false
         }
@@ -182,10 +215,31 @@ enum ReadiumReaderPersistence {
         return true
     }
 
+    private static func writeHTMLPosition(
+        _ locatorString: String, to work: SavedWork, sections: [ReaderSection], at date: Date
+    ) -> Bool {
+        // A deleted work, or one whose copy is gone, keeps no place.
+        guard work.modelContext != nil, !work.isPendingDeletion,
+              AO3HTMLLibraryStore.hasCopy(forWorkID: work.id),
+              let locator = Locator(persistenceString: locatorString),
+              let place = AO3HTMLLibraryStore.Progress(
+                  href: locator.href.string,
+                  progression: locator.locations.progression ?? 0,
+                  locator: locatorString,
+                  sections: sections,
+                  replacing: AO3HTMLLibraryStore.progress(forWorkID: work.id),
+                  at: date
+              )
+        else { return false }
+        AO3HTMLLibraryStore.setProgress(place, forWorkID: work.id)
+        return true
+    }
+
     /// Flush point (dismiss / background / disappear): persists the confirmed
     /// speech locator when an async speech jump has not settled (and no later
     /// user navigation superseded it), else the live navigator locator.
-    /// Returns `true` when a new position was written to `work`.
+    /// Returns `true` when a new position was written to `work`; an HTML copy's
+    /// place never is.
     @discardableResult
     static func flushProgress(
         liveLocator: Locator?,
@@ -222,16 +276,22 @@ enum ReadiumReaderPersistence {
                 epubGuard: progressPersistence.epubWriteGuard,
                 at: now
             ) else { return false }
-            if shelfStamp { work.markProgressModified(now) }
+            let isHTML = ReaderCopy(locatorString: toWrite) == .html
+            if shelfStamp, !isHTML { work.markProgressModified(now) }
             progressPersistence.markPersisted(
                 locatorString: toWrite,
                 totalProgression: liveLocator?.locations.totalProgression
                     ?? progressPersistence.latestTotalProgression,
                 at: now
             )
+            guard !isHTML else { return false }
             try? modelContext.save()
             return true
         } else if shelfStamp, progressPersistence.hasSessionPosition {
+            if ReaderCopy(locatorString: progressPersistence.latestLocatorString ?? "") == .html {
+                AO3HTMLLibraryStore.noteRead(forWorkID: work.id, at: now)
+                return false
+            }
             // Locator already on disk — still bump lastReadDate so the shelf
             // reflects this reading session on a quick open/close.
             ReadiumSessionStamp.noteUnchangedLocatorShelf(work, at: now)
@@ -245,6 +305,7 @@ enum ReadiumReaderPersistence {
         persistingLocator: Locator?,
         sections: [ReaderSection],
         progressPersistence: ReadiumProgressPersistence,
+        copy: ReaderCopy = .epub,
         in modelContext: ModelContext
     ) {
         let now = Date()
@@ -264,7 +325,7 @@ enum ReadiumReaderPersistence {
             )
             FolderSyncService.markDirty()
         }
-        ReaderEndOfWorkFacts.applyPublicationEnd(to: work, at: now)
+        ReaderEndOfWorkFacts.applyPublicationEnd(to: work, at: now, copy: copy)
         try? modelContext.save()
     }
 

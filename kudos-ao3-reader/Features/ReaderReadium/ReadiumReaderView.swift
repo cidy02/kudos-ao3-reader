@@ -22,6 +22,13 @@ struct BookReaderView: View {
     /// A comment deep link starts this reading-order item instead of resuming.
     /// The saved locator remains untouched until the navigator reports movement.
     var initialSpineIndex: Int? = nil
+    /// Which saved copy to open (iOS only). Nil picks the one the work has.
+    var copy: ReaderCopy? = nil
+    /// A chapter link's chapter, by its number on AO3. HTML copies only: an EPUB's link
+    /// is resolved to `initialSpineIndex` before the reader opens.
+    var initialStoryChapter: Int? = nil
+    /// Open on the Contents sheet.
+    var opensContents = false
     @Environment(ThemeManager.self) private var theme
     @Environment(\.modelContext) private var context
     var remote: AO3WorkSummary?
@@ -29,6 +36,9 @@ struct BookReaderView: View {
     @State private var hasRelocked = false
     #if os(iOS)
     @Environment(ReaderSpeechController.self) private var speech
+    /// Settled when the reader first shows, so a download that lands meanwhile can't
+    /// swap the book under the reader.
+    @State private var openedCopy: ReaderCopy?
     #endif
 
     private var privacyRemote: AO3WorkSummary? {
@@ -62,12 +72,23 @@ struct BookReaderView: View {
             work: work,
             startsReadAloud: startsReadAloud && !hasRelocked,
             initialSpineIndex: openingChapter,
+            copy: openedCopy ?? copyToOpen,
+            initialStoryChapter: hasRelocked ? nil : initialStoryChapter,
+            opensContents: opensContents && !hasRelocked,
             remote: privacyRemote
         )
+        .onAppear { if openedCopy == nil { openedCopy = copyToOpen } }
         #else
         ReaderView(work: work, initialSpineIndex: openingChapter, remote: remote)
         #endif
     }
+
+    #if os(iOS)
+    private var copyToOpen: ReaderCopy {
+        copy ?? (!WorkReaderPreparation.hasReadableEPUB(for: work)
+            && AO3HTMLLibraryStore.hasReadableHTML(for: work) ? .html : .epub)
+    }
+    #endif
 }
 
 /// Continue Reading stamps for the Readium reader that leave the macOS percent
@@ -113,6 +134,11 @@ struct ReadiumReaderView: View {
     @Bindable var work: SavedWork
     var startsReadAloud = false
     var initialSpineIndex: Int? = nil
+    /// The saved copy this reader shows. Only opening the book and keeping its place
+    /// depend on it; everything on screen is the same for both.
+    var copy: ReaderCopy = .epub
+    var initialStoryChapter: Int? = nil
+    var opensContents = false
     var remote: AO3WorkSummary?
     private var privacy = WorkPresentationPrivacy()
     private var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: remote)) }
@@ -124,6 +150,7 @@ struct ReadiumReaderView: View {
     @Environment(AO3AuthService.self) private var auth
     @Environment(PrivacyGate.self) private var privacyGate
     @Environment(ReaderSpeechController.self) private var speech
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -175,6 +202,11 @@ struct ReadiumReaderView: View {
     @State private var orientationLockOwner = UUID()
 
     @State private var book = ReadiumBook()
+    /// An HTML copy's pages, read once per reader. A navigator recreate keeps them, so an
+    /// Update that replaces the file doesn't change the book on screen.
+    @State private var htmlBook: AO3HTMLBook?
+    /// `opensContents` and the missing-chapter notice happen once, not on every reload.
+    @State private var didHandleOpening = false
     @State private var chapterLengths: ChapterLengths?
     /// Debounces SwiftData writes for the Readium locator stream (see
     /// `ReadiumProgressPersistence`). UI locator / progress pill stay live.
@@ -575,6 +607,9 @@ struct ReadiumReaderView: View {
                 )
             }
             .onAppear {
+                // Read Aloud can still be going from this work's other copy. Its places
+                // aren't in this one, so it can't carry on under this reader.
+                speech.endSession(workID: work.id, unlessReading: copy)
                 speech.readerDidOpen(workID: work.id)
                 if book.phase == .ready {
                     attachSpeechToReadyBook()
@@ -650,6 +685,8 @@ struct ReadiumReaderView: View {
                 if progressPersistence.allowsWrite(to: work) {
                     scheduleFolderSyncOnReaderClose()
                 }
+                // Shelves catch up with an HTML copy's last place once the reader closes.
+                if copy == .html { AO3HTMLLibraryActivity.shared.noteChange() }
                 // The lock is the reader's, not the app's — never leave the rest
                 // of the app pinned to whatever orientation reading ended in. The
                 // setting itself stays on for the next book (BUG-13).
@@ -1348,7 +1385,7 @@ struct ReadiumReaderView: View {
     /// settled (and no later user navigation superseded it). Bypasses the debounce
     /// window — an eligible flush must never be dropped.
     private func flushProgress(shelfStamp: Bool) {
-        guard progressPersistence.epubWriteGuard != nil else {
+        guard progressPersistence.hasSession else {
             progressPersistence.cancelTrailingWrite()
             return
         }
@@ -2120,6 +2157,42 @@ struct ReadiumReaderView: View {
 
     // MARK: Loading + progress
 
+    /// The file of the copy this reader shows.
+    private var copyURL: URL {
+        copy == .html ? AO3HTMLLibraryStore.htmlURL(for: work) : work.fileURL
+    }
+
+    /// Reads the copy's pages off the main actor, once per reader.
+    private func loadHTMLBook() async -> Result<AO3HTMLBook, any Error> {
+        if let htmlBook { return .success(htmlBook) }
+        let url = copyURL
+        let read = Task.detached(priority: .userInitiated) {
+            Result { try AO3HTMLBook(contentsOf: url) }
+        }
+        // Leaving the reader stops the read, so reopening doesn't run two at once.
+        return await withTaskCancellationHandler {
+            await read.value
+        } onCancel: {
+            read.cancel()
+        }
+    }
+
+    /// What the caller asked for besides the book itself, once it is open.
+    private func handleOpening(missingChapter: Bool) {
+        guard !didHandleOpening, case .ready = book.phase else { return }
+        didHandleOpening = true
+        if opensContents { router.panel = .readerChapters }
+        if missingChapter { toastCenter?.showNotice("That chapter isn't in your downloaded copy yet. Update the work to get it.") }
+    }
+
+    /// Where the saved place is, for the Contents and Find sheets before the page has
+    /// settled: the spine index and the fraction through it.
+    private var savedPlace: (spineIndex: Int, fraction: Double) {
+        guard copy == .html else { return (work.lastSpineIndex, max(work.lastScrollFraction, 0)) }
+        let place = AO3HTMLLibraryStore.progress(forWorkID: work.id)
+        return (place?.chapter ?? 0, place?.fraction ?? 0)
+    }
+
     private func openBook() async {
         // Capture references (not the view struct) so the escaping callback is clean.
         let work = work
@@ -2133,41 +2206,66 @@ struct ReadiumReaderView: View {
         let context = modelContext
         let router = router
         let progressPersistence = progressPersistence
+        let fileURL = copyURL
+
+        // An HTML copy says where to open from its own pages. They are read before
+        // anything below looks at the page on screen, so what follows runs in one go for
+        // both copies.
+        let htmlLoad = copy == .html ? await loadHTMLBook() : nil
+        if copy == .html, Task.isCancelled || work.modelContext == nil || work.isPendingDeletion { return }
+        let html = try? htmlLoad?.get()
+        htmlBook = html
+        let htmlPlace = html?.openingLocator(for: AO3HTMLLibraryStore.progress(forWorkID: work.id)) ?? ""
+        let htmlLinkedPage = initialStoryChapter.flatMap { html?.pageIndex(ofChapter: $0) }
 
         // Baseline + one session-open shelf stamp (Continue Reading). Mid-session
         // settles use the debounced path and do not rewrite lastReadDate.
         // A recreate already has a page: flush that locator before beginSession
         // reseeds from disk, and do not reopen a comment deep link.
         let book = book
-        let liveLocator = book.locatorForSameFileReload(of: work.fileURL)
+        let liveLocator = book.locatorForSameFileReload(of: fileURL)
         let inFlightLocator = ReadiumReaderPersistence.inFlightResumeLocator(
             hasPresentedFirstPage: book.hasPresentedFirstPage,
             liveLocator: liveLocator,
             reloadFileURL: reloadAnchorFileURL,
-            workFileURL: work.fileURL,
+            workFileURL: fileURL,
             reloadLocator: reloadAnchorLocator
         )
         let resume = ReadiumReaderPersistence.resumeForBookReload(
             hasPresentedFirstPage: book.hasPresentedFirstPage,
             liveLocator: liveLocator,
             inFlightLocator: inFlightLocator,
-            savedLocatorString: work.readiumLocator,
-            initialSpineIndex: initialSpineIndex,
-            legacySpineIndex: work.lastSpineIndex,
+            savedLocatorString: copy == .html ? htmlPlace : work.readiumLocator,
+            initialSpineIndex: copy == .html ? htmlLinkedPage : initialSpineIndex,
+            legacySpineIndex: copy == .html ? 0 : work.lastSpineIndex,
             allowsPersistence: initialPositionPersistence.allowsPersistence,
             flushLivePosition: { flushProgress(shelfStamp: false) }
         )
         // Store before `await book.open`, which clears the presented page on
         // its first synchronous lines. The next toggle in that window reads this.
-        reloadAnchorFileURL = work.fileURL
+        reloadAnchorFileURL = fileURL
         reloadAnchorLocator = resume.locator
-        initialPositionPersistence = ReadiumReaderPersistence.beginSession(
-            for: work,
-            progressPersistence: progressPersistence,
-            initialSpineIndex: resume.openingSpineIndex,
-            sections: { book.sections },
-            in: context
-        )
+        if copy == .html {
+            // A copy that can't be read has no place to keep, and its old one stays.
+            if let html {
+                initialPositionPersistence = ReadiumReaderPersistence.beginHTMLSession(
+                    for: work,
+                    progressPersistence: progressPersistence,
+                    opensLinkedChapter: resume.openingSpineIndex != nil,
+                    chapterCount: html.chapterCount,
+                    sections: { book.sections },
+                    in: context
+                )
+            }
+        } else {
+            initialPositionPersistence = ReadiumReaderPersistence.beginSession(
+                for: work,
+                progressPersistence: progressPersistence,
+                initialSpineIndex: resume.openingSpineIndex,
+                sections: { book.sections },
+                in: context
+            )
+        }
         book.onUserPageTurn = { hideControlsAfterTurn() }
         // Same decision as the swipe. This closure keeps the view from this open,
         // so it reads `endCardAllowed`, which `onChange(of: allowsEndCard)` copies
@@ -2205,6 +2303,7 @@ struct ReadiumReaderView: View {
                 persistingLocator: initialPositionPersistence.allowsPersistence ? book.currentLocator : nil,
                 sections: book.sections,
                 progressPersistence: progressPersistence,
+                copy: copy,
                 in: context
             )
         }
@@ -2228,11 +2327,23 @@ struct ReadiumReaderView: View {
         // still nil. That submit is a no-op, and the navigator is then built
         // from the preferences captured above. Re-submit if they moved.
         let tokenAtOpen = preferencesToken
+        let hidesEndNotes = chapterCards && allowsEndCard
+        var makePublication: (() async throws -> Publication)?
+        if let htmlLoad {
+            makePublication = {
+                try ReadiumHTMLPublication.make(
+                    htmlLoad.get(), title: work.title,
+                    language: WorkLanguageCode.code(forAO3Name: work.language),
+                    hideTrailingEndNotes: hidesEndNotes
+                )
+            }
+        }
         await book.open(
-            fileURL: work.fileURL, initialLocator: initialLocator,
+            fileURL: fileURL, initialLocator: initialLocator,
             fallbackSpineIndex: fallbackSpineIndex, config: config,
-            hideTrailingEndNotes: chapterCards && allowsEndCard
+            hideTrailingEndNotes: hidesEndNotes, makePublication: makePublication
         )
+        handleOpening(missingChapter: copy == .html && initialStoryChapter != nil && htmlLinkedPage == nil)
         if preferencesToken != tokenAtOpen {
             applyReaderPreferences()
         }
@@ -2482,8 +2593,8 @@ extension ReadiumReaderView {
                     ReaderContentsSheet(
                         segment: $contentsSegment,
                         sections: book.sections,
-                        currentSpineIndex: currentSpineIndex ?? work.lastSpineIndex,
-                        currentChapterProgression: book.currentLocator?.locations.progression ?? (work.lastScrollFraction > 0 ? work.lastScrollFraction : 0),
+                        currentSpineIndex: currentSpineIndex ?? savedPlace.spineIndex,
+                        currentChapterProgression: book.currentLocator?.locations.progression ?? savedPlace.fraction,
                         chapterLengths: chapterLengths,
                         bookmarks: bookmarkAnnotations,
                         notes: noteAnnotations,
@@ -2527,7 +2638,7 @@ extension ReadiumReaderView {
                         // Readium positions is absent from it), so the two "chapter
                         // index" spaces can silently drift apart after such a gap.
                         // This was why "This Chapter" only pinned first sometimes.
-                        currentSpineIndex: currentSpineIndex ?? work.lastSpineIndex,
+                        currentSpineIndex: currentSpineIndex ?? savedPlace.spineIndex,
                         onSelect: { locator in
                             book.go(to: locator)
                             router.panel = .none

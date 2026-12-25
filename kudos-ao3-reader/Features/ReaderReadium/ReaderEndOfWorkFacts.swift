@@ -18,8 +18,12 @@ enum ReaderEndOfWorkFacts {
     /// What reaching the end of the publication does to the work. A completed work is finished
     /// (stamped like any progress change); a work in progress is left as it is, except that a
     /// never-seen chapter count is learned. Never touches the saved locator.
+    /// An HTML copy finishes the work without the progress stamp: its place stays on this
+    /// device, and a newer stamp would win over another device's EPUB place in sync.
     @MainActor
-    static func applyPublicationEnd(to work: SavedWork, at date: Date = Date()) {
+    static func applyPublicationEnd(
+        to work: SavedWork, at date: Date = Date(), copy: ReaderCopy = .epub
+    ) {
         guard shouldAutoFinish(isComplete: work.isComplete, isFinished: work.isFinished) else {
             if !work.isComplete, work.knownChapterCount == 0, work.postedChapterCount > 0 {
                 work.knownChapterCount = work.postedChapterCount
@@ -28,7 +32,7 @@ enum ReaderEndOfWorkFacts {
         }
         work.isFinished = true
         // Full stamp: Continue Reading + lastModifiedAt for folder-sync dirty.
-        work.markProgressModified(date)
+        if copy == .html { work.markModified(date) } else { work.markProgressModified(date) }
     }
 
     /// Formats logged reading time in minutes or hours and minutes: e.g. "1 h 20 min", "45 min".

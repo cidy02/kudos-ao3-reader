@@ -909,7 +909,7 @@ extension WorkResumeCard {
                 VStack(alignment: .leading, spacing: 10) {
                     primaryButton
                     #if os(iOS)
-                    if offersReadAloud { readAloudFullWidthButton }
+                    readAloudFullWidthButton
                     #endif
                     HStack(spacing: 10) {
                         detailSecondaryAccessibilityActions
@@ -923,7 +923,7 @@ extension WorkResumeCard {
                     statusStrip
                     primaryButton
                     #if os(iOS)
-                    if offersReadAloud { readAloudFullWidthButton }
+                    readAloudFullWidthButton
                     #endif
                 }
             } else {
@@ -962,7 +962,7 @@ extension WorkResumeCard {
             statusStrip
             Spacer(minLength: 0)
             #if os(iOS)
-            if offersReadAloud { readAloudCircle }
+            readAloudCircle
             #endif
             primaryButton
         }
@@ -972,7 +972,7 @@ extension WorkResumeCard {
     private var detailCircleActions: some View {
         contentsButton
         #if os(iOS)
-        if offersReadAloud { readAloudCircle }
+        readAloudCircle
         #endif
         if model.newChapterCount > 0, let onUpdate {
             updateCircle(onUpdate)
@@ -1079,15 +1079,6 @@ extension WorkResumeCard {
         .disabled(!isInteractive)
         .accessibilityLabel("Update download")
         .accessibilityValue(percent.map { "Downloading, \($0) percent" } ?? chapterValue)
-    }
-
-    /// The HTML reader (phone test build) has no Read Aloud yet, so an HTML-only
-    /// work offers none.
-    /// With no copy, a download would come back as HTML while AO3 refuses EPUBs.
-    private var offersReadAloud: Bool {
-        if let localWork, WorkReaderPreparation.hasReadableEPUB(for: localWork) { return true }
-        if let localWork, AO3HTMLLibraryStore.hasReadableHTML(for: localWork) { return false }
-        return !(AO3HTMLLibraryGate.isEnabled && AO3DownloadPlan.epubLikelyRefused)
     }
 
     #if os(iOS)

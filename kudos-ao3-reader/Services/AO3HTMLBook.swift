@@ -1,0 +1,367 @@
+import Foundation
+import SwiftSoup
+
+/// A saved HTML download as the pages of a book: the preface, one page per posted
+/// chapter, and the afterword, in the order AO3 wrote them. `ReadiumHTMLPublication`
+/// hands these pages to the reader (`docs/html-library/DESIGN.md`, "Reader").
+///
+/// Nothing is converted or written. The file on disk stays the sanitiser's own output,
+/// and a page is a slice of it, wrapped in a head of ours, made when it is asked for.
+nonisolated struct AO3HTMLBook: Sendable {
+    enum PageKind: Equatable, Sendable {
+        case preface
+        /// 1-based, in the order the file posts them.
+        case chapter(Int)
+        case afterword
+
+        var chapterNumber: Int? {
+            if case let .chapter(number) = self { number } else { nil }
+        }
+    }
+
+    struct Page: Equatable, Sendable {
+        let kind: PageKind
+        /// Flat and unique, and the same for the same chapter number every time, so a
+        /// stored place still names its page after a re-download adds chapters.
+        let href: String
+        let title: String
+        /// The parts of the file this page shows, in order.
+        fileprivate let ranges: [Range<Int>]
+    }
+
+    enum LoadError: LocalizedError, Equatable {
+        case unreadable
+        case noText
+
+        var errorDescription: String? {
+            switch self {
+            case .unreadable: "This saved copy couldn't be read. Update the work to download it again."
+            case .noText: "This saved copy has no text to show."
+            }
+        }
+    }
+
+    let pages: [Page]
+    private let data: Data
+    /// Which pages hold an element with this id, so a link to a note on another page
+    /// can name that page.
+    private let anchorPages: [String: [Int]]
+
+    /// Reads a saved copy. Call it off the main actor: a long work is several megabytes.
+    init(contentsOf url: URL) throws {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url, options: .mappedIfSafe)
+        } catch {
+            throw LoadError.unreadable
+        }
+        try self.init(data: data)
+    }
+
+    init(data: Data) throws {
+        guard !data.isEmpty, data.count <= AO3HTMLDownloadSanitizer.maxDocumentBytes else {
+            throw LoadError.unreadable
+        }
+        let bytes = Array(data)
+        guard let layout = try? AO3HTMLDownloadRegionScanner.scanDocument(bytes) else {
+            throw LoadError.unreadable
+        }
+        try Task.checkCancellation()
+        let pages = Self.pages(of: bytes, layout: layout)
+        guard pages.contains(where: { $0.kind.chapterNumber != nil }) else { throw LoadError.noText }
+        self.pages = pages
+        // Ranges count from 0; a slice handed in may not.
+        self.data = data.startIndex == 0 ? data : Data(data)
+        anchorPages = Self.anchors(in: bytes, pages: pages)
+    }
+
+    var chapterCount: Int { pages.count { $0.kind.chapterNumber != nil } }
+
+    /// Where `chapter` (its number on AO3) is among the pages.
+    func pageIndex(ofChapter chapter: Int) -> Int? {
+        pages.firstIndex { $0.kind.chapterNumber == chapter }
+    }
+
+    func pageIndex(ofHref href: String) -> Int? {
+        let key = ReaderSectionBuilder.hrefKey(href)
+        return pages.firstIndex { $0.href == key }
+    }
+
+    // MARK: Pages
+
+    private static func pages(of bytes: [UInt8], layout: AO3HTMLDownloadDocumentLayout) -> [Page] {
+        var pages: [Page] = []
+        func add(_ kind: PageKind, name: String, title: String, ranges: [Range<Int>]) {
+            pages.append(Page(
+                kind: kind, href: ReaderCopy.htmlPagePrefix + name + ".html", title: title, ranges: ranges
+            ))
+        }
+
+        // The hidden heading ("Preface", "Afterword") is a hint for AO3's own EPUB
+        // conversion. The Contents list names the page, and Read Aloud would speak it.
+        let preface = removing(hiddenHeading(in: bytes, range: layout.prefaceRange), from: layout.prefaceRange)
+        if preface.contains(where: { hasText(bytes, in: $0) }) {
+            add(.preface, name: "preface", title: "Preface", ranges: preface)
+        }
+
+        var number = 0
+        var title = ""
+        var ranges: [Range<Int>] = []
+        func finishChapter() {
+            guard number > 0 else { return }
+            add(.chapter(number), name: "chapter-\(number)", title: title, ranges: ranges)
+        }
+        for region in layout.chapterRegions {
+            switch region {
+            case let .postedChapter(header, body):
+                finishChapter()
+                number += 1
+                title = chapterTitle(in: bytes, header: header.range, number: number)
+                // Anything loose before the first chapter stays with it.
+                ranges = (number == 1 ? ranges : []) + [header.range, body.range]
+            case let .singleChapter(heading, body):
+                finishChapter()
+                number += 1
+                title = chapterTitle(in: bytes, header: heading.range, number: number)
+                // A one-chapter work's heading is its title, hidden on AO3's page too.
+                ranges = (number == 1 ? ranges : []) + [body.range]
+            case let .auxiliary(child):
+                // End notes belong to the chapter before them.
+                ranges.append(child.range)
+            }
+        }
+        finishChapter()
+
+        let afterword = removing(hiddenHeading(in: bytes, range: layout.afterwordRange), from: layout.afterwordRange)
+        if afterword.contains(where: { hasText(bytes, in: $0) }) {
+            add(.afterword, name: "afterword", title: "Afterword", ranges: afterword)
+        }
+        return pages
+    }
+
+    /// The chapter's own heading, as an EPUB's contents lists it. A title the reader
+    /// would take for front or back matter ("Afterword" is a fine name for a chapter)
+    /// gets its number instead, so it still counts as a chapter.
+    private static func chapterTitle(in bytes: [UInt8], header: Range<Int>, number: Int) -> String {
+        var text = ""
+        if let heading = firstElement(named: "h2", in: bytes, range: header),
+           let body = try? SwiftSoup.parseBodyFragment(String(decoding: bytes[heading], as: UTF8.self)).body() {
+            text = ((try? body.text()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !text.isEmpty, !["preface", "summary", "afterword"].contains(text.lowercased()) else {
+            return text.isEmpty ? "Chapter \(number)" : "Chapter \(number): \(text)"
+        }
+        return text
+    }
+
+    private static func hiddenHeading(in bytes: [UInt8], range: Range<Int>) -> Range<Int>? {
+        guard let heading = firstElement(named: "h2", in: bytes, range: range),
+              let tag = tags(in: bytes, range: heading).first,
+              attribute(classKey, in: bytes, tag: tag).map({ String(decoding: bytes[$0], as: UTF8.self) })
+              == "toc-heading"
+        else { return nil }
+        return heading
+    }
+
+    private static func removing(_ hole: Range<Int>?, from range: Range<Int>) -> [Range<Int>] {
+        guard let hole else { return [range] }
+        return [range.lowerBound..<hole.lowerBound, hole.upperBound..<range.upperBound].filter { !$0.isEmpty }
+    }
+
+    // MARK: Serving
+
+    /// A page's own bytes in the file, without our head or stylesheet: what its length
+    /// is measured by.
+    func text(at index: Int) -> Data {
+        guard pages.indices.contains(index) else { return Data() }
+        return pages[index].ranges.reduce(into: Data()) { $0.append(data[$1.lowerBound..<$1.upperBound]) }
+    }
+
+    /// One page as a whole HTML document. The content security policy lets the page use
+    /// the reader's own styles and fonts and nothing else: no script, no network, whatever
+    /// the file on disk says. The reader's scripts are injected by the app, which a page's
+    /// policy doesn't govern.
+    func html(at index: Int, language: String? = nil) -> Data {
+        guard pages.indices.contains(index) else { return Data() }
+        let page = pages[index]
+        let langAttributes = language.map(Self.escaped).map { " lang=\"\($0)\" xml:lang=\"\($0)\"" } ?? ""
+        var output = Data()
+        output.reserveCapacity(page.ranges.reduce(2_048) { $0 + $1.count })
+        output.append(contentsOf: """
+        <!DOCTYPE html>
+        <html xmlns="http://www.w3.org/1999/xhtml"\(langAttributes)>
+        <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="Content-Security-Policy" content="\(Self.contentSecurityPolicy)" />
+        <title>\(Self.escaped(page.title))</title>
+        <style>\(Self.stylesheet)</style>
+        </head>
+        <body>
+
+        """.utf8)
+        for range in page.ranges {
+            appendResolvingLinks(range, onPage: index, to: &output)
+            output.append(0x0A)
+        }
+        output.append(contentsOf: "</body>\n</html>\n".utf8)
+        return output
+    }
+
+    static let contentSecurityPolicy =
+        "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'none'; "
+        + "style-src readium: 'unsafe-inline'; font-src readium: data:; img-src readium:"
+
+    /// Ours, and only shape: the reader's settings own the type, colours and margins.
+    static let stylesheet = """
+    h1, h2, .byline { text-align: center; }
+    h1 { font-size: 1.5em; }
+    h2 { font-size: 1.25em; }
+    dt { font-weight: 600; }
+    dd { margin: 0 0 0.6em 1.2em; }
+    .meta > p { font-weight: 600; margin-bottom: 0.3em; }
+    blockquote.userstuff { margin: 0 0 1em 1.2em; }
+    pre { white-space: pre-wrap; }
+    table { max-width: 100%; }
+    .\(AO3HTMLDownloadSanitizer.missingImageClass) { font-style: italic; opacity: 0.75; }
+    .\(AO3HTMLDownloadSanitizer.missingImageClass)::before { content: "Image: "; }
+    """
+
+    /// AO3's site-relative links ("/works/1") are written for its own pages, and an
+    /// anchor ("#endnotes") for the one long page this file was. Both are pointed at
+    /// where they lead now. Every other byte is copied as it is.
+    private func appendResolvingLinks(_ range: Range<Int>, onPage index: Int, to output: inout Data) {
+        let slice = Array(data[range])
+        var copied = 0
+        for tag in Self.tags(in: slice, range: slice.indices) where Self.isLink(slice, tag: tag) {
+            guard let value = Self.attribute(Self.hrefKey, in: slice, tag: tag), let first = slice[value].first else {
+                continue
+            }
+            let prefix: String
+            if first == UInt8(ascii: "/"), slice[value].dropFirst().first != UInt8(ascii: "/") {
+                prefix = Self.archiveOrigin
+            } else if first == UInt8(ascii: "#"),
+                      let holders = anchorPages[String(decoding: slice[value].dropFirst(), as: UTF8.self)],
+                      !holders.contains(index), let target = holders.first {
+                prefix = pages[target].href
+            } else {
+                continue
+            }
+            output.append(contentsOf: slice[copied..<value.lowerBound])
+            output.append(contentsOf: prefix.utf8)
+            copied = value.lowerBound
+        }
+        output.append(contentsOf: slice[copied...])
+    }
+
+    static let archiveOrigin = "https://archiveofourown.org"
+
+    private static func escaped(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    // MARK: Reading the sanitiser's markup
+
+    // The sanitiser writes `<` and `>` only as markup, and escapes `"` inside an
+    // attribute (`appendEscaped`), so a tag runs from `<` to the next `>` and a value
+    // from its quote to the next one. That holds for no other HTML, and nothing else is
+    // read this way.
+
+    private static let idKey = Array(" id=\"".utf8)
+    private static let nameKey = Array(" name=\"".utf8)
+    private static let classKey = Array(" class=\"".utf8)
+    private static let hrefKey = Array(" href=\"".utf8)
+
+    private static func anchors(in bytes: [UInt8], pages: [Page]) -> [String: [Int]] {
+        var anchors: [String: [Int]] = [:]
+        for (index, page) in pages.enumerated() {
+            for range in page.ranges {
+                for tag in tags(in: bytes, range: range) {
+                    for key in [idKey, nameKey] {
+                        guard let value = attribute(key, in: bytes, tag: tag) else { continue }
+                        let anchor = String(decoding: bytes[value], as: UTF8.self)
+                        if anchors[anchor]?.last != index { anchors[anchor, default: []].append(index) }
+                    }
+                }
+            }
+        }
+        return anchors
+    }
+
+    /// Start tags, each from its `<` to past its `>`.
+    private static func tags(in bytes: [UInt8], range: Range<Int>) -> [Range<Int>] {
+        var tags: [Range<Int>] = []
+        bytes.withUnsafeBufferPointer { buffer in
+            var cursor = range.lowerBound
+            while cursor < range.upperBound {
+                guard buffer[cursor] == UInt8(ascii: "<") else {
+                    cursor += 1
+                    continue
+                }
+                let start = cursor
+                while cursor < range.upperBound, buffer[cursor] != UInt8(ascii: ">") { cursor += 1 }
+                cursor = min(cursor + 1, range.upperBound)
+                if start + 1 < cursor, buffer[start + 1] != UInt8(ascii: "/") { tags.append(start..<cursor) }
+            }
+        }
+        return tags
+    }
+
+    private static func isLink(_ bytes: [UInt8], tag: Range<Int>) -> Bool {
+        tag.count > 3 && bytes[tag.lowerBound + 1] == UInt8(ascii: "a")
+            && bytes[tag.lowerBound + 2] == UInt8(ascii: " ")
+    }
+
+    /// The bytes between an attribute's quotes.
+    private static func attribute(_ key: [UInt8], in bytes: [UInt8], tag: Range<Int>) -> Range<Int>? {
+        guard tag.count > key.count else { return nil }
+        var cursor = tag.lowerBound
+        var quoted = false
+        while cursor + key.count <= tag.upperBound {
+            if !quoted, bytes[cursor] == key[0], bytes[cursor..<(cursor + key.count)].elementsEqual(key) {
+                let start = cursor + key.count
+                guard let end = bytes[start..<tag.upperBound].firstIndex(of: UInt8(ascii: "\"")) else { return nil }
+                return start..<end
+            }
+            if bytes[cursor] == UInt8(ascii: "\"") { quoted.toggle() }
+            cursor += 1
+        }
+        return nil
+    }
+
+    /// The first `name` element in `range`, start tag to end tag. For headings, which
+    /// can't nest.
+    private static func firstElement(named name: String, in bytes: [UInt8], range: Range<Int>) -> Range<Int>? {
+        let open = Array("<\(name)".utf8)
+        let close = Array("</\(name)>".utf8)
+        guard let start = tags(in: bytes, range: range).first(where: { tag in
+            guard tag.count > open.count, bytes[tag].starts(with: open) else { return false }
+            let next = bytes[tag.lowerBound + open.count]
+            return next == UInt8(ascii: ">") || next == UInt8(ascii: " ")
+        }) else { return nil }
+        var cursor = start.upperBound
+        while cursor + close.count <= range.upperBound {
+            if bytes[cursor] == close[0], bytes[cursor..<(cursor + close.count)].elementsEqual(close) {
+                return start.lowerBound..<(cursor + close.count)
+            }
+            cursor += 1
+        }
+        return nil
+    }
+
+    private static func hasText(_ bytes: [UInt8], in range: Range<Int>) -> Bool {
+        var inTag = false
+        for byte in bytes[range] {
+            if byte == UInt8(ascii: "<") {
+                inTag = true
+            } else if byte == UInt8(ascii: ">") {
+                inTag = false
+            } else if !inTag, byte > 0x20 {
+                return true
+            }
+        }
+        return false
+    }
+}

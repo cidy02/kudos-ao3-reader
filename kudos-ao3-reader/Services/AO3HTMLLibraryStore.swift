@@ -29,6 +29,9 @@ enum AO3HTMLLibraryStore {
         var part: Int? = nil
         var partCount: Int? = nil
         var partFraction: Double? = nil
+        /// The Readium locator at this place, for the exact line. The other fields say the
+        /// same place more roughly and outlive a copy whose text changed.
+        var locator: String? = nil
 
         /// The chapter to name on a card: this one, or the last one read.
         var displayChapter: Int? {
@@ -267,9 +270,7 @@ enum AO3HTMLLibraryStore {
 
     /// True when there is a place inside the work to go back to.
     nonisolated static func hasPlace(forWorkID id: UUID) -> Bool {
-        guard AO3HTMLLibraryGate.isEnabled, let progress = cachedProgress(id) else { return false }
-        // The top of About This Work is a place too (it counts no chapters before it).
-        return progress.chapter > 0 || progress.fraction > 0 || progress.chaptersBefore != nil
+        AO3HTMLLibraryGate.isEnabled && cachedProgress(id)?.isPlace == true
     }
 
     /// When the HTML reader last read this work on this device. Off with the gate.
@@ -280,6 +281,22 @@ enum AO3HTMLLibraryStore {
 
     nonisolated static func progress(forWorkID id: UUID) -> Progress? {
         cachedProgress(id)
+    }
+
+    /// The reader opened the copy: it counts as read now, and its place against the
+    /// chapters the copy really has.
+    static func noteOpened(forWorkID id: UUID, chapterCount: Int, at date: Date = Date()) {
+        var place = cachedProgress(id) ?? Progress(chapter: 0, fraction: 0)
+        place.readAt = date
+        if place.isPlace { place.chapterCount = chapterCount }
+        setProgress(place, forWorkID: id)
+    }
+
+    /// Read again without moving.
+    static func noteRead(forWorkID id: UUID, at date: Date) {
+        guard var place = cachedProgress(id) else { return }
+        place.readAt = date
+        setProgress(place, forWorkID: id)
     }
 
     static func setProgress(_ progress: Progress?, forWorkID id: UUID) {
