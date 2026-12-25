@@ -24,11 +24,9 @@ struct WorkBulkActionBar: View {
             ForEach(actions.filter { $0.id != .delete }) { $0.button }
             WorkBulkActionItems(selectedWorks: selectedWorks)
         } label: {
+            // No background of its own: the toolbar draws the glass, at the level set in Settings.
             Text("Actions")
                 .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(.regularMaterial, in: Capsule())
         }
         .disabled(LibraryWorkSwipePrivacy.actionableWorks(selectedWorks, gate: gate, hideMature: hideMature).isEmpty)
         Spacer()

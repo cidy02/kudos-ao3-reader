@@ -872,7 +872,7 @@ struct AccountInboxBulkActionBar: View {
             .minimumHitTarget()
             .accessibilityLabel("Mark Unread")
         }
-        .background(.regularMaterial, in: Capsule())
+        // No background of its own: the toolbar draws the glass, at the level set in Settings.
         .disabled(isDisabled)
 
         Spacer()

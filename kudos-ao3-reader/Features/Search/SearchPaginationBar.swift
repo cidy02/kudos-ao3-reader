@@ -74,22 +74,10 @@ struct SearchPaginationBar: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background {
-            let shape = Capsule()
-            shape
-                .fill(switcherPillFill)
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(
-                    shape.strokeBorder(switcherPillStroke, lineWidth: 0.5)
-                )
-                .shadow(
-                    color: Color.black.opacity(themeManager.appTheme.isDarkFamily ? 0.45 : 0.12),
-                    radius: 9,
-                    x: 0,
-                    y: 6
-                )
-        }
         .contentShape(Capsule())
+        // The system's glass, so the pill follows the Liquid Glass level set in Settings.
+        // Artboard 1k's own grey fill, hairline and shadow held it at one opacity.
+        .glassEffect(.regular, in: .capsule)
         .frame(maxWidth: .infinity)
         // Paging is a discrete move through a list; the tick is the same feedback
         // a picker gives, and it fires on the value actually changing rather than
@@ -105,25 +93,6 @@ struct SearchPaginationBar: View {
                 palette: palette,
                 onSelect: onSelect
             )
-        }
-    }
-
-    private var switcherPillFill: Color {
-        if themeManager.appTheme.isDarkFamily {
-            // Artboard 1k's own token for this pill: rgba(120,120,128,.34) over a
-            // 28px backdrop blur — the one place the redesign uses a grey fill
-            // rather than white, so the pill reads as chrome over the results.
-            Color(red: 120 / 255, green: 120 / 255, blue: 128 / 255).opacity(0.34)
-        } else {
-            themeManager.appTheme.glassFill(0.24)
-        }
-    }
-
-    private var switcherPillStroke: Color {
-        if themeManager.appTheme.isDarkFamily {
-            Color.white.opacity(0.14)
-        } else {
-            themeManager.appTheme.glassStroke(0.14)
         }
     }
 
@@ -158,11 +127,7 @@ struct SearchPaginationBar: View {
             if showsTotal {
                 Text("/ \(totalPages.formatted())")
                     .font(.system(size: totalPagesSize, weight: .medium, design: .monospaced))
-                    .foregroundStyle(
-                        themeManager.appTheme.isDarkFamily
-                            ? AnyShapeStyle(Color.white.opacity(0.60))
-                            : AnyShapeStyle(.secondaryInk)
-                    )
+                    .foregroundStyle(.secondaryInk)
             }
 
             if isLoading {
@@ -172,11 +137,7 @@ struct SearchPaginationBar: View {
             } else if totalPages > 1 {
                 Image(systemName: "chevron.up")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(
-                        themeManager.appTheme.isDarkFamily
-                            ? AnyShapeStyle(Color.white.opacity(0.60))
-                            : AnyShapeStyle(.secondaryInk)
-                    )
+                    .foregroundStyle(.secondaryInk)
             }
         }
         .lineLimit(1)

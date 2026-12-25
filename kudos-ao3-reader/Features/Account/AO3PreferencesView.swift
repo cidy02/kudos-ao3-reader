@@ -571,10 +571,10 @@ extension AO3PreferencesView {
                         .disabled(isSaving)
                 }
             }
-            .padding(.horizontal, 6)
-            .background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(themeManager.appTheme.glassStroke(0.12), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 44)
+            // One layer of the system's glass, so it follows the level set in Settings.
+            .glassEffect(.regular, in: .capsule)
             .padding(.bottom, 18)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .task(id: bannerToastID) {
@@ -605,14 +605,6 @@ extension AO3PreferencesView {
                 .font(.system(size: bannerTextSize, weight: .medium))
                 .foregroundStyle(.primary)
         }
-        .padding(.horizontal, 18)
-        .frame(minHeight: 44)
-        .background(
-            Capsule()
-                .fill(themeManager.appTheme.glassFill(0.86))
-                .overlay(Capsule().strokeBorder(themeManager.appTheme.glassStroke(0.14), lineWidth: 0.5))
-                .shadow(color: Color.black.opacity(0.5), radius: 14, y: 5)
-        )
     }
 
     private func bannerIsSuccess(_ banner: Banner) -> Bool {

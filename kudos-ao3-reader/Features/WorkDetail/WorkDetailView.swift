@@ -813,7 +813,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondaryInk)
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(themeManager.appTheme.glassFill()))
+                    .contentShape(Circle())
+                    .glassEffect(.regular.interactive(), in: .circle)
             }
             .buttonStyle(.plain)
             .layoutFreeHitTarget(action: closeMyCopy)

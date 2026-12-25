@@ -140,7 +140,7 @@ extension WritingTextEditor {
         if session?.isShowingSwitchTransition == true {
             ProgressView("Switching to Rich Text…")
                 .padding(16)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .accentFill()
         }
     }

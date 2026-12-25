@@ -1266,16 +1266,12 @@ struct GlassCircleButton<Label: View>: View {
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(isAccented ? ink : Color.primary)
                 .frame(width: SubjectMetrics.chromeButton, height: SubjectMetrics.chromeButton)
-                .background {
-                    Circle()
-                        .fill(isAccented ? accent.opacity(0.30) : theme.glassFill())
-                        .overlay(
-                            Circle().strokeBorder(
-                                isAccented ? accent.opacity(0.60) : theme.glassStroke(),
-                                lineWidth: 0.5
-                            )
-                        )
-                }
+                .contentShape(Circle())
+                // The system's glass, so it follows the Liquid Glass level set in Settings.
+                .glassEffect(
+                    isAccented ? .regular.tint(accent.opacity(0.30)).interactive() : .regular.interactive(),
+                    in: .circle
+                )
                 .overlay(alignment: .topTrailing) {
                     if let badge {
                         Text(badge)
