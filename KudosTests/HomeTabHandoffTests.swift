@@ -68,6 +68,37 @@ struct HomeTabHandoffTests {
         #expect(abs(skeleton - row) <= 1, "\(size), \(placement): \(skeleton) against \(row)")
     }
 
+    /// Until the skeleton shows, the section is only as tall as what is on screen, so the
+    /// sections below it do not move for rows nobody saw.
+    @Test func theSectionTakesNoSpaceBeforeItsSkeletonShows() async throws {
+        let load = SubscriptionsLoad()
+        let host = try SweepWindow(
+            root: AnyView(SubscriptionsSectionHost(load: load).environment(ThemeManager())),
+            size: CGSize(width: 393, height: 600)
+        )
+        defer { host.close() }
+        for _ in 0..<100 where load.heightsAfterShow.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(load.heightsBeforeShow.allSatisfy { $0 == 0 })
+        #expect(load.heightsAfterShow.last == 4 * SubscriptionsSectionHost.rowHeight)
+    }
+
+    /// Four rows remembered, one lands inside the delay.
+    @Test func aFastAnswerNeverMakesTheSectionTallerThanItsRow() async throws {
+        let load = SubscriptionsLoad()
+        let host = try SweepWindow(
+            root: AnyView(SubscriptionsSectionHost(load: load).environment(ThemeManager())),
+            size: CGSize(width: 393, height: 600)
+        )
+        defer { host.close() }
+        load.phase = .loaded
+        try await Task.sleep(for: .milliseconds(500))
+        let heights = load.heightsBeforeShow + load.heightsAfterShow
+        #expect(heights.allSatisfy { $0 <= SubscriptionsSectionHost.rowHeight })
+        #expect(heights.last == SubscriptionsSectionHost.rowHeight)
+    }
+
     // MARK: The dashboards
 
     /// Nothing is drawn before the shared delay, the shell after it, then the dashboard.
@@ -142,6 +173,42 @@ struct HomeTabHandoffTests {
         let spread = Int(greens.max() ?? 0) - Int(greens.min() ?? 0)
         return spread > 6 ? .shell : .blank
     }
+}
+
+@MainActor
+@Observable
+private final class SubscriptionsLoad {
+    var phase = LoadingHandoffPhase.loading
+    @ObservationIgnored var heightsBeforeShow: [CGFloat] = []
+    @ObservationIgnored var heightsAfterShow: [CGFloat] = []
+}
+
+/// Home's Subscriptions rows as `HomeView` stacks them, with a remembered count of four.
+private struct SubscriptionsSectionHost: View {
+    static let rowHeight: CGFloat = 50
+
+    let load: SubscriptionsLoad
+    @State private var handoff = LoadingHandoffModel()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if load.phase == .loaded {
+                row.handoffRow(handoff, phase: load.phase, index: 0, count: 4) { row }
+            }
+            HomeSubscriptionsSkeletonRows(handoff: handoff, phase: load.phase, count: 4, landed: 1) { _ in row }
+        }
+        .frame(maxWidth: .infinity)
+        .loadingHandoff(handoff, phase: load.phase, sectionName: "Subscriptions", announces: false)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            if handoff.skeletonDidShow {
+                load.heightsAfterShow.append(height)
+            } else {
+                load.heightsBeforeShow.append(height)
+            }
+        }
+    }
+
+    private var row: some View { Color.gray.frame(height: Self.rowHeight) }
 }
 
 @MainActor

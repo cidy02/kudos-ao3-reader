@@ -1217,9 +1217,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     }
                 }
 
-                LoadingHandoffSkeletonRows(
-                    handoff, phase: phase, sectionName: "Subscriptions",
-                    count: skeletonCount, landed: max(rowCount, 1)
+                HomeSubscriptionsSkeletonRows(
+                    handoff: handoff, phase: phase, count: skeletonCount, landed: max(rowCount, 1)
                 ) { subscriptionSkeleton(at: $0) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

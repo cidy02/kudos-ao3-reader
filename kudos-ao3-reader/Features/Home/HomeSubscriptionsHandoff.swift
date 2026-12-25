@@ -25,6 +25,25 @@ enum HomeSubscriptionsHandoff {
     }
 }
 
+/// The section's skeleton rows. They take no space until the skeleton has shown: four
+/// remembered rows would push the sections below down, and a fast answer of one row
+/// would pull them back up.
+struct HomeSubscriptionsSkeletonRows<Row: View>: View {
+    let handoff: LoadingHandoffModel
+    let phase: LoadingHandoffPhase
+    let count: Int
+    let landed: Int
+    @ViewBuilder let row: (Int) -> Row
+
+    var body: some View {
+        if handoff.skeletonDidShow, handoff.stage(for: phase) != .waiting {
+            LoadingHandoffSkeletonRows(
+                handoff, phase: phase, sectionName: "Subscriptions", count: count, landed: landed, row: row
+            )
+        }
+    }
+}
+
 /// `HomeNewChapterRow` as AO3's subscriptions page fills it: symbols, title and byline,
 /// each as tall as the real one at every text size. No chapter bars: that page gives no
 /// chapter count, so the row that lands has none until its work is looked up.
