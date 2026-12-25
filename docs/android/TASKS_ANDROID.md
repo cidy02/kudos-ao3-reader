@@ -89,6 +89,11 @@ note and merge hunks (before 2026-12-20); **adv** means an independent adversari
 | A-058 | SHELL-13 External import result and file types | `claude/android-parity-shell-13` | green (51684127000) | adv r1 FIX (P2) → r2 FIX (P3) → r3 FIX (P3) → r4 LAND | 2 | ✅ |
 | A-059 | WORK-6 Mute a commenter from Comments | `claude/android-parity-work-6` | green (51651537281) | adv r1 LAND (4 P3) | 2 | ✅ |
 | A-060 | TEST-FLAKES-3 AO3ResultsParityComposeTest closed database | `claude/android-parity-test-flakes-3` | — | — | 2 | ⏳ |
+| A-061 | PRES-1 Disabled EPUB download is not a deleted work (iOS T-684, live bug) | `claude/android-parity-pres-1` | — | — | 3 | ⏳ |
+| A-062 | DATA-16 Folder Sync keeps files it doesn't know (iOS T-685) | `claude/android-parity-data-16` | — | — | 3 | ⏳ |
+| A-063 | READ-18 One native end card after an extra swipe (iOS T-END1, T-END3, T-687, T-688) | — | — | — | 3 | ⏳ |
+| A-064 | WORK-16 Skeleton handoff on Work Detail (iOS T-SKEL, T-689) | — | — | — | 3 | ⏳ |
+| A-065 | HTML-1 HTML library guard, sanitiser and parser (iOS T-673, T-675, T-676) | — | — | — | 3 | ⏳ |
 
 Kokoro (KOKORO-G2P, KOKORO-ENGINE, KOKORO-JOIN) lives on `claude/android-parity-kokoro`, outside
 the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
