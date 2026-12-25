@@ -126,6 +126,37 @@ struct SubscriptionsLoadingTests {
         #expect(index.count(.users) == 1)
     }
 
+    /// A sign-in moves the generation twice before it is done. The key that loads series
+    /// and authors must change once for it, or SwiftUI can drop the change that counts.
+    @Test func aSignInChangesTheListsKeyOnce() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .waiting)
+        defer { fixture.cleanUp() }
+        let auth = fixture.auth
+        func key() -> String {
+            SubscriptionsView.followedListsSession(
+                username: auth.username, generation: auth.sessionGeneration, reloadToken: 0
+            )
+        }
+        await auth.login(username: "privacy-sweep-fixture", password: "fixture")
+        try #require(auth.isLoggedIn)
+        let first = key()
+        await auth.logout()
+        let generation = auth.sessionGeneration
+        // Every value the key takes on the way in: the generation is what moves.
+        let signedOut = key()
+        for step in 1 ... 2 {
+            #expect(SubscriptionsView.followedListsSession(
+                username: nil, generation: generation + step, reloadToken: 0
+            ) == signedOut)
+        }
+        await auth.login(username: "privacy-sweep-fixture", password: "fixture")
+        try #require(auth.isLoggedIn)
+        #expect(auth.sessionGeneration == generation + 2)
+        #expect(key() != signedOut)
+        // The same account again is still another session.
+        #expect(key() != first)
+    }
+
     /// Try Again is still out when the reader signs out and in again. The new session
     /// loads its lists; the old answer, arriving after that, asks for nothing.
     @Test(arguments: [SubscriptionsView.FollowingKind.works, .series, .authors])

@@ -127,7 +127,17 @@ struct SubscriptionsView: View {
     /// counts them, not on Waiting, Tidy up or Following › Tags; once loaded for this
     /// session they stay (a visit to Tags must not throw away a second page).
     private var followedListsSession: String {
-        "\(auth.username ?? "")|\(auth.isLoggedIn)|\(auth.sessionGeneration)|\(reloadToken)"
+        Self.followedListsSession(
+            username: auth.username, generation: auth.sessionGeneration, reloadToken: reloadToken
+        )
+    }
+
+    /// One value for signed out, whatever the generation. A sign-in moves the generation
+    /// twice before it is done, and SwiftUI drops a change when a key has already changed
+    /// in the same frame: the one it dropped was "signed in", so nothing loaded.
+    static func followedListsSession(username: String?, generation: Int, reloadToken: Int) -> String {
+        guard let username else { return "signed out" }
+        return "in|\(username)|\(generation)|\(reloadToken)"
     }
 
     private var followedListsKey: String { "\(followedListsSession)|\(wantsFollowedLists)" }
