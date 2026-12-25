@@ -101,7 +101,9 @@ no-ops.
 Background refresh via `BGTaskScheduler` (`FolderSyncBackgroundTask`, iOS
 only) is a best-effort freshness improvement layered on top of the triggers
 above, never a replacement for them — iOS decides if/when it actually runs.
-It registers a `BGAppRefreshTask` at app init and only submits a request when
+It registers a `BGAppRefreshTask` at app init, whether or not the library
+opened, and looks up the open library when a run starts. With none open, the run
+ends without syncing or scheduling another. It only submits a request when
 the folder is connected and Auto Sync is enabled; a run just calls the same
 gated `FolderSyncService.syncNow(in:)`, so a rejection from an in-progress
 foreground sync completes quietly. Unlike CloudKit, this needs no paid Apple

@@ -14,6 +14,18 @@ enum LibraryStoreOpenOutcome {
     case opened(ModelContainer)
     case newerVersion
     case notOpened
+
+    /// The open library, if there is one.
+    var container: ModelContainer? {
+        if case .opened(let container) = self { return container }
+        return nil
+    }
+
+    /// `open` runs only after a failed open, so an open library is never opened twice.
+    func retried(_ open: () -> LibraryStoreOpenOutcome) -> LibraryStoreOpenOutcome {
+        if case .notOpened = self { return open() }
+        return self
+    }
 }
 
 /// The one store open. `MyApp`, the SwiftUI preview, and tests all call `open`
@@ -69,15 +81,6 @@ enum LibraryStoreOpener {
         }
     }
 
-    /// Used only when something asks for `MyApp.sharedModelContainer` after the
-    /// on-disk library was refused. It is not attached to the window.
-    static func memoryContainerForSchemaAccess() -> ModelContainer {
-        if case .opened(let container) = open(inMemory: true) {
-            return container
-        }
-        preconditionFailure("In-memory library container failed")
-    }
-
     private static func configuration(storeURL: URL?, inMemory: Bool) -> ModelConfiguration {
         if inMemory {
             return ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
@@ -122,7 +125,12 @@ enum LibraryStoreOpener {
         // A library is only copied when it has to be migrated, or when its metadata
         // cannot be read without a write. Every other answer comes from this.
         let uncopied = metadataWithoutCopy(of: url, in: directory)
-        if uncopied == nil { try makeCopy() }
+        if uncopied == nil {
+            try makeCopy()
+            // A first launch that failed can leave a database with no table in it.
+            // That is still a first launch. Refusing it would fail every retry.
+            if holdsNoTables(copyURL, storeURL: url) { return false }
+        }
         // Unreadable metadata throws. Do not hand the file to the migrator.
         let metadata = try uncopied ?? NSPersistentStoreCoordinator.metadataForPersistentStore(
             ofType: NSSQLiteStoreType, at: copyURL
@@ -166,13 +174,8 @@ enum LibraryStoreOpener {
     /// neither works, or a rollback journal is waiting; the caller then copies.
     private static func metadataWithoutCopy(of url: URL, in directory: URL) -> [String: Any]? {
         let manager = FileManager.default
-        func isEmpty(_ suffix: String) -> Bool {
-            let path = url.path + suffix
-            guard manager.fileExists(atPath: path) else { return true }
-            return (try? manager.attributesOfItem(atPath: path)[.size] as? Int) == 0
-        }
-        guard isEmpty("-journal") else { return nil }
-        if isEmpty("-wal") { return storedMetadata(url.absoluteString + "?immutable=1") }
+        guard isMissingOrEmpty(url.path + "-journal") else { return nil }
+        if isMissingOrEmpty(url.path + "-wal") { return storedMetadata(url.absoluteString + "?immutable=1") }
         let linkDirectory = directory.appendingPathComponent("link", isDirectory: true)
         let link = linkDirectory.appendingPathComponent(url.lastPathComponent)
         do {
@@ -183,6 +186,23 @@ enum LibraryStoreOpener {
             return nil
         }
         return storedMetadata(link.absoluteString)
+    }
+
+    private static func isMissingOrEmpty(_ path: String) -> Bool {
+        guard FileManager.default.fileExists(atPath: path) else { return true }
+        return (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) == 0
+    }
+
+    /// False for a file that is not a database. Also false for an empty file with a
+    /// WAL beside it: opening the store would make SQLite delete that WAL.
+    private static func holdsNoTables(_ copyURL: URL, storeURL: URL) -> Bool {
+        if isMissingOrEmpty(storeURL.path), !isMissingOrEmpty(storeURL.path + "-wal") { return false }
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(copyURL.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            return false
+        }
+        return sqliteRowCount(db, table: "sqlite_master") == 0
     }
 
     private static func storedMetadata(_ uri: String) -> [String: Any]? {
@@ -384,12 +404,14 @@ enum LibraryStoreOpener {
         }
         defer { sqlite3_finalize(statement) }
         var columns: [SQLiteColumn] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            guard let name = sqliteColumnText(statement, 1) else { continue }
+        var result = sqlite3_step(statement)
+        while result == SQLITE_ROW {
+            guard let name = sqliteColumnText(statement, 1) else { return nil }
             let type = (sqliteColumnText(statement, 2) ?? "").uppercased()
             columns.append(SQLiteColumn(name: name, type: type))
+            result = sqlite3_step(statement)
         }
-        return columns
+        return result == SQLITE_DONE ? columns : nil
     }
 
     private static func migrateCopy(at url: URL) throws {
@@ -434,13 +456,15 @@ enum LibraryStoreOpener {
         }
         defer { sqlite3_finalize(statement) }
         var names: [String] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            guard let text = sqliteColumnText(statement, 0) else { continue }
+        var result = sqlite3_step(statement)
+        while result == SQLITE_ROW {
+            guard let text = sqliteColumnText(statement, 0) else { return nil }
             if text.hasPrefix("Z") && !text.hasPrefix("Z_") && sqliteIdentifier(text) {
                 names.append(text)
             }
+            result = sqlite3_step(statement)
         }
-        return names
+        return result == SQLITE_DONE ? names : nil
     }
 
     private static func sqliteRowCount(_ db: OpaquePointer, table: String) -> Int? {
@@ -488,11 +512,13 @@ struct LibraryNewerVersionScreen: View {
 }
 
 /// The library could not be checked or opened, which says nothing about its
-/// version. `retry` runs the whole launch check again.
+/// version. `retry` runs the whole launch check again. The text must hold on a
+/// first launch too: there is no library yet, and the failed attempt may leave an
+/// empty file, so it does not say that nothing on the device changed.
 struct LibraryNotOpenedScreen: View {
     static let title = "Kudos couldn’t open your library"
     static let explanation = """
-    Your library is still on this device. If storage is almost full, \
+    Nothing you saved in Kudos was changed. If storage is almost full, \
     free up some space, then try again.
     """
     static let retryTitle = "Try Again"

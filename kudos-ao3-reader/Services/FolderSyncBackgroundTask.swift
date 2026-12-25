@@ -20,18 +20,31 @@ enum FolderSyncBackgroundTask {
 
     /// Registers the task handler. Must run during `MyApp.init()`, before the scene
     /// attaches — registering later is a documented no-op/crash risk with
-    /// BGTaskScheduler.
-    static func register(container: ModelContainer) {
+    /// BGTaskScheduler. That is also before a library that failed to open can be
+    /// tried again, so `library` is asked when a task runs, not here. On the main
+    /// queue, because `library` reads main-actor state.
+    static func register(library: @escaping @MainActor () -> ModelContainer?) {
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: identifier,
-            using: nil
+            using: .main
         ) { task in
             guard let refreshTask = task as? BGAppRefreshTask else {
                 task.setTaskCompleted(success: false)
                 return
             }
-            handle(refreshTask, container: container)
+            handle(refreshTask, library: library)
         }
+    }
+
+    /// The context one run syncs in, or nil when no library is open. Nothing is
+    /// scheduled then: opening the library schedules the next refresh.
+    static func begin(library: () -> ModelContainer?, scheduleNext: () -> Void) -> ModelContext? {
+        guard let container = library() else { return nil }
+        // Re-arm first, per Apple's documented pattern — a BGAppRefreshTask is
+        // one-shot per submission, so the next opportunity must be requested now,
+        // not only after this run finishes.
+        scheduleNext()
+        return ModelContext(container)
     }
 
     /// Pure/testable: whether a background refresh is worth scheduling at all, given
@@ -56,13 +69,11 @@ enum FolderSyncBackgroundTask {
         }
     }
 
-    private static func handle(_ task: BGAppRefreshTask, container: ModelContainer) {
-        // Re-arm first, per Apple's documented pattern — a BGAppRefreshTask is
-        // one-shot per submission, so the next opportunity must be requested now,
-        // not only after this run finishes.
-        scheduleNext()
-
-        let context = ModelContext(container)
+    private static func handle(_ task: BGAppRefreshTask, library: () -> ModelContainer?) {
+        guard let context = begin(library: library, scheduleNext: { scheduleNext() }) else {
+            task.setTaskCompleted(success: false)
+            return
+        }
         let work = Task {
             defer { task.setTaskCompleted(success: true) }
             guard shouldSchedule(snapshot: FolderSyncService.snapshot()) else { return }

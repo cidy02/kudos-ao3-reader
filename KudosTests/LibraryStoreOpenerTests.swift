@@ -768,7 +768,72 @@ extension LibraryStoreOpenerTests {
         try expectNotOpenedUnchanged(storeURL, in: directory)
     }
 
+    /// No library exists and none can be made: the folder's path is a file.
+    @Test func firstLaunchThatCannotMakeALibraryIsNotOpened() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("file")
+        try Data("x".utf8).write(to: file)
+        try expectNotOpenedUnchanged(file.appendingPathComponent("Library.store"), in: directory)
+    }
+
+    /// What a first launch that ran out of space can leave: an empty file, or a
+    /// database whose tables were never made. Trying again must work.
+    @Test(arguments: [false, true])
+    func leftoverOfAFailedFirstLaunchOpens(hasHeader: Bool) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try Data().write(to: storeURL)
+        if hasHeader { try execute("PRAGMA journal_mode=WAL; PRAGMA user_version=1", at: storeURL) }
+        #expect(try Data(contentsOf: storeURL).isEmpty == !hasHeader)
+        try writeCurrentStore(at: storeURL)
+        let works = try ModelContext(openedContainer(storeURL)).fetch(FetchDescriptor<SavedWork>())
+        #expect(works.map(\.title) == ["Kept"])
+    }
+
+    /// Opening an empty store file makes SQLite delete the WAL beside it.
+    @Test func emptyFileWithAWALIsNotOpenedAndKeepsBytes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        try leaveUncheckpointedFrame(at: storeURL)
+        try Data().write(to: storeURL)
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
     #if os(iOS)
+    /// Folder Sync's background task is registered before a retry can happen, so it
+    /// asks for the library when it runs.
+    @Test func backgroundSyncFindsTheLibraryOnlyOnceARetryOpensIt() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeOlderAttributeStore(at: storeURL)
+        var launch = LibraryStoreOpener.open(storeURL: storeURL, copyStore: fullDisk)
+        var scheduled = 0
+        func run() -> ModelContext? {
+            FolderSyncBackgroundTask.begin(library: { launch.container }, scheduleNext: { scheduled += 1 })
+        }
+        let closed = try digest(directory)
+        #expect(run() == nil)
+        #expect(scheduled == 0)
+        #expect(try digest(directory) == closed)
+
+        launch = launch.retried { MyApp.openLaunchStore(storeURL: storeURL) }
+        let context = try #require(run())
+        #expect(scheduled == 1)
+        #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["Kept"])
+
+        let again = launch.retried {
+            Issue.record("opened an open library again")
+            return .notOpened
+        }
+        #expect(again.container === launch.container)
+        #expect(LibraryStoreOpenOutcome.newerVersion.container == nil)
+    }
+
     /// The window `MyApp` shows for each closed outcome, and a press on Try Again.
     @Test func onlyTheNotOpenedScreenOffersToTryAgain() async throws {
         var retries = 0
@@ -777,6 +842,9 @@ extension LibraryStoreOpenerTests {
             defer { failed.close() }
             let screen = try await failed.read(until: LibraryNotOpenedScreen.title, attempts: 20)
             #expect(screen.contains(LibraryNotOpenedScreen.title))
+            #expect(screen.contains(
+                "Nothing you saved in Kudos was changed. If storage is almost full, free up some space, then try again."
+            ))
             #expect(!screen.contains(LibraryNewerVersionScreen.title))
             #expect(try await failed.activate(LibraryNotOpenedScreen.retryTitle))
             #expect(retries == 1)

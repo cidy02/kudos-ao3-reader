@@ -9,13 +9,10 @@ import SwiftUI
     #endif
 
     /// Built explicitly (rather than via the `.modelContainer(for:)` scene-modifier
-    /// convenience) so the same container can also be handed to
-    /// `FolderSyncBackgroundTask.register(container:)`, which — per Apple's
-    /// documented requirement — must happen during `init()`, before the scene
-    /// attaches, not from inside `body`. A store this build cannot read stays
-    /// closed: the window shows `LibraryNewerVersionScreen` or
-    /// `LibraryNotOpenedScreen` and nothing registers a task that would write the
-    /// library.
+    /// convenience) so `FolderSyncBackgroundTask` can use the same container. A
+    /// store this build cannot read stays closed: the window shows
+    /// `LibraryNewerVersionScreen` or `LibraryNotOpenedScreen`, and a background
+    /// task that runs meanwhile finds no container.
     ///
     /// `libraryLaunch` is `openLaunchStore()` on the default file. Tests call
     /// `openLaunchStore` with a temporary URL, so putting `fatalError` back
@@ -27,26 +24,14 @@ import SwiftUI
         LibraryStoreOpener.open(storeURL: storeURL, inMemory: inMemory)
     }
 
-    private(set) static var libraryLaunch = openLaunchStore()
+    private static var libraryLaunch = openLaunchStore()
 
-    /// What the window shows. Changes only when a failed open is tried again.
+    /// What the windows show. Changes only when a failed open is tried again.
     @State private var launch: LibraryStoreOpenOutcome
 
-    /// A library another window already opened is reused, never opened twice.
-    /// Folder Sync's background task registers only while the app launches, so
-    /// after a retry it waits for the next launch.
     private func retryLaunch() {
-        if case .notOpened = Self.libraryLaunch {
-            Self.libraryLaunch = Self.openLaunchStore()
-        }
+        Self.libraryLaunch = Self.libraryLaunch.retried { Self.openLaunchStore() }
         launch = Self.libraryLaunch
-    }
-
-    static var sharedModelContainer: ModelContainer {
-        if case .opened(let container) = libraryLaunch {
-            return container
-        }
-        return LibraryStoreOpener.memoryContainerForSchemaAccess()
     }
 
     init() {
@@ -55,9 +40,7 @@ import SwiftUI
         DemoNetworkBlock.installGlobally()
         #endif
         #if os(iOS)
-        if case .opened(let container) = Self.libraryLaunch {
-            FolderSyncBackgroundTask.register(container: container)
-        }
+        FolderSyncBackgroundTask.register(library: { Self.libraryLaunch.container })
         // iOS-only: `Kudos-iOS.entitlements` carries the KVS identifier,
         // `Kudos.entitlements` (macOS) does not. Constructing the real store
         // without that entitlement logs "BUG IN CLIENT OF KVS" and breaks
