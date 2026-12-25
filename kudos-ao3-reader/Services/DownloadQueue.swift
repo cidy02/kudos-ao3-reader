@@ -564,7 +564,12 @@ private struct DownloadQueueAccessoryStatus: View {
                 if let subtitle = feedback.subtitle {
                     Text(subtitle)
                         .font(.caption)
+                        #if os(iOS)
                         .foregroundStyle(.secondaryInk)
+                        #else
+                        // The app's own floating glass here: grey fades into the page behind it.
+                        .foregroundStyle(Color.primary)
+                        #endif
                         .lineLimit(1)
                 }
             }

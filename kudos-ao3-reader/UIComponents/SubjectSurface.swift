@@ -1234,16 +1234,17 @@ struct SubjectChip: View {
     }
 }
 
-// MARK: - Floating chrome
+// MARK: - Round button for a glass surface
 
-/// A 34pt circular glass button — the redesign's back, filter, select and
-/// overflow controls, which float over the wash rather than sitting in a bar.
+/// A 34pt circular button for a surface that is already glass: Cancel and Go on
+/// the page sheet.
 ///
-/// A fill, not the system's glass: it is used on the page sheet, whose own
-/// background is already glass, and Apple advises against glass on glass.
+/// A fill, not the system's glass, because Apple advises against glass on glass.
+/// So it isn't for a control that floats over content: that takes `.glassEffect`,
+/// which follows Settings.
 ///
 /// `isAccented` gives it the reader's accent, for the one control on a screen
-/// that is the point of it (Filter on results, + on a queue).
+/// that is the point of it.
 struct GlassCircleButton<Label: View>: View {
     var isAccented: Bool = false
     /// Rides the top-trailing corner — the active-filter count in spec 1k.
