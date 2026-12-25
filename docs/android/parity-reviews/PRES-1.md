@@ -271,5 +271,4 @@ failed); the one rerun (attempt 2) failed before any test ran (Maven Central 429
 teardown race); the Compose test added here passed there and in both main-job runs after its
 teardown fix. Earlier: run 51824810547 on 3dff1c96, main job 5682 tests, 2 failed
 (`AO3ResultsParityComposeTest`, and the new `WorkDetailFlaggedPreservationTest` in teardown,
-fixed in dc963a31). The separate "CI" workflow (Lint & format) is cancelled or failed on every
-commit of this branch, the builder's docs-only ones included; it is not the Android build.
+fixed in dc963a31). The separate "CI" workflow (Lint & format) passed on 3dff1c96 and dc963a31.
