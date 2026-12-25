@@ -421,7 +421,7 @@ struct ReaderPhoneFanMenu: View {
     }
 
     /// A gently damped spring, shared by open and close so both directions match.
-    static let morph: Animation = .spring(response: 0.44, dampingFraction: 0.88)
+    static let morph: Animation = AppMotion.grow.full
 
     /// Closes with the open animation, or at once under Reduce Motion.
     static func close(isOpen: Binding<Bool>, reduceMotion: Bool) {

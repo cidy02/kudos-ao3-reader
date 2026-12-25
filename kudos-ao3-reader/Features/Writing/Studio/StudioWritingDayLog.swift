@@ -434,18 +434,17 @@ struct StudioWritingGoalSheet: View {
                                 : Color.primary
                         )
                         .frame(maxWidth: .infinity, minHeight: 40)
+                        .pillGlideSelection(isSelected: selected) {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(theme.effectiveTint)
+                        }
                         .background {
-                            if selected {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(theme.effectiveTint)
-                            } else {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(theme.appTheme.glassFill(0.10))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .strokeBorder(theme.appTheme.glassStroke(0.14), lineWidth: 0.5)
-                                    )
-                            }
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(theme.appTheme.glassFill(0.10))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(theme.appTheme.glassStroke(0.14), lineWidth: 0.5)
+                                )
                         }
                 }
                 .buttonStyle(.plain)
@@ -453,6 +452,7 @@ struct StudioWritingGoalSheet: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        .pillGlideRow(selection: resolvedDraftGoal)
     }
 
     private var resolvedDraftGoal: Int? {

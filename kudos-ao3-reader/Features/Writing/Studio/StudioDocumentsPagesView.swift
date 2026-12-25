@@ -185,14 +185,11 @@ struct StudioDocumentsPagesView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .frame(minHeight: 32)
+                    .pillGlideSelection(isSelected: isSelected) { shape.fill(theme.effectiveTint) }
                     .background {
-                        if isSelected {
-                            shape.fill(theme.effectiveTint)
-                        } else {
-                            shape
-                                .fill(theme.appTheme.glassFill(0.09))
-                                .overlay(shape.strokeBorder(theme.appTheme.glassStroke(0.13), lineWidth: 0.5))
-                        }
+                        shape
+                            .fill(theme.appTheme.glassFill(0.09))
+                            .overlay(shape.strokeBorder(theme.appTheme.glassStroke(0.13), lineWidth: 0.5))
                     }
                     .contentShape(shape)
                 }
@@ -204,6 +201,7 @@ struct StudioDocumentsPagesView: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        .pillGlideRow(selection: selectedChip)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Show")
     }

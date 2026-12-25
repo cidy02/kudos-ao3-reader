@@ -438,15 +438,17 @@ struct FilterLengthSection: View {
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: 32)
                             .padding(.vertical, 4)
-                            .background(isSelected ? effectiveAccent : unselectedPresetFill)
                             .foregroundStyle(isSelected ? ThemeManager.label(on: effectiveAccent) : Color.primary)
-                            .clipShape(Capsule())
+                            .pillGlideSelection(isSelected: isSelected) { Capsule().fill(effectiveAccent) }
+                            .background(unselectedPresetFill, in: Capsule())
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(preset.rawValue) word length preset")
                     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                 }
             }
+            .pillGlideRow(selection: selectedPreset)
 
             HStack(spacing: 0) {
                 HStack(spacing: 8) {

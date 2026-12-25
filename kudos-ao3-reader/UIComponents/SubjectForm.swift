@@ -401,6 +401,64 @@ struct SubjectFormValue: View {
     }
 }
 
+/// The selected background of a row of pills slides to the pill just chosen, in every custom pill row
+/// (UI consensus, AGREED 5). The row owns the namespace; each pill draws its selected fill with
+/// `pillGlideSelection`, over a resting fill it keeps in both states:
+///
+///     HStack { ForEach(options) { option in
+///         Text(…)
+///             .pillGlideSelection(isSelected: option == selection) { shape.fill(tint) }
+///             .background { restingFill }
+///     } }
+///     .pillGlideRow(selection: selection)
+///
+/// Never `clipShape` the pill: that clips the fill while it is still outside. Outside a
+/// `pillGlideRow` the fill is simply there, as under Reduce Motion.
+extension EnvironmentValues {
+    @Entry var pillGlideNamespace: Namespace.ID? = nil
+}
+
+extension View {
+    func pillGlideRow(selection: some Equatable) -> some View {
+        modifier(PillGlideRow(selection: selection))
+    }
+
+    func pillGlideSelection<Fill: View>(
+        isSelected: Bool, @ViewBuilder fill: () -> Fill
+    ) -> some View {
+        modifier(PillGlideSelection(isSelected: isSelected, fill: fill()))
+    }
+}
+
+private struct PillGlideRow<Selection: Equatable>: ViewModifier {
+    let selection: Selection
+    @Namespace private var namespace
+
+    func body(content: Content) -> some View {
+        content
+            .motion(.pillGlide, value: selection)
+            .environment(\.pillGlideNamespace, namespace)
+    }
+}
+
+private struct PillGlideSelection<Fill: View>: ViewModifier {
+    @Environment(\.pillGlideNamespace) private var namespace
+    let isSelected: Bool
+    let fill: Fill
+
+    func body(content: Content) -> some View {
+        content.background {
+            if isSelected {
+                if let namespace {
+                    fill.matchedGeometryEffect(id: "PillGlideSelection", in: namespace)
+                } else {
+                    fill
+                }
+            }
+        }
+    }
+}
+
 /// The inline segmented control a `.control` row carries — spec 1ao's
 /// Ascending / Descending, and the same shape wherever a form offers two or
 /// three mutually exclusive words.
@@ -418,7 +476,6 @@ struct SubjectSegmentedControl<Value: Hashable>: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Namespace private var selectionAnimation
 
     var body: some View {
         if dynamicTypeSize.isAccessibilitySize {
@@ -451,12 +508,13 @@ struct SubjectSegmentedControl<Value: Hashable>: View {
             RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
                 .fill(themeManager.appTheme.glassFill(0.09))
         )
+        .pillGlideRow(selection: selection)
     }
 
     private func segment(for option: Value) -> some View {
         let isSelected: Bool = option == selection
         return Button {
-            withAnimationUnlessReduced(.snappy(duration: 0.25), reduceMotion: reduceMotion) {
+            withMotion(.pillGlide, reduceMotion: reduceMotion) {
                 selection = option
             }
         } label: {
@@ -465,19 +523,12 @@ struct SubjectSegmentedControl<Value: Hashable>: View {
                 .foregroundStyle(isSelected ? AnyShapeStyle(Color.primary) : AnyShapeStyle(.secondaryInk))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
-                .background(selectionBackground(isSelected: isSelected))
+                .pillGlideSelection(isSelected: isSelected) {
+                    Capsule().fill(themeManager.appTheme.glassFill(0.16))
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    @ViewBuilder
-    private func selectionBackground(isSelected: Bool) -> some View {
-        if isSelected {
-            Capsule()
-                .fill(themeManager.appTheme.glassFill(0.16))
-                .matchedGeometryEffect(id: "SubjectSegmentedControlSelection", in: selectionAnimation)
-        }
     }
 }

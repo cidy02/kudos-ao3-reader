@@ -232,7 +232,7 @@ extension WorkDetailView {
             count: localWork?.activeQueueMemberships.count ?? 0
         )
         Button {
-            withLocalWork { _ in showingAddToQueue = true }
+            showAddToQueue(from: menuSheetOrigin)
         } label: {
             Text("Add to Queue")
             if let queueDetail {
@@ -246,7 +246,7 @@ extension WorkDetailView {
             count: localWork?.activeCollections.count ?? 0
         )
         Button {
-            withLocalWork { _ in showingAddToCollection = true }
+            showAddToCollection(from: menuSheetOrigin)
         } label: {
             Text("Add to Collection")
             if let collectionDetail {
@@ -298,7 +298,11 @@ extension WorkDetailView {
     }
 
     private func toggleWantToRead() {
-        if localWork?.isInSavedForLaterQueue ?? false { removeFromSavedForLater() } else { saveForLater() }
+        if localWork?.isInSavedForLaterQueue ?? false {
+            removeFromSavedForLater()
+        } else {
+            saveForLater(from: menuSheetOrigin)
+        }
     }
 
     private func toggleFavorite() {

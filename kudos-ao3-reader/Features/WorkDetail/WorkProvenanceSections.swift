@@ -192,6 +192,18 @@ struct WorkProvenanceSections: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(rebuilding)
+                    .confirmationDialog(
+                        "Rebuild this work?",
+                        isPresented: $confirmingRedundantRebuild,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Rebuild") { Task { await rebuild() } }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This work already uses the latest way Kudos builds imported files, so its "
+                            + "text will probably not change. If its details look wrong, rebuilding "
+                            + "reads everything from the original file again.")
+                    }
                     Text(candidate.isStale
                         ? "Kudos has a newer way to build this work. Rebuilding reads the original "
                             + "file again and keeps your progress, tags, and collections."
@@ -211,18 +223,6 @@ struct WorkProvenanceSections: View {
                     if let previous {
                         Self.discardReplacedPreview(previous, current: current)
                     }
-                }
-                .confirmationDialog(
-                    "Rebuild this work?",
-                    isPresented: $confirmingRedundantRebuild,
-                    titleVisibility: .visible
-                ) {
-                    Button("Rebuild") { Task { await rebuild() } }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("This work already uses the latest way Kudos builds imported files, so its "
-                        + "text will probably not change. If its details look wrong, rebuilding "
-                        + "reads everything from the original file again.")
                 }
                 .alert(
                     "Couldn't Rebuild",
