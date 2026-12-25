@@ -97,6 +97,11 @@ final class AO3InboxModel {
     private(set) var filterValues: [String: String] = [:]
     private(set) var isSelecting = false
     private(set) var selectedItemIDs = Set<Int>()
+    /// "Waiting on AO3…" for the Inbox's own page, not for the work details read after it.
+    let pacingWait = AO3PacingWaitToken()
+    private var filterLoadID: UUID?
+    /// Another filter's page is on its way: the rows on screen answer the old one.
+    var isChangingFilter: Bool { filterLoadID != nil }
     private var activeWriteID: UUID?
     var isPerformingBulkAction: Bool { activeWriteID != nil }
     private(set) var actionError: String?
@@ -328,7 +333,13 @@ final class AO3InboxModel {
         // The page that actually failed, not `currentPage` (T91-RF8) — for a
         // first-ever load these are the same value anyway.
         let page = requestedPage
-        launch { await self.load(auth: auth, expected: expected, page: page, bypassCache: true) }
+        // The page that failed can be another filter's first.
+        let loadID = filterValues == currentFilterValues ? nil : UUID()
+        filterLoadID = loadID
+        launch {
+            await self.load(auth: auth, expected: expected, page: page, bypassCache: true)
+            if self.filterLoadID == loadID { self.filterLoadID = nil }
+        }
     }
 
     func refresh(auth: AO3AuthService) async {
@@ -383,8 +394,12 @@ final class AO3InboxModel {
         filterValues.merge(values) { $1 }
         endSelection()
         let expected = authContext
+        let loadID = UUID()
+        filterLoadID = loadID
         launch {
             await self.load(auth: auth, expected: expected, page: 1, bypassCache: true)
+            // However it ended, cancelled included; a newer pick keeps its own.
+            if self.filterLoadID == loadID { self.filterLoadID = nil }
         }
     }
 
@@ -539,13 +554,15 @@ final class AO3InboxModel {
         requestedPage = page
         phase = items.isEmpty ? .loading : .loaded
         do {
-            let fetched = try await pageLoader(
-                url,
-                auth,
-                expected.scope,
-                expected.generation,
-                bypassCache
-            )
+            let fetched = try await pacingWait.scoped {
+                try await pageLoader(
+                    url,
+                    auth,
+                    expected.scope,
+                    expected.generation,
+                    bypassCache
+                )
+            }
             try Task.checkCancellation()
             guard isCurrent(expected, auth) else { return }
             let html = fetched.html
@@ -602,6 +619,7 @@ final class AO3InboxModel {
         cancel()
         items = []
         phase = .idle
+        filterLoadID = nil
         currentPage = 1
         requestedPage = 1
         totalPages = 1

@@ -28,6 +28,11 @@ struct AuthorProfileView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var model: AO3AuthorProfileModel
+    @State private var pacingWait = AO3PacingWaitToken()
+    /// The selected tab's rows. Their skeleton starts with the page's own.
+    @State private var contentHandoff = LoadingHandoffModel()
+    @State private var overviewHandoffs = AuthorOverviewHandoffs()
+    @ScaledMetric(relativeTo: .body) private var skeletonScale: CGFloat = 1
     @State private var expandAll = false
     /// Your Works only. Migrated once from `authorProfile.displayMode`, which
     /// other author lists no longer read.
@@ -102,18 +107,7 @@ struct AuthorProfileView: View {
     }
 
     var body: some View {
-        Group {
-            switch model.headerPhase {
-            case .idle, .loading:
-                AO3AuthorProfileSkeleton()
-            case .unavailable:
-                unavailableView
-            case let .failed(message):
-                failedProfileView(message)
-            case .loaded:
-                profileList
-            }
-        }
+        page
         .modifier(
             AuthorScreenTitleChrome(
                 isOverview: isOverview,
@@ -122,7 +116,7 @@ struct AuthorProfileView: View {
                 selectionTitle: bulkSelection.isSelecting
                     ? "\(bulkSelection.selected(in: model.works).count) selected"
                     : nil,
-                isOverviewLoaded: model.headerPhase == .loaded
+                isOverviewLoaded: headerLanding == .loaded
             )
         )
             .toolbar { toolbarContent }
@@ -151,10 +145,10 @@ struct AuthorProfileView: View {
                 ownWorkDestination(action)
                     .environment(\.writingOtherWorks, WritingOtherWorkTags.sources(from: model.works))
             }
-            .confirmationDialog(
+            // A centred alert: only a row's swipe asks this, and the swipe button is gone by then.
+            .alert(
                 "Delete “\(pendingDeleteWork?.title ?? "this work")”?",
-                isPresented: deleteConfirmationBinding,
-                titleVisibility: .visible
+                isPresented: deleteConfirmationBinding
             ) {
                 Button("Delete on AO3", role: .destructive) { confirmDeleteWork() }
                 Button("Cancel", role: .cancel) { pendingDeleteWork = nil }
@@ -213,18 +207,6 @@ struct AuthorProfileView: View {
             } message: {
                 Text("Log in to your AO3 account to do this.")
             }
-            .confirmationDialog(
-                "Unsubscribe from \(model.route.username)?",
-                isPresented: $confirmingUnsubscribe,
-                titleVisibility: .visible
-            ) {
-                Button("Unsubscribe", role: .destructive) {
-                    Task { await toggleSubscription() }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Unsubscribing here applies to the whole AO3 account, not only this pseud.")
-            }
             // Centered alert (same style as "Log in to AO3"), not an action sheet.
             .alert(
                 model.pendingModerationForm?.title ?? "Confirm",
@@ -249,7 +231,7 @@ struct AuthorProfileView: View {
             .onAppear(perform: migrateYourWorksArrangement)
             .onChange(of: authenticationScope, initial: true) { _, _ in
                 bulkSelection.exitSelectMode()
-                model.activate(auth: auth)
+                paced { model.activate(auth: auth) }
             }
             .onDisappear {
                 model.cancel()
@@ -271,6 +253,113 @@ private extension AuthorProfileView {
     }
 
     private var isOverview: Bool { !showsDashboard && !isContentDestination }
+
+    /// The model starts its own task, which inherits this screen's pacing token.
+    private func paced(_ start: () -> Void) {
+        AO3PacingWaitScope.$tokenID.withValue(pacingWait.id, operation: start)
+    }
+
+    private var headerLanding: LoadingHandoffPhase {
+        AuthorProfileLoading.header(model.headerPhase, hasHeader: model.header != nil)
+    }
+
+    /// The dashboard and the overview draw their rows from the author's own page, so
+    /// they have no list of their own to wait for.
+    private var contentLanding: LoadingHandoffPhase {
+        guard !showsDashboard, !isOverview else { return .loaded }
+        return AuthorProfileLoading.content(
+            model.contentPhase, isEmpty: currentContentIsEmpty, header: headerLanding
+        )
+    }
+
+    /// Remembered for your own lists only. Another author's would each need a key.
+    private var contentCountKey: String? {
+        guard isOwnProfile, isContentDestination, model.selectedTab != .about else { return nil }
+        return "yourWorks.\(model.selectedTab.rawValue)"
+    }
+
+    private var sectionHandoff: AuthorSectionHandoff {
+        let tab = model.selectedTab
+        return AuthorSectionHandoff(
+            model: contentHandoff,
+            phase: contentLanding,
+            // One long row: AO3 bios have no usual length.
+            count: tab == .about ? 1 : contentHandoff.skeletonCount(
+                key: contentCountKey, rowHeight: AuthorTabRowSkeleton.rowHeight(for: tab) * skeletonScale
+            ),
+            tab: tab
+        )
+    }
+
+    private var skeletonShape: AO3AuthorProfileSkeleton.Shape {
+        if usesAccountHeader { return .account }
+        return isOverview ? .overview(showsActions: !isOwnProfile && !model.route.isOrphanAccount) : .hero
+    }
+
+    /// The wash is behind the skeleton too, so the fade is between two sets of rows
+    /// on one ground and not between two grounds.
+    private var page: some View {
+        LoadingHandoff(
+            phase: headerLanding,
+            sectionName: "Author",
+            layout: .list,
+            waitingOnAO3: pacingWait.isWaiting,
+            countKey: contentCountKey,
+            refreshWaiting: { pacingWait.refresh() },
+            skeleton: { AO3AuthorProfileSkeleton(shape: skeletonShape, tab: model.selectedTab) },
+            content: { profileList },
+            failure: { failurePage },
+            empty: { EmptyView() }
+        )
+        .modifier(AuthorContentHandoffs(
+            content: contentHandoff,
+            contentPhase: contentLanding,
+            tab: model.selectedTab,
+            countKey: contentCountKey,
+            rowCount: contentRowCount,
+            overview: isOverview ? overviewHandoffs : nil,
+            model: model,
+            pacingWait: pacingWait
+        ))
+        .subjectScreenWash(
+            palette: washesInAuthorColor ? authorPalette : theme.scopePalette,
+            role: washesInAuthorColor ? .subjectWash : .grouped
+        )
+    }
+
+    private var washesInAuthorColor: Bool { isOverview && headerLanding != .failed }
+
+    private var contentRowCount: Int {
+        switch model.selectedTab {
+        case .works, .gifts: model.works.count
+        case .series: model.series.count
+        case .bookmarks: model.bookmarks.count
+        case .about: 1
+        }
+    }
+
+    @ViewBuilder
+    private var failurePage: some View {
+        if case let .failed(message) = model.headerPhase {
+            failedProfileView(message)
+        } else {
+            unavailableView
+        }
+    }
+
+    /// The author's page, or on the overview their About, could not be read again.
+    /// A list tab says so in its own section.
+    private var refreshFailure: String? {
+        AuthorProfileLoading.refreshFailure(model.headerPhase, hasContent: model.header != nil)
+            ?? (isOverview
+                ? AuthorProfileLoading.refreshFailure(model.contentPhase, hasContent: model.about != nil) : nil)
+    }
+
+    private var unsubscribeQuestion: AuthorUnsubscribeQuestion {
+        AuthorUnsubscribeQuestion(isPresented: $confirmingUnsubscribe) {
+            Task { await toggleSubscription() }
+        }
+    }
 
     /// Own works and gifts, on the pushed list. The dashboard's recent works
     /// stay an author list.
@@ -312,10 +401,6 @@ private extension AuthorProfileView {
                 authorList
             }
         }
-        .subjectScreenWash(
-            palette: isOverview ? authorPalette : theme.scopePalette,
-            role: isOverview ? .subjectWash : .grouped
-        )
         .refreshable { await model.refresh(auth: auth) }
         .onChange(of: auth.lastSeriesWrite) { _, write in
             guard write != nil, isOwnProfile else { return }
@@ -334,6 +419,10 @@ private extension AuthorProfileView {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 accountHeader
+                if let refreshFailure {
+                    RefreshFailedNotice(message: refreshFailure) { paced { model.retry(auth: auth) } }
+                        .padding(.horizontal, SubjectMetrics.accountGutter)
+                }
                 if model.isShowingStaleCache {
                     Label("Showing cached AO3 data", systemImage: "wifi.slash")
                         .font(.subheadline)
@@ -358,6 +447,10 @@ private extension AuthorProfileView {
 
     private var authorList: some View {
         List {
+            if let refreshFailure {
+                RefreshFailedNotice(message: refreshFailure) { paced { model.retry(auth: auth) } }
+                    .pageBodyRow(top: 8, gutter: SubjectMetrics.accountGutter)
+            }
             if usesAccountHeader {
                 accountHeader
             } else if isOverview {
@@ -368,7 +461,8 @@ private extension AuthorProfileView {
                     blockAction: blockAction,
                     onSubscription: subscriptionTapped,
                     onModeration: moderationTapped,
-                    onSelectScope: { model.selectScope($0, auth: auth) }
+                    onSelectScope: { route in paced { model.selectScope(route, auth: auth) } },
+                    unsubscribe: unsubscribeQuestion
                 )
             } else {
                 Section {
@@ -383,7 +477,8 @@ private extension AuthorProfileView {
                             muteAction: muteAction,
                             blockAction: blockAction,
                             onSubscription: subscriptionTapped,
-                            onModerationAction: moderationTapped
+                            onModerationAction: moderationTapped,
+                            unsubscribe: unsubscribeQuestion
                         )
                         .cardRow()
                     }
@@ -421,7 +516,8 @@ private extension AuthorProfileView {
                     onSeeAllMostKudos: { dashboardDestination = .mostKudos },
                     onOpenFandom: { fandom in
                         if let url = fandom.url { router.open(url) }
-                    }
+                    },
+                    handoffs: overviewHandoffs
                 )
             } else {
                 AO3AuthorWorksScopeSection(
@@ -470,7 +566,7 @@ private extension AuthorProfileView {
                     seriesCount: yourSeriesCountText,
                     draftsCount: yourDraftsCountText,
                     onSelectTab: { tab in
-                        model.selectTab(tab, auth: auth)
+                        paced { model.selectTab(tab, auth: auth) }
                     },
                     onSelectDrafts: {
                         isShowingDrafts = true
@@ -667,17 +763,19 @@ private extension AuthorProfileView {
                 // check and the count line all narrow together. Held on the model
                 // rather than here because `AO3AuthorWorksScopeSection` owns the
                 // sheet and this view is at the type checker's limit.
-                filters: model.worksFilters
+                filters: model.worksFilters,
+                handoff: sectionHandoff
             )
         case .series:
             AO3AuthorSeriesSection(
                 model: model,
                 showsNewSeriesOnAO3: isOwnProfile,
                 editingSeries: $editingSeries,
-                reorderingSeries: $reorderingSeries
+                reorderingSeries: $reorderingSeries,
+                handoff: sectionHandoff
             )
         case .bookmarks:
-            AO3AuthorBookmarksSection(model: model, expandAll: expandAll)
+            AO3AuthorBookmarksSection(model: model, expandAll: expandAll, handoff: sectionHandoff)
         case .about:
             aboutRows
         }
@@ -685,18 +783,25 @@ private extension AuthorProfileView {
 
     @ViewBuilder
     private var aboutRows: some View {
-        if model.contentPhase == .loading, model.about == nil {
-            Section("About") { AO3AuthorLoadingRows() }
+        let handoff = sectionHandoff
+        if handoff.phase == .loading {
+            // Named as the section that takes its place, so the heading stays put.
+            Section("Bio") { AuthorTabSkeletonRows(handoff: handoff, landed: 1) }
         } else if let about = model.about {
+            if let message = AuthorProfileLoading.refreshFailure(model.contentPhase, hasContent: true) {
+                AuthorContentRefreshNotice(model: model, message: message)
+            }
             Section("Bio") {
-                if about.bio.isEmpty {
-                    Text("This user has not added a bio.")
-                        .foregroundStyle(.secondaryInk)
-                        .cardRow()
-                } else {
-                    AO3RichTextView(document: about.bio)
-                        .cardRow()
+                Group {
+                    if about.bio.isEmpty {
+                        Text("This user has not added a bio.")
+                            .foregroundStyle(.secondaryInk)
+                    } else {
+                        AO3RichTextView(document: about.bio)
+                    }
                 }
+                .modifier(AuthorSectionFade(handoff: handoff, index: 0))
+                .cardRow()
             }
 
             if !about.pseuds.isEmpty {
@@ -740,7 +845,8 @@ private extension AuthorProfileView {
                     model: model,
                     emptyTitle: "Profile details unavailable",
                     emptyMessage: "Kudos could not read this AO3 profile page.",
-                    emptySymbol: "person.text.rectangle"
+                    emptySymbol: "person.text.rectangle",
+                    handoff: handoff
                 )
             }
         }
@@ -981,13 +1087,12 @@ private extension AuthorProfileView {
                     systemImage: model.headerFailureSystemImage,
                     message: message,
                     actionTitle: "Try Again",
-                    action: { model.retry(auth: auth) }
+                    action: { paced { model.retry(auth: auth) } }
                 )
                 .cardRow()
             }
         }
         .cardList()
-        .subjectScreenWash(palette: theme.scopePalette, role: .grouped)
     }
 
     @ViewBuilder
@@ -1248,6 +1353,69 @@ private extension AuthorProfileView {
         }
     }
 
+}
+
+/// The clocks of the rows inside the page. Outside `LoadingHandoff`, so a tab's
+/// skeleton starts with the page's and is already up when the author lands. Only
+/// the page itself is announced.
+private struct AuthorContentHandoffs: ViewModifier {
+    let content: LoadingHandoffModel
+    let contentPhase: LoadingHandoffPhase
+    let tab: AO3AuthorProfileTab
+    let countKey: String?
+    let rowCount: Int
+    /// Nil on a list or the dashboard, which have no such sections.
+    let overview: AuthorOverviewHandoffs?
+    let model: AO3AuthorProfileModel
+    let pacingWait: AO3PacingWaitToken
+
+    func body(content page: Content) -> some View {
+        let rows = page.loadingHandoff(
+            content,
+            phase: contentPhase,
+            sectionName: tab.rawValue,
+            waitingOnAO3: pacingWait.isWaiting,
+            announces: false,
+            countKey: countKey,
+            rowCount: rowCount,
+            refreshWaiting: { pacingWait.refresh() }
+        )
+        if let overview {
+            rows
+                .loadingHandoff(
+                    overview.popular,
+                    phase: AuthorProfileLoading.driven(
+                        AuthorProfileOverviewSections.popularPhase(model), by: model.popularPhase
+                    ),
+                    sectionName: "Most Kudos",
+                    waitingOnAO3: overview.popularWait.isWaiting,
+                    announces: false,
+                    refreshWaiting: { overview.popularWait.refresh() }
+                )
+                .loadingHandoff(
+                    overview.series,
+                    phase: AuthorProfileLoading.driven(
+                        AuthorProfileOverviewSections.seriesPhase(model), by: model.seriesPhase
+                    ),
+                    sectionName: "Series",
+                    waitingOnAO3: overview.seriesWait.isWaiting,
+                    announces: false,
+                    refreshWaiting: { overview.seriesWait.refresh() }
+                )
+                .loadingHandoff(
+                    overview.bookmarks,
+                    phase: AuthorProfileLoading.driven(
+                        AuthorProfileOverviewSections.bookmarksPhase(model), by: model.bookmarksPhase
+                    ),
+                    sectionName: "Bookmarks",
+                    waitingOnAO3: overview.bookmarksWait.isWaiting,
+                    announces: false,
+                    refreshWaiting: { overview.bookmarksWait.refresh() }
+                )
+        } else {
+            rows
+        }
+    }
 }
 
 private struct AuthorScreenTitleChrome: ViewModifier {
