@@ -58,8 +58,9 @@ nonisolated enum ChapterLengthCache {
     /// An HTML download's lengths, kept under its own key so a work with both files
     /// never reads one file's record against the other's stamp. Same rules as the
     /// EPUB: cached until the file changes, nil when it can't be measured.
+    /// The key carries a version, so records from an earlier way of counting are not reused.
     static func htmlLengths(workID: UUID, fileURL: URL, directory: URL = defaultDirectory) -> ChapterLengths? {
-        lengths(key: workID.uuidString + ".html", fileURL: fileURL, directory: directory) {
+        lengths(key: workID.uuidString + ".html.v2", fileURL: fileURL, directory: directory) {
             try htmlChapterLengths(ofHTMLAt: $0)
         }
     }
