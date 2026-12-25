@@ -9,6 +9,7 @@ struct AO3PreferencesView: View {
     @Environment(AO3AuthService.self) private var auth
     @Environment(AppRouter.self) private var router
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .footnote) private var retryButtonSize: CGFloat = 14
     @ScaledMetric(relativeTo: .footnote) private var bannerTextSize: CGFloat = 14
     @ScaledMetric(relativeTo: .caption) private var footnoteSize: CGFloat = 11.5
@@ -563,7 +564,12 @@ extension AO3PreferencesView {
     @ViewBuilder
     private var toastOverlay: some View {
         if let banner {
-            HStack(spacing: 10) {
+            // At the accessibility sizes the words wrap: the button goes under them and the
+            // capsule becomes a card, whose corners don't cut into the text.
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 10))
+            layout {
                 bannerView(banner)
                 if !bannerIsSuccess(banner) {
                     Button("Try Again") { Task { await save() } }
@@ -572,9 +578,11 @@ extension AO3PreferencesView {
                 }
             }
             .padding(.horizontal, 18)
+            .padding(.vertical, 10)
             .frame(minHeight: 44)
             // One layer of the system's glass, so it follows the level set in Settings.
-            .glassEffect(.regular, in: .capsule)
+            .glassEffect(.regular, in: SubjectMetrics.controlShape(dynamicTypeSize))
+            .padding(.horizontal, SubjectMetrics.gutter)
             .padding(.bottom, 18)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .task(id: bannerToastID) {

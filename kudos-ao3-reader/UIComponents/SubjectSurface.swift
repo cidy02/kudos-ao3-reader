@@ -292,9 +292,10 @@ extension ReaderTheme {
         }
     }
 
-    /// The translucent fill used by every piece of floating chrome and every
-    /// signal tray: white on a dark page, black on a pale one. Spec
-    /// `rgba(255,255,255,.12)` / `rgba(255,255,255,.10)`.
+    /// The translucent fill of chips, signal trays and other controls that sit
+    /// on a surface: white on a dark page, black on a pale one. Spec
+    /// `rgba(255,255,255,.12)` / `rgba(255,255,255,.10)`. What floats over
+    /// content takes the system's glass instead, which follows Settings.
     func glassFill(_ opacity: Double = 0.12) -> Color {
         isDarkFamily ? Color.white.opacity(opacity) : Color.black.opacity(opacity * 0.55)
     }
@@ -1238,6 +1239,9 @@ struct SubjectChip: View {
 /// A 34pt circular glass button — the redesign's back, filter, select and
 /// overflow controls, which float over the wash rather than sitting in a bar.
 ///
+/// A fill, not the system's glass: it is used on the page sheet, whose own
+/// background is already glass, and Apple advises against glass on glass.
+///
 /// `isAccented` gives it the reader's accent, for the one control on a screen
 /// that is the point of it (Filter on results, + on a queue).
 struct GlassCircleButton<Label: View>: View {
@@ -1266,12 +1270,16 @@ struct GlassCircleButton<Label: View>: View {
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(isAccented ? ink : Color.primary)
                 .frame(width: SubjectMetrics.chromeButton, height: SubjectMetrics.chromeButton)
-                .contentShape(Circle())
-                // The system's glass, so it follows the Liquid Glass level set in Settings.
-                .glassEffect(
-                    isAccented ? .regular.tint(accent.opacity(0.30)).interactive() : .regular.interactive(),
-                    in: .circle
-                )
+                .background {
+                    Circle()
+                        .fill(isAccented ? accent.opacity(0.30) : theme.glassFill())
+                        .overlay(
+                            Circle().strokeBorder(
+                                isAccented ? accent.opacity(0.60) : theme.glassStroke(),
+                                lineWidth: 0.5
+                            )
+                        )
+                }
                 .overlay(alignment: .topTrailing) {
                     if let badge {
                         Text(badge)

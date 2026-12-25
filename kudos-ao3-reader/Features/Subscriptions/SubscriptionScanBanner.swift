@@ -33,7 +33,8 @@ struct SubscriptionScanBanner: View {
             if let detailNote {
                 Text(detailNote)
                     .font(.caption)
-                    .foregroundStyle(.secondaryInk)
+                    // Primary: grey fades into the page behind clear glass.
+                    .foregroundStyle(Color.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 

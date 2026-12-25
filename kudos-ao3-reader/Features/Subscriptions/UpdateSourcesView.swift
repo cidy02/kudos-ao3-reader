@@ -239,9 +239,12 @@ struct MailConnectionView: View {
             }
             .overlay {
                 if isConnecting {
-                    ProgressView("Checking Gmail…")
-                        .padding()
-                        .glassEffect(.regular, in: .capsule)
+                    ProgressView {
+                        // The system's label is grey, which fades into the form behind clear glass.
+                        Text("Checking Gmail…").foregroundStyle(Color.primary)
+                    }
+                    .padding()
+                    .glassEffect(.regular, in: .capsule)
                 }
             }
             .interactiveDismissDisabled(isConnecting)
