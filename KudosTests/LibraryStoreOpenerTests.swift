@@ -36,6 +36,8 @@ struct LibraryStoreOpenerTests {
             break
         case .opened:
             Issue.record("opened a directory that is not a store")
+        case .outOfSpace:
+            Issue.record("refused for want of space")
         }
     }
 
@@ -53,6 +55,8 @@ struct LibraryStoreOpenerTests {
             break
         case .opened:
             Issue.record("opened a store written with a newer schema")
+        case .outOfSpace:
+            Issue.record("refused for want of space")
         }
     }
 
@@ -76,6 +80,8 @@ struct LibraryStoreOpenerTests {
             break
         case .opened:
             Issue.record("opened a store that has a column this schema lacks")
+        case .outOfSpace:
+            Issue.record("refused for want of space")
         }
     }
 
@@ -98,6 +104,8 @@ struct LibraryStoreOpenerTests {
             break
         case .opened:
             Issue.record("opened a newer store that still had a WAL frame")
+        case .outOfSpace:
+            Issue.record("refused for want of space")
         }
     }
 
@@ -113,6 +121,8 @@ struct LibraryStoreOpenerTests {
         switch MyApp.openLaunchStore(storeURL: storeURL) {
         case .newerVersion:
             Issue.record("refused an older store because it had a WAL frame")
+        case .outOfSpace:
+            Issue.record("refused for want of space")
         case .opened(let container):
             let context = ModelContext(container)
             let titles = try context.fetch(FetchDescriptor<SavedWork>()).map(\.title)
@@ -130,6 +140,8 @@ struct LibraryStoreOpenerTests {
         switch MyApp.openLaunchStore(storeURL: storeURL) {
         case .newerVersion:
             Issue.record("refused a store this schema just wrote")
+        case .outOfSpace:
+            Issue.record("refused for want of space")
         case .opened(let container):
             let titles = try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).map(\.title)
             #expect(titles == ["Kept"])
@@ -145,6 +157,8 @@ struct LibraryStoreOpenerTests {
         switch MyApp.openLaunchStore(storeURL: storeURL) {
         case .newerVersion:
             Issue.record("refused a store whose ReadingSession lacks a later attribute")
+        case .outOfSpace:
+            Issue.record("refused for want of space")
         case .opened(let container):
             let context = ModelContext(container)
             let titles = try context.fetch(FetchDescriptor<SavedWork>()).map(\.title)
@@ -163,6 +177,8 @@ struct LibraryStoreOpenerTests {
         switch MyApp.openLaunchStore(storeURL: storeURL) {
         case .newerVersion:
             Issue.record("refused a store that only lacks an entity this schema adds")
+        case .outOfSpace:
+            Issue.record("refused for want of space")
         case .opened(let container):
             let titles = try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).map(\.title)
             #expect(titles == ["Kept"])
@@ -776,8 +792,14 @@ extension LibraryStoreOpenerTests {
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeMainStore(at: storeURL, searches: 2)
         let before = try digest(directory)
-        if case .opened = LibraryStoreOpener.open(storeURL: storeURL, freeBytes: 1) {
+        // Not the newer-version screen: that would send the reader looking for an update.
+        switch LibraryStoreOpener.open(storeURL: storeURL, freeBytes: 1) {
+        case .outOfSpace:
+            break
+        case .opened:
             Issue.record("opened with no room for the rollback copy")
+        case .newerVersion:
+            Issue.record("told the reader a newer version wrote the library")
         }
         #expect(try digest(directory) == before)
         try execute(

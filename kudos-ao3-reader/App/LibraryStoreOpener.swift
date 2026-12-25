@@ -8,10 +8,12 @@ import SwiftUI
 /// What `MyApp` does with the on-disk library. `.newerVersion` is a store this
 /// build will not open: one a newer Kudos wrote, or a file that cannot be
 /// read. An older store opens, and SwiftData may lightweight-migrate it.
-/// A newer store is not opened, so its bytes stay as they are.
+/// A newer store is not opened, so its bytes stay as they are. `.outOfSpace` is a
+/// library that needs a rollback copy first, on a device without room for it.
 enum LibraryStoreOpenOutcome {
     case opened(ModelContainer)
     case newerVersion
+    case outOfSpace
 }
 
 /// The one store open. `MyApp`, the SwiftUI preview, and tests all call `open`
@@ -47,7 +49,14 @@ enum LibraryStoreOpener {
         }
         do {
             if rescuesSearches {
-                try MainSavedSearchRescue.keepRollbackCopy(of: configuration.url, freeBytes: freeBytes)
+                do {
+                    try MainSavedSearchRescue.keepRollbackCopy(of: configuration.url, freeBytes: freeBytes)
+                } catch let error as CocoaError where error.code == .fileWriteOutOfSpace {
+                    // Nothing was changed yet. Not "a newer version": that sends the
+                    // reader looking for an update that does not exist.
+                    Log.library.error("No room for the library's rollback copy. Leaving it unchanged.")
+                    return .outOfSpace
+                }
                 step(.copyKept)
                 try MainSavedSearchRescue.setAside(at: configuration.url, step: step)
             }
@@ -74,6 +83,8 @@ enum LibraryStoreOpener {
                 .modelContainer(container)
         case .newerVersion:
             LibraryNewerVersionScreen()
+        case .outOfSpace:
+            LibraryNewerVersionScreen(isOutOfSpace: true)
         }
     }
 
@@ -425,17 +436,29 @@ struct LibraryNewerVersionScreen: View {
     Kudos will not open this library. Nothing was changed. \
     Open the newer version of Kudos that wrote this library.
     """
+    static let outOfSpaceTitle = "There is not enough free space to open this library"
+    static let outOfSpaceExplanation = """
+    Kudos keeps a copy of this library before it updates it, and the copy does not fit. \
+    Nothing was changed. Free up some space, then open Kudos again.
+    """
+
+    /// The same screen for a library that needs a rollback copy there is no room for.
+    let isOutOfSpace: Bool
 
     @State private var theme = ThemeManager()
+
+    init(isOutOfSpace: Bool = false) {
+        self.isOutOfSpace = isOutOfSpace
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text(Self.title)
+                Text(isOutOfSpace ? Self.outOfSpaceTitle : Self.title)
                     .font(.title2.bold())
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Text(Self.explanation)
+                Text(isOutOfSpace ? Self.outOfSpaceExplanation : Self.explanation)
                     .font(.body)
                     .foregroundStyle(.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)

@@ -141,15 +141,17 @@ enum MainSavedSearchRescue {
     }
 
     /// One full copy of the untouched store. It gets its final name only when complete.
-    /// A later attempt keeps it: by then the store may have lost its searches.
+    /// A later attempt keeps it: by then the store may have lost its searches. The free
+    /// space counts what iOS would clear for it, as the plain capacity key does not.
     static func keepRollbackCopy(of storeURL: URL, freeBytes: Int? = nil) throws {
         if let age = rollbackCopyAge(of: storeURL), age < rollbackLifetime { return }
         let manager = FileManager.default
         let size = try ["", "-wal", "-shm", "-journal"].map { storeURL.path + $0 }
             .filter(manager.fileExists)
             .reduce(0) { try $0 + (manager.attributesOfItem(atPath: $1)[.size] as? Int ?? 0) }
-        let free = try freeBytes ?? storeURL.deletingLastPathComponent()
-            .resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0
+        let free = try freeBytes ?? Int(storeURL.deletingLastPathComponent()
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage ?? 0)
         guard free > size else { throw CocoaError(.fileWriteOutOfSpace) }
         let final = rollbackDirectory(for: storeURL)
         let partial = URL(fileURLWithPath: final.path + ".partial", isDirectory: true)
