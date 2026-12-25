@@ -212,6 +212,15 @@ private struct LoadingHandoffRow<Skeleton: View>: ViewModifier {
 }
 
 extension View {
+    /// `cardRow(chrome: .plain)`'s metrics for a group of skeleton rows. Not `cardRow`
+    /// itself: around a group that makes one list row of them all, and a blank one
+    /// when the group is empty.
+    func skeletonListRows() -> some View {
+        listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
     /// Drives a section's handoff. Put it on the `List` (or scroll view), not on the
     /// section: a modifier there is applied to every row. `announces` is true for
     /// the screen's primary content only.

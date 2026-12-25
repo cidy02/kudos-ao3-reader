@@ -42,7 +42,7 @@ struct FollowingSkeletonList: View {
                     SkeletonRows(rowHeight: 80) { index in
                         FollowedWorkRowSkeleton(titleWidth: titleWidth(index))
                     }
-                    .cardRow(chrome: .plain)
+                    .skeletonListRows()
                 }
             case .series, .authors:
                 Section {

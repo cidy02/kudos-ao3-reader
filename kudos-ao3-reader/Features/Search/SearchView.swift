@@ -584,7 +584,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                             resultRow(searchFailedMessage(message), at: 0)
                                 .bareListRow()
                         }
-                        ao3SkeletonRows.cardRow(chrome: .plain)
+                        ao3SkeletonRows.skeletonListRows()
                     }
                 } else {
                     if rankTop100.showsStatusLine {
@@ -617,7 +617,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                         ForEach(Array(partition.ranked.enumerated()), id: \.element.id) { index, entry in
                             combinedResultRow(entry, at: index)
                         }
-                        ao3SkeletonRows.cardRow(chrome: .plain)
+                        ao3SkeletonRows.skeletonListRows()
                     }
 
                     if !partition.unranked.isEmpty {
@@ -631,7 +631,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     }
 
                     Section {
-                        nextPageSkeletonRows.cardRow(chrome: .plain)
+                        nextPageSkeletonRows.skeletonListRows()
                         if let nextPageError {
                             AO3ResultListEndFooter(
                                 currentPage: currentPage,
