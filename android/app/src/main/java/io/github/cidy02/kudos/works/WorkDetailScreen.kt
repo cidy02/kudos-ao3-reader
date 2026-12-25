@@ -624,7 +624,9 @@ fun WorkDetailScreen(
                 origin = io.github.cidy02.kudos.library.QueueMembershipOrigin.manual
             )
             selectedQueueIds = selectedQueueIds + queue.id
-            if (queue.keepsWorksOffline != false && !work.ao3Unavailable) {
+            // T-684: a flagged work is tried too (iOS `addAndPreserve`): its download's 404 asks the
+            // work page, which clears a flag set by a download 404 alone.
+            if (queue.keepsWorksOffline != false) {
                 workImporter.preserveQueuedWork(workRepository.getWork(work.id) ?: work,
                     allowDownload = state.remote?.isRestricted != true)
             }
@@ -661,10 +663,9 @@ fun WorkDetailScreen(
     // WorkDetailView.swift:836–872,926–972. Check only after saving the anchor; never crawl ahead.
     suspend fun saveForLater(work: SavedWork) {
         readingQueueRepository.addToSavedForLater(work.id, enqueueMissingEpub = false)
-        if (!work.ao3Unavailable) {
-            workImporter.preserveQueuedWork(workRepository.getWork(work.id) ?: work,
-                allowDownload = state.remote?.isRestricted != true)
-        }
+        // T-684: as iOS `addToSavedForLater`, a flagged work is tried too (see addToQueue).
+        workImporter.preserveQueuedWork(workRepository.getWork(work.id) ?: work,
+            allowDownload = state.remote?.isRestricted != true)
         refreshLocal(work.id, state.remote)
         state = state.copy(ao3Message = "Saved for Later.")
         if (state.seriesUrl.isBlank()) return
@@ -1169,7 +1170,8 @@ fun WorkDetailScreen(
                         is WorkImportResult.Success -> refreshLocal(result.work.id, state.remote)
                         is WorkImportResult.Failure -> {
                             refreshLocal(work.id, state.remote)
-                            state = state.copy(error = result.error.displayMessage())
+                            // iOS `retryPreservation` (T-684): why no file came, naming no work.
+                            state = state.copy(error = PreservationOutcome.failureMessage(result.preservation))
                         }
                     }
                 }

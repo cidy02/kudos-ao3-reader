@@ -42,7 +42,15 @@ sealed interface WorkImportResult {
         /** The format a local file was converted from, null for an EPUB (iOS `convertedFrom`). */
         val convertedFrom: ImportedFileFormat? = null
     ) : WorkImportResult
-    data class Failure(val work: SavedWork?, val error: AO3Error) : WorkImportResult
+    data class Failure(
+        val work: SavedWork?,
+        val error: AO3Error,
+        /**
+         * Why a queue preservation ([WorkImporter.preserveQueuedWork]) didn't produce a file
+         * (iOS `PreservationOutcome`, T-684). [PreservationOutcome.Failed] for every other call.
+         */
+        val preservation: PreservationOutcome = PreservationOutcome.Failed
+    ) : WorkImportResult
 }
 
 class WorkImporter(
@@ -57,6 +65,9 @@ class WorkImporter(
     }
 ) {
     private val pdfConverter get() = PDFWorkConverter(cacheDir)
+
+    /** The one work-page read that may say a work is gone (iOS `WorkAvailability.confirm`, T-684). */
+    internal val availability = WorkAvailabilityCheck(workRepository) { metadataRepository.fetch(it) }
 
     /**
      * [markSaved] defaults true for the ordinary explicit-save/download callers.
@@ -126,16 +137,11 @@ class WorkImporter(
         )
         val base = reviveIfNeeded(existing, merged)
 
+        // T-684: a failed download says nothing about whether the work is still on AO3 (AO3
+        // answers every EPUB request with a redirect to /404 since 2026-12-04). Only a work-page
+        // 404 marks a work gone, as on iOS, whose downloads never set the flag.
         return when (val download = downloader.download(summary.id, onProgress)) {
-            is AO3Result.Failure -> {
-                if (download.error is AO3Error.NotFound) {
-                    val current = workRepository.getWork(base.id) ?: base
-                    val updated = workRepository.upsert(current.copy(ao3Unavailable = true, lastAvailabilityCheck = Instant.now(), lastModifiedAt = Instant.now()))
-                    WorkImportResult.Failure(updated, download.error)
-                } else {
-                    WorkImportResult.Failure(base, download.error)
-                }
-            }
+            is AO3Result.Failure -> WorkImportResult.Failure(base, download.error)
             is AO3Result.Success -> persistDownloadedEpub(base, download.value)
         }
     }
@@ -154,9 +160,15 @@ class WorkImporter(
         return workRepository.restoreFromRecentlyDeleted(saved.id) ?: saved
     }
 
-    /** ReadingQueueService.swift:476–528: await one EPUB; failed attempts are remembered too. */
+    /**
+     * iOS `ReadingQueueService.preserve`: await one EPUB; failed attempts are remembered too.
+     *
+     * T-684: a work already flagged unavailable is tried like any other (iOS never refused
+     * one), so a flag set by a download 404 alone heals: the download's 404 sends one work-page
+     * read through [availability], and a page that loads clears the flag. A failure's
+     * [WorkImportResult.Failure.preservation] says why no file came.
+     */
     suspend fun preserveQueuedWork(work: SavedWork, allowDownload: Boolean = true): WorkImportResult {
-        if (work.ao3Unavailable) return WorkImportResult.Failure(work, AO3Error.NotFound)
         val attempt = workRepository.upsert(work.copy(lastPreservationAttemptAt = workRepository.currentInstant()))
         if (attempt.hasEpub && fileStore.workEpubExists(attempt.id)) {
             val preserved = workRepository.rewriteFresh(attempt.id) { fresh ->
@@ -174,11 +186,25 @@ class WorkImporter(
         return try {
             when (val result = downloadExisting(preserving)) {
                 is WorkImportResult.Success -> WorkImportResult.Success(workRepository.upsert(result.work.copy(
-                    epubPreservationStatusRaw = "preserved", preservedAt = workRepository.currentInstant()
+                    epubPreservationStatusRaw = "preserved", preservedAt = workRepository.currentInstant(),
+                    // iOS stamps the check on a preserved download too: AO3 just served the work.
+                    lastAvailabilityCheck = workRepository.currentInstant()
                 )))
                 is WorkImportResult.Failure -> {
+                    val outcome = if (result.error == AO3Error.NotFound) {
+                        downloadNotFoundOutcome(work.id)
+                    } else {
+                        PreservationOutcome.Failed
+                    }
+                    val error = if (outcome == PreservationOutcome.DownloadUnavailable) {
+                        AO3Error.Validation(PreservationOutcome.DOWNLOAD_UNAVAILABLE_MESSAGE)
+                    } else {
+                        result.error
+                    }
                     val fresh = workRepository.getWork(work.id) ?: preserving
-                    WorkImportResult.Failure(workRepository.upsert(fresh.copy(epubPreservationStatusRaw = "failed")), result.error)
+                    WorkImportResult.Failure(
+                        workRepository.upsert(fresh.copy(epubPreservationStatusRaw = "failed")), error, outcome
+                    )
                 }
             }
         } catch (error: kotlinx.coroutines.CancellationException) {
@@ -196,22 +222,40 @@ class WorkImporter(
         }
     }
 
+    /**
+     * iOS `preserve`'s `catch AO3Error.notFound` (T-684): since 2026-12-04 AO3 answers every EPUB
+     * download with a redirect to /404, so a 404 there no longer means the work is gone. Only the
+     * work page can say that; until it does, nothing is recorded about availability. A page
+     * proven present in the last ten minutes stands in for a second read.
+     */
+    private suspend fun downloadNotFoundOutcome(workId: String): PreservationOutcome {
+        val current = workRepository.getWork(workId)
+        val verdict = if (current != null &&
+            WorkAvailabilityCheck.wasRecentlyConfirmedPresent(current, workRepository.currentInstant())
+        ) {
+            WorkAvailabilityCheck.Verdict.Present
+        } else {
+            availability.confirm(workId)
+        }
+        return when (verdict) {
+            WorkAvailabilityCheck.Verdict.Deleted -> PreservationOutcome.NoLongerOnAO3
+            WorkAvailabilityCheck.Verdict.Present -> {
+                android.util.Log.i("WorkImporter", "AO3 served no EPUB for a work whose page loads; keeping it available")
+                PreservationOutcome.DownloadUnavailable
+            }
+            WorkAvailabilityCheck.Verdict.Inconclusive, WorkAvailabilityCheck.Verdict.Unchecked -> PreservationOutcome.Failed
+        }
+    }
+
     suspend fun downloadExisting(work: SavedWork, onProgress: (Double) -> Unit = {}): WorkImportResult {
         val resolved = workRepository.resolveLocalWork(work.id)
             ?: return WorkImportResult.Failure(null, AO3Error.Validation("This local work no longer exists."))
         val workId = WorkIdentityIndex.ao3WorkId(resolved)
             ?: return WorkImportResult.Failure(resolved, AO3Error.Validation("No AO3 work id found for this work."))
 
+        // T-684: see [download]; a download 404 is not a missing work.
         return when (val download = downloader.download(workId, onProgress)) {
-            is AO3Result.Failure -> {
-                if (download.error is AO3Error.NotFound) {
-                    val current = workRepository.getWork(resolved.id) ?: resolved
-                    val updated = workRepository.upsert(current.copy(ao3Unavailable = true, lastAvailabilityCheck = Instant.now(), lastModifiedAt = Instant.now()))
-                    WorkImportResult.Failure(updated, download.error)
-                } else {
-                    WorkImportResult.Failure(resolved, download.error)
-                }
-            }
+            is AO3Result.Failure -> WorkImportResult.Failure(resolved, download.error)
             is AO3Result.Success -> persistDownloadedEpub(resolved, download.value)
         }
     }
