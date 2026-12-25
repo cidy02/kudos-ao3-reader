@@ -1,5 +1,6 @@
 import Foundation
 @testable import Kudos
+import SwiftData
 import Testing
 
 /// The kudos heart's states, through the model every kudos button calls. The write itself is
@@ -80,10 +81,10 @@ struct KudosHeartTests {
         let auth = await signedInAuth()
         let write = HeldWrite(), ledger = KudosLedger()
         let model = model(write, ledger), workDetail = self.model(write, ledger)
-        var saves = 0, workDetailSaves = 0
+        var saves = 0
         func card() -> WorkDetailStatsCard {
             WorkDetailKudosStatsCard(
-                workID: 42, kudos: 10, actions: workDetail, onKudosSuccess: { workDetailSaves += 1 }
+                workID: 42, kudos: 10, actions: workDetail, savedWork: { nil }
             ) { kudos, phase in
                 WorkDetailStats.cells(
                     words: 1, chapters: "1/1", kudos: kudos, kudosGiven: false, kudosPhase: phase, hits: 1,
@@ -112,30 +113,80 @@ struct KudosHeartTests {
         #expect(model.kudosPhase(workID: 42, auth: auth, saved: false) == .pending)
         #expect(card().kudosFailure == nil)
         await write.waitUntilSent(2)
-        #expect(workDetailSaves == 0)
         write.answer(.success("Kudos left."))
         await workDetail.waitForCurrentTask()
         #expect(write.sent == 2)
         #expect(model.kudosPhase(workID: 42, auth: auth, saved: false) == .given)
-        #expect(workDetailSaves == 1)
         #expect(saves == 0)
     }
 
-    /// The saved copy said 100; AO3's own page says 21.
-    @Test(arguments: [false, true]) func aNewerCountReplacesAStaleOne(beforeTheAnswer: Bool) async {
+    private func savedWork(id: Int) throws -> (work: SavedWork, container: ModelContainer) {
+        let schema = Schema([SavedWork.self, Tag.self, WorkCollection.self, ChapterUpdateEvent.self])
+        let container = try ModelContainer(
+            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        )
+        let work = SavedWork(title: "Work", author: "Author", sourceURL: "https://archiveofourown.org/works/\(id)")
+        container.mainContext.insert(work)
+        try container.mainContext.save()
+        return (work, container)
+    }
+
+    /// The real refresh with a stubbed page. The page's number stands as it is: the same number
+    /// after the confirmation, one that already holds the pending kudos, or a lower one.
+    @Test(arguments: [(id: 990_001, pending: false, shown: 20, page: 20),
+                      (id: 990_002, pending: true, shown: 20, page: 21),
+                      (id: 990_003, pending: false, shown: 100, page: 21)])
+    func aRefreshEndsThePlusOne(id: Int, pending: Bool, shown: Int, page: Int) async throws {
+        let auth = await signedInAuth()
+        let write = HeldWrite(), ledger = KudosLedger.shared
+        let model = model(write, ledger)
+        let (work, container) = try savedWork(id: id)
+        func refresh() async throws {
+            _ = try await WorkMetadataRefresh.refresh(work, in: container.mainContext, auth: auth) { id, _, _ in
+                AO3WorkMetadata(id: id, title: "Work", kudos: page)
+            }
+        }
+        ledger.noteShownCount(shown, workID: id)
+        model.giveKudos(workID: id, auth: auth)
+        await write.waitUntilSent()
+        if pending { try await refresh() }
+        write.answer(.success("Kudos left."))
+        await model.waitForCurrentTask()
+        if !pending {
+            #expect(ledger.count(fetched: shown, workID: id) == shown + 1)
+            try await refresh()
+        }
+        #expect(work.kudos == page)
+        #expect(ledger.count(fetched: work.kudos, workID: id) == page)
+        #expect(model.kudosPhase(workID: id, auth: auth, saved: false) == .given)
+    }
+
+    /// Work Detail's own retry, down to the stored record.
+    @Test func aRetryFromWorkDetailIsSavedOnlyOnceConfirmed() async throws {
         let auth = await signedInAuth()
         let write = HeldWrite(), ledger = KudosLedger()
         let model = model(write, ledger)
-        ledger.noteShownCount(100, workID: 42)
-        model.giveKudos(workID: 42, auth: auth)
+        let (work, container) = try savedWork(id: 42)
+        func stored() throws -> Bool? {
+            try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).first?.hasGivenKudos
+        }
+        let card = WorkDetailKudosStatsCard(workID: 42, kudos: 10, actions: model, savedWork: { work }) { _, _ in [] }
+        let retry = try #require(card.card(workID: 42, auth: auth).onRetryKudos)
+
+        retry()
         await write.waitUntilSent()
-        if beforeTheAnswer { ledger.noteRefreshedCount(20, workID: 42) }
+        write.answer(.failure(AO3WriteError.rejected("AO3 is busy.")))
+        await model.waitForCurrentTask()
+        #expect(!work.hasGivenKudos)
+        #expect(try stored() == false)
+
+        retry()
+        await write.waitUntilSent(2)
+        #expect(!work.hasGivenKudos)
         write.answer(.success("Kudos left."))
         await model.waitForCurrentTask()
-        #expect(ledger.count(fetched: beforeTheAnswer ? 20 : 100, workID: 42) == (beforeTheAnswer ? 21 : 101))
-        ledger.noteRefreshedCount(21, workID: 42)
-        #expect(ledger.count(fetched: 21, workID: 42) == 21)
-        #expect(model.kudosPhase(workID: 42, auth: auth, saved: false) == .given)
+        #expect(work.hasGivenKudos)
+        #expect(try stored() == true)
     }
 
     @Test func signingOutWhilePendingDropsTheHeartAndSavesNothing() async {
