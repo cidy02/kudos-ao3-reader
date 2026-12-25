@@ -629,6 +629,80 @@ extension LibraryStoreOpenerTests {
         try expectRefusedUnchanged(storeURL, in: directory)
     }
 
+    /// Two entities this schema has, joined by a relationship it lacks. No column
+    /// is added anywhere. The names repeat the ones `SavedWork` and `Tag` use, so a
+    /// check that only drops the number from `Z_<n>TAGS` misses it.
+    @Test func addedManyToManyStoreIsRefusedWithBytesUnchanged() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let model = try #require(
+            NSManagedObjectModel.makeManagedObjectModel(for: LibraryStoreOpener.schema)?
+                .copy() as? NSManagedObjectModel
+        )
+        let bookmark = try #require(model.entitiesByName["Bookmark"])
+        let font = try #require(model.entitiesByName["CustomFont"])
+        let (tags, works) = (NSRelationshipDescription(), NSRelationshipDescription())
+        tags.name = "tags"
+        tags.destinationEntity = font
+        tags.inverseRelationship = works
+        works.name = "works"
+        works.destinationEntity = bookmark
+        works.inverseRelationship = tags
+        for relationship in [tags, works] {
+            relationship.minCount = 0
+            relationship.maxCount = 0
+            relationship.isOptional = true
+            relationship.deleteRule = .nullifyDeleteRule
+        }
+        bookmark.properties.append(tags)
+        font.properties.append(works)
+        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        try coordinator.addPersistentStore(
+            ofType: NSSQLiteStoreType, configurationName: nil, at: storeURL, options: nil
+        )
+        let context = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
+        context.persistentStoreCoordinator = coordinator
+        let link = NSManagedObject(entity: bookmark, insertInto: context)
+        link.setValue(Set([NSManagedObject(entity: font, insertInto: context)]), forKey: "tags")
+        try context.save()
+
+        try expectIncompatible(storeURL)
+        try expectRefusedUnchanged(storeURL, in: directory)
+    }
+
+    /// The July library, already migrated once by a later Kudos that is still older
+    /// than this one. Its entity numbers moved, and its join tables with them.
+    @Test func storeMigratedOnceBeforeOpensAndKeepsItsLinks() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeFixture(types: [
+            IsDeletedStoreSchema.SavedWork.self, IsDeletedStoreSchema.Tag.self,
+            IsDeletedStoreSchema.WorkCollection.self, IsDeletedStoreSchema.ReadingQueue.self,
+            IsDeletedStoreSchema.ReadingQueueMembership.self
+        ], at: storeURL) { context in
+            let work = IsDeletedStoreSchema.SavedWork(title: "Old", author: "A")
+            let tag = IsDeletedStoreSchema.Tag(name: "T")
+            context.insert(work)
+            context.insert(tag)
+            work.tags = [tag]
+        }
+        let before = try joinTableNames(at: storeURL)
+        try writeOlderAttributeStore(at: storeURL)
+        #expect(try joinTableNames(at: storeURL) != before)
+        try expectIncompatible(storeURL)
+        let context = try ModelContext(openedContainer(storeURL))
+        let works = try context.fetch(FetchDescriptor<SavedWork>())
+        #expect(works.first { $0.title == "Old" }?.tags.map(\.name) == ["T"])
+    }
+
+    private func joinTableNames(at url: URL) throws -> Set<String> {
+        let db = try openSQLite(url)
+        defer { sqlite3_close(db) }
+        return Set(try sqliteTextColumn(db, "SELECT name FROM sqlite_master WHERE name GLOB 'Z_[0-9]*'"))
+    }
+
     /// The T-536 lane's event table never landed. Its `postedDate` was text, which
     /// Core Data cannot turn into today's date, so its columns are not `retiredColumns`.
     @Test func unlandedChapterEventStoreIsRefusedWithBytesUnchanged() throws {

@@ -240,8 +240,8 @@ enum LibraryStoreOpener {
         RetiredColumn(table: "ZSAVEDSEARCH", name: "ZFANDOMUNION", type: "BLOB")
     ]
 
-    /// True when `copyURL` has an entity table or column that an empty store of
-    /// this schema does not, or a shared column whose declared type differs,
+    /// True when `copyURL` has an entity table, many-to-many table or column that
+    /// an empty store of this schema does not, or a shared column whose declared type differs,
     /// unless it is one of `retiredColumns`.
     /// Unreadable sqlite is treated as newer so the live file stays closed.
     private static func storeAddsStructure(_ copyURL: URL, in directory: URL) -> Bool {
@@ -254,6 +254,11 @@ enum LibraryStoreOpener {
         guard let store = sqliteColumns(at: copyURL), let reference = sqliteColumns(at: referenceURL) else {
             return true
         }
+        guard let joins = sqliteJoinTables(at: copyURL),
+              let referenceJoins = sqliteJoinTables(at: referenceURL) else {
+            return true
+        }
+        if !joins.isSubset(of: referenceJoins) { return true }
         for (table, columns) in store {
             guard let referenceColumns = reference[table] else { return true }
             var referenceTypes: [String: String] = [:]
@@ -293,6 +298,31 @@ enum LibraryStoreOpener {
             columns[table] = info
         }
         return columns
+    }
+
+    /// Many-to-many tables. `Z_12TAGS` is entity 12's `tags`, and the number moves
+    /// when a schema gains an entity, so this returns `SavedWork TAGS`. A number no
+    /// entity has keeps the raw name, which matches nothing.
+    private static func sqliteJoinTables(at url: URL) -> Set<String>? {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else { return nil }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let sql = """
+        SELECT coalesce(p.Z_NAME || ' ' || substr(m.name, length('Z_' || p.Z_ENT) + 1), m.name)
+        FROM sqlite_master m LEFT JOIN Z_PRIMARYKEY p ON m.name GLOB 'Z_' || p.Z_ENT || '[^0-9]*'
+        WHERE m.type = 'table' AND m.name GLOB 'Z_[0-9]*'
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        var names: Set<String> = []
+        var result = sqlite3_step(statement)
+        while result == SQLITE_ROW {
+            guard let name = sqliteColumnText(statement, 0) else { return nil }
+            names.insert(name)
+            result = sqlite3_step(statement)
+        }
+        return result == SQLITE_DONE ? names : nil
     }
 
     private static func sqliteTableInfo(_ db: OpaquePointer, table: String) -> [SQLiteColumn]? {
