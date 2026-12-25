@@ -679,7 +679,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 Label("Opens: " + (opensHTML ? "HTML copy" : "EPUB copy"), systemImage: "doc.on.doc")
                     .font(.subheadline)
             }
-            .disabled(working)
+            // Not while a copy is being written: the download checks which copy opens.
+            .disabled(working || downloadQueue.isDownloadingCopy(of: work.id))
             .accessibilityLabel("Copy to open")
             .accessibilityValue(opensHTML ? "HTML copy" : "EPUB copy")
             .accessibilityHint("Chooses which downloaded copy Read opens.")

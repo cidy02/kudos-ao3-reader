@@ -415,7 +415,12 @@ enum WorkReaderPreparation {
             }
             switch acquired {
             case let .epub(temp):
+                // An HTML copy read here already stays the one that opens: the EPUB
+                // (AO3 sent no HTML this time) shows in the copy menu instead.
+                let readsHTML = AO3HTMLLibraryStore.hasReadableHTML(for: work)
+                    && AO3HTMLLibraryStore.hasProgress(forWorkID: workUUID)
                 try await installRestoredEPUB(temp, for: work, in: context, forReading: forReading)
+                if readsHTML { AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID) }
             case let .html(data, updatedAt):
                 let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
                 let chapterCount = try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
@@ -609,7 +614,9 @@ enum WorkReaderPreparation {
         try await restoreReadableEPUB(for: work, in: context, forReading: false, replacesHTMLCopy: true)
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
         // Only a copy that was actually written counts the new chapters as seen.
-        guard copyDate() != before || WorkReaderPreparation.hasReadableEPUB(for: work) else { return }
+        // An EPUB that came instead sits beside the HTML copy, in the copy menu.
+        guard copyDate() != before
+                || (work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)) else { return }
         let posted = work.postedChapterCount
         work.knownChapterCount = posted
         work.markModified()

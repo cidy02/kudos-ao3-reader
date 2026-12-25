@@ -296,6 +296,9 @@ final class DownloadQueue {
         return true
     }
 
+    /// True while this work's copy is being downloaded or updated.
+    func isDownloadingCopy(of id: UUID) -> Bool { updateDownloads[id] != nil }
+
     /// AO3's reported fraction, when the response includes a size. Ignored
     /// once the update has ended, so a late callback cannot revive it.
     func noteUpdateDownloadProgress(_ fraction: Double, for id: UUID) {
