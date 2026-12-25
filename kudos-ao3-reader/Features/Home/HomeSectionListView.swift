@@ -393,24 +393,23 @@ struct HomeSectionListView: View {
     /// something, so counting it would mean the button never reads as "no
     /// filters" even on a page showing everything.
     /// Counted over the works the Filter panel leaves, like `LibraryCompletionPills`.
-    @ViewBuilder
     private func updatePills(filteredItems base: [SavedWork]) -> some View {
         let uncovered = gate.worksExposingMetadata(in: base, enabled: hideMature)
-        ForEach(HomeUpdatePill.allCases) { pill in
-            let isSelected = updatePill == pill
-            let count = pill.apply(to: pill == .all ? base : uncovered).count
-            Button {
-                updatePill = pill
-            } label: {
-                SubjectChip(
-                    text: "\(pill.title) \(count.compactCount)",
-                    style: .pill(isSelected: isSelected),
-                    palette: scopePalette
-                )
+        // The rail's own spacing. A stack, so the pills share one glide.
+        return HStack(spacing: 7) {
+            ForEach(HomeUpdatePill.allCases) { pill in
+                let isSelected = updatePill == pill
+                let count = pill.apply(to: pill == .all ? base : uncovered).count
+                Button {
+                    updatePill = pill
+                } label: {
+                    LibraryGlidePill(text: "\(pill.title) \(count.compactCount)", isSelected: isSelected)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         }
+        .pillGlideRow(selection: updatePill)
     }
 
     /// The quick pills, or an active filter's chips. With neither the rail

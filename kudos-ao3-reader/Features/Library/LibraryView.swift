@@ -1150,14 +1150,19 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     if !fandoms.isEmpty {
-                        filterChip("All", selected: selection.fandoms.isEmpty) {
-                            filters.fandoms = []
-                        }
-                        ForEach(fandoms, id: \.self) { fandom in
-                            filterChip(fandom, selected: selection.fandoms.contains(fandom)) {
-                                filters.fandoms = filters.fandoms.contains(fandom) ? [] : [fandom]
+                        // The Filters panel can pick several fandoms; one fill cannot slide to two pills.
+                        let glides = selection.fandoms.count <= 1
+                        HStack(spacing: 8) {
+                            filterChip("All", selected: selection.fandoms.isEmpty, glides: glides) {
+                                filters.fandoms = []
+                            }
+                            ForEach(fandoms, id: \.self) { fandom in
+                                filterChip(fandom, selected: selection.fandoms.contains(fandom), glides: glides) {
+                                    filters.fandoms = filters.fandoms.contains(fandom) ? [] : [fandom]
+                                }
                             }
                         }
+                        .pillGlideRow(selection: selection.fandoms)
                     }
                     if selection.hasActiveFilters {
                         Button {
@@ -1181,17 +1186,16 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         }
     }
 
-    private func filterChip(_ text: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func filterChip(
+        _ text: String, selected: Bool, glides: Bool, action: @escaping () -> Void
+    ) -> some View {
         Button {
-            withAnimation(.snappy) { action() }
+            withAnimationUnlessReduced(.snappy, reduceMotion: reduceMotion) { action() }
         } label: {
-            SubjectChip(
-                text: text,
-                style: .pill(isSelected: selected),
-                palette: themeManager.scopePalette
-            )
+            LibraryGlidePill(text: text, isSelected: selected, glides: glides)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .minimumHitTarget(28)
     }
 
