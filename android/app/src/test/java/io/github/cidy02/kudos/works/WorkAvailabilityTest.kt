@@ -256,4 +256,45 @@ class WorkAvailabilityTest {
         assertFalse(tags.getWork(original.id)!!.ao3Unavailable)
         assertArrayEquals(bytes, Files.readAllBytes(files.workEpubPath(original.id)))
     }
+
+    /**
+     * PRES-1 fix round 1, iOS `WorkMetadataRefresh.refresh` (`authenticatedRequest(workID:auth:)`):
+     * Refresh Metadata reads the page in the reader's session, so a restricted work wrongly
+     * flagged clears instead of meeting AO3's sign-in redirect. Signed out it reads anonymously.
+     */
+    @Test
+    fun refreshMetadataReadsSignedInWhenTheReaderIsSignedIn() = runTest {
+        val original = repository.upsert(work().copy(ao3Unavailable = true))
+        val reads = mutableListOf<Boolean>()
+        val repo = object : AO3WorkMetadataRepository() {
+            override suspend fun fetch(workId: Long): AO3Result<AO3WorkMetadata> {
+                reads += false
+                return AO3Result.Failure(AO3Error.AuthenticationRequired)
+            }
+            override suspend fun fetchSignedIn(
+                workId: Long,
+                session: io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient?
+            ): AO3Result<AO3WorkMetadata> {
+                if (session == null) return fetch(workId)
+                reads += true
+                return AO3Result.Success(AO3WorkMetadata(title = "Only For Members"))
+            }
+        }
+        val session = object : io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient {
+            override fun username(): String = "Reader"
+            override suspend fun getAuthenticated(url: String): AO3Result<AO3HttpResponse> = error("Unexpected read: $url")
+            override suspend fun postAuthenticated(
+                url: String, formFields: List<Pair<String, String>>, headers: Map<String, String>
+            ): AO3Result<AO3HttpResponse> = error("Unexpected write: $url")
+        }
+
+        WorkMetadataRefresh(repository, repo).refresh(original)
+        assertTrue(repository.getWork(original.id)!!.ao3Unavailable)
+        WorkMetadataRefresh(repository, repo, session).refresh(original)
+
+        assertEquals(listOf(false, true), reads)
+        val stored = repository.getWork(original.id)!!
+        assertFalse(stored.ao3Unavailable)
+        assertEquals("Only For Members", stored.title)
+    }
 }
