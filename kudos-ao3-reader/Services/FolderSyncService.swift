@@ -188,7 +188,8 @@ enum FolderSyncService {
     /// next sync-down to retry even when the manifest stamp still matches.
     private static let pendingRemoteAssetsKey = "folderSyncPendingRemoteAssets"
     /// Font records read from conflict copies of the manifest, which are removed once merged.
-    /// Kept until a sync-up has written them on: the app also syncs down alone.
+    /// Kept until a sync-up has written them on: the app also syncs down alone. One whose file
+    /// has not reached the folder yet waits for it (`SyncDirectoryWrite.waitingConflictFonts`).
     private static let conflictFontRecordsKey = "folderSyncConflictFontRecords"
     /// Every custom font file name this device has had installed while the folder was connected,
     /// in lower case. One it lists no longer is a font the reader removed here.
@@ -565,7 +566,7 @@ enum FolderSyncService {
                 let conflictFonts = conflictFontRecords(defaults: defaults)
                 let installedHere = fontsInstalledHere(defaults: defaults)
                 noteFontsInstalledHere(contents.manifest.fonts.map(\.fileName), defaults: defaults)
-                let writeOmissions = try await Task.detached {
+                let write = try await Task.detached {
                     try coordinatedWriteSyncDirectory(
                         contents,
                         to: syncDirectoryURL,
@@ -574,7 +575,12 @@ enum FolderSyncService {
                         pruneOrphans: viewIsCurrent
                     )
                 }.value
-                defaults.removeObject(forKey: conflictFontRecordsKey)
+                let writeOmissions = write.omittedOriginals
+                if write.waitingConflictFonts.isEmpty {
+                    defaults.removeObject(forKey: conflictFontRecordsKey)
+                } else {
+                    defaults.set(try? JSONEncoder().encode(write.waitingConflictFonts), forKey: conflictFontRecordsKey)
+                }
                 result.didWriteRemoteFile = true
                 result.omittedOriginalTitles = (contents.omittedOriginalTitles + writeOmissions).sorted()
                 // Not dirty for a font: a later sync cannot carry it either.
@@ -1142,16 +1148,23 @@ nonisolated private func remoteAssetExists(_ url: URL) -> Bool {
     return fileManager.fileExists(atPath: placeholder.path)
 }
 
+nonisolated private struct SyncDirectoryWrite: Sendable {
+    var omittedOriginals: [String]
+    /// Conflict copies' font records not written on because their file has not reached the
+    /// folder yet. They are kept for a later sync-up.
+    var waitingConflictFonts: [KudosBackupFont]
+}
+
 nonisolated private func coordinatedWriteSyncDirectory(
     _ contents: KudosBackupContents,
     to directoryURL: URL,
     conflictFonts: [KudosBackupFont],
     fontsInstalledHere: Set<String>,
     pruneOrphans: Bool = true
-) throws -> [String] {
+) throws -> SyncDirectoryWrite {
     let coordinator = NSFileCoordinator(filePresenter: nil)
     var coordinationError: NSError?
-    var writeResult: Result<[String], Error>?
+    var writeResult: Result<SyncDirectoryWrite, Error>?
     coordinator.coordinate(
         writingItemAt: directoryURL,
         options: .forMerging,
@@ -1175,7 +1188,7 @@ nonisolated private func writeSyncDirectoryContents(
     conflictFonts: [KudosBackupFont],
     fontsInstalledHere: Set<String>,
     pruneOrphans: Bool
-) throws -> [String] {
+) throws -> SyncDirectoryWrite {
     let fileManager = FileManager.default
     let worksDirectory = directoryURL.appendingPathComponent(
         FolderSyncService.worksSubdirectoryName,
@@ -1218,6 +1231,16 @@ nonisolated private func writeSyncDirectoryContents(
     )
     var published = contents
     published.manifest.fonts += fontRecords(in: directoryURL, for: keptFonts, orFrom: conflictFonts)
+    // A conflict copy's record waits for its file, unless it is this device's own font, one
+    // removed here, or one whose file is in the folder: that one was just written on, or pruned.
+    let folderFonts = Set(
+        ((try? fileManager.contentsOfDirectory(atPath: fontsDirectory.path)) ?? [])
+            .compactMap { remoteAssetName($0)?.lowercased() }
+    )
+    let waitingConflictFonts = conflictFonts.filter {
+        let name = $0.fileName.lowercased()
+        return !folderFonts.contains(name) && !ownFonts.contains(name) && !fontsInstalledHere.contains(name)
+    }
 
     try published.manifestData().write(
         to: directoryURL.appendingPathComponent(FolderSyncService.manifestFileName),
@@ -1244,7 +1267,7 @@ nonisolated private func writeSyncDirectoryContents(
         }
         removeOrphans(in: fontsDirectory, keeping: ownFonts.union(keptFonts))
     }
-    return omittedOriginals
+    return SyncDirectoryWrite(omittedOriginals: omittedOriginals, waitingConflictFonts: waitingConflictFonts)
 }
 
 /// The font files in the folder that this device does not list and yet must leave there, in lower
