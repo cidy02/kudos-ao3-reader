@@ -181,12 +181,14 @@ enum MainSavedSearchRescue {
 
     /// Writes the old rows to the file, checks the file, then deletes the rows. When the
     /// table changed after it was read, the rows stay and are exported again. A table that
-    /// keeps changing is refused with every row still in it.
+    /// keeps changing is refused with every row still in it. The file is read again after
+    /// the table on each try: another copy of Kudos opening the library at the same time
+    /// writes its file before it deletes the rows, so a table found empty has them there.
     @discardableResult
     static func setAside(at storeURL: URL, step: (Step) -> Void = { _ in }) throws -> [Row] {
-        let earlier = try earlierRows(beside: storeURL)
         for _ in 1...3 {
             let exported = try oldRows(at: storeURL)
+            let earlier = try earlierRows(beside: storeURL)
             var rows = exported.rows
             let ids = Set(rows.map(\.id))
             rows += earlier.filter { !ids.contains($0.id) }

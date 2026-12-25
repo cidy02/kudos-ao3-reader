@@ -891,6 +891,29 @@ extension LibraryStoreOpenerTests {
         #expect(try savedSearches(in: container) == expected)
     }
 
+    /// Reviewer's case: a second copy of this build sets the searches aside while the first
+    /// one is between writing its file and deleting the rows. The first one's retry finds
+    /// the table empty, and wrote a file with no rows over the second one's.
+    @Test func aSecondCopyOpeningAtTheSameTimeLosesNoSearch() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let expected = try writeMainStore(at: storeURL, searches: 2)
+        var isInterleaved = false
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL) { step in
+            guard step == .fileWritten, !isInterleaved else { return }
+            isInterleaved = true
+            do {
+                try Rescue.setAside(at: storeURL)
+            } catch {
+                Issue.record("second copy: \(error)")
+            }
+        }
+        #expect(isInterleaved)
+        guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
+        #expect(try savedSearches(in: container) == expected)
+    }
+
     /// Every export is out of date by the time its rows would go, so none of them go.
     @Test func searchesThatKeepChangingAreLeftInTheStore() throws {
         let directory = try makeDirectory()
