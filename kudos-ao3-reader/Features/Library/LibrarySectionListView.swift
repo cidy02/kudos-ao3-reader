@@ -547,7 +547,6 @@ struct LibrarySectionListView: View {
                 LibraryCompletionPills(
                     filters: $filters,
                     works: snapshot.items,
-                    palette: scopePalette,
                     safeFilters: snapshot.safeFilters
                 )
             }
@@ -631,8 +630,7 @@ struct LibrarySectionListView: View {
                     // A batch that settled and then went stale is not "checking" —
                     // nothing is in flight — so it draws the retry chip, whose copy
                     // is accurate: leaving the scope and returning re-fires `.task`.
-                    isUnavailable: authorNewestWorkComplete != nil && !authorsReady,
-                    palette: scopePalette
+                    isUnavailable: authorNewestWorkComplete != nil && !authorsReady
                 )
             }
             if favoriteScope == .tags {
@@ -640,7 +638,7 @@ struct LibrarySectionListView: View {
                 // state, and the spec's Tags page makes no AO3 call.
                 SubjectPillRail(
                     options: [false, true], title: { $0 ? "Unread works" : "All" },
-                    selection: $tagsUnreadOnly, palette: scopePalette
+                    selection: $tagsUnreadOnly
                 )
             }
             if showsFavoriteWorks {
@@ -650,7 +648,7 @@ struct LibrarySectionListView: View {
                 // a second sort control would be two ways to set one value.
                 SubjectPillRail(
                     options: FavoriteQuickFilter.allCases, title: \.title,
-                    selection: $favoriteQuickFilter, palette: scopePalette
+                    selection: $favoriteQuickFilter
                 )
             }
         }

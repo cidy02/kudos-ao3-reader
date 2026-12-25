@@ -260,26 +260,14 @@ struct ReadingQueueStorageView: View {
         #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
-            .confirmationDialog(
-                "Remove from reading queues?",
-                isPresented: Binding(
-                    get: { pendingQueueRemoval != nil },
-                    set: { if !$0 { pendingQueueRemoval = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button(queueRemovalButtonTitle, role: .destructive) {
-                    if let work = pendingQueueRemoval {
-                        removeFromQueues(work)
-                    }
-                    pendingQueueRemoval = nil
-                }
-                Button("Cancel", role: .cancel) {
-                    pendingQueueRemoval = nil
-                }
-            } message: {
-                Text(queueRemovalMessage)
-            }
+            // Centred: only a swipe or a press-and-hold asks, and neither leaves a button.
+            .destructiveConfirmation(
+                for: $pendingQueueRemoval,
+                title: "Remove from reading queues?",
+                confirmLabel: queueRemovalButtonTitle,
+                message: { _ in queueRemovalMessage },
+                perform: removeFromQueues
+            )
     }
 
     private func preservedWorkRow(_ work: SavedWork) -> some View {

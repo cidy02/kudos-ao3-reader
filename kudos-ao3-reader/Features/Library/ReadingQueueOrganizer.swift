@@ -39,23 +39,28 @@ struct AllReadingQueuesGridView: View {
     private var libraryWorks: [SavedWork]
     @Query private var tagAliases: [TagAlias]
 
-    @State private var showingNewQueue = false
+    @Namespace private var sheetZoom
+    @State private var newQueueAsk = SheetAsk()
     @State private var newQueueHue: Double?
+    @Environment(\.duoLayout) private var duoLayout
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// 1i's tag rail. Empty means All; `untaggedFilter` means the queues with no
     /// tags; anything else is a tag name.
     @AppStorage("library.queueOrganizer.tagFilter") private var tagFilter = ""
     @State private var newQueueName = ""
     @State private var pendingEdit: ReadingQueue?
-    /// The queues waiting on the delete confirmation: one from a row's swipe,
-    /// or select mode's whole selection — one dialog, one delete path.
+    /// The row whose swipe asked for `pendingEdit`: Pinned and All Queues can both show it.
+    @State private var editOrigin: String?
+    /// Select mode's queues waiting on the question its Delete button asks.
     @State private var pendingDelete: [ReadingQueue] = []
+    /// The queue a row's swipe asked about: a centred alert, as the button is gone.
+    @State private var pendingSwipeDelete: ReadingQueue?
     @State private var isSelecting = false
     /// Owner, 2026-09-28: the drag is a mode chosen from "...", not always on.
     @State private var isReordering = false
     @State private var selection = Set<UUID>()
     @State private var showingBulkTags = false
-    @State private var showingManageTags = false
+    @State private var manageTagsAsk = SheetAsk()
     /// 1i: "search over queues, tags and works". One field over all three,
     /// rather than three — the reader is looking for a queue and does not know
     /// or care which of the three matched it.
@@ -307,8 +312,9 @@ struct AllReadingQueuesGridView: View {
                                 gutter: SubjectMetrics.gutter,
                                 padsContent: false
                             )
-                            .swipeActions(edge: .trailing) { queueSwipes(queue) }
+                            .swipeActions(edge: .trailing) { queueSwipes(queue, row: "pinned-\(queue.id)") }
                             .modifier(QueueCardMenu(queue: queue, isEnabled: !isSelecting && !isReordering))
+                            .sheetOrigin("pinned-\(queue.id)")
                     }
                 }
             }
@@ -339,8 +345,9 @@ struct AllReadingQueuesGridView: View {
                             gutter: SubjectMetrics.gutter,
                             padsContent: false
                         )
-                        .swipeActions(edge: .trailing) { queueSwipes(queue) }
+                        .swipeActions(edge: .trailing) { queueSwipes(queue, row: "all-\(queue.id)") }
                         .modifier(QueueCardMenu(queue: queue, isEnabled: !isSelecting && !isReordering))
+                        .sheetOrigin("all-\(queue.id)")
                 }
                 .onMove(perform: moveAction)
 
@@ -376,17 +383,18 @@ struct AllReadingQueuesGridView: View {
         .sheet(isPresented: $showingBulkTags) {
             QueueTagSheet(queues: selectedQueues)
         }
-        .sheet(isPresented: $showingManageTags) {
+        .sheet(isPresented: $manageTagsAsk.isPresented) {
             NavigationStack {
                 QueueTagManagerView(onShowOnlyTag: { tag in
                     tagFilter = tag.name
                 })
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { showingManageTags = false }
+                        Button("Done") { manageTagsAsk.isPresented = false }
                     }
                 }
             }
+            .sheetOriginDestination(manageTagsAsk.origin)
             #if os(iOS)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -397,11 +405,11 @@ struct AllReadingQueuesGridView: View {
             // Only the "newqueue" shot opens this. The bare "queues" route has to
             // stay the organizer root, or that screen can never be shot again.
             if DebugLaunchRoute.takeSheet("newqueue") {
-                showingNewQueue = true
+                newQueueAsk.ask(from: nil)
             }
         }
         #endif
-        .sheet(isPresented: $showingNewQueue) {
+        .sheet(isPresented: $newQueueAsk.isPresented) {
             NewReadingQueueSheet(
                 name: $newQueueName,
                 hue: $newQueueHue,
@@ -409,29 +417,24 @@ struct AllReadingQueuesGridView: View {
                 onCancel: {
                     newQueueName = ""
                     newQueueHue = nil
-                    showingNewQueue = false
+                    newQueueAsk.isPresented = false
                 }
             )
+            .sheetOriginDestination(newQueueAsk.origin)
         }
-        .sheet(item: $pendingEdit) { EditReadingQueueSheet(queue: $0) }
-        // `presenting:` hands the queues INTO the action: dismissal clears
-        // `pendingDelete` through the binding, and on iOS 27 it lands first (see
-        // `RecentlyDeletedView`'s alert).
-        .confirmationDialog(
-            QueueOrganizerSelection.deleteTitle(pendingDelete),
-            isPresented: Binding(get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }),
-            titleVisibility: .visible,
-            presenting: pendingDelete
-        ) { queues in
-            Button("Delete", role: .destructive) {
-                QueueOrganizerSelection.delete(queues, in: context)
-                selection.subtract(queues.map(\.id))
-                pendingDelete = []
-            }
-            Button("Cancel", role: .cancel) { pendingDelete = [] }
-        } message: { queues in
-            Text(QueueOrganizerSelection.deleteMessage(count: queues.count))
-        }
+        .sheet(item: $pendingEdit) { EditReadingQueueSheet(queue: $0).sheetOriginDestination(editOrigin) }
+        .sheetOriginScope(sheetZoom)
+        .destructiveConfirmation(
+            for: $pendingSwipeDelete,
+            title: pendingSwipeDelete.map { QueueOrganizerSelection.deleteTitle([$0]) } ?? "",
+            message: { _ in QueueOrganizerSelection.deleteMessage(count: 1) },
+            perform: { delete([$0]) }
+        )
+    }
+
+    private func delete(_ queues: [ReadingQueue]) {
+        QueueOrganizerSelection.delete(queues, in: context)
+        selection.subtract(queues.map(\.id))
     }
 
     @ToolbarContentBuilder
@@ -455,33 +458,53 @@ struct AllReadingQueuesGridView: View {
         } else {
             // 1i: "two glass buttons in the header — new queue, and the overflow
             // menu, which carries select mode".
-            ActionToolbar(items: [
-                AnyView(ToolbarIconButton(title: "New Queue", systemImage: "plus") {
-                    newQueueName = ""
-                    showingNewQueue = true
-                }),
-                AnyView(WorkListMoreMenu {
-                    Button {
-                        isSelecting = true
-                    } label: {
-                        Label("Select", systemImage: "checklist")
-                    }
-                    Button {
-                        showingManageTags = true
-                    } label: {
-                        Label("Manage Tags", systemImage: "tag")
-                    }
-                    if readingQueues.count(where: \.isUserQueue) > 1 {
-                        Button {
-                            isReordering = true
-                        } label: {
-                            Label(canReorder ? "Reorder" : "Clear Filters to Reorder",
-                                  systemImage: "arrow.up.arrow.down")
-                        }
-                        .disabled(!canReorder)
-                    }
-                })
-            ])
+            if duoLayout.usesSingleRailActionGroup {
+                ActionToolbar(items: [AnyView(newQueueButton), AnyView(organizerMenu)])
+            } else {
+                // `ActionToolbar`'s own two items, written out: each opens a sheet that
+                // grows out of it, and `ActionToolbar` marks only its first.
+                ToolbarItem(placement: .primaryAction) { newQueueButton.labelStyle(.iconOnly) }
+                    .toolbarZoomSource("newQueue", in: sheetZoom)
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+                ToolbarItem(placement: .primaryAction) { organizerMenu.labelStyle(.iconOnly) }
+                    .toolbarZoomSource("organizerMenu", in: sheetZoom)
+            }
+        }
+    }
+
+    /// The Duo rail's shared toolbar group can't mark one of its buttons.
+    private func toolbarOrigin(_ id: String) -> String? {
+        duoLayout.usesSingleRailActionGroup ? nil : id
+    }
+
+    private var newQueueButton: some View {
+        ToolbarIconButton(title: "New Queue", systemImage: "plus") {
+            newQueueName = ""
+            newQueueAsk.ask(from: toolbarOrigin("newQueue"))
+        }
+    }
+
+    private var organizerMenu: some View {
+        WorkListMoreMenu {
+            Button {
+                isSelecting = true
+            } label: {
+                Label("Select", systemImage: "checklist")
+            }
+            Button {
+                manageTagsAsk.ask(from: toolbarOrigin("organizerMenu"))
+            } label: {
+                Label("Manage Tags", systemImage: "tag")
+            }
+            if readingQueues.count(where: \.isUserQueue) > 1 {
+                Button {
+                    isReordering = true
+                } label: {
+                    Label(canReorder ? "Reorder" : "Clear Filters to Reorder",
+                          systemImage: "arrow.up.arrow.down")
+                }
+                .disabled(!canReorder)
+            }
         }
     }
 
@@ -511,6 +534,18 @@ struct AllReadingQueuesGridView: View {
             Label("Delete", systemImage: "trash")
         }
         .disabled(QueueOrganizerSelection.deletable(queues).isEmpty)
+        // Hands the queues INTO the action: dismissal clears `pendingDelete` through the
+        // binding, and on iOS 27 it lands first (see `RecentlyDeletedView`'s alert).
+        .destructiveConfirmation(
+            for: Binding(
+                get: { pendingDelete.isEmpty ? nil : pendingDelete },
+                set: { pendingDelete = $0 ?? [] }
+            ),
+            style: .dialog,
+            title: QueueOrganizerSelection.deleteTitle(pendingDelete),
+            message: { QueueOrganizerSelection.deleteMessage(count: $0.count) },
+            perform: { delete($0) }
+        )
         Spacer()
         Button {
             isSelecting = false
@@ -524,14 +559,15 @@ struct AllReadingQueuesGridView: View {
     /// Edit and Delete for a custom queue, wherever its row is drawn —
     /// Pinned and All queues show the same queue. Saved for Later has neither.
     @ViewBuilder
-    private func queueSwipes(_ queue: ReadingQueue) -> some View {
+    private func queueSwipes(_ queue: ReadingQueue, row: String) -> some View {
         if !isSelecting, queue.isUserQueue {
             Button(role: .destructive) {
-                pendingDelete = [queue]
+                pendingSwipeDelete = queue
             } label: {
                 Label("Delete", systemImage: "trash")
             }
             Button {
+                editOrigin = row
                 pendingEdit = queue
             } label: {
                 Label("Edit", systemImage: "pencil")
@@ -678,7 +714,7 @@ struct AllReadingQueuesGridView: View {
         }
         newQueueName = ""
         newQueueHue = nil
-        showingNewQueue = false
+        newQueueAsk.isPresented = false
         return true
     }
 }

@@ -1,5 +1,29 @@
 import SwiftUI
 
+/// `SubjectChip(.pill)`'s measures, for a row whose selected fill slides. That chip draws
+/// its fill inside itself, where it cannot slide to the next one.
+struct LibraryGlidePill: View {
+    let text: String
+    let isSelected: Bool
+
+    @Environment(ThemeManager.self) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .footnote) private var textSize: CGFloat = 13
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: textSize))
+            .monospacedDigit()
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .foregroundStyle(isSelected ? ThemeManager.label(on: theme.effectiveTint) : Color.primary)
+            .pillGlideSelection(isSelected: isSelected) { Capsule().fill(theme.effectiveTint) }
+            .background { Capsule().fill(theme.appTheme.glassFill()) }
+            .contentShape(Capsule())
+    }
+}
+
 /// A single-select rail of pill chips, the selected one filled — 1aj's
 /// All / Rereads / Offline / WIP and 1bd's All / Unread works. The Authors rail
 /// below stays its own view because its chips can be unavailable.
@@ -7,7 +31,6 @@ struct SubjectPillRail<Option: Hashable>: View {
     let options: [Option]
     let title: (Option) -> String
     @Binding var selection: Option
-    let palette: SubjectPalette
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -16,6 +39,7 @@ struct SubjectPillRail<Option: Hashable>: View {
                     chip(option)
                 }
             }
+            .pillGlideRow(selection: selection)
         }
         .horizontalScrollViewport()
         .dynamicTypeSize(.xSmall ... .accessibility2)
@@ -26,7 +50,7 @@ struct SubjectPillRail<Option: Hashable>: View {
         return Button {
             selection = option
         } label: {
-            SubjectChip(text: title(option), style: .pill(isSelected: isSelected), palette: palette)
+            LibraryGlidePill(text: title(option), isSelected: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title(option))
@@ -40,7 +64,6 @@ struct FavoriteAuthorFilterRail: View {
     @Binding var selection: FavoriteAuthorQuickFilter
     let isReady: Bool
     let isUnavailable: Bool
-    let palette: SubjectPalette
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -49,6 +72,8 @@ struct FavoriteAuthorFilterRail: View {
                     chip(option)
                 }
             }
+            // The chip that looks selected: All until the check is ready.
+            .pillGlideRow(selection: isReady ? selection : .all)
         }
         .horizontalScrollViewport()
         .dynamicTypeSize(.xSmall ... .accessibility2)
@@ -63,7 +88,7 @@ struct FavoriteAuthorFilterRail: View {
         return Button {
             selection = option
         } label: {
-            SubjectChip(text: title, style: .pill(isSelected: isSelected), palette: palette)
+            LibraryGlidePill(text: title, isSelected: isSelected)
         }
         .buttonStyle(.plain)
         .disabled(!isAvailable)

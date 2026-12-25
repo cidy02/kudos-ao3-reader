@@ -98,6 +98,9 @@ struct LibraryShelfTile: View {
 /// stays on the tile. Edit opens the sheet that moves shelves between the
 /// page and this grid.
 struct LibraryShelfButtonGrid: View {
+    /// What Edit Shelves grows out of when Edit asked: the header row, which draws Edit.
+    static let editOrigin = "shelvesHeader"
+
     var buttons: [LibraryShelfID]
     var counts: [LibraryShelfID: Int]
     /// A Duo split pane is ~355 pt wide despite `.regular` horizontal size class;
@@ -144,6 +147,7 @@ struct LibraryShelfButtonGrid: View {
                 actionTitle: "Edit",
                 onSeeAll: onEdit
             )
+            .sheetOrigin(Self.editOrigin)
 
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(buttons) { shelf in

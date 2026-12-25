@@ -202,7 +202,9 @@ struct NewReadingQueueSheet: View {
                 onAdd: { options.seedWorkIDs = $0.map(\.id) },
                 initialSelection: Set(options.seedWorkIDs)
             )
+            .sheetOriginDestination("addWorks")
         }
+        .sheetOriginScope()
         .sheet(isPresented: $showingSourcePicker) {
             AddQueueSourceSheet(
                 queueName: previewName,
@@ -338,6 +340,7 @@ struct NewReadingQueueSheet: View {
             ? "None selected"
             : "\(options.seedWorkIDs.count) selected")
         .accessibilityHint("Opens your library to choose works for this queue.")
+        .sheetOrigin("addWorks")
     }
 
     /// Every existing tag, then any new names typed here that are not one yet.

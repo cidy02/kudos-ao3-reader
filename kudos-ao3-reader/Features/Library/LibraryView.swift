@@ -52,8 +52,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         duoLayout.usesSingleRailActionGroup ? nil : cardZoomNamespace
     }
     @State private var filters = LibraryFilters()
-    @State private var showingNewCollection = false
-    @State private var showingEditShelves = false
+    @State private var newCollectionAsk = SheetAsk()
+    @State private var editShelvesAsk = SheetAsk()
     @State private var isChoosingImportFiles = false
     @State private var isImportingFiles = false
     @State private var importFilesProgress: String?
@@ -157,8 +157,13 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     // unable to type-check it in reasonable time (a hard build failure), not just slow.
     private var collectionsIndexDestination: some View {
         LibraryCollectionIndexView(collections: collections) {
-            showingNewCollection = true
+            newCollectionAsk.ask(from: toolbarOrigin("newCollection"))
         }
+    }
+
+    /// The Duo rail's shared toolbar group can't mark one of its buttons.
+    private func toolbarOrigin(_ id: String) -> String? {
+        duoLayout.usesSingleRailActionGroup ? nil : id
     }
 
     var body: some View {
@@ -209,9 +214,9 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     try? await Task.sleep(for: .seconds(1.5))
                     DebugLaunchRoute.applyLibrary(to: &path, collections: collections)
                     if DebugLaunchRoute.wantsSheet("libpicker") { router.panel = .libraryFilters }
-                    if DebugLaunchRoute.takeSheet("newcollection") { showingNewCollection = true }
+                    if DebugLaunchRoute.takeSheet("newcollection") { newCollectionAsk.ask(from: nil) }
                     if DebugLaunchRoute.takeSheet("libedit") || DebugLaunchRoute.takeSheet("editshelves") {
-                        showingEditShelves = true
+                        editShelvesAsk.ask(from: nil)
                     }
                     if DebugLaunchRoute.wantsSheet("bulktag") {
                         for work in works.filter({ !$0.isQueueOnlyWork }).prefix(2) {
@@ -246,16 +251,17 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 // 1bk draws a form — name, description, colour, and a Behaviour
                 // group — not the bare name alert this replaced. One sheet
                 // serves both entry points, which both flip the same flag.
-                .sheet(isPresented: $showingNewCollection) {
+                .sheet(isPresented: $newCollectionAsk.isPresented) {
                     NewCollectionSheet()
-                        .workCardZoomDestination("newCollection", in: toolbarZoomNamespace)
+                        .sheetOriginDestination(newCollectionAsk.origin)
                 }
-                .sheet(isPresented: $showingEditShelves) {
+                .sheet(isPresented: $editShelvesAsk.isPresented) {
                     LibraryEditShelvesSheet(
                         arrangement: $pageArrangement,
                         counts: shelfCounts,
                         allWorksCount: libraryHeader.workCount
                     )
+                    .sheetOriginDestination(editShelvesAsk.origin)
                 }
                 // The shelf layout lives in UserDefaults, which the folder-sync
                 // observer does not query. The notice it listens for marks the
@@ -353,6 +359,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         // pushed from it resolve the same namespace — that pairing is what the
         // zoom transition matches on.
         .environment(\.workCardTransitionNamespace, cardZoomNamespace)
+        .sheetOriginScope(cardZoomNamespace)
         .workFileImporter(
             isPresented: $isChoosingImportFiles,
             isImporting: $isImportingFiles,
@@ -508,21 +515,18 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
 
     private var dashboard: some View {
         DashboardRegionHost {
-            Group {
-                if hasSectionCache {
-                    if showsEmptyLibrary {
-                        emptyLibraryView
-                    } else {
-                        realDashboard
-                    }
+            // The section cache is usually ready one yield after the first paint.
+            DashboardTabHandoff(
+                isReady: hasSectionCache,
+                title: "Library",
+                sectionTitles: pageArrangement.sections.map(\.id.title)
+                    + (pageArrangement.buttons.isEmpty ? [] : ["Shelves"]),
+                showFilterChips: true
+            ) {
+                if showsEmptyLibrary {
+                    emptyLibraryView
                 } else {
-                    // First paint inside the progressive tab content — keep showing
-                    // skeletons until the section cache is ready (usually one yield).
-                    TabDashboardShell(
-                        sectionTitles: pageArrangement.sections.map(\.id.title)
-                            + (pageArrangement.buttons.isEmpty ? [] : ["Shelves"]),
-                        showFilterChips: true
-                    )
+                    realDashboard
                 }
             }
         }
@@ -582,7 +586,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     buttons: pageArrangement.buttons,
                     counts: shelfCounts,
                     forcesCompactColumns: true,
-                    onEdit: { showingEditShelves = true },
+                    onEdit: { editShelvesAsk.ask(from: LibraryShelfButtonGrid.editOrigin) },
                     onOpen: openShelf
                 )
                 .duoScrollAnchor("shelves")
@@ -607,7 +611,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     buttons: pageArrangement.buttons,
                     counts: shelfCounts,
                     forcesCompactColumns: isDuoSplitLandscape,
-                    onEdit: { showingEditShelves = true },
+                    onEdit: { editShelvesAsk.ask(from: LibraryShelfButtonGrid.editOrigin) },
                     onOpen: openShelf
                 )
                 .dashboardLeadingRegion()
@@ -1275,7 +1279,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                             .labelStyle(.iconOnly)
                     }
                     ToolbarIconButton(title: "New Collection", systemImage: "plus") {
-                        showingNewCollection = true
+                        newCollectionAsk.ask(from: toolbarOrigin("newCollection"))
                     }
                     .labelStyle(.iconOnly)
                     if showsMoreMenu {
@@ -1300,7 +1304,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 // alone (audit #4); adjacent items in one placement still share the pill.
                 ToolbarItem(placement: .primaryAction) {
                     ToolbarIconButton(title: "New Collection", systemImage: "plus") {
-                        showingNewCollection = true
+                        newCollectionAsk.ask(from: toolbarOrigin("newCollection"))
                     }
                     .labelStyle(.iconOnly)
                 }
@@ -1309,6 +1313,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     ToolbarItem(placement: .primaryAction) {
                         libraryMoreMenu(showsMature: showsMature, showsSelect: showsSelect, showsStatistics: showsStatistics)
                     }
+                    // Edit Shelves' row is gone by the time its sheet opens.
+                    .toolbarZoomSource("libraryMenu", in: cardZoomNamespace)
                 }
             }
         }
@@ -1317,7 +1323,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     private func libraryMoreMenu(showsMature: Bool, showsSelect: Bool, showsStatistics: Bool) -> some View {
         WorkListMoreMenu {
             Button {
-                showingEditShelves = true
+                editShelvesAsk.ask(from: toolbarOrigin("libraryMenu"))
             } label: {
                 Label("Edit Shelves", systemImage: "square.grid.2x2")
             }

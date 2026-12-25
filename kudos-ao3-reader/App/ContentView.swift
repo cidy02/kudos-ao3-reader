@@ -599,7 +599,7 @@ struct ContentView: View {
 
     /// The detail content for the selected section.
     ///
-    /// Heavy tabs (Home / Library) paint a skeleton shell first so the tab bar's
+    /// Heavy tabs (Home / Library) paint only their title first so the tab bar's
     /// Liquid Glass morph can finish; real content mounts after a short hold and
     /// then stays warm for later switches. Lighter tabs use a blank shell only.
     @ViewBuilder
@@ -607,25 +607,9 @@ struct ContentView: View {
         Group {
             switch tab {
             case .home:
-                ProgressiveTabContent(
-                    shell: .dashboard(
-                        title: "Home",
-                        sections: ["Reading Now", "Recently Updated", "Subscriptions", "Favorites"],
-                        showFilterChips: false
-                    )
-                ) {
-                    HomeView()
-                }
+                ProgressiveTabContent(shell: .titled("Home")) { HomeView() }
             case .library:
-                ProgressiveTabContent(
-                    shell: .dashboard(
-                        title: "Library",
-                        sections: ["Reading Now", "Want to Read", "Finished", "Reading Queues"],
-                        showFilterChips: true
-                    )
-                ) {
-                    LibraryView()
-                }
+                ProgressiveTabContent(shell: .titled("Library")) { LibraryView() }
             case .writing:
                 ProgressiveTabContent(shell: .blank) { WritingStudioView() }
             case .browse:
@@ -920,6 +904,28 @@ enum TabBottomAccessory {
 private final class DuoAccountPresentationBox {
     var usesInspector = false
     var presenterState = DuoAccountPresenterState()
+    private(set) var sheetOrigin: String?
+    private var sheetIsUp = false
+
+    /// Settles the origin on the turn the sheet goes up and leaves it alone after that: a
+    /// fold or a consumed route while Account is open would otherwise rebuild its page.
+    func noteSheet(isUp: Bool, origin: @autoclosure () -> String?) {
+        if isUp, !sheetIsUp { sheetOrigin = origin() }
+        sheetIsUp = isUp
+    }
+}
+
+/// What Account's sheet grows out of and closes into: Home's avatar, when it is on screen
+/// and was what asked.
+enum AccountSheetOrigin {
+    static let avatar = "account"
+
+    /// `opensRoute`: a link or a launch route asked, for a page inside Account.
+    /// `homeAtRoot`: Home shows its own toolbar, so not Select mode or a pushed page.
+    /// The Duo rail's avatar is no zoom source.
+    static func id(onRail: Bool, opensRoute: Bool, homeAtRoot: Bool) -> String? {
+        !onRail && !opensRoute && homeAtRoot ? avatar : nil
+    }
 }
 
 /// Hosts the iOS `TabView` and non-inspector Account sheet inside `duoLayoutProbe()`
@@ -986,6 +992,11 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
 
     private func accountSheetBinding() -> Binding<Bool> {
         presentationBox.usesInspector = usesAccountInspector
+        presentationBox.noteSheet(isUp: presentsAccountAsSheet, origin: AccountSheetOrigin.id(
+            onRail: duoLayout.hasVerticalBar,
+            opensRoute: router.pendingAccountRoute != nil,
+            homeAtRoot: router.isHomeReadyForAccountInspector
+        ))
         let box = presentationBox
         return Binding<Bool>(
             get: { presentsAccountAsSheet },
@@ -1090,8 +1101,9 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
             AccountView()
                 .overlay(alignment: .bottom) { UndoToastOverlay() }
                 .duoAccountSheetSizing(isFormSheet: accountPresentation == .formSheet)
-                // The Duo rail's avatar is no zoom source.
-                .workCardZoomDestination("account", in: duoLayout.hasVerticalBar ? nil : accountZoom)
+                .workCardZoomDestination(
+                    AccountSheetOrigin.avatar, in: presentationBox.sheetOrigin == nil ? nil : accountZoom
+                )
         }
         .onChange(of: router.selection) { _, selection in
             // Switching tabs from the live rail while Account's inspector is open

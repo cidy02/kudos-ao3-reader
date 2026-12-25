@@ -592,24 +592,6 @@ struct InsightsOptionsSheet: View {
             .onChange(of: countReadAloud) { _, _ in notifyOptionChange() }
             .onChange(of: askAboutUntouched) { _, _ in notifyOptionChange() }
             .onChange(of: untouchedDays) { _, _ in notifyOptionChange() }
-            .confirmationDialog(
-                "Export Reading History",
-                isPresented: $showingExportFormatDialog,
-                titleVisibility: .visible
-            ) {
-                Button("Export as CSV") {
-                    exportHistory(format: .csv)
-                }
-                Button("Export as JSON") {
-                    exportHistory(format: .json)
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(
-                    "CSV saves one row per sitting and work status. "
-                        + "JSON saves sittings, statuses, reasons and notes."
-                )
-            }
             .alert(
                 resetAlertCopy.title,
                 isPresented: $showingResetAlert
@@ -821,6 +803,24 @@ struct InsightsOptionsSheet: View {
                 }
             }
             .accessibilityHint("Choose CSV or JSON format to share")
+            .confirmationDialog(
+                "Export Reading History",
+                isPresented: $showingExportFormatDialog,
+                titleVisibility: .visible
+            ) {
+                Button("Export as CSV") {
+                    exportHistory(format: .csv)
+                }
+                Button("Export as JSON") {
+                    exportHistory(format: .json)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    "CSV saves one row per sitting and work status. "
+                        + "JSON saves sittings, statuses, reasons and notes."
+                )
+            }
 
             Button(role: .destructive) {
                 resetCounts = InsightsExportService.resetCounts(

@@ -771,6 +771,8 @@ struct QueuePageHeader<FilterRail: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Add tag to queue")
+            // What the queue page's tag sheet grows out of.
+            .sheetOrigin("queueTags")
         }
     }
 }
@@ -824,8 +826,7 @@ struct QueueHeaderDetails<FilterRail: View>: View {
             SubjectPillRail(
                 options: QueueQuickFilter.allCases,
                 title: { "\($0.title) \((counts[$0] ?? 0).compactCount)" },
-                selection: $quickFilter,
-                palette: palette
+                selection: $quickFilter
             )
             .padding(.horizontal, SubjectMetrics.gutter)
             filterRail()

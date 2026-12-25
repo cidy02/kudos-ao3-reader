@@ -89,9 +89,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     @Environment(\.accountZoomNamespace) private var accountZoomNamespace
     @State private var subscriptions: [AO3WorkSummary] = []
     @State private var accountAvatarURL: URL?
-    /// True only while the remote subscriptions request is actually in flight, so the
-    /// carousel can show cover skeletons instead of briefly flashing its empty state.
-    @State private var isLoadingSubscriptions = false
+    /// This session's subscriptions have loaded or failed once. Until then the section
+    /// shows its skeleton, not an empty state nobody has checked.
+    @State private var hasSubscriptionsAnswer = false
+    @State private var subscriptionsHandoff = LoadingHandoffModel()
+    @State private var subscriptionsPacing = AO3PacingWaitToken()
     /// The size AO3's pagination gave the last successful load, taken from
     /// `AO3AccountListCountsCache` at that moment so the header count cannot
     /// outlive (or predate) the cards it describes.
@@ -99,7 +101,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     /// The first load failed and nothing was ever shown. Keeps the empty state
     /// from telling a signed-in reader they are not subscribed to anything.
     @State private var subscriptionsLoadFailed = false
-    @State private var showingNewQueue = false
+    /// A refresh failed over a list that is still on screen; the reason, for its notice.
+    @State private var subscriptionsRefreshFailure: String?
+    @State private var subscriptionsRetryTask: Task<Void, Never>?
+    @State private var newQueueAsk = SheetAsk()
     @State private var newQueueName = ""
     /// 1j's colour swatch for the queue being created.
     @State private var newQueueHue: Double?
@@ -281,51 +286,49 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
 
     private var homeNavigationStack: some View {
         AO3SeriesNavigationStack(path: $path) {
-            Group {
-                if hasSectionCache {
-                    DashboardRegionHost {
-                        ScrollViewReader { proxy in
-                            DuoFoldAdaptiveScrollHost(
-                                onRefresh: { await refreshHome() },
-                                allowsSplit: !dynamicTypeSize.isAccessibilitySize
-                            ) {
-                                duoLeadingHomeSections
-                            } trailing: {
-                                duoTrailingHomeSections
-                            } fallback: {
-                                statsLine
-                                    .duoScrollAnchor("stats")
-                                resumeSection
-                                    .duoScrollAnchor("resume")
-                                subscriptionsSection
-                                    .duoScrollAnchor("subscriptions")
-                                newChaptersSection
-                                    .duoScrollAnchor("chapters")
-                                readingQueuesSection()
-                                    .duoScrollAnchor("queues")
-                                pinnedCollectionShelves
-                            }
-                            #if os(iOS)
-                            .task { await mailDriver.refreshIfNeeded() }
-                            #endif
-                            .scrollAwayTopChrome()
-                            #if DEBUG
-                            .task {
-                                guard let anchor = DebugLaunchRoute.homeAnchor else { return }
-                                try? await Task.sleep(for: .seconds(1.5))
-                                proxy.scrollTo(anchor, anchor: .top)
-                            }
-                            #endif
+            DashboardTabHandoff(
+                isReady: hasSectionCache,
+                title: "Home",
+                sectionTitles: [
+                    HomeBoardCopy.alsoReadingTitle, "Subscriptions", "New Chapters",
+                    HomeBoardCopy.queuesTitle
+                ],
+                showsResumeHero: true
+            ) {
+                DashboardRegionHost {
+                    ScrollViewReader { proxy in
+                        DuoFoldAdaptiveScrollHost(
+                            onRefresh: { await refreshHome() },
+                            allowsSplit: !dynamicTypeSize.isAccessibilitySize
+                        ) {
+                            duoLeadingHomeSections
+                        } trailing: {
+                            duoTrailingHomeSections
+                        } fallback: {
+                            statsLine
+                                .duoScrollAnchor("stats")
+                            resumeSection
+                                .duoScrollAnchor("resume")
+                            subscriptionsSection
+                                .duoScrollAnchor("subscriptions")
+                            newChaptersSection
+                                .duoScrollAnchor("chapters")
+                            readingQueuesSection()
+                                .duoScrollAnchor("queues")
+                            pinnedCollectionShelves
                         }
+                        #if os(iOS)
+                        .task { await mailDriver.refreshIfNeeded() }
+                        #endif
+                        .scrollAwayTopChrome()
+                        #if DEBUG
+                        .task {
+                            guard let anchor = DebugLaunchRoute.homeAnchor else { return }
+                            try? await Task.sleep(for: .seconds(1.5))
+                            proxy.scrollTo(anchor, anchor: .top)
+                        }
+                        #endif
                     }
-                } else {
-                    TabDashboardShell(
-                        sectionTitles: [
-                            HomeBoardCopy.alsoReadingTitle, "Subscriptions", "New Chapters",
-                            HomeBoardCopy.queuesTitle
-                        ],
-                        showsResumeHero: true
-                    )
                 }
             }
             .padding(.trailing, isShowingAccountInspector ? (accountInspectorGeometry?.foldHalfWidth ?? 0) : 0)
@@ -419,6 +422,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 }
                 .onDisappear {
                     isHomeVisible = false
+                    subscriptionsRetryTask?.cancel()
                     cancelHomeTagCheck()
                 }
                 .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
@@ -538,7 +542,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             // 2026-10-01): the top chrome holds the create action.
                             AnyView(ToolbarIconButton(title: "New Queue", systemImage: "plus") {
                                 newQueueName = ""
-                                showingNewQueue = true
+                                newQueueAsk.ask(from: "newQueue")
                             }),
                             (!allLocalSectionWorks.isEmpty || hasMature)
                                 ? AnyView(WorkListMoreMenu {
@@ -569,7 +573,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 // organizer and the browser were migrated to it and Home was not, so
                 // Home quietly missed 1j's colour swatches when they landed. One
                 // sheet, three entry points.
-                .sheet(isPresented: $showingNewQueue) {
+                .sheet(isPresented: $newQueueAsk.isPresented) {
                     NewReadingQueueSheet(
                         name: $newQueueName,
                         hue: $newQueueHue,
@@ -577,16 +581,15 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         onCancel: {
                             newQueueName = ""
                             newQueueHue = nil
-                            showingNewQueue = false
+                            newQueueAsk.isPresented = false
                         }
                     )
-                    // Grows out of the toolbar's + (audit #4).
-                    // On the Duo, New Queue sits in its section, not the toolbar.
-                    .workCardZoomDestination(
-                        "newQueue", in: duoLayout.hidesHomeSecondaryToolbarActions ? nil : cardZoomNamespace
-                    )
+                    // Grows out of the toolbar's + (audit #4), or on the Duo out of the
+                    // Reading Queues header, which holds New Queue there.
+                    .sheetOriginDestination(newQueueAsk.origin)
                 }
         }
+        .sheetOriginScope(cardZoomNamespace)
         // Declared on the stack itself so the cards inside it and the screens
         // pushed from it resolve the same namespace — that pairing is what the
         // zoom transition matches on.
@@ -1024,10 +1027,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     : (duoLayout.hidesHomeSecondaryToolbarActions
                         ? {
                             newQueueName = ""
-                            showingNewQueue = true
+                            newQueueAsk.ask(from: "queuesHeader")
                         }
                         : nil)
             )
+            .sheetOrigin("queuesHeader")
             .dashboardLeadingRegion()
 
             if customQueues.isEmpty {
@@ -1090,7 +1094,6 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     }
 
     private var subscriptionsSection: some View {
-        let showSkeleton = isLoadingSubscriptions && subscriptions.isEmpty
         let merged = CanonicalWorkMerge.remoteLed(
             remote: subscriptions,
             localLibrary: works
@@ -1098,9 +1101,6 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let visibleEntries = merged.filter {
             !gate.isHidden($0, enabled: hideMature, mode: matureMode)
         }
-        let totalCount = showSkeleton
-            ? nil
-            : HomeSubscriptionsCount.itemCount(shown: visibleEntries.count, recorded: subscriptionsListCount)
         let limit = HomeBoardCopy.subscriptionVisibleRowLimit
         let visibleRows = Array(visibleEntries.prefix(limit))
         // Owner, canvas 2026-11-08: "update this section to look like subscriptions do
@@ -1115,6 +1115,16 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let updates = visible.updates
         let adultRatings = visible.adultRatingsByWork
         let updateRows = Array(updates.prefix(limit))
+        let rowCount = updateRows.isEmpty ? visibleRows.count : updateRows.count
+        let handoff = subscriptionsHandoff
+        let phase = HomeSubscriptionsHandoff.phase(
+            isLoggedIn: auth.isLoggedIn, hasRows: rowCount > 0,
+            hasAnswer: hasSubscriptionsAnswer, loadFailed: subscriptionsLoadFailed
+        )
+        let totalCount = phase == .loading
+            ? nil
+            : HomeSubscriptionsCount.itemCount(shown: visibleEntries.count, recorded: subscriptionsListCount)
+        let skeletonCount = HomeSubscriptionsHandoff.skeletonCount()
 
         return VStack(alignment: .leading, spacing: 4) {
             SectionRuleHeader(
@@ -1138,8 +1148,20 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             )
             .dashboardLeadingRegion()
 
-            if !updateRows.isEmpty {
-                VStack(spacing: 0) {
+            // The rows on screen are older than the reader asked for.
+            if let failure = HomeSubscriptionsHandoff.refreshNotice(
+                failure: subscriptionsRefreshFailure, rowCount: rowCount
+            ) {
+                RefreshFailedNotice(
+                    title: "Couldn't refresh subscriptions", message: failure, retry: retrySubscriptions
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 4)
+                .dashboardLeadingRegion()
+            }
+
+            VStack(spacing: 0) {
+                if !updateRows.isEmpty {
                     ForEach(Array(updateRows.enumerated()), id: \.element.id) { index, update in
                         WaitingRow(
                             update: update,
@@ -1151,62 +1173,99 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             adultRatingsByWork: adultRatings
                         )
                         .padding(.horizontal, 16)
+                        .handoffRow(handoff, phase: phase, index: index, count: skeletonCount) {
+                            subscriptionSkeleton(at: index)
+                        }
                     }
 
                     if updates.count > limit {
-                        Divider()
-                            .padding(.leading, newChapterRowInset)
-                        ListMoreRow(
-                            count: updates.count - limit,
-                            sectionTitle: "Subscriptions",
-                            leadingInset: newChapterRowInset,
+                        subscriptionsMoreRow(
+                            hidden: updates.count - limit,
                             label: HomeBoardCopy.moreUpdatesLabel(updates.count - limit),
-                            action: { path.append(SubscriptionsRoute(tab: .waiting)) }
+                            tab: .waiting
                         )
+                        .handoffRow(handoff, phase: phase, index: limit, count: skeletonCount) { EmptyView() }
                     }
-                }
-                .dashboardLeadingRegion()
-            } else if showSkeleton {
-                VStack(spacing: 8) {
-                    ForEach(0 ..< 2, id: \.self) { _ in
-                        AO3WorkRowSkeleton()
-                            .padding(.horizontal, 16)
-                    }
-                }
-                .dashboardLeadingRegion()
-            } else if visibleEntries.isEmpty {
-                SectionEmptyState(
-                    message: HomeSubscriptionsCopy.emptyMessage(
-                        isLoggedIn: auth.isLoggedIn,
-                        loadFailed: subscriptionsLoadFailed
-                    ),
-                    systemImage: "bell"
-                )
-                .padding(.horizontal, 16)
-                .dashboardLeadingRegion()
-            } else {
-                VStack(spacing: 0) {
+                } else if !visibleRows.isEmpty {
                     ForEach(Array(visibleRows.enumerated()), id: \.element.id) { index, entry in
-                        if index > 0 {
-                            Divider()
-                                .padding(.leading, newChapterRowInset)
+                        VStack(spacing: 0) {
+                            if index > 0 {
+                                Divider()
+                                    .padding(.leading, newChapterRowInset)
+                            }
+                            subscriptionRow(entry)
                         }
-                        subscriptionRow(entry)
+                        .handoffRow(handoff, phase: phase, index: index, count: skeletonCount) {
+                            subscriptionSkeleton(at: index)
+                        }
                     }
 
                     if visibleEntries.count > limit {
-                        Divider()
-                            .padding(.leading, newChapterRowInset)
-                        ListMoreRow(
-                            count: visibleEntries.count - limit,
-                            sectionTitle: "Subscriptions",
-                            leadingInset: newChapterRowInset,
-                            action: { path.append(SubscriptionsRoute(tab: .following)) }
+                        subscriptionsMoreRow(hidden: visibleEntries.count - limit, label: nil, tab: .following)
+                            .handoffRow(handoff, phase: phase, index: limit, count: skeletonCount) { EmptyView() }
+                    }
+                } else if phase != .loading {
+                    VStack(alignment: .leading, spacing: 0) {
+                        SectionEmptyState(
+                            message: HomeSubscriptionsCopy.emptyMessage(
+                                isLoggedIn: auth.isLoggedIn,
+                                loadFailed: subscriptionsLoadFailed
+                            ),
+                            systemImage: "bell"
                         )
+                        if phase == .failed {
+                            Button("Try Again", action: retrySubscriptions)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.accentInk)
+                                .buttonStyle(.borderless)
+                                .minimumHitTarget()
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .handoffRow(handoff, phase: phase, index: 0, count: skeletonCount) {
+                        subscriptionSkeleton(at: 0)
                     }
                 }
-                .dashboardLeadingRegion()
+
+                HomeSubscriptionsSkeletonRows(
+                    handoff: handoff, phase: phase, count: skeletonCount, landed: max(rowCount, 1)
+                ) { subscriptionSkeleton(at: $0) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .dashboardLeadingRegion()
+            // One view in a scroll view, not a List section, so the driver runs once here.
+            // Home's primary content is Resume: this section is never announced.
+            .loadingHandoff(
+                handoff, phase: phase, sectionName: "Subscriptions",
+                waitingOnAO3: subscriptionsPacing.isWaiting, announces: false,
+                // A signed-out visit says nothing about how long the list is.
+                countKey: auth.isLoggedIn ? HomeSubscriptionsHandoff.countKey : nil,
+                rowCount: rowCount, refreshWaiting: { subscriptionsPacing.refresh() }
+            )
+        }
+    }
+
+    private func subscriptionsMoreRow(hidden: Int, label: String?, tab: SubscriptionsView.Tab) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+                .padding(.leading, newChapterRowInset)
+            ListMoreRow(
+                count: hidden,
+                sectionTitle: "Subscriptions",
+                leadingInset: newChapterRowInset,
+                label: label,
+                action: { path.append(SubscriptionsRoute(tab: tab)) }
+            )
+        }
+    }
+
+    private func subscriptionSkeleton(at index: Int) -> some View {
+        VStack(spacing: 0) {
+            if index > 0 {
+                Divider()
+                    .padding(.leading, newChapterRowInset)
+            }
+            HomeUpdateRowSkeleton()
         }
     }
 
@@ -1230,28 +1289,33 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         subscriptions[index] = enriched
     }
 
+    private func retrySubscriptions() {
+        subscriptionsRetryTask?.cancel()
+        subscriptionsRetryTask = Task { await loadSubscriptions() }
+    }
+
     private func loadSubscriptions() async {
-        // No request happens when signed out (accountWorks early-returns), so don't
-        // raise the loading flag — the signed-out empty state should show immediately.
+        // No request happens when signed out (accountWorks early-returns), so the
+        // signed-out empty state shows immediately. The next session starts unanswered.
         guard auth.isLoggedIn else {
             subscriptions = []
             subscriptionsListCount = nil
             subscriptionsLoadFailed = false
-            isLoadingSubscriptions = false
+            subscriptionsRefreshFailure = nil
+            hasSubscriptionsAnswer = false
             return
         }
-        isLoadingSubscriptions = true
         // Whose list this is. An answer that arrives after Sign Out (the task is cancelled,
         // but an await that already has its value still returns it) used to put the
         // signed-out reader's Home back under the account's private list (audit A19-5).
         let generation = auth.sessionGeneration
         do {
-            let loaded = try await auth.accountSubscriptions()
+            let loaded = try await subscriptionsPacing.scoped { try await auth.accountSubscriptions() }
             guard !Task.isCancelled, auth.isLoggedIn, auth.sessionGeneration == generation else {
                 // Not this session's answer. Signed out: the signed-out pass clears the shelf.
                 // Still signed in (Verify Session moved the session on): nothing else would
-                // ask again, and the skeleton stayed up for good (audit A20-6).
-                isLoadingSubscriptions = false
+                // ask again, and the skeleton stayed up for good (audit A20-6). A cancelled
+                // first load is asked again when Home comes back or the session changes.
                 if !Task.isCancelled, auth.isLoggedIn { await loadSubscriptions() }
                 return
             }
@@ -1261,17 +1325,23 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
             )
             subscriptionsLoadFailed = false
+            subscriptionsRefreshFailure = nil
+            hasSubscriptionsAnswer = true
         } catch {
             // A refresh failure (network, rate limit, expired session) must not wipe
             // out a previously successful fetch — keep showing what's already there.
             // With nothing to show, the empty state says the load failed instead —
             // unless the task was cancelled (sign-out, tab switch), which is no failure.
-            if subscriptions.isEmpty, !Task.isCancelled { subscriptionsLoadFailed = true }
+            if !Task.isCancelled {
+                subscriptionsLoadFailed = subscriptions.isEmpty
+                // Kept either way: updates from mail can be on screen without the account's list.
+                subscriptionsRefreshFailure = UserFacingError.message(for: error)
+                hasSubscriptionsAnswer = true
+            }
             Log.network.notice(
                 "Subscriptions refresh failed: \(UserFacingError.message(for: error), privacy: .public)"
             )
         }
-        isLoadingSubscriptions = false
     }
 
     private var mailCoveredWorkIDs: Set<Int> {
@@ -1384,7 +1454,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         }
         newQueueName = ""
         newQueueHue = nil
-        showingNewQueue = false
+        newQueueAsk.isPresented = false
         return true
     }
 
