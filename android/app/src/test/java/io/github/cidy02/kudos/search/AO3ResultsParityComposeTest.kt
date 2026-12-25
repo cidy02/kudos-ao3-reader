@@ -52,6 +52,8 @@ import io.github.cidy02.kudos.ui.components.WORK_STATUS_TRAY_TAG
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
+import io.github.cidy02.kudos.testing.IdlingRoomExecutor
+import io.github.cidy02.kudos.testing.onExecutor
 import io.github.cidy02.kudos.works.WorkIdentityIndexInstance
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
@@ -255,7 +257,13 @@ class AO3ResultsParityComposeTest {
         val requests = CopyOnWriteArrayList<Int>()
         val repository = AO3BrowseRepository(client = fixtureClient(requests, fandom = true))
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java).build()
+        // TEST-FLAKES-3: the database runs on its own executor, which the Compose rule waits for, so
+        // the screen's library reads finish before the database closes under them ("connection
+        // pool has been closed", LESSONS.md flaky list).
+        val roomExecutor = IdlingRoomExecutor()
+        val database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java)
+            .onExecutor(roomExecutor).build()
+        compose.registerIdlingResource(roomExecutor)
         val library = WorkRepository(database, WorkFileStore(context.cacheDir.toPath()))
         val chrome = PushedShellChrome()
         try {
@@ -284,7 +292,14 @@ class AO3ResultsParityComposeTest {
             waitFor("21–40 of 60 works on AO3")
             assertEquals(listOf(1, 2), requests.toList())
         } finally {
+            // Drain the executor before closing: the screen's library flow runs on Dispatchers.IO
+            // until its query reaches Room's executor, so waitForIdle can return just before a
+            // query starts. After shutdown, running work finishes and later queries are rejected
+            // (their coroutine is cancelled), so none can start under close().
+            compose.waitForIdle()
+            roomExecutor.shutdown()
             database.close()
+            compose.unregisterIdlingResource(roomExecutor)
         }
     }
 
