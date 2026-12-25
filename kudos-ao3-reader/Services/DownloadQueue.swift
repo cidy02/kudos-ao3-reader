@@ -384,6 +384,9 @@ final class DownloadQueue {
         var requeuedAfterHold = Set<Int>()
         // As a bulk run: refused downloads in a row (a challenge page on every one) stop it.
         var refusalsInARow = 0
+        // For the end notice: works that failed without stopping the run.
+        var savedThisRun = 0
+        var failedThisRun = 0
         while items.contains(where: { $0.status == .queued }) {
             // A 429 holds every request for a while. Wait it out rather than fail
             // each item that is left. The list can change while waiting (a cancel),
@@ -527,6 +530,7 @@ final class DownloadQueue {
                 setFraction(1, for: token)
                 try? await Task.sleep(for: .milliseconds(300))
                 if let current = self.index(of: id) { items[current].status = .done }
+                savedThisRun += 1
                 refusalsInARow = 0
             } catch {
                 if case AO3Error.rateLimited = error, await AO3Client.shared.rateLimitHoldRemaining != nil,
@@ -540,6 +544,7 @@ final class DownloadQueue {
                 if let current = self.index(of: id) {
                     items[current].status = error is CancellationError ? .skipped : .failed
                 }
+                if !(error is CancellationError) { failedThisRun += 1 }
                 // The download-menu path stops the run when AO3 pushes back or the phone
                 // is offline, as every run over many works does (DESIGN.md).
                 if case .refused? = error as? AO3DownloadPlan.PlanError {
@@ -568,6 +573,13 @@ final class DownloadQueue {
                     )
                 }
             }
+        }
+        // A run that didn't stop still says which works didn't come (they leave no
+        // record behind, so nothing else would show it).
+        if usesDownloadMenu, stopNotice == nil, failedThisRun > 0 {
+            stopNotice = WorkDownload.failedNotice(saved: savedThisRun, failed: failedThisRun)
+                + " Works for registered users, or with downloads off, can be downloaded one at a time "
+                + "from Work Details."
         }
         Log.library.info("Download queue finished: \(self.finishedCount) processed, \(self.failedCount) failed")
     }

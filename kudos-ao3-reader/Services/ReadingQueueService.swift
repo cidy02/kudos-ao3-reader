@@ -19,6 +19,8 @@ enum ReadingQueueService {
         /// Still on AO3 (its page loads) but AO3 served no EPUB. T-684.
         var downloadUnavailable = 0
         var cancelled = 0
+        /// Why the run stopped early (AO3 pushed back), counted with `failed`.
+        var stopReason: String?
 
         var completed: Int {
             preserved + alreadyPreserved + skipped + failed + unavailable + downloadUnavailable + cancelled
@@ -1216,6 +1218,7 @@ enum ReadingQueueService {
                     // AO3 asked the app to wait: no request until the hold ends.
                     if isLive, await AO3Client.shared.rateLimitHoldRemaining != nil {
                         result.failed += max(0, result.total - result.completed)
+                        result.stopReason = WorkDownload.runStopReason(AO3Error.rateLimited(retryAfter: nil))
                         progress?(result)
                         break
                     }
@@ -1262,6 +1265,7 @@ enum ReadingQueueService {
             // still count as such while AO3's hold runs.
             if isLive, await AO3Client.shared.rateLimitHoldRemaining != nil {
                 result.failed += max(0, result.total - result.completed)
+                result.stopReason = WorkDownload.runStopReason(AO3Error.rateLimited(retryAfter: nil))
                 progress?(result)
                 break
             }
@@ -1308,6 +1312,7 @@ enum ReadingQueueService {
                 result.failed += 1
                 if isLive, !WorkDownload.bulkDownloadContinues(after: error) {
                     result.failed += max(0, result.total - result.completed)
+                    result.stopReason = WorkDownload.runStopReason(error)
                     progress?(result)
                     break
                 }

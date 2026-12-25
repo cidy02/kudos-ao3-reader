@@ -230,7 +230,8 @@ struct WorkCoverCard: View {
     private var metaLine: String? {
         if metadataStyle == .downloaded {
             let date = work.downloadedAt?.formatted(.dateTime.month(.abbreviated).day())
-            let values = try? work.fileURL.resourceValues(forKeys: [.fileSizeKey])
+            let copyURL = WorkDetailPresentation.localCopy(for: work)?.url ?? work.fileURL
+            let values = try? copyURL.resourceValues(forKeys: [.fileSizeKey])
             let size = values?.fileSize.map { LocalStorageFootprint.formatted(bytes: Int64($0)) }
             return WorkCoverMetadata.line(
                 style: .downloaded,

@@ -405,6 +405,10 @@ struct AO3SeriesDetailView: View {
                 progress: { preserveStatus = "Preserving series \($0.completed) of \($0.total)…" }
             )
             let parts = result.summaryParts(verb: "preserved")
+            if let reason = result.stopReason {
+                preserveStatus = "Series preservation stopped: " + parts.joined(separator: ", ") + ". " + reason
+                return
+            }
             preserveStatus = result.cancelled > 0
                 ? "Series preservation cancelled. Preserved \(result.preserved)."
                 : result.total == 0 ? "No series works were found."

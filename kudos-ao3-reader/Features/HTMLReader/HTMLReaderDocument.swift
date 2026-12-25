@@ -102,10 +102,14 @@ nonisolated enum HTMLReaderDocument {
             next.runs = []
             next.continuesListItem = block.continuesListItem || !block.prefix.isEmpty
             for run in block.runs {
-                for (offset, line) in run.text.components(separatedBy: "\u{2028}").enumerated() {
+                let lines = run.text.components(separatedBy: "\u{2028}")
+                for (offset, line) in lines.enumerated() {
                     var text = line
                     if offset > 0 {
-                        if size >= limit / 4, line.isEmpty || size >= limit {
+                        // A blank line (not just a break that ends a styled run), or the
+                        // next line would not fit.
+                        let blankLine = line.isEmpty && offset < lines.count - 1
+                        if size >= limit / 4, blankLine || size + line.utf16.count + 1 > limit {
                             blocks.append(current)
                             current = next
                             size = 0

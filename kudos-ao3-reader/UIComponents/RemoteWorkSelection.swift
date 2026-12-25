@@ -534,6 +534,11 @@ final class RemoteWorkSelectionController {
             )
         }
         guard missed > 0 else { return nil }
+        // Leaving this screen stops the run: that, not AO3, is why the rest didn't come.
+        if outcome.stoppedBy is CancellationError {
+            return "Downloads stopped when you left this screen. \(selected.count - missed) of "
+                + "\(selected.count) works were downloaded."
+        }
         return missed == selected.count
             ? "Couldn't download the selected works. They may be for registered users, or have downloads off."
             : "Couldn't download \(missed) of \(selected.count) works."

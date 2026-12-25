@@ -477,6 +477,8 @@ enum WorkReaderPreparation {
             work.legacyReaderProgress = nil
         }
         await AO3EPUBChapterWordCounter.populate(for: work)
+        // As an EPUB import does, and as the HTML branch does: the first copy's date.
+        if AO3HTMLLibraryGate.isEnabled, work.downloadedAt == nil { work.downloadedAt = Date() }
         work.markModified()
         try context.save()
     }
@@ -561,7 +563,11 @@ enum WorkReaderPreparation {
         guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
         let workUUID = work.id
         let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
-        let chapterCount = try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
+        // The EPUB's place, counted against the EPUB's own chapters.
+        let epubChapters = work.knownChapterCount > 0 ? work.knownChapterCount : nil
+        let chapterCount = try await AO3HTMLLibraryStore.install(
+            data, updatedAt: updatedAt, for: work, seedingFromChapters: epubChapters
+        )
         guard work.modelContext != nil, !work.isPendingDeletion else {
             if !hadCopy || work.modelContext == nil { AO3HTMLLibraryStore.removeCopy(forWorkID: workUUID) }
             throw CancellationError()

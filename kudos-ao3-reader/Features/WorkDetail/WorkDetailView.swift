@@ -1686,6 +1686,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         if parts.isEmpty {
             return "Series works are already preserved for later."
         }
+        if let reason = result.stopReason {
+            return "Series preservation stopped: " + parts.joined(separator: ", ") + ". " + reason
+        }
         return "Series preservation complete: " + parts.joined(separator: ", ") + "."
     }
 

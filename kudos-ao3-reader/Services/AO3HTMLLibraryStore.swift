@@ -111,7 +111,11 @@ enum AO3HTMLLibraryStore {
     /// readable chapter writes nothing and keeps any earlier copy.
     /// Returns how many chapters the new copy holds.
     @discardableResult
-    static func install(_ data: Data, updatedAt: Int64, for work: SavedWork) async throws -> Int {
+    /// `seedingFromChapters`: how many chapters the EPUB whose place seeds the copy
+    /// had, when that differs from the copy's (an Update that brings new chapters).
+    static func install(
+        _ data: Data, updatedAt: Int64, for work: SavedWork, seedingFromChapters: Int? = nil
+    ) async throws -> Int {
         // Read the model before the wait: the work can be deleted while the file is written.
         let workUUID = work.id
         let destination = htmlURL(for: work)
@@ -130,7 +134,20 @@ enum AO3HTMLLibraryStore {
         if !hadCopy {
             // An EPUB place (from another device, or a freed EPUB) carries over by its
             // chapter, so the first HTML open goes on from there, not chapter 1.
-            setProgress(seededPlace(from: work, chapterCount: file.chapterIndex.count), forWorkID: workUUID)
+            let count = file.chapterIndex.count
+            var seeded = seededPlace(from: work, chapterCount: seedingFromChapters ?? count)
+            if let old = seedingFromChapters, var place = seeded {
+                place.chapterCount = count
+                // The end of the EPUB's last chapter: the top of the first new one.
+                if place.chapterNumber == old, place.fraction >= 1, count > old {
+                    place = Progress(
+                        chapter: place.chapter, fraction: 0, readAt: nil, chapterNumber: nil,
+                        chapterCount: count, chaptersBefore: old
+                    )
+                }
+                seeded = place
+            }
+            setProgress(seeded, forWorkID: workUUID)
         } else if var place = cachedProgress(workUUID), !file.chapterIndex.isEmpty,
                   place.chapterCount != nil, place.chapterCount != file.chapterIndex.count {
             let count = file.chapterIndex.count
