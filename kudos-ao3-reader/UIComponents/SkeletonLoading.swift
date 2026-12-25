@@ -306,6 +306,8 @@ struct FollowedEntityRowSkeleton: View {
     var titleWidth: CGFloat = 180
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .headline) private var titleHeight: CGFloat = 15
+    @ScaledMetric(relativeTo: .footnote) private var subtitleHeight: CGFloat = 11
 
     var body: some View {
         let avatarSize: CGFloat = isCircle ? 40 : 36
@@ -315,17 +317,20 @@ struct FollowedEntityRowSkeleton: View {
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
             SkeletonBlock(height: avatarSize, width: avatarSize, cornerRadius: cornerRadius)
-            VStack(alignment: .leading, spacing: 6) {
-                SkeletonTextLine(height: 16, width: titleWidth)
+                .skeletonShimmer()
+            VStack(alignment: .leading, spacing: 2) {
+                SkeletonWaitingSlot {
+                    SkeletonLineBox(font: .headline, height: titleHeight, width: titleWidth)
+                }
                 if showsSubtitle {
-                    SkeletonTextLine(height: 12, width: 120)
+                    SkeletonLineBox(font: .footnote, height: subtitleHeight, width: 120)
+                        .skeletonShimmer()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .skeletonShimmer()
     }
 }
 

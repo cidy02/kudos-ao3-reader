@@ -34,6 +34,9 @@ struct FollowingListView: View {
     var onLoadMoreWorks: (() -> Void)?
     var onLoadMoreSeries: (() -> Void)?
     var onLoadMoreAuthors: (() -> Void)?
+    /// A reload failed and these rows are the ones from before it.
+    var refreshError: String?
+    var onRetryRefresh: (() -> Void)?
 
     @Environment(AO3AuthService.self) private var auth
     @State private var sort = Sort.title
@@ -96,6 +99,14 @@ struct FollowingListView: View {
         let hasVisibleRows = scope == .works ? !visible.isEmpty : (scope == .tidyUp ? !cannotNotify.isEmpty : false)
         List {
             Group {
+                if let refreshError, let onRetryRefresh {
+                    Section {
+                        RefreshFailedNotice(message: refreshError, retry: onRetryRefresh)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                            .listRowSeparator(.hidden)
+                    }
+                }
+
                 if isWorksScope, let sourceNote {
                     Section {
                         Text(sourceNote)
@@ -444,7 +455,8 @@ struct FollowingListView: View {
     }
 }
 
-private struct FollowedNameRow: View {
+/// A followed series or author. `FollowedEntityRowSkeleton` stands in for it.
+struct FollowedNameRow: View {
     enum LeadingStyle {
         case seriesTile
         case authorAvatar(name: String)
