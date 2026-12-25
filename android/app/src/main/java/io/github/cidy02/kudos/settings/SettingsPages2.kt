@@ -522,10 +522,10 @@ internal fun ReaderFontSection(
                         }.value
                     }
                 }
-                val chosen = fontId == option.id
+                val chosen = option.isChosen(fontId)
                 Row(
                     Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
-                        .clickable { onSelect(option.id) }
+                        .clickable { onSelect(option.idToStore(fontId)) }
                         .semantics { selected = chosen }
                         .padding(start = 13.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -589,6 +589,7 @@ internal fun ReaderFontSection(
                 }
             )
         }
+        ReaderFontsFootnote()
         if (fontStatus != null) {
             Text(
                 text = fontStatus!!,
@@ -601,6 +602,15 @@ internal fun ReaderFontSection(
 }
 
 /** Same platform family the reader uses for each existing portable font ID. */
+/**
+ * READ-14: Android doesn't have Apple's fonts, so the built-in rows are Android's families; this
+ * says which Apple font reads as which (Android only: iOS lists the fonts themselves).
+ */
+@Composable
+internal fun ReaderFontsFootnote() {
+    SettingsFootnote(ReaderFontCatalog.ANDROID_FONTS_FOOTNOTE)
+}
+
 internal fun settingsBuiltInFontFamily(id: String): FontFamily = when (ReaderSettingsMapper.BUILT_IN_GENERIC_FAMILY[id]) {
     "serif" -> FontFamily.Serif
     "sans-serif" -> FontFamily.SansSerif

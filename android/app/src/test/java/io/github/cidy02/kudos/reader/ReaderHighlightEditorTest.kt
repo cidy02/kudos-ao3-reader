@@ -359,7 +359,8 @@ class ReaderHighlightEditorTest {
             it.preferences.fontFamily == "serif" && it.preferences.fontSizePercent == 150 }
         val declarations = reading().preferences.fontDeclarations
         settings.resetReaderTheme()
-        awaitReading { it.preferences.lineHeight == 1.65 && !it.preferences.bold && it.preferences.fontFamily == null }
+        // READ-14: System reads as Android's system sans-serif, as iOS always applies its system font.
+        awaitReading { it.preferences.lineHeight == 1.65 && !it.preferences.bold && it.preferences.fontFamily == "sans-serif" }
         assertEquals(150, reading().preferences.fontSizePercent)
         assertEquals(declarations, reading().preferences.fontDeclarations)
         assertEquals(annotation.id, reading().highlights.single().id)

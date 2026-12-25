@@ -152,16 +152,17 @@ internal fun CustomizeThemeContent(
                 }
                 if (choosingFont) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                        SettingsSection(label = "Font", footnote = null) {
+                        SettingsSection(label = "Font", footnote = ReaderFontCatalog.ANDROID_FONTS_FOOTNOTE) {
                             ReaderFontCatalog.options(fonts).forEachIndexed { index, option ->
                                 if (index > 0) SubjectRowSeparator()
                                 SubjectFormRow(option.name,
                                     onClick = {
-                                        scope.launch { repository.updateReaderFontId(option.id) }
+                                        val id = option.idToStore(reader.readerFontId)
+                                        scope.launch { repository.updateReaderFontId(id) }
                                         choosingFont = false
                                     },
                                     trailing = {
-                                        if (reader.readerFontId == option.id) Icon(Icons.Filled.Check,
+                                        if (option.isChosen(reader.readerFontId)) Icon(Icons.Filled.Check,
                                             contentDescription = "Selected", tint = tokens.scopePalette.controlInk)
                                     })
                             }

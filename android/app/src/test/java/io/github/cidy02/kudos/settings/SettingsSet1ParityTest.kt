@@ -170,16 +170,16 @@ class SettingsSet1ParityTest {
     @Test fun fontRowsHaveTheReaderFaceAndWriteTheExistingFontId() {
         val fonts = CustomFontRepository(openDatabase().customFontDao(), FontFileStore(root), repository)
         show { SettingsFontPage(repository, it, fonts) }
-        assertOrder("Font", "Reading fonts", "System", "New York", "Georgia", "Palatino",
-            "Times New Roman", "Helvetica Neue", "Avenir", "Menlo", "Add Font…")
-        for ((label, family) in listOf("New York" to FontFamily.Serif,
-            "Avenir" to FontFamily.SansSerif, "Menlo" to FontFamily.Monospace)) {
+        // READ-14: Android's families, not Apple fonts it doesn't have.
+        assertOrder("Font", "Reading fonts", "System", "Serif", "Sans Serif", "Monospace", "Add Font…")
+        for ((label, family) in listOf("System" to FontFamily.SansSerif, "Serif" to FontFamily.Serif,
+            "Sans Serif" to FontFamily.SansSerif, "Monospace" to FontFamily.Monospace)) {
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(label, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertEquals(family, layouts.single().layoutInput.style.fontFamily)
         }
-        compose.onNodeWithText("Menlo").performClick().assertIsSelected()
+        compose.onNodeWithText("Monospace").performClick().assertIsSelected()
         assertEquals("menlo", runBlocking { repository.snapshot().reader.readerFontId })
     }
 
@@ -202,7 +202,7 @@ class SettingsSet1ParityTest {
             val family = layouts.single().layoutInput.style.fontFamily
             family != null && family != FontFamily.Default
         }
-        assertOrder("Menlo", "Kudos Fixture", "Add Font…")
+        assertOrder("Monospace", "Kudos Fixture", "Add Font…")
         compose.onNodeWithText("Kudos Fixture").performClick().assertIsSelected()
         assertEquals(font.selectionId, runBlocking { repository.snapshot().reader.readerFontId })
     }

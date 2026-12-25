@@ -932,10 +932,16 @@ class ReaderViewModel(
         viewModelScope.launch { settingsRepository.updateSpeechPitch(clamped) }
     }
 
+    /** [family] is the font id to store (null for System); the page shows Android's family for it. */
     fun setFontFamily(family: String?) {
-        updatePreferences { it.copy(fontFamily = family, publisherStyles = false) }
+        val id = family ?: "system"
+        // Until the settings flow maps it: an imported font by its id, a built-in as Android's
+        // family for it (READ-14), the same as [ReaderSettingsMapper] gives.
+        val shown = if (id.startsWith("custom:")) id
+            else io.github.cidy02.kudos.reader.settings.ReaderSettingsMapper.builtInFamily(id)
+        updatePreferences { it.copy(fontFamily = shown, publisherStyles = false) }
         viewModelScope.launch {
-            settingsRepository.updateReaderFontId(family ?: "system")
+            settingsRepository.updateReaderFontId(id)
         }
     }
 
