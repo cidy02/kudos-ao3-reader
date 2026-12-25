@@ -385,15 +385,23 @@ nonisolated enum PDFWorkConverter {
         return result
     }
 
-    /// Whether one OCR'd line can only be a scene break: three or more symbols, no letter or
-    /// digit. `isSeparator` judges whole paragraphs, so it also accepts what can sit inside a
-    /// sentence: `Oooo—`, "line break", a cut-off `—` or `--`, a bullet or speck read as `•`.
-    /// Those stay in the prose here; standing alone, `PDFParagraphRepair` makes them a break.
+    /// Whether one OCR'd line can only be a scene break: symbols only, no letter or digit, and
+    /// either all clear ornaments (a lone `❦`, `⁂` or `§`, or `**`) or three or more symbols.
+    /// `isSeparator` judges whole paragraphs, so it also accepts what can sit inside a sentence:
+    /// `Oooo—`, "line break", a cut-off `—` or `--`, a bullet or speck read as `•`. Those stay in
+    /// the prose here; standing alone, `PDFParagraphRepair` makes them a break. Prose that starts
+    /// or ends with `*` or `#` has letters, so `isSeparator` already refuses it.
     private static func isSeparatorLine(_ line: String) -> Bool {
-        PDFParagraphRepair.isSeparator(line)
-            && !line.contains { $0.isLetter || $0.isNumber }
-            && line.filter { !$0.isWhitespace }.count >= 3
+        guard PDFParagraphRepair.isSeparator(line),
+              !line.contains(where: { $0.isLetter || $0.isNumber })
+        else { return false }
+        let symbols = line.filter { !$0.isWhitespace }
+        return symbols.count >= 3 || symbols.allSatisfy { clearOrnaments.contains($0) }
     }
+
+    /// Marks that never sit inside a sentence, so any number of them on a line is a break.
+    /// The rest (`•·-–—` and the like) need three or more.
+    private static let clearOrnaments: Set<Character> = Set("❦❧✦✧★☆◆◇❖⁂§*~#=")
 
     // MARK: - Chapters
 

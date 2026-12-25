@@ -650,11 +650,23 @@ struct PDFWorkConverterTests {
         #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She left.", "* * *", sceneStart]])
     }
 
-    @Test(arguments: ["* * *", "***", "** *", "~~~", "---"])
+    @Test(arguments: ["* * *", "***", "** *", "~~~", "---", "❦", "⁂", "**", "~~", "§", "★"])
     func anOCRdBreakIsItsOwnParagraph(_ line: String) {
         // The prose lines fill the measure, so nothing but the break itself ends the paragraph before it.
         let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, line, sceneStart]).filter { !$0.isEmpty }
         #expect(joined == [sceneEnd, "* * *", sceneStart])
+    }
+
+    @Test(arguments: [
+        "*Never*, she thought, and closed the door on him",
+        "** she had underlined it twice in the margin",
+        "and the note on the door said only room #",
+        "#she would not cry, not in front of them all"
+    ])
+    func anOCRdLineThatStartsOrEndsWithASymbolStaysProse(_ line: String) {
+        let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, line, sceneStart]).filter { !$0.isEmpty }
+        #expect(!joined.contains("* * *"))
+        #expect(joined.contains { $0.contains(line) })
     }
 
     @Test func anOCRdBreakAfterAHyphenLeavesTheHyphen() {
