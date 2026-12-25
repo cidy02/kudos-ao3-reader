@@ -1144,6 +1144,28 @@ silently; waiting works read as stopped during a live run; a 429 on Retry blames
 single-work queue paths are anonymous; the Stopped Reading sheet reads the EPUB place;
 the stored chapter count can trail the copy's.
 
+## Round 25 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 24 | 0 | 1 (notice said nothing came) | 4 |
+| One work read over several days | 0 | 1 | 6 |
+| Security and privacy | 0 | 0 | 2 |
+| Settings and storage | 0 | 4 | 3 |
+
+The owner asked for a menu in Work Details to choose which copy opens when a work has both;
+built in d0b1c30 with the round's fixes: a chapter link keeps the saved place; held copies
+leave Recently Deleted's list when read; the Contents sheet's privacy boundary; queue end
+notices; a reading queue's Download shows its count; the switch's place; Settings text for
+HTML downloads.
+
+Left (P2 or parity): Free Up Space and Keep works you read don't free HTML copies (the text
+now says so); the HTML reader ignores the Reading settings' font, bold and spacing, and
+follows Dynamic Type; the work-page GET has no hop guard; comments can't open an HTML copy
+at a chapter; Insights counts each HTML sitting as one chapter; a reader open in another tab
+during Update keeps the old copy; the Stopped Reading sheet and AO3 History read the EPUB
+place.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
