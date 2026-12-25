@@ -1166,6 +1166,27 @@ at a chapter; Insights counts each HTML sitting as one chapter; a reader open in
 during Update keeps the old copy; the Stopped Reading sheet and AO3 History read the EPUB
 place.
 
+## Round 26 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 25 and the copy menu | 0 | 1 | 1 |
+| The copy menu | 0 | 1 | 6 |
+| Opening at a chapter and keeping the place | 0 | 1 | 2 |
+| Regressions for EPUB-only libraries | 0 | 1 | 9 |
+
+Fixed (see the commit after d0b1c30): the chapter-link hold never ended, so the place wasn't
+saved; Next past an unread last chapter finished the work; the copy menu over an open reader;
+the EPUB-refused memory was too broad and too long; HTML wording for EPUB-only libraries;
+the HTML copy check hit the disk for every row.
+
+Left (P2): switching copies while an Update runs; an EPUB arriving on an HTML-first work
+becomes the copy that opens; the menu doesn't say which copy has newer chapters; comments
+can't jump to a chapter when HTML is chosen; sizes count the chosen copy only; a restricted
+EPUB Update falls back to HTML; Want to Read skips the EPUB's after-download steps; a search
+card's failed Read leaves a record; bulk runs cost more requests; the rate-limit message
+says a minute for a two-minute hold.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
