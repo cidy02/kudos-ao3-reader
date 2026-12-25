@@ -1223,6 +1223,21 @@ already-offline works counted as waiting.
 Left (P2): a copy's own chapter count isn't kept per copy, so with both copies the badge
 follows the newer one; the HTML reader has no "new chapters on AO3" line at the end; waiting
 works don't redraw when a run stops early; the switch seeds against the known count.
+## Round 29 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 28 | 0 | 0 | 3 |
+| Six first-day flows on the phone | 0 | 0 | 5 |
+
+No build error and no serious issue. Three small fixes in 463a377: an Update waiting behind a
+download, Update's chapter count, and a notice after cancelling a bulk Download.
+
+Left (P2): a failed open from an Account card leaves a record; "Update the work to get it"
+when the newer chapters are in the other copy; comments can't jump to a chapter in an HTML
+copy; the waiting list and preserve can disagree when an EPUB flag synced without its file;
+Home's EPUB check needs counted chapters. Plus the earlier P2s listed above, and the macOS
+HTML reader (P1 on macOS only).
 
 ## Mac needs
 
