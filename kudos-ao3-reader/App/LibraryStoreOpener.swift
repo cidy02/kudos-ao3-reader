@@ -14,6 +14,12 @@ enum LibraryStoreOpenOutcome {
     case opened(ModelContainer)
     case newerVersion
     case outOfSpace
+
+    /// The opened library, nil when it stayed closed. What the background task gets.
+    var container: ModelContainer? {
+        if case .opened(let container) = self { return container }
+        return nil
+    }
 }
 
 /// The one store open. `MyApp`, the SwiftUI preview, and tests all call `open`
@@ -35,9 +41,11 @@ enum LibraryStoreOpener {
     /// store returns `.newerVersion` before `ModelContainer` opens that file.
     /// An older store is opened, which lightweight-migrates it. The saved searches of a
     /// `main` library go around that migration (`MainSavedSearchRescue`), and are back
-    /// before the container is returned. `freeBytes`, `probeCopyError` (thrown in place of
-    /// the probe's copy), `lockWait`, `beforeLock` (run after a probe outside the lock found
-    /// searches to move, before the lock is taken) and `step` are for tests.
+    /// before the container is returned. Only under `RescueLock`: without it nothing is
+    /// moved, and a library that needs the move stays closed. `freeBytes`,
+    /// `probeCopyError` (thrown in place of the probe's copy), `lockWait`, `beforeLock`
+    /// (run after a probe outside the lock found searches to move, before the lock is
+    /// taken) and `step` are for tests.
     static func open(
         storeURL: URL? = nil,
         inMemory: Bool = false,
@@ -93,6 +101,14 @@ enum LibraryStoreOpener {
                 return lacksSpace ? outOfSpace() : refused()
             }
         }
+        // Without the lock another process may be moving the searches, so this one moves
+        // nothing: no rollback copy, no `setAside`, no `putBack`. A library that needs the
+        // move stays closed and unchanged until a launch that gets the lock moves them.
+        let holdsLock = lock != nil
+        if rescuesSearches, !holdsLock {
+            Log.library.error("Library searches need moving and the rescue lock was not taken.")
+            return refused()
+        }
         do {
             if rescuesSearches {
                 try MainSavedSearchRescue.keepRollbackCopy(of: configuration.url, freeBytes: freeBytes)
@@ -102,8 +118,11 @@ enum LibraryStoreOpener {
             let container = try ModelContainer(for: schema, configurations: [configuration])
             if rescuesSearches { step(.storeMigrated) }
             if !configuration.isStoredInMemoryOnly {
-                try MainSavedSearchRescue.putBack(into: container, storeURL: configuration.url, step: step)
-                MainSavedSearchRescue.removeExpiredRollbackCopy(of: configuration.url)
+                // A searches file left without the lock is put back by a later launch.
+                if holdsLock {
+                    try MainSavedSearchRescue.putBack(into: container, storeURL: configuration.url, step: step)
+                    MainSavedSearchRescue.removeExpiredRollbackCopy(of: configuration.url)
+                }
                 BookmarkIdentity.separateSharedIDs(in: container)
             }
             return .opened(container)
@@ -127,15 +146,15 @@ enum LibraryStoreOpener {
     }
 
     /// `flock` on `<store>.rescue.lock`, from the probe under it through `putBack`. Nil when
-    /// the file cannot be opened, or not locked within `wait` seconds: the open goes on
-    /// without it. The launch runs on the main thread, so it never waits longer.
+    /// the file cannot be opened, or not locked within `wait` seconds: the open then runs no
+    /// step of the rescue. The launch runs on the main thread, so it never waits longer.
     private struct RescueLock {
         private let descriptor: Int32
 
         init?(beside storeURL: URL, wait: TimeInterval) {
             let descriptor = Darwin.open(storeURL.path + ".rescue.lock", O_RDWR | O_CREAT, 0o644)
             guard descriptor >= 0 else {
-                Log.library.error("Library rescue lock could not be opened. Going on without it.")
+                Log.library.error("Library rescue lock could not be opened. Moving no searches.")
                 return nil
             }
             let deadline = Date().addingTimeInterval(wait)
@@ -150,7 +169,7 @@ enum LibraryStoreOpener {
                 usleep(20_000)
             }
             guard isLocked else {
-                Log.library.error("Library rescue lock could not be taken in time. Going on without it.")
+                Log.library.error("Library rescue lock could not be taken in time. Moving no searches.")
                 close(descriptor)
                 return nil
             }
@@ -235,9 +254,15 @@ enum LibraryStoreOpener {
             // No room for the copy. A library this schema opens as it is needs neither the
             // copy nor a rescue, so its metadata is read from the live file instead. Only a
             // library that needs the copy stays closed for want of space.
-            if let metadata = liveMetadata(at: url, model: model),
-               let refuses = refusesByMetadata(metadata, model: model) {
-                return refuses
+            if let metadata = liveMetadata(at: url, model: model) {
+                if let refuses = refusesByMetadata(metadata, model: model) {
+                    return refuses
+                }
+                // Same names, other hashes: an older library, which the base migrated in
+                // place. It still opens in place when its tables say it needs no rescue.
+                if liveStoreOnlyNeedsMigration(at: url, in: directory) {
+                    return false
+                }
             }
             lacksSpace = true
             return true
@@ -299,10 +324,7 @@ enum LibraryStoreOpener {
     /// through the `-wal`. That read never writes the rows or the `-wal`; SQLite may rebuild
     /// `-shm`, its index of the `-wal`, and only for a library the main file says is current.
     private static func liveMetadata(at url: URL, model: NSManagedObjectModel) -> [String: Any]? {
-        func size(_ suffix: String) -> Int {
-            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path + suffix)
-            return attributes?[.size] as? Int ?? 0
-        }
+        func size(_ suffix: String) -> Int { sideFileSize(of: url, suffix) }
         // A rollback journal left behind is not in the main file yet.
         guard size("-journal") == 0, let main = immutableMetadata(at: url) else { return nil }
         // 32 bytes is the `-wal` header alone.
@@ -315,13 +337,38 @@ enum LibraryStoreOpener {
         return live
     }
 
-    /// `Z_METADATA`, where Core Data keeps the store's metadata as a property list.
-    private static func immutableMetadata(at url: URL) -> [String: Any]? {
+    /// Bytes in `<store><suffix>`, 0 when there is no such file.
+    private static func sideFileSize(of url: URL, _ suffix: String) -> Int {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path + suffix)
+        return attributes?[.size] as? Int ?? 0
+    }
+
+    /// An older live store with no table or column this schema lacks (`storeAddsStructure`
+    /// on the live file) and no `main` saved searches table, which the rescue and its
+    /// copies would need. Read `immutable`, so only with nothing outside the main file: no
+    /// rollback journal and no frames in the `-wal`. Anything else stays closed.
+    private static func liveStoreOnlyNeedsMigration(at url: URL, in directory: URL) -> Bool {
+        guard sideFileSize(of: url, "-journal") == 0, sideFileSize(of: url, "-wal") <= 32,
+              let columns = sqliteColumns(at: url, immutable: true) else { return false }
+        if columns["ZSAVEDSEARCH"]?.contains(where: { $0.name == "ZLANGUAGE" }) == true {
+            return false
+        }
+        return !columnsAddStructure(columns, in: directory)
+    }
+
+    /// The SQLite URI that opens `url` read-only and `immutable`: nothing is written, not
+    /// even `-wal` or `-shm`, and the `-wal` is not read.
+    private static func immutableURI(for url: URL) -> String? {
         var components = URLComponents()
         components.scheme = "file"
         components.path = url.path
         components.query = "immutable=1"
-        guard let uri = components.string else { return nil }
+        return components.string
+    }
+
+    /// `Z_METADATA`, where Core Data keeps the store's metadata as a property list.
+    private static func immutableMetadata(at url: URL) -> [String: Any]? {
+        guard let uri = immutableURI(for: url) else { return nil }
         var db: OpaquePointer?
         guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK, let db else {
             if db != nil { sqlite3_close(db) }
@@ -454,13 +501,20 @@ enum LibraryStoreOpener {
     /// unless it is one of `retiredColumns`.
     /// Unreadable sqlite is treated as newer so the live file stays closed.
     private static func storeAddsStructure(_ copyURL: URL, in directory: URL) -> Bool {
+        guard let store = sqliteColumns(at: copyURL) else { return true }
+        return columnsAddStructure(store, in: directory)
+    }
+
+    /// `storeAddsStructure` for columns already read. The empty store it compares with is
+    /// written in `directory`; when that fails, this is true.
+    private static func columnsAddStructure(_ store: [String: [SQLiteColumn]], in directory: URL) -> Bool {
         let referenceURL = directory.appendingPathComponent("Reference.store")
         do {
             try writeEmptyReference(at: referenceURL)
         } catch {
             return true
         }
-        guard let store = sqliteColumns(at: copyURL), let reference = sqliteColumns(at: referenceURL) else {
+        guard let reference = sqliteColumns(at: referenceURL) else {
             return true
         }
         for (table, columns) in store {
@@ -486,9 +540,17 @@ enum LibraryStoreOpener {
         var type: String
     }
 
-    static func sqliteColumns(at url: URL) -> [String: [SQLiteColumn]]? {
+    /// `immutable` reads a live store without writing to it (`immutableURI`).
+    static func sqliteColumns(at url: URL, immutable: Bool = false) -> [String: [SQLiteColumn]]? {
+        var path = url.path
+        var flags = SQLITE_OPEN_READWRITE
+        if immutable {
+            guard let uri = immutableURI(for: url) else { return nil }
+            path = uri
+            flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI
+        }
         var db: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+        guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK, let db else {
             if db != nil { sqlite3_close(db) }
             return nil
         }

@@ -20,13 +20,16 @@ enum FolderSyncBackgroundTask {
 
     /// Registers the task handler. Must run during `MyApp.init()`, before the scene
     /// attaches — registering later is a documented no-op/crash risk with
-    /// BGTaskScheduler.
-    static func register(container: ModelContainer) {
+    /// BGTaskScheduler. Registered on every launch, also when the library stayed closed
+    /// (`container == nil`): iOS can launch the app for a request an earlier launch
+    /// submitted, and an identifier with no handler may then stop the app. Without the
+    /// library the task ends at once, unsuccessful, and is not submitted again.
+    static func register(container: ModelContainer?) {
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: identifier,
             using: nil
         ) { task in
-            guard let refreshTask = task as? BGAppRefreshTask else {
+            guard let refreshTask = task as? BGAppRefreshTask, let container else {
                 task.setTaskCompleted(success: false)
                 return
             }

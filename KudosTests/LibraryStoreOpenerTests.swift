@@ -148,6 +148,31 @@ struct LibraryStoreOpenerTests {
         }
     }
 
+    /// Reviewer's case: with the library closed no background task handler was registered,
+    /// and iOS can launch the app for a request an earlier launch submitted. `MyApp` now
+    /// registers it for every outcome, with the container only when the library opened.
+    @Test func everyOutcomeRegistersTheBackgroundTask() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        let opened = MyApp.openLaunchStore(storeURL: storeURL)
+        _ = try #require(opened.container)
+        let outcomes: [LibraryStoreOpenOutcome] = [opened, .newerVersion, .outOfSpace]
+        for outcome in outcomes {
+            var calls = 0
+            var given: ModelContainer?
+            MyApp.registerBackgroundTask(for: outcome) { container in
+                calls += 1
+                given = container
+            }
+            #expect(calls == 1)
+            #expect(given === outcome.container)
+        }
+        #expect(LibraryStoreOpenOutcome.newerVersion.container == nil)
+        #expect(LibraryStoreOpenOutcome.outOfSpace.container == nil)
+    }
+
     @Test func olderAttributeStoreOpensAndKeepsRows() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -881,6 +906,42 @@ extension LibraryStoreOpenerTests {
         }
     }
 
+    /// Reviewer's case: an older library that needs only a lightweight migration got the
+    /// out-of-space screen when the probe's copy did not fit; the base migrated it in place.
+    /// Its tables, read from the live file, decide. One with a column this schema lacks
+    /// still stays closed and unchanged.
+    @Test func anOlderLibraryOpensInPlaceWhenTheProbeCopyDoesNotFit() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeOlderAttributeStore(at: storeURL)
+        try execute("PRAGMA wal_checkpoint(TRUNCATE)", at: storeURL)
+        try expectIncompatible(storeURL)
+        switch LibraryStoreOpener.open(storeURL: storeURL, probeCopyError: POSIXError(.ENOSPC)) {
+        case .opened(let container):
+            let context = ModelContext(container)
+            #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["Kept"])
+            #expect(try context.fetch(FetchDescriptor<ReadingSession>()).map(\.durationSeconds) == [600])
+        case .outOfSpace:
+            Issue.record("an older library that needs no copy stayed closed for want of space")
+        case .newerVersion:
+            Issue.record("told the reader a newer version wrote the library")
+        }
+
+        let newerDirectory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: newerDirectory) }
+        let newerURL = newerDirectory.appendingPathComponent("Library.store")
+        try writeStoreWithExtraSavedWorkColumn(at: newerURL)
+        try execute("PRAGMA wal_checkpoint(TRUNCATE)", at: newerURL)
+        try expectSavedWorkColumn(at: newerURL)
+        let before = try digest(newerDirectory)
+        if case .opened = LibraryStoreOpener.open(storeURL: newerURL, probeCopyError: POSIXError(.ENOSPC)) {
+            Issue.record("opened a library with a column this schema lacks")
+        }
+        #expect(try digest(newerDirectory) == before)
+        #expect(try savedWorkHasColumn(named: addedSavedWorkColumn, at: newerURL))
+    }
+
     /// Reviewer's case: SQLite's own full-disk error in the rescue was reported as a damaged
     /// file, which shows the newer-version screen.
     @Test func aFullDatabaseInTheRescueIsReportedAsOutOfSpace() throws {
@@ -1121,18 +1182,64 @@ extension LibraryStoreOpenerTests {
         guard case .opened = outcome else { throw StoreFixtureError("refused a current library") }
     }
 
-    /// Reviewer's case: `flock` waited on the main thread with no limit. A lock another
-    /// process keeps is given up on, and the open goes on without it.
-    @Test func aLockHeldElsewhereIsGivenUpOnAndTheSearchesOpen() throws {
+    /// Reviewer's cases: `flock` waited on the main thread with no limit, and then, given up
+    /// on after the wait, the rescue ran without the lock while another process might be
+    /// moving the same searches. Without the lock nothing is moved: a library that needs
+    /// the move stays closed and unchanged, and the next launch with the lock moves them.
+    @Test func aLockHeldElsewhereIsGivenUpOnAndNothingIsMoved() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         let expected = try writeMainStore(at: storeURL, searches: 2)
         let descriptor = try holdRescueLock(beside: storeURL)
-        defer { close(descriptor) }
-        let outcome = LibraryStoreOpener.open(storeURL: storeURL, lockWait: 0.3)
-        guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
-        #expect(try savedSearches(in: container) == expected)
+        var isHeld = true
+        func release() {
+            if isHeld { close(descriptor) }
+            isHeld = false
+        }
+        defer { release() }
+        let before = try digest(directory)
+        let start = Date()
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL, lockWait: 0.3) { step in
+            Issue.record("moved the searches without the lock: \(step)")
+        }
+        #expect(Date().timeIntervalSince(start) >= 0.3)
+        if case .opened = outcome { Issue.record("opened a main library without moving its searches") }
+        #expect(try digest(directory) == before)
+        release()
+        #expect(try savedSearches(in: openedContainer(storeURL)) == expected)
+        #expect(!FileManager.default.fileExists(atPath: Rescue.fileURL(for: storeURL).path))
+    }
+
+    /// The other process has set the searches aside and holds the lock until it puts them
+    /// back. This one opens the library without them and leaves their file alone, so they
+    /// are not inserted twice.
+    @Test func aSearchesFileIsLeftAloneWithoutTheLock() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let expected = try writeMainStore(at: storeURL, searches: 2)
+        try Rescue.setAside(at: storeURL)
+        let file = Rescue.fileURL(for: storeURL)
+        let written = try Data(contentsOf: file)
+        let descriptor = try holdRescueLock(beside: storeURL)
+        var isHeld = true
+        func release() {
+            if isHeld { close(descriptor) }
+            isHeld = false
+        }
+        defer { release() }
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL, lockWait: 0.3) { step in
+            Issue.record("moved the searches without the lock: \(step)")
+        }
+        guard case .opened(let container) = outcome else {
+            throw StoreFixtureError("refused a library whose searches were set aside")
+        }
+        #expect(try savedSearches(in: container).isEmpty)
+        #expect(try Data(contentsOf: file) == written)
+        release()
+        #expect(try savedSearches(in: openedContainer(storeURL)) == expected)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     /// Another process's lock on `<store>.rescue.lock`. Closing the descriptor lets it go.
