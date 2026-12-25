@@ -566,12 +566,14 @@ extension AO3PreferencesView {
         if let banner {
             // At the accessibility sizes the words wrap: the button goes under them and the
             // capsule becomes a card, whose corners don't cut into the text.
-            let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            let stacks = dynamicTypeSize.isAccessibilitySize
+            let layout = stacks
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                 : AnyLayout(HStackLayout(spacing: 10))
             layout {
                 bannerView(banner)
-                    .padding(.vertical, 10)
+                    // In a row, only the words need the room: Try Again is 44 pt tall already.
+                    .padding(.vertical, stacks ? 0 : 10)
                 if !bannerIsSuccess(banner) {
                     Button("Try Again") { Task { await save() } }
                         .font(.system(size: retryButtonSize, weight: .semibold))
@@ -580,6 +582,7 @@ extension AO3PreferencesView {
                 }
             }
             .padding(.horizontal, 18)
+            .padding(.vertical, stacks ? 12 : 0)
             .frame(minHeight: 44)
             // One layer of the system's glass, so it follows the level set in Settings.
             .glassEffect(.regular, in: SubjectMetrics.controlShape(dynamicTypeSize))

@@ -180,7 +180,8 @@ struct ReaderHighlightColorBar: View {
         Button(action: onDismiss) {
             Image(systemName: "xmark")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondaryInk)
+                // Primary: grey fades into the page's words behind clear glass.
+                .foregroundStyle(Color.primary)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }

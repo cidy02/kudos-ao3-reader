@@ -54,7 +54,7 @@ struct SearchPaginationBar: View {
             Button { showingPageSheet = true } label: {
                 positionLabel
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PositionButtonStyle())
             .disabled(totalPages <= 1 || isLoading)
             .accessibilityLabel("Page \(currentPage) of \(totalPages)")
             .accessibilityHint(totalPages > 1 ? "Opens the page picker." : "")
@@ -252,6 +252,14 @@ extension SearchPaginationBar {
         let centred = page - (windowSize - 1) / 2
         let start = max(1, min(centred, totalPages - windowSize + 1))
         return Array(start ..< (start + windowSize))
+    }
+}
+
+/// `.plain`, less its dimming while disabled: during a page load the old rows stay behind the
+/// pill, and dimmed words fade into them at the clearest glass. The spinner shows the wait.
+private struct PositionButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
