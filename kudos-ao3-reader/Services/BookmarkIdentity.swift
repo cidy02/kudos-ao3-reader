@@ -38,11 +38,17 @@ enum BookmarkIdentity {
 
     /// Runs on every open, before anything else sees the library. All links of a group
     /// change, not all but one: a deletion for the shared id may already be recorded.
+    /// A link alone with an id that has a deletion recorded changes too. An older build
+    /// recorded that deletion for another link that shared the id, and the next merge
+    /// would apply it to this one. A missed deletion is better than losing the link.
     static func separateSharedIDs(in container: ModelContainer) {
         let context = ModelContext(container)
         do {
+            let deleted = Set(try context.fetch(FetchDescriptor<SyncTombstone>())
+                .filter { $0.recordType == .bookmark }
+                .map(\.recordID))
             let groups = Dictionary(grouping: try context.fetch(FetchDescriptor<Bookmark>()), by: \.id)
-                .filter { $0.value.count > 1 }
+                .filter { $0.value.count > 1 || deleted.contains($0.key) }
             guard !groups.isEmpty else { return }
             for (sharedID, links) in groups {
                 var used: Set<UUID> = []

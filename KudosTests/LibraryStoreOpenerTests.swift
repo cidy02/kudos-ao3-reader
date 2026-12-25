@@ -1122,6 +1122,47 @@ extension LibraryStoreOpenerTests {
         }
     }
 
+    /// Reviewer's case: on an older build two links shared an id and one was deleted, which
+    /// recorded a deletion for that id. The link left keeps the id, and a merge took it too.
+    @Test func aDeletionAnOlderBuildRecordedForASharedIDKeepsTheOtherLink() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "LibraryStoreOpenerTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let shared = UUID()
+        let added = Date(timeIntervalSince1970: 100)
+        func device(_ name: String, deleted: Bool) throws -> ModelContainer {
+            let storeURL = directory.appendingPathComponent("\(name).store")
+            try writeFixture(types: LibraryStoreOpener.modelTypes, at: storeURL) { context in
+                let link = Kudos.Bookmark(title: "Two", urlString: "b")
+                link.id = shared
+                link.dateAdded = added
+                context.insert(link)
+                if deleted {
+                    context.insert(SyncTombstone(
+                        recordID: shared, recordType: .bookmark, createdAt: Date(timeIntervalSince1970: 400)
+                    ))
+                }
+            }
+            return try openedContainer(storeURL)
+        }
+        let deleting = try device("Deleting", deleted: true)
+        // Another device that still lists the link under the shared id.
+        let other = try device("Other", deleted: false)
+        let contents = try KudosBackupService.makeContents(
+            works: [], bookmarks: ModelContext(other).fetch(FetchDescriptor<Kudos.Bookmark>()),
+            fonts: [], readingQueues: [], defaults: defaults
+        )
+        let context = ModelContext(deleting)
+        _ = try KudosBackupService.restore(contents, into: context, defaults: defaults, mode: .merge)
+        let links = try context.fetch(FetchDescriptor<Kudos.Bookmark>())
+        #expect(links.map(\.title) == ["Two"])
+        #expect(links.first?.id == BookmarkIdentity.ownID(
+            for: "b", title: "Two", dateAdded: added, sharedID: shared
+        ))
+    }
+
     /// Traps on a repeated id, so a search that came back twice cannot pass.
     private func savedSearches(in container: ModelContainer) throws -> [UUID: Rescue.Row] {
         let searches = try ModelContext(container).fetch(FetchDescriptor<SavedSearch>())
