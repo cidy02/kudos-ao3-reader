@@ -217,8 +217,10 @@ struct LibraryStoreOpenerTests {
 
     /// Production `ReadingSession` with one later attribute removed. The entity
     /// name matches, so the version hashes do not.
-    private func writeOlderAttributeStore(at url: URL) throws {
-        let types: [any PersistentModel.Type] = LibraryStoreOpener.modelTypes.map { type in
+    private func writeOlderAttributeStore(at url: URL, without missing: (any PersistentModel.Type)? = nil) throws {
+        let types: [any PersistentModel.Type] = LibraryStoreOpener.modelTypes.filter { type in
+            missing.map { ObjectIdentifier($0) != ObjectIdentifier(type) } ?? true
+        }.map { type in
             if ObjectIdentifier(type) == ObjectIdentifier(ReadingSession.self) {
                 return PreT625ReadingSessionSchema.ReadingSession.self
             }
@@ -692,8 +694,13 @@ extension LibraryStoreOpenerTests {
             work.tags = [tag]
         }
         let before = try joinTableNames(at: storeURL)
-        try writeOlderAttributeStore(at: storeURL)
-        #expect(try joinTableNames(at: storeURL) != before)
+        // `Bookmark` sorts before `SavedWork`, so without it every later number is lower.
+        try writeOlderAttributeStore(at: storeURL, without: Bookmark.self)
+        let currentURL = directory.appendingPathComponent("Current.store")
+        try writeCurrentStore(at: currentURL)
+        let migrated = try joinTableNames(at: storeURL)
+        #expect(migrated != before)
+        #expect(try migrated != joinTableNames(at: currentURL))
         try expectIncompatible(storeURL)
         let context = try ModelContext(openedContainer(storeURL))
         let works = try context.fetch(FetchDescriptor<SavedWork>())
