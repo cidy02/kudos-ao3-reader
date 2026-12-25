@@ -379,7 +379,8 @@ enum CommentDraftIdentity {
 /// account moves it to that account. A session with no name yet cannot be given it for good,
 /// so its edits go under the session and the original is only held for it (`heldKey`): it
 /// goes with the edits when the session gets its name, and is free again at the next launch
-/// if it never does. Opening one there without changing it takes nothing.
+/// if it never does. Signed out, its edits go under the signed-out key, never shown to an
+/// account, and the original stays for any. Opening one there without changing it takes nothing.
 @MainActor
 final class CommentDraftStore {
     private let defaults: UserDefaults
@@ -485,12 +486,14 @@ final class CommentDraftStore {
             holders[old] = nil
             setHeld(holders)
         }
-        if takingOld, identity.isEmpty {
-            // Signed out: there is no account to give it to, so it stays where any will find it.
-            // Once an account has taken it, a composer still open must not put it back for all.
-            all[old] = isEmpty ? nil : text
+        if takingOld, identity.isEmpty, let original = all[old] {
+            // Signed out: there is no account to give it to, and what is typed signed out is
+            // never shown to one. The edits go under the signed-out key; the old draft stays
+            // as it was, where any account will find it.
+            guard sending || all[own] != nil || text != original else { return original }
+            all[own] = isEmpty ? nil : text
             defaults.set(all, forKey: storageKey)
-            return all[old]
+            return nil
         }
         if takingOld, let original = all[old] {
             var holders = held()

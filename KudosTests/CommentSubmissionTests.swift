@@ -843,29 +843,52 @@ extension CommentSubmissionTests {
         #expect(fixture.stored == ["|\(fixture.oldKey)": "from phone, typed signed out", fixture.oldKey: "from ipad"])
     }
 
-    /// Where no account has taken it, the composer goes on working on the old draft itself.
-    @Test func signedOutAndUnnamedComposersKeepTheirHoldOnAnOldDraft() async {
+    /// Where no account has taken it, an unnamed session goes on working on the old draft itself.
+    @Test func anUnnamedComposerKeepsItsHoldOnAnOldDraft() async {
         let fixture = OldDraftFixture(workID: 94_014, drafts: ["w94014-c0-p0": "old"])
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
-        let signedOut = fixture.model()
-        signedOut.startComposer(auth: Self.oldDraftAuth())
-        for text in ["old, one", "old, two"] {
-            signedOut.composerText = text
-            signedOut.saveDraft()
-            #expect(fixture.stored == [fixture.oldKey: text])
-        }
-
         let nameless = Self.oldDraftAuth(unnamed: true)
         await nameless.login(username: "alice", password: "password")
         let unnamed = fixture.model()
         unnamed.startComposer(auth: nameless)
         unnamed.composerText = "old, three"
         unnamed.saveDraft()
-        #expect(fixture.stored[fixture.oldKey] == "old, two")
+        #expect(fixture.stored[fixture.oldKey] == "old")
         // Clearing the edits clears what they were made from.
         unnamed.composerText = ""
         unnamed.saveDraft()
         #expect(fixture.stored.isEmpty)
+    }
+
+    /// Text typed signed out on an old draft no account has taken is the signed-out reader's
+    /// alone, like any signed-out draft: no account is shown it or can post it, and the old
+    /// draft stays as it was for whoever signs in.
+    @Test func textTypedSignedOutOnAnUntakenOldDraftIsNeverShownToAnAccount() async {
+        let fixture = OldDraftFixture(workID: 94_016, drafts: ["w94016-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let signedOutDraft = "|\(fixture.oldKey)"
+        let auth = Self.oldDraftAuth()
+        let signedOut = fixture.model()
+        signedOut.startComposer(auth: auth)
+        #expect(signedOut.composerText == "old")
+        for text in ["old, one", "old, two"] {
+            signedOut.composerText = text
+            signedOut.saveDraft()
+            #expect(fixture.stored == [fixture.oldKey: "old", signedOutDraft: text])
+        }
+        signedOut.closeComposer()
+        signedOut.startComposer(auth: auth)
+        #expect(signedOut.composerText == "old, two")
+        signedOut.closeComposer()
+
+        var posted: [String] = []
+        await auth.login(username: "alice", password: "password")
+        let alices = fixture.model(submitter: { _, _, body, _, _, _ in posted.append(body) })
+        alices.startComposer(auth: auth)
+        #expect(alices.composerText == "old")
+        await alices.submit(auth: auth)
+        #expect(posted == ["old"])
+        #expect(fixture.stored == [signedOutDraft: "old, two"])
     }
 
     @Test func anOldDraftClearedByOneAccountIsGoneForEveryone() async {
@@ -922,7 +945,7 @@ extension CommentSubmissionTests {
         await nameless.login(username: "alice", password: "password")
         let namelessModel = fixture.model()
         namelessModel.startComposer(auth: nameless)
-        #expect(namelessModel.composerText == "old, edited signed out")
+        #expect(namelessModel.composerText == "old")
         namelessModel.saveDraft()
         namelessModel.closeComposer()
 
@@ -930,7 +953,7 @@ extension CommentSubmissionTests {
         await auth.login(username: "bob", password: "password")
         let named = fixture.model()
         named.startComposer(auth: auth)
-        #expect(named.composerText == "old, edited signed out")
+        #expect(named.composerText == "old")
     }
 
     /// Edited before the session had a name: the edits and the original both go to the
