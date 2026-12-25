@@ -207,7 +207,7 @@ enum MainSavedSearchRescue {
         // An earlier run stopped, and a `main` build may have saved searches since.
         // The file can hold the only copy of the earlier ones. Known limit: one deleted
         // in that `main` build comes back once. One too many is the safe side.
-        if let earlier = try? load(file) { return earlier.rows }
+        if let earlier = try? load(file) { return isUsed(earlier.id, at: storeURL) ? [] : earlier.rows }
         let aside = URL(fileURLWithPath: file.path + ".unreadable-\(UUID().uuidString)")
         try FileManager.default.moveItem(at: file, to: aside)
         return []
