@@ -2002,7 +2002,7 @@ struct CommentComposerSheet: View {
         }
         .disabled(!enabled)
         if enabled {
-            button.buttonStyle(.kudosPrimary)
+            button.buttonStyle(.kudosPrimary).onGlassPanel()
         } else {
             button
                 .buttonStyle(UndimmedButtonStyle())
