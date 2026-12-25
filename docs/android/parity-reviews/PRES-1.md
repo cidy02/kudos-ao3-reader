@@ -258,3 +258,18 @@ Nothing run locally (no SDK); CI only. On a phone, signed in: a restricted work 
 build, opened from a search listing, Save for Later (expect the Last Copy badge gone and "AO3 didn't
 provide a download" on Retry); the same signed out (expect no request and the flag kept); a series
 containing it (expect "1 unavailable" and no delay for that work).
+
+### CI (fix round 1)
+
+Android run 51828565654 on dc963a31 (the last code commit; later commits are docs only).
+"Build and unit tests": passed (BUILD SUCCESSFUL, every test including the 13 new ones).
+"Kokoro v1.0 variant": attempt 1 failed on infrastructure only (108 classes could not fetch
+Robolectric's `android-all-instrumented` SDK 34 artifact, at `classMethod`; no test assertion
+failed); the one rerun (attempt 2) failed before any test ran (Maven Central 429 resolving
+`nativeruntime-dist-compat`). The Kokoro job's last full test run on this code was run
+51821602168 on 31fe11a5: 5682 tests, 1 failed, `AO3ResultsParityComposeTest` (flaky list, the
+teardown race); the Compose test added here passed there and in both main-job runs after its
+teardown fix. Earlier: run 51824810547 on 3dff1c96, main job 5682 tests, 2 failed
+(`AO3ResultsParityComposeTest`, and the new `WorkDetailFlaggedPreservationTest` in teardown,
+fixed in dc963a31). The separate "CI" workflow (Lint & format) is cancelled or failed on every
+commit of this branch, the builder's docs-only ones included; it is not the Android build.
