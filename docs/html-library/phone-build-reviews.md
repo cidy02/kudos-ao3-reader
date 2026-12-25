@@ -897,6 +897,44 @@ work-page fetch for a download counts a redirect chain as one hop; whether Voice
 Headings rotor reads heading levels in a text view, and whether the Contents sheet opens
 when loading ends during the push, need a check on the phone.
 
+## Round 17 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 16 | 0 | 0 | 3 |
+| HTML copies across devices and over time | 0 | 1 | 3 |
+| Reading counts, Insights and finishing | 0 | 2 | 5 |
+| From AO3 listings into the library | 0 | 2 | 6 |
+
+Fixed in 338bbd1:
+
+- P1: the HTML reader kept no reading sessions, so time read, streaks and Insights missed
+  it. It now opens, pauses, resumes, notes activity and closes a session as the EPUB reader
+  does, with the start and chapter taken from the HTML place.
+- P1: reading to the end of a completed work never moved it to Finished. It does now,
+  without stamping the synced reading date.
+- P1: Update on an HTML copy could install an EPUB beside it, which started the reader over
+  and left the HTML file to come back stale later. Update now stays HTML, and only counts
+  new chapters as seen when a copy was written.
+- P1: bulk Download from search, tag, author and series listings used the EPUB link alone
+  (off at AO3). It now uses the download menu, anonymous and paced, and drops records that
+  got no copy.
+- P1: New to You's Save used the EPUB link alone; so did saving a work for a writing
+  submission. Both use the download menu now.
+- P2: bulk Want to Read keeps adding after pushback; a hiding rating stops before the
+  download GET; caught up and back-from-Waiting read the HTML place; Library's Reading Now
+  card, Subscriptions and two Insights figures use it; no Read Aloud for HTML-only works;
+  deleting during an Update keeps the old copy; queue refusal count resets on success; the
+  429 hold compared by time left; the reader reports a stopped download; series results
+  mention registered-only works.
+
+Left: an EPUB that arrives by Folder Sync or a merge restore on a work with an HTML copy
+wins, and the HTML file stays until the work is deleted for good; Clear Downloads and the
+held-copy sweep don't free HTML copies; the launch orphan sweep doesn't run on an empty
+library; a remote-card Read that fails can leave an empty record; a chapter link opens an
+HTML copy at its saved place; a series download's new records still get one tag-refresh
+GET each (it fills their tags, and it is paced).
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
