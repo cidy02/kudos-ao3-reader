@@ -726,7 +726,7 @@ struct DownloadQueueProgressView: View {
             }
         }
         #if !os(iOS)
-        .animation(.snappy(duration: 0.25), value: queue.isActive)
+        .animation(.snappy(duration: 0.25), value: queue.showsAccessory)
         #endif
     }
 

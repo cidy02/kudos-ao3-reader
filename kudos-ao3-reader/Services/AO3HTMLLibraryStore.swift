@@ -158,10 +158,18 @@ enum AO3HTMLLibraryStore {
         } else if var place = cachedProgress(workUUID), !file.chapterIndex.isEmpty,
                   place.chapterCount != nil, place.chapterCount != file.chapterIndex.count {
             let count = file.chapterIndex.count
+            let old = place.chapterCount ?? count
             place.chapterCount = count
             // Fewer chapters (some taken down): the place stays inside the copy.
             place.chapterNumber = place.chapterNumber.map { min($0, count) }
             place.chaptersBefore = place.chaptersBefore.map { min($0, count) }
+            // At the end of what was the last chapter: the top of the first new one.
+            if count > old, place.chapterNumber == old, place.fraction >= 0.95 {
+                place = Progress(
+                    chapter: place.chapter, fraction: 0, readAt: place.readAt, chapterNumber: nil,
+                    chapterCount: count, chaptersBefore: old
+                )
+            }
             setProgress(place, forWorkID: workUUID)
         }
         AO3HTMLLibraryActivity.shared.noteChange()

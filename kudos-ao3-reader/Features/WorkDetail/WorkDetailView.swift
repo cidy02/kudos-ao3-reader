@@ -1224,6 +1224,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     var preservingStatusIsBusy: Bool {
         working || preservingSeries || localWork.map(ReadingQueueService.isPreservingNow) == true
+            || localWork.map(ReadingQueueService.isWaitingInRun) == true
     }
 
     var statusFooter: String {

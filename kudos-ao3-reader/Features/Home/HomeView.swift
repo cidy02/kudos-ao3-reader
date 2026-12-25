@@ -1359,6 +1359,13 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
 
     private func markUpdateSeen(_ work: SavedWork) {
         guard work.hasUpdate else { return }
+        // An HTML copy opens as it is (phone test build): its new chapters stay to
+        // fetch with Update until the copy holds them.
+        if work.usesHTMLPlace || (!WorkReaderPreparation.hasReadableEPUB(for: work)
+            && AO3HTMLLibraryStore.hasReadableHTML(for: work)) {
+            let held = AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterCount ?? 0
+            guard held >= work.postedChapterCount else { return }
+        }
         work.knownChapterCount = work.postedChapterCount
         try? context.save()
     }

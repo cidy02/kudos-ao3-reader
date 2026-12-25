@@ -528,6 +528,20 @@ enum ReadingQueueService {
     /// left by a run the app was killed in is not busy (it would lock Work Detail's
     /// Want to Read toggle for good).
     private(set) static var preservingNow: Set<UUID> = []
+    /// Works waiting their turn in a run over many works, so Work Details doesn't call
+    /// them stopped. Counted, since two runs can hold the same work.
+    private static var waitingInRun: [UUID: Int] = [:]
+
+    static func isWaitingInRun(_ work: SavedWork) -> Bool { waitingInRun[work.id] != nil }
+
+    private static func noteWaiting(_ ids: [UUID]) {
+        for id in ids { waitingInRun[id, default: 0] += 1 }
+    }
+
+    private static func noteDoneWaiting(_ id: UUID) {
+        guard let count = waitingInRun[id] else { return }
+        waitingInRun[id] = count > 1 ? count - 1 : nil
+    }
 
     static func isPreservingNow(_ work: SavedWork) -> Bool {
         work.epubPreservationStatus == .preserving && preservingNow.contains(work.id)
@@ -552,7 +566,13 @@ enum ReadingQueueService {
             // `preserve` reports most AO3 errors as a failed outcome, so the 429 hold
             // is checked here; it throws a cancel when one work is deleted mid-run,
             // which skips only that work.
+            var waiting = missing.map(\.id)
+            noteWaiting(waiting)
+            defer { waiting.forEach(noteDoneWaiting) }
             for (offset, work) in missing.enumerated() {
+                defer {
+                    if let at = waiting.firstIndex(of: work.id) { noteDoneWaiting(waiting.remove(at: at)) }
+                }
                 if offset > 0 {
                     do { try await Task.sleep(nanoseconds: preservationRequestPauseNanos) } catch { return }
                 }
@@ -782,13 +802,27 @@ enum ReadingQueueService {
     static func preserveMany(
         _ works: [SavedWork], in context: ModelContext, allowsWork: (SavedWork) -> Bool = { _ in true }
     ) async {
-        for (offset, work) in works.enumerated() {
-            if offset > 0 {
+        var waiting = works.map(\.id)
+        noteWaiting(waiting)
+        defer { waiting.forEach(noteDoneWaiting) }
+        // The gap comes only after a work that went to AO3: one already offline sends nothing.
+        var pauses = false
+        for work in works {
+            defer {
+                if let at = waiting.firstIndex(of: work.id) { noteDoneWaiting(waiting.remove(at: at)) }
+            }
+            if WorkReaderPreparation.hasReadableCopy(for: work) {
+                guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else { continue }
+                _ = try? await preserve(work, in: context, allowsWork: allowsWork)
+                continue
+            }
+            if pauses {
                 do { try await Task.sleep(nanoseconds: preservationRequestPauseNanos) } catch { return }
             }
             if await AO3Client.shared.rateLimitHoldRemaining != nil { return }
             guard !Task.isCancelled else { return }
             guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else { continue }
+            pauses = true
             do {
                 _ = try await preserve(
                     work, in: context, fetchMetadata: WorkAvailability.anonymousFetch,

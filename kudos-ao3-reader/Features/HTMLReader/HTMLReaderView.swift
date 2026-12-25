@@ -133,12 +133,13 @@ struct HTMLReaderView: View {
                 margin: look.margin,
                 currentFraction: fraction,
                 restoreFraction: restoreFraction,
-                onScroll: {
-                    // Only the reader's own scrolling: a restore reports the place it set.
-                    if holdsSavedPlace, restoreFraction == nil, abs($0 - heldFrom) > 0.02 {
+                onScroll: { value, byUser in
+                    // Only the reader's own scrolling: a restore (after a rotation or a
+                    // text change too) reports the place it set.
+                    if holdsSavedPlace, byUser, abs(value - heldFrom) > 0.02 {
                         holdsSavedPlace = false
                     }
-                    fraction = $0
+                    fraction = value
                     noteReading()
                 },
                 onRestored: { restoreFraction = nil }
@@ -792,7 +793,8 @@ struct HTMLChapterTextView: UIViewRepresentable {
     /// rebuilds (after an app switch, say) does not jump to the top.
     let currentFraction: Double
     let restoreFraction: Double?
-    let onScroll: (Double) -> Void
+    /// The place, and whether the reader's own scrolling moved it (not a restore).
+    let onScroll: (Double, Bool) -> Void
     let onRestored: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -885,7 +887,7 @@ struct HTMLChapterTextView: UIViewRepresentable {
         var restorePending = false
         /// The last place read or asked for; a pending restore goes to this.
         var lastFraction: Double = 0
-        var onScroll: (Double) -> Void = { _ in }
+        var onScroll: (Double, Bool) -> Void = { _, _ in }
 
         /// Scroll range from the top inset to the bottom inset.
         static func scrollRange(_ view: UIScrollView) -> CGFloat {
@@ -923,10 +925,10 @@ struct HTMLChapterTextView: UIViewRepresentable {
                 if Self.scrollRange(view) <= 0 {
                     // The place asked for first, so a place saved at the end stays a
                     // reread and only a short last part reached now counts.
-                    onScroll(min(max(lastFraction, 0), 1))
-                    onScroll(1)
+                    onScroll(min(max(lastFraction, 0), 1), false)
+                    onScroll(1, false)
                 } else {
-                    onScroll(min(max(lastFraction, 0), 1))
+                    onScroll(min(max(lastFraction, 0), 1), false)
                 }
             }
         }
@@ -938,7 +940,7 @@ struct HTMLChapterTextView: UIViewRepresentable {
             let offset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
             let fraction = min(max(offset / range, 0), 1)
             lastFraction = fraction
-            onScroll(fraction)
+            onScroll(fraction, true)
         }
     }
 }
