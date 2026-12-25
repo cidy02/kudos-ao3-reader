@@ -1163,6 +1163,42 @@ extension LibraryStoreOpenerTests {
         ))
     }
 
+    /// Reviewer's case: the same link's date rounds to another second on the second device,
+    /// so the two devices renumber it to two ids of one group. A merge added it twice.
+    @Test func aLinkTwoDevicesRenumberedApartIsNotAddedTwice() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "LibraryStoreOpenerTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let shared = UUID()
+        func device(_ name: String, alphaSeconds: Double) throws -> ModelContainer {
+            let storeURL = directory.appendingPathComponent("\(name).store")
+            try writeFixture(types: LibraryStoreOpener.modelTypes, at: storeURL) { context in
+                for (title, url, seconds) in [("Alpha", "a", alphaSeconds), ("Beta", "b", 50.0)] {
+                    let link = Kudos.Bookmark(title: title, urlString: url)
+                    link.id = shared
+                    link.dateAdded = Date(timeIntervalSince1970: seconds)
+                    context.insert(link)
+                }
+            }
+            return try openedContainer(storeURL)
+        }
+        let first = try device("First", alphaSeconds: 100.9)
+        let second = try device("Second", alphaSeconds: 101.2)
+        let alphaIDs = try [first, second].map { container in
+            try ModelContext(container).fetch(FetchDescriptor<Kudos.Bookmark>()).first { $0.title == "Alpha" }?.id
+        }
+        #expect(alphaIDs[0] != alphaIDs[1])
+        let contents = try KudosBackupService.makeContents(
+            works: [], bookmarks: ModelContext(first).fetch(FetchDescriptor<Kudos.Bookmark>()),
+            fonts: [], readingQueues: [], defaults: defaults
+        )
+        let context = ModelContext(second)
+        _ = try KudosBackupService.restore(contents, into: context, defaults: defaults, mode: .merge)
+        #expect(try context.fetch(FetchDescriptor<Kudos.Bookmark>()).map(\.title).sorted() == ["Alpha", "Beta"])
+    }
+
     /// Traps on a repeated id, so a search that came back twice cannot pass.
     private func savedSearches(in container: ModelContainer) throws -> [UUID: Rescue.Row] {
         let searches = try ModelContext(container).fetch(FetchDescriptor<SavedSearch>())
