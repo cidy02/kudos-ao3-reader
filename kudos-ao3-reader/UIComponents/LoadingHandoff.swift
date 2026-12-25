@@ -280,6 +280,11 @@ final class LoadingHandoffModel {
     }
 }
 
+extension EnvironmentValues {
+    /// Hears an arrival in place of VoiceOver, which is off in a test.
+    @Entry var loadingHandoffAnnouncer: ((String) -> Void)?
+}
+
 /// Runs a model's clock and its VoiceOver arrival. The only view that has to be
 /// evaluated on every frame when the rows are inside a `List`.
 struct LoadingHandoffDriver: ViewModifier {
@@ -299,6 +304,7 @@ struct LoadingHandoffDriver: ViewModifier {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.loadingHandoffAnnouncer) private var announcer
 
     func body(content: Content) -> some View {
         content
@@ -314,8 +320,12 @@ struct LoadingHandoffDriver: ViewModifier {
             .onChange(of: settleToken) { _, token in
                 guard token != nil else { return }
                 let text = handoff.arrive(phase: phase, sectionName: sectionName, resultCount: resultCount)
-                guard let text, announces, voiceOver else { return }
-                AccessibilityNotification.Announcement(text).post()
+                guard let text, announces else { return }
+                if let announcer {
+                    announcer(text)
+                } else if voiceOver {
+                    AccessibilityNotification.Announcement(text).post()
+                }
             }
             .onChange(of: countToRemember, initial: true) { _, count in
                 if let count, let countKey { SkeletonRowCount.remember(count, key: countKey) }

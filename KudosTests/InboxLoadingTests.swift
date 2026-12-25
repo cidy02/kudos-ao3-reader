@@ -84,21 +84,7 @@ struct InboxLoadingTests {
             for await _ in gate {}
             return AO3AuthorProfileFetcher.Page(html: Self.html(replied: false), isStale: false)
         })
-        let screen = NavigationStack {
-            AccountInboxScreen(
-                model: model, onOpen: { _ in }, onReply: { _ in }, onOpenChapter: { _ in },
-                workContext: { AO3CommentsWorkContext(title: $0.workTitle, authors: []) },
-                metadataTaskID: "", onEnrichVisible: {}
-            )
-        }
-        let host = try SweepWindow(
-            root: AnyView(screen
-                .environment(ThemeManager())
-                .environment(auth)
-                .environment(AppRouter())
-                .environment(PrivacyGate())),
-            size: CGSize(width: 393, height: 800)
-        )
+        let host = try window(model, auth: auth)
         defer { host.close() }
 
         model.activate(auth: auth)
@@ -109,6 +95,65 @@ struct InboxLoadingTests {
         open.finish()
         // The counts line and the one message.
         try await expectRows(2, in: host)
+    }
+
+    /// A page of the Inbox is not a result count, and an empty filter is not "0 results".
+    @Test func voiceOverHearsThatTheInboxLoaded() async throws {
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "alice", password: "password")
+        var isHeld = true
+        let model = AO3InboxModel(pageLoader: { url, _, _, _, _ in
+            while isHeld { try await Task.sleep(for: .milliseconds(10)) }
+            let query = url.absoluteString.removingPercentEncoding ?? url.absoluteString
+            let isReplied = query.contains("filters[replied_to]=true")
+            return AO3AuthorProfileFetcher.Page(html: Self.html(replied: isReplied), isStale: false)
+        })
+        var heard: [String] = []
+        let host = try window(model, auth: auth) { heard.append($0) }
+        defer { host.close() }
+
+        model.activate(auth: auth)
+        // Past the show delay: nothing is said for a load nobody saw.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(heard.isEmpty)
+        isHeld = false
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(heard == ["Inbox loaded"])
+
+        isHeld = true
+        model.applyFilters(AO3InboxPill.replied.values, auth: auth)
+        try await Task.sleep(for: .milliseconds(500))
+        isHeld = false
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(model.items.isEmpty)
+        #expect(heard == ["Inbox loaded", "Inbox loaded"])
+    }
+
+    private func window(
+        _ model: AO3InboxModel, auth: AO3AuthService, hears: @escaping (String) -> Void = { _ in }
+    ) throws -> SweepWindow {
+        let screen = NavigationStack {
+            AccountInboxScreen(
+                model: model, onOpen: { _ in }, onReply: { _ in }, onOpenChapter: { _ in },
+                workContext: { AO3CommentsWorkContext(title: $0.workTitle, authors: []) },
+                metadataTaskID: "", onEnrichVisible: {}
+            )
+        }
+        return try SweepWindow(
+            root: AnyView(screen
+                .environment(\.loadingHandoffAnnouncer, hears)
+                .environment(ThemeManager())
+                .environment(auth)
+                .environment(AppRouter())
+                .environment(PrivacyGate())),
+            size: CGSize(width: 393, height: 800)
+        )
     }
 
     private func expectRows(_ count: Int, in host: SweepWindow) async throws {
