@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import SQLite3
 import SwiftData
+import SwiftUI
 import Testing
 @testable import Kudos
 
