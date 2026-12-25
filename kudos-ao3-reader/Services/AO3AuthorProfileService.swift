@@ -224,6 +224,8 @@ final class AO3AuthorProfileModel {
     private var activeTask: Task<Void, Never>?
     private var sectionTasks: [AuthorProfileOverviewSection: Task<Void, Never>] = [:]
     private var requestedOverviewSections = Set<AuthorProfileOverviewSection>()
+    /// Whose "Waiting on AO3…" each overview section's reload lights. Set by the page.
+    @ObservationIgnored var overviewWaitIDs: [AuthorProfileOverviewSection: UInt64] = [:]
     typealias ModerationSubmitter = @MainActor (AO3AuthorModerationForm, AO3AuthService) async throws -> String
 
     private let pageLoader: PageLoader
@@ -788,14 +790,29 @@ final class AO3AuthorProfileModel {
         bypassCache: Bool = false
     ) async {
         if requestedOverviewSections.contains(.popular) {
-            await loadPopular(auth: auth, bypassCache: bypassCache)
+            await underOwnWait(.popular) {
+                await self.loadPopular(auth: auth, bypassCache: bypassCache)
+            }
         }
         if requestedOverviewSections.contains(.series) {
-            await loadSeries(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
+            await underOwnWait(.series) {
+                await self.loadSeries(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
+            }
         }
         if requestedOverviewSections.contains(.bookmarks) {
-            await loadBookmarks(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
+            await underOwnWait(.bookmarks) {
+                await self.loadBookmarks(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
+            }
         }
+    }
+
+    /// One task reloads every section, so each read is handed its section's token here.
+    private func underOwnWait(
+        _ section: AuthorProfileOverviewSection, _ load: () async -> Void
+    ) async {
+        await AO3PacingWaitScope.$tokenID.withValue(
+            overviewWaitIDs[section] ?? AO3PacingWaitScope.tokenID, operation: load
+        )
     }
 
     private func startSection(

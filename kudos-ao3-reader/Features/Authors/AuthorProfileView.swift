@@ -234,6 +234,7 @@ struct AuthorProfileView: View {
             .onAppear(perform: migrateYourWorksArrangement)
             .onChange(of: authenticationScope, initial: true) { _, _ in
                 bulkSelection.exitSelectMode()
+                model.overviewWaitIDs = overviewHandoffs.waitIDs
                 paced { model.activate(auth: auth) }
             }
             .onDisappear {
@@ -260,6 +261,11 @@ private extension AuthorProfileView {
     /// The model starts its own task, which inherits this screen's pacing token.
     private func paced(_ start: () -> Void) {
         AO3PacingWaitScope.$tokenID.withValue(pacingWait.id, operation: start)
+    }
+
+    private func selectScope(_ route: AO3AuthorRoute) {
+        bulkSelection.exitSelectMode()
+        paced { model.selectScope(route, auth: auth) }
     }
 
     private var headerLanding: LoadingHandoffPhase {
@@ -326,6 +332,7 @@ private extension AuthorProfileView {
             model: model,
             pacingWait: pacingWait
         ))
+        .environment(\.authorPageWait, pacingWait)
         .subjectScreenWash(
             palette: washesInAuthorColor ? authorPalette : theme.scopePalette,
             role: washesInAuthorColor ? .subjectWash : .grouped
@@ -706,8 +713,7 @@ private extension AuthorProfileView {
             Menu {
                 if let allPseuds = AO3AuthorRoute(username: model.route.username) {
                     Button {
-                        bulkSelection.exitSelectMode()
-                        model.selectScope(allPseuds, auth: auth)
+                        selectScope(allPseuds)
                     } label: {
                         Label(
                             "All Pseuds",
@@ -717,8 +723,7 @@ private extension AuthorProfileView {
                 }
                 ForEach(pseuds) { pseud in
                     Button {
-                        bulkSelection.exitSelectMode()
-                        model.selectScope(pseud.route, auth: auth)
+                        selectScope(pseud.route)
                     } label: {
                         Label(
                             pseud.name,
@@ -813,8 +818,7 @@ private extension AuthorProfileView {
                 Section("Pseuds") {
                     ForEach(about.pseuds) { pseud in
                         Button {
-                            bulkSelection.exitSelectMode()
-                            model.selectScope(pseud.route, auth: auth)
+                            selectScope(pseud.route)
                         } label: {
                             HStack {
                                 Label(pseud.name, systemImage: "person")
