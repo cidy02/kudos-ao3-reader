@@ -627,6 +627,56 @@ struct FolderSyncTests {
         #expect(fonts.map(\.fileName) == (readable ? [fileName] : []))
     }
 
+    /// A font removed here stays removed, but another device can later put a newer font of the
+    /// same file name in the folder. One this device cannot install is then another device's font,
+    /// kept with its record, and not pruned as the one the reader removed here.
+    @Test func aNewerFontFromAnotherDeviceWithARemovedFontsNameIsKept() async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let directory = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+        let (bytes, ext) = try validFontData()
+        let fileName = "reused-name-\(UUID().uuidString).\(ext)"
+        let remote = directory.appendingPathComponent(FolderSyncService.fontsSubdirectoryName)
+            .appendingPathComponent(fileName)
+        let installed = Storage.fontsDirectory.appendingPathComponent(fileName)
+        defer { try? FileManager.default.removeItem(at: installed) }
+        func listed() throws -> [String] {
+            try KudosBackupContents.decodeManifest(
+                Data(contentsOf: directory.appendingPathComponent(FolderSyncService.manifestFileName))
+            ).fonts.map(\.fileName)
+        }
+        let device = try container()
+        let context = device.mainContext
+        let defaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaults) }
+        try FileManager.default.createDirectory(at: Storage.fontsDirectory, withIntermediateDirectories: true)
+        try bytes.write(to: installed)
+        let font = CustomFont(name: "Removed", fileName: fileName)
+        font.dateAdded = Date(timeIntervalSince1970: 1_700_000_000)
+        context.insert(font)
+        try context.save()
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+        _ = try await FolderSyncService.syncUp(in: context, defaults: defaults)
+        #expect(try listed() == [fileName])
+
+        try context.fetch(FetchDescriptor<CustomFont>()).forEach(context.delete)
+        try context.save()
+        try FileManager.default.removeItem(at: installed)
+        _ = try await FolderSyncService.syncUp(in: context, defaults: defaults)
+        #expect(try listed().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: remote.path))
+
+        // Another device's font, added now, under the same name, in bytes this one can't read.
+        let otherBytes = Data([0x00, 0x01, 0x00, 0x00]) + Data("not a font".utf8)
+        try writeRemoteFont(
+            manifest: fontManifest(fileName: fileName, readerFontID: "system"),
+            fileName: fileName, data: otherBytes, to: folder
+        )
+        _ = try await FolderSyncService.syncUp(in: context, defaults: defaults)
+        #expect(try listed() == [fileName])
+        #expect(try Data(contentsOf: remote) == otherBytes)
+    }
+
     /// The date a device keeps for the manifest it has just written must be the new one, though
     /// the same `URL` was asked for the date before the write.
     @Test func theManifestsDateIsReadAfreshAfterAWrite() throws {
@@ -1598,6 +1648,39 @@ struct FolderSyncTests {
         let outcome = try await foldLegacyPackage { _ in nil }
         #expect(outcome.theme == "sepia")
         #expect(outcome.pronunciation == "old")
+    }
+
+    /// Builds from Jul 23 to Nov 28 kept the plain directory manifest's date under the old key. On
+    /// the first sync after upgrading from one, a manifest still of that date is this device's own:
+    /// its works are read, and the theme chosen here since stays. Another date applies as usual.
+    @Test(arguments: [true, false])
+    func theDevicesOwnOldManifestLeavesSettingsAlone(isOwn: Bool) async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sourceContainer = try container()
+        _ = try insertWork(into: sourceContainer.mainContext, title: "In The Old Manifest", ao3WorkID: 6922)
+        let sourceDefaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: sourceDefaults) }
+        sourceDefaults.set("sepia", forKey: "appTheme")
+        try FolderSyncService.connect(to: folder, defaults: sourceDefaults)
+        _ = try await FolderSyncService.syncUp(in: sourceContainer.mainContext, defaults: sourceDefaults)
+        let manifestURL = folder
+            .appendingPathComponent(FolderSyncService.syncDirectoryName, isDirectory: true)
+            .appendingPathComponent(FolderSyncService.manifestFileName)
+        let date = try #require(FolderSyncService.modificationDateNow(of: manifestURL))
+
+        let defaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaults) }
+        defaults.set("dark", forKey: "appTheme")
+        defaults.set(isOwn ? date : date.addingTimeInterval(-60), forKey: "folderSyncLastRestoredRemoteStamp")
+        let targetContainer = try container()
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+
+        _ = try await FolderSyncService.syncDown(in: targetContainer.mainContext, defaults: defaults)
+
+        let titles = try targetContainer.mainContext.fetch(FetchDescriptor<SavedWork>()).map(\.title)
+        #expect(titles == ["In The Old Manifest"])
+        #expect(defaults.string(forKey: "appTheme") == (isOwn ? "dark" : "sepia"))
     }
 
     /// The point of the plain-directory payload: an unchanged EPUB is not

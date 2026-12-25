@@ -178,7 +178,8 @@ enum FolderSyncService {
     private static let lastRestoredRemoteStampKey = "folderSyncLastRestoredRemoteStampWithOriginalVersions"
     private static let lastRestoredLegacyStampKey = "folderSyncLastRestoredLegacyStampWithOriginalVersions"
     /// The legacy package's date when a build from before the plain-directory layout last wrote
-    /// or read it. Never written now: it says whose settings that package holds.
+    /// or read it, and the plain directory manifest's date when a build from Jul 23 to Nov 28 last
+    /// did. Never written now: it says whose settings that file holds.
     private static let oldBuildStampKey = "folderSyncLastRestoredRemoteStamp"
     /// Where builds from Jul 23 to Nov 28 kept the legacy package's date when they last read it.
     /// They kept the plain directory's date under `oldBuildStampKey`. Never written now either.
@@ -192,7 +193,8 @@ enum FolderSyncService {
     /// has not reached the folder yet waits for it (`SyncDirectoryWrite.waitingConflictFonts`).
     private static let conflictFontRecordsKey = "folderSyncConflictFontRecords"
     /// Every custom font file name this device has had installed while the folder was connected,
-    /// in lower case. One it lists no longer is a font the reader removed here.
+    /// in lower case, with the date that font was added. One it lists no longer is a font the
+    /// reader removed here, until a sync-down reads a newer font of that name from another device.
     private static let fontsInstalledHereKey = "folderSyncFontsInstalledHere"
 
     static func snapshot(defaults: UserDefaults = .standard) -> FolderSyncSnapshot {
@@ -267,15 +269,35 @@ enum FolderSyncService {
         defaults.removeObject(forKey: fontsInstalledHereKey)
     }
 
-    private static func fontsInstalledHere(defaults: UserDefaults) -> Set<String> {
-        Set(defaults.stringArray(forKey: fontsInstalledHereKey) ?? [])
+    /// Earlier test builds kept the names alone; those read as added at the earliest date.
+    private static func fontsInstalledHereDates(defaults: UserDefaults) -> [String: Date] {
+        if let dates = defaults.dictionary(forKey: fontsInstalledHereKey) as? [String: Date] { return dates }
+        let names = defaults.stringArray(forKey: fontsInstalledHereKey) ?? []
+        return Dictionary(names.map { ($0, Date.distantPast) }, uniquingKeysWith: { first, _ in first })
     }
 
-    private static func noteFontsInstalledHere(_ fileNames: [String], defaults: UserDefaults) {
-        let known = fontsInstalledHere(defaults: defaults)
-        let all = known.union(fileNames.map { $0.lowercased() })
+    private static func fontsInstalledHere(defaults: UserDefaults) -> Set<String> {
+        Set(fontsInstalledHereDates(defaults: defaults).keys)
+    }
+
+    /// Notes the fonts installed here now. `readRecords` are the font records a sync-down has just
+    /// read: one added more than a second after the font this device had under that file name is
+    /// another font, put there by another device since, and not one the reader removed here. Its
+    /// name is forgotten unless that font is installed now, so the folder's copy is not pruned.
+    private static func noteFontsInstalledHere(
+        _ installed: [(fileName: String, dateAdded: Date)],
+        readRecords: [KudosBackupFont] = [],
+        defaults: UserDefaults
+    ) {
+        let known = fontsInstalledHereDates(defaults: defaults)
+        var all = known
+        for record in readRecords {
+            let name = record.fileName.lowercased()
+            if let had = all[name], record.dateAdded.timeIntervalSince(had) > 1 { all[name] = nil }
+        }
+        for font in installed { all[font.fileName.lowercased()] = font.dateAdded }
         guard all != known else { return }
-        defaults.set(all.sorted(), forKey: fontsInstalledHereKey)
+        defaults.set(all, forKey: fontsInstalledHereKey)
     }
 
     private static func conflictFontRecords(defaults: UserDefaults) -> [KudosBackupFont] {
@@ -381,6 +403,7 @@ enum FolderSyncService {
     ) async throws -> (FolderSyncResult, [KudosBackupWork]) {
         var result = FolderSyncResult()
         var originalRetryRecords: [KudosBackupWork] = []
+        var readFontRecords: [KudosBackupFont] = []
         let folderURL = try resolveFolder(defaults: defaults)
         try await withFolderAccess(folderURL) {
             result.absorb(await foldLegacyPackageIfPresent(
@@ -432,6 +455,12 @@ enum FolderSyncService {
                 defaults.removeObject(forKey: lastRestoredRemoteStampKey)
             }
             guard let manifest = read?.manifest else { return }
+            // Still the date a build from Jul 23 to Nov 28 kept for it: this device wrote or
+            // already read this manifest, and settings chosen here since have no stamp to beat
+            // its values with. Its library content is read all the same; its settings are not.
+            let isAlreadyKnown = remoteStamp != nil
+                && remoteStamp == defaults.object(forKey: oldBuildStampKey) as? Date
+            readFontRecords = manifest.fonts
             // Fetch only assets that are missing or changed relative to local
             // state — unchanged EPUBs never leave disk, unlike the old
             // whole-package read that materialized every blob in memory.
@@ -456,7 +485,7 @@ enum FolderSyncService {
                     fontFiles: assets.fontFiles, unusableFontFiles: assets.unusableFontFiles,
                     originalFiles: assets.originalFiles
                 ),
-                into: context, defaults: defaults, fromSync: true
+                into: context, defaults: defaults, fromSync: true, keepsLocalSettings: isAlreadyKnown
             ))
             assets.epubFiles.removeAll(keepingCapacity: false)
             assets.fontFiles.removeAll(keepingCapacity: false)
@@ -501,7 +530,10 @@ enum FolderSyncService {
         }
         // A font this restored can be removed before the next sync-up looks.
         noteFontsInstalledHere(
-            ((try? context.fetch(FetchDescriptor<CustomFont>())) ?? []).map(\.fileName), defaults: defaults
+            ((try? context.fetch(FetchDescriptor<CustomFont>())) ?? [])
+                .map { (fileName: $0.fileName, dateAdded: $0.dateAdded) },
+            readRecords: readFontRecords + conflictFontRecords(defaults: defaults),
+            defaults: defaults
         )
         return (result, originalRetryRecords)
     }
@@ -565,7 +597,10 @@ enum FolderSyncService {
                 beforeSyncUpWriteForTesting?()
                 let conflictFonts = conflictFontRecords(defaults: defaults)
                 let installedHere = fontsInstalledHere(defaults: defaults)
-                noteFontsInstalledHere(contents.manifest.fonts.map(\.fileName), defaults: defaults)
+                noteFontsInstalledHere(
+                    contents.manifest.fonts.map { (fileName: $0.fileName, dateAdded: $0.dateAdded) },
+                    defaults: defaults
+                )
                 let write = try await Task.detached {
                     try coordinatedWriteSyncDirectory(
                         contents,
