@@ -87,23 +87,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     @State private var followedTagCheckTask: Task<Void, Never>?
     @Namespace private var cardZoomNamespace
     @Environment(\.accountZoomNamespace) private var accountZoomNamespace
-    @State private var subscriptions: [AO3WorkSummary] = []
+    @State private var subscriptions = HomeSubscriptionsLoader()
     @State private var accountAvatarURL: URL?
-    /// This session's subscriptions have loaded or failed once. Until then the section
-    /// shows its skeleton, not an empty state nobody has checked.
-    @State private var hasSubscriptionsAnswer = false
     @State private var subscriptionsHandoff = LoadingHandoffModel()
     @State private var subscriptionsPacing = AO3PacingWaitToken()
-    /// The size AO3's pagination gave the last successful load, taken from
-    /// `AO3AccountListCountsCache` at that moment so the header count cannot
-    /// outlive (or predate) the cards it describes.
-    @State private var subscriptionsListCount: AO3AccountListCount?
-    /// The first load failed and nothing was ever shown. Keeps the empty state
-    /// from telling a signed-in reader they are not subscribed to anything.
-    @State private var subscriptionsLoadFailed = false
-    /// A refresh failed over a list that is still on screen; the reason, for its notice.
-    @State private var subscriptionsRefreshFailure: String?
-    @State private var subscriptionsRetryTask: Task<Void, Never>?
     @State private var newQueueAsk = SheetAsk()
     @State private var newQueueName = ""
     /// 1j's colour swatch for the queue being created.
@@ -422,7 +409,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 }
                 .onDisappear {
                     isHomeVisible = false
-                    subscriptionsRetryTask?.cancel()
+                    subscriptions.cancelRetry()
                     cancelHomeTagCheck()
                 }
                 .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
@@ -459,13 +446,14 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 }
                 .task(id: auth.isLoggedIn) {
                     await Task.yield()
-                    await loadSubscriptions()
+                    await subscriptions.load(from: subscriptionsSource)
                 }
                 .task(id: accountAvatarCacheKey) { await loadCachedAccountAvatar() }
                 .onChange(of: auth.sessionGeneration, initial: true) { _, _ in
                     // Keep a previous account's loaded count out of Home without
                     // activating Inbox or issuing a request for the new session.
                     inboxModel.syncAuthenticationContext(auth: auth)
+                    subscriptions.sessionChanged(source: subscriptionsSource)
                 }
                 .task {
                     // Defer network/update polling until after the Home tab paints —
@@ -1095,7 +1083,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
 
     private var subscriptionsSection: some View {
         let merged = CanonicalWorkMerge.remoteLed(
-            remote: subscriptions,
+            remote: subscriptions.works,
             localLibrary: works
         )
         let visibleEntries = merged.filter {
@@ -1119,11 +1107,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let handoff = subscriptionsHandoff
         let phase = HomeSubscriptionsHandoff.phase(
             isLoggedIn: auth.isLoggedIn, hasRows: rowCount > 0,
-            hasAnswer: hasSubscriptionsAnswer, loadFailed: subscriptionsLoadFailed
+            hasAnswer: subscriptions.hasAnswer, loadFailed: subscriptions.loadFailed
         )
         let totalCount = phase == .loading
             ? nil
-            : HomeSubscriptionsCount.itemCount(shown: visibleEntries.count, recorded: subscriptionsListCount)
+            : HomeSubscriptionsCount.itemCount(shown: visibleEntries.count, recorded: subscriptions.listCount)
         let skeletonCount = HomeSubscriptionsHandoff.skeletonCount()
 
         return VStack(alignment: .leading, spacing: 4) {
@@ -1150,11 +1138,15 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
 
             // The rows on screen are older than the reader asked for.
             if let failure = HomeSubscriptionsHandoff.refreshNotice(
-                failure: subscriptionsRefreshFailure, rowCount: rowCount
+                failure: subscriptions.refreshFailure, rowCount: rowCount
             ) {
-                RefreshFailedNotice(
-                    title: "Couldn't refresh subscriptions", message: failure, retry: retrySubscriptions
-                )
+                HStack(spacing: 12) {
+                    RefreshFailedNotice(
+                        title: "Couldn't refresh subscriptions", message: failure, retry: retrySubscriptions
+                    )
+                    .disabled(subscriptions.isRetrying)
+                    subscriptionsRetryProgress
+                }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 4)
                 .dashboardLeadingRegion()
@@ -1209,16 +1201,20 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         SectionEmptyState(
                             message: HomeSubscriptionsCopy.emptyMessage(
                                 isLoggedIn: auth.isLoggedIn,
-                                loadFailed: subscriptionsLoadFailed
+                                loadFailed: subscriptions.loadFailed
                             ),
                             systemImage: "bell"
                         )
                         if phase == .failed {
-                            Button("Try Again", action: retrySubscriptions)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.accentInk)
-                                .buttonStyle(.borderless)
-                                .minimumHitTarget()
+                            HStack(spacing: 12) {
+                                Button("Try Again", action: retrySubscriptions)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.accentInk)
+                                    .buttonStyle(.borderless)
+                                    .minimumHitTarget()
+                                    .disabled(subscriptions.isRetrying)
+                                subscriptionsRetryProgress
+                            }
                         }
                     }
                     .padding(.horizontal, 16)
@@ -1285,62 +1281,35 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     }
 
     private func noteEnrichedSubscription(_ enriched: AO3WorkSummary) {
-        guard let index = subscriptions.firstIndex(where: { $0.id == enriched.id }) else { return }
-        subscriptions[index] = enriched
+        guard let index = subscriptions.works.firstIndex(where: { $0.id == enriched.id }) else { return }
+        subscriptions.works[index] = enriched
+    }
+
+    private var subscriptionsSource: HomeSubscriptionsLoader.Source {
+        let auth = auth
+        let pacing = subscriptionsPacing
+        return HomeSubscriptionsLoader.Source(
+            session: { auth.isLoggedIn ? auth.sessionGeneration : nil },
+            fetch: { try await pacing.scoped { try await auth.accountSubscriptions() } },
+            count: {
+                AO3AccountListCountsCache.shared.count(
+                    for: .subscriptions,
+                    authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
+                )
+            }
+        )
     }
 
     private func retrySubscriptions() {
-        subscriptionsRetryTask?.cancel()
-        subscriptionsRetryTask = Task { await loadSubscriptions() }
+        subscriptions.retry(from: subscriptionsSource)
     }
 
-    private func loadSubscriptions() async {
-        // No request happens when signed out (accountWorks early-returns), so the
-        // signed-out empty state shows immediately. The next session starts unanswered.
-        guard auth.isLoggedIn else {
-            subscriptions = []
-            subscriptionsListCount = nil
-            subscriptionsLoadFailed = false
-            subscriptionsRefreshFailure = nil
-            hasSubscriptionsAnswer = false
-            return
-        }
-        // Whose list this is. An answer that arrives after Sign Out (the task is cancelled,
-        // but an await that already has its value still returns it) used to put the
-        // signed-out reader's Home back under the account's private list (audit A19-5).
-        let generation = auth.sessionGeneration
-        do {
-            let loaded = try await subscriptionsPacing.scoped { try await auth.accountSubscriptions() }
-            guard !Task.isCancelled, auth.isLoggedIn, auth.sessionGeneration == generation else {
-                // Not this session's answer. Signed out: the signed-out pass clears the shelf.
-                // Still signed in (Verify Session moved the session on): nothing else would
-                // ask again, and the skeleton stayed up for good (audit A20-6). A cancelled
-                // first load is asked again when Home comes back or the session changes.
-                if !Task.isCancelled, auth.isLoggedIn { await loadSubscriptions() }
-                return
-            }
-            subscriptions = loaded
-            subscriptionsListCount = AO3AccountListCountsCache.shared.count(
-                for: .subscriptions,
-                authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
-            )
-            subscriptionsLoadFailed = false
-            subscriptionsRefreshFailure = nil
-            hasSubscriptionsAnswer = true
-        } catch {
-            // A refresh failure (network, rate limit, expired session) must not wipe
-            // out a previously successful fetch — keep showing what's already there.
-            // With nothing to show, the empty state says the load failed instead —
-            // unless the task was cancelled (sign-out, tab switch), which is no failure.
-            if !Task.isCancelled {
-                subscriptionsLoadFailed = subscriptions.isEmpty
-                // Kept either way: updates from mail can be on screen without the account's list.
-                subscriptionsRefreshFailure = UserFacingError.message(for: error)
-                hasSubscriptionsAnswer = true
-            }
-            Log.network.notice(
-                "Subscriptions refresh failed: \(UserFacingError.message(for: error), privacy: .public)"
-            )
+    @ViewBuilder
+    private var subscriptionsRetryProgress: some View {
+        if subscriptions.isRetrying {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel("Trying again")
         }
     }
 
@@ -1354,7 +1323,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         #endif
         return WorkUpdateChecker.mailCoveredWorkIDs(
             mailConnected: mailConnected,
-            loadedSubscriptions: subscriptions,
+            loadedSubscriptions: subscriptions.works,
             scanFollowedWorkIDs: subscriptionScan.file.followedWorkIDs,
             mailUpdates: mailUpdates
         )
@@ -1398,7 +1367,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         // Pull to refresh lifts any maintenance hold for a single probe.
         await AO3Client.shared.invalidateCachedResponses()
         _ = await WorkMetadataRefresh.refresh(visibleHomeWorks, in: context, auth: auth)
-        await loadSubscriptions()
+        await subscriptions.load(from: subscriptionsSource)
         #if os(iOS)
         // The Subscriptions rows above can come from mail; reading it asks AO3 for nothing.
         await mailDriver.refresh()

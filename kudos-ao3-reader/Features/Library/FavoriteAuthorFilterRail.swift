@@ -5,6 +5,8 @@ import SwiftUI
 struct LibraryGlidePill: View {
     let text: String
     let isSelected: Bool
+    /// False where several pills in the row are selected: the fill is simply there.
+    var glides = true
 
     @Environment(ThemeManager.self) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -18,7 +20,8 @@ struct LibraryGlidePill: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .foregroundStyle(isSelected ? ThemeManager.label(on: theme.effectiveTint) : Color.primary)
-            .pillGlideSelection(isSelected: isSelected) { Capsule().fill(theme.effectiveTint) }
+            .pillGlideSelection(isSelected: isSelected && glides) { Capsule().fill(theme.effectiveTint) }
+            .background { if isSelected, !glides { Capsule().fill(theme.effectiveTint) } }
             .background { Capsule().fill(theme.appTheme.glassFill()) }
             .contentShape(Capsule())
     }
