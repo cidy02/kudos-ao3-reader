@@ -810,6 +810,53 @@ checks; deleting a queue doesn't stop its keep-offline run; removing from Want t
 the queue browser keeps queue-only records; images with no alt vanish; `<li><p>` puts the
 bullet on its own line; `<q>` has no quote marks; lettered and roman lists number 1, 2, 3.
 
+## Round 15 (2026-12-25)
+
+Four new reviewers, each with a fresh context and a different focus. From this round the
+owner asked for rounds until one finds nothing left to fix, so P2s are fixed too.
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 14 | 0 | 0 | 4 |
+| The reader, including accessibility | 0 | 2 | 7 |
+| Very large works on an older phone | 0 | 1 | 6 |
+| Failures and interruptions | 0 | 0 | 9 |
+
+Fixed in 88b6e62:
+
+- P1: `align`, `<center>` and `dir` were ignored, so centred scene breaks and right-aligned
+  sign-offs showed left-aligned. Blocks now carry alignment and direction.
+- P1: Home and Work Details named the chapter from the story fraction times AO3's latest
+  chapter count, which drifts once a work in progress gains chapters. An HTML place is now
+  named by its chapter number, and the last-opened label uses the HTML read time.
+- P1: a long one-shot was built and laid out whole on the main thread (open, rotate, text
+  size). Long sections now show in parts of about 24,000 characters; the saved place is
+  still a place in the section, so shelves and older places are unchanged.
+- P2 reader: `<li><p>` marker on its own line; `<q>` marks; lettered and roman lists;
+  `<pre>` spacing; VoiceOver heading levels and an announcement on chapter changes;
+  Contents as a sheet opened at the current chapter (Work Details' Contents opens it);
+  Text Size first; the app's Reading settings (size, line height, margin, justify) apply;
+  leaving the reader cancels its parse; shelves redraw only when the chapter changes.
+- P2 downloads: signing out mid-download stops it; Update asks for the EPUB only (no HTML
+  GET it would throw away); remote-card Download keeps Finished; a failed save after the
+  copy is written no longer reports a failed download; install skips the digest read-back.
+- P2 runs: bulk stops after two refused downloads in a row, counts only works it tried, and
+  says when registered-only works need Work Details; a stopped queue run says why; a 429
+  wait shows the minutes left; the 429 hold survives a relaunch and its message gives the
+  minutes.
+- P2 Work Details: Retry only where a queue keeps the work offline; "Downloaded" says when
+  the copy isn't on this device (an HTML copy made on another device doesn't sync).
+- Test fixed: the scene-break test counted the chapter heading as a paragraph.
+- Tests added (unrun): alignment, lists, quotes and preformatted text; parts and the place
+  mapping; scroll-only saves.
+
+Left: images with no alt text stay dropped (DESIGN.md option a, the owner's call); a
+Recently Deleted work restored for a queue download stays restored if the app is killed
+mid-download; reading from a remote card can leave an empty record when the download fails
+(removing it could pull the record out from under Work Details); a chapter link opens an
+HTML copy at its saved place, not the linked chapter; the reader's own font choice is not
+the app's font setting; the rule reads as three bullets to VoiceOver.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
