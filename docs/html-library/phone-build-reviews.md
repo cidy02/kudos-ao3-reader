@@ -935,6 +935,43 @@ library; a remote-card Read that fails can leave an empty record; a chapter link
 HTML copy at its saved place; a series download's new records still get one tag-refresh
 GET each (it fills their tags, and it is paced).
 
+## Round 18 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 17 | 0 | 0 | 6 |
+| Reading log, finishing and Keep works you read | 0 | 3 | 4 |
+| Runs over many works and the queue | 0 | 0 | 11 |
+| The first hour on the phone | 0 | 1 | 3 |
+
+Fixed in c67f5f9:
+
+- P1 (from round 17's finish): the end check sat behind the activity throttle, so it
+  usually missed the scroll that reached the end, and a part that fits on screen never
+  reached it. It now runs on every scroll, on leaving and on going to the background.
+- P1 (from round 17's finish): a restored place at the end finished the work again on
+  opening, which broke rereading. The end counts only after the reader was on the last part
+  short of its end in this sitting.
+- P1 (from round 17's sessions): after a privacy relock and reveal the sitting was never
+  reopened, so the rest of the visit wasn't logged. It reopens now.
+- P1: Work Details' strip showed a made-up progress for works never opened.
+- P2: a session opened after the app left the foreground starts paused; Contents to the
+  Afterword no longer finishes; a preface place shows no progress instead of another
+  copy's; the Library section list redraws on an HTML place change; Update on a
+  registered-users EPUB says why; one work added to a Keep-offline queue downloads signed
+  in; listing bulk Download says when downloads are already running and counts only works
+  left without a copy; bulk Want to Read gives the real stop reason; series and queue stop
+  messages counted and worded right; a work saved for a writing submission gets its title;
+  Insights' Still Reading names the HTML chapter.
+
+Left (P2): refusals in a row stop only the library bulk run and the queue, not Keep offline,
+preserveMany or series runs; bulk runs of different kinds share the pacer but not one lock;
+Keep offline and preserveMany stop on pushback without a notice; library Download All has no
+cancel or overall progress; listing bulk Download restores Recently Deleted works before
+fetching; a deleted work's page is fetched twice in preserve runs; a series run that stops
+still reads "complete"; session rows keep EPUB spine fields for HTML sittings; a copy behind
+AO3 counts progress against its own chapter count.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
