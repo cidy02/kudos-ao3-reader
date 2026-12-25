@@ -4892,6 +4892,8 @@ enum KudosBackupService {
         // T-691. A deletion recorded for an id several links shared names none of them, and
         // a link must not take such an id from an archive. `ownID` is what the opener gave
         // the link, so an older archive still meets the renumbered link and its deletion.
+        // Known limit: a device on an older build that deletes one of them records the
+        // shared id, which is ignored here. A missed deletion is better than losing them all.
         let sharedBookmarkIDs = BookmarkIdentity.sharedIDs(
             archived: contents.manifest.bookmarks, existing: existingBookmarks
         )

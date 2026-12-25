@@ -847,6 +847,120 @@ extension LibraryStoreOpenerTests {
         #expect(found == inStore.merging([earlier.id: earlier]) { first, _ in first })
     }
 
+    /// The new search is in neither the file nor the first launch's deletion.
+    @Test func aSearchSavedAfterTheFileWasWrittenIsNotDeleted() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        var expected = try writeMainStore(at: storeURL, searches: 2)
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL) { step in
+            guard step == .fileWritten else { return }
+            do {
+                let late = try addMainSearch("Late", at: storeURL)
+                expected[late.id] = late
+            } catch {
+                Issue.record("late search: \(error)")
+            }
+        }
+        #expect(expected.count == 3)
+        if case .opened = outcome { Issue.record("opened with a search left in the old shape") }
+        for launch in 1...2 {
+            #expect(try savedSearches(in: openedContainer(storeURL)) == expected, "launch \(launch)")
+        }
+    }
+
+    /// Stopped after the rows were deleted, then a `main` build saved another search. The
+    /// store no longer has the first ones, so a new copy would not be a rollback copy.
+    @Test func aRetryKeepsTheFirstRollbackCopy() throws {
+        let directory = try makeDirectory()
+        let stop = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kudos-store-opener-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: stop)
+        }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        var expected = try writeMainStore(at: storeURL, searches: 2)
+        let original = try digest(directory)
+        _ = LibraryStoreOpener.open(storeURL: storeURL) { step in
+            guard step == .rowsDeleted else { return }
+            do {
+                try FileManager.default.copyItem(at: directory, to: stop)
+            } catch {
+                Issue.record("copy: \(error)")
+            }
+        }
+        let stoppedURL = stop.appendingPathComponent("Library.store")
+        let added = try addMainSearch("Added", at: stoppedURL)
+        expected[added.id] = added
+        #expect(try savedSearches(in: openedContainer(stoppedURL)) == expected)
+        #expect(try digest(Rescue.rollbackDirectory(for: stoppedURL)) == original)
+    }
+
+    /// The folder is read-only when the file should go, so it cannot be removed.
+    @Test func aDeletedSearchStaysDeletedWhenTheFileCouldNotBeRemoved() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeMainStore(at: storeURL, searches: 1)
+        func setPermissions(_ mode: Int) {
+            do {
+                try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: directory.path)
+            } catch {
+                Issue.record("permissions: \(error)")
+            }
+        }
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL) { step in
+            if step == .searchesSaved { setPermissions(0o555) }
+        }
+        setPermissions(0o755)
+        #expect(FileManager.default.fileExists(atPath: Rescue.fileURL(for: storeURL).path))
+        guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
+        let context = ModelContext(container)
+        let search = try #require(try context.fetch(FetchDescriptor<SavedSearch>()).first)
+        context.delete(search)
+        try context.save()
+        #expect(try savedSearches(in: openedContainer(storeURL)).isEmpty)
+    }
+
+    /// Two devices with the same links, stored in opposite orders.
+    @Test func linksToOneAddressAreNumberedTheSameInAnyOrder() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let shared = UUID()
+        let rows = [("Later", 200.0), ("Beta", 100.0), ("Alpha", 100.0)]
+        var numbered: [[String: UUID]] = []
+        for (index, order) in [rows, rows.reversed()].enumerated() {
+            let storeURL = directory.appendingPathComponent("Library\(index).store")
+            // One save each, so the rows are stored in this order.
+            for (title, seconds) in order {
+                try writeFixture(types: LibraryStoreOpener.modelTypes, at: storeURL) { context in
+                    let link = Kudos.Bookmark(title: title, urlString: "a")
+                    link.id = shared
+                    link.dateAdded = Date(timeIntervalSince1970: seconds)
+                    context.insert(link)
+                }
+            }
+            let container = try openedContainer(storeURL)
+            let links = try ModelContext(container).fetch(FetchDescriptor<Kudos.Bookmark>())
+            numbered.append(Dictionary(uniqueKeysWithValues: links.map { ($0.title, $0.id) }))
+        }
+        #expect(numbered[0].count == 3)
+        #expect(Set(numbered[0].values).count == 3)
+        #expect(numbered[0] == numbered[1])
+    }
+
+    private func addMainSearch(_ name: String, at url: URL) throws -> Rescue.Row {
+        var filters = LanguageEnumStoreSchema.Filters()
+        filters.query = name
+        let search = LanguageEnumStoreSchema.SavedSearch(name: name, filters: filters)
+        let row = Rescue.Row(
+            id: search.id, name: name, dateAdded: search.dateAdded, filters: AO3SearchFilters(query: name)
+        )
+        try writeFixture(types: MainStoreSchema.types, at: url) { $0.insert(search) }
+        return row
+    }
+
     @Test func rollbackCopyIsRemovedOnTheFirstLaunchAfterThirtyDays() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

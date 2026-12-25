@@ -29,7 +29,8 @@ enum BookmarkIdentity {
             guard !groups.isEmpty else { return }
             for (sharedID, links) in groups {
                 var copies: [String: Int] = [:]
-                for link in links {
+                // Not in fetch order: two devices must number one address the same way.
+                for link in links.sorted(by: { ($0.dateAdded, $0.title) < ($1.dateAdded, $1.title) }) {
                     let copy = copies[link.urlString, default: 0]
                     copies[link.urlString] = copy + 1
                     link.id = ownID(for: link.urlString, sharedID: sharedID, copy: copy)

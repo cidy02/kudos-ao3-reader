@@ -135,7 +135,9 @@ enum MainSavedSearchRescue {
     }
 
     /// One full copy of the untouched store. It gets its final name only when complete.
+    /// A later attempt keeps it: by then the store may have lost its searches.
     static func keepRollbackCopy(of storeURL: URL, freeBytes: Int? = nil) throws {
+        if let age = rollbackCopyAge(of: storeURL), age < rollbackLifetime { return }
         let manager = FileManager.default
         let size = try ["", "-wal", "-shm", "-journal"].map { storeURL.path + $0 }
             .filter(manager.fileExists)
@@ -160,11 +162,15 @@ enum MainSavedSearchRescue {
     }
 
     static func removeExpiredRollbackCopy(of storeURL: URL) {
-        let directory = rollbackDirectory(for: storeURL)
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: directory.path),
-              let created = attributes[.creationDate] as? Date,
-              Date().timeIntervalSince(created) >= rollbackLifetime else { return }
-        try? FileManager.default.removeItem(at: directory)
+        guard let age = rollbackCopyAge(of: storeURL), age >= rollbackLifetime else { return }
+        try? FileManager.default.removeItem(at: rollbackDirectory(for: storeURL))
+    }
+
+    /// Nil when there is no copy.
+    private static func rollbackCopyAge(of storeURL: URL) -> TimeInterval? {
+        let path = rollbackDirectory(for: storeURL).path
+        let created = try? FileManager.default.attributesOfItem(atPath: path)[.creationDate] as? Date
+        return created.map { Date().timeIntervalSince($0) }
     }
 
     /// Writes the old rows to the file, checks the file, then deletes the rows.
@@ -174,7 +180,8 @@ enum MainSavedSearchRescue {
         let file = fileURL(for: storeURL)
         if FileManager.default.fileExists(atPath: file.path) {
             // An earlier run stopped, and a `main` build may have saved searches since.
-            // The file can hold the only copy of the earlier ones.
+            // The file can hold the only copy of the earlier ones. Known limit: one deleted
+            // in that `main` build comes back once. One too many is the safe side.
             if let earlier = try? load(file) {
                 let ids = Set(rows.map(\.id))
                 rows += earlier.filter { !ids.contains($0.id) }
@@ -189,7 +196,13 @@ enum MainSavedSearchRescue {
         try handle.synchronize()
         guard try load(file) == rows else { throw CocoaError(.fileWriteUnknown) }
         step(.fileWritten)
-        try execute("DELETE FROM ZSAVEDSEARCH", at: storeURL)
+        // Only what the file holds, in one statement. A search saved since stays, and this
+        // launch refuses before the migration. The next one carries it over.
+        let ids = rows.map { "X'\($0.id.uuidString.replacingOccurrences(of: "-", with: ""))'" }
+        try execute("DELETE FROM ZSAVEDSEARCH WHERE ZID IN (\(ids.joined(separator: ",")))", at: storeURL)
+        guard try !execute("SELECT 1 FROM ZSAVEDSEARCH LIMIT 1", at: storeURL) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
         step(.rowsDeleted)
         return rows
     }
@@ -221,6 +234,8 @@ enum MainSavedSearchRescue {
         do {
             try FileManager.default.removeItem(at: file)
         } catch {
+            // Emptied in place, or a search deleted later would return on every launch.
+            try? Data("[]".utf8).write(to: file)
             Log.library.error("Saved searches file could not be removed.")
         }
     }
