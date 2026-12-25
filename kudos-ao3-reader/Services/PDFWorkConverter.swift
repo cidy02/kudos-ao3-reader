@@ -242,9 +242,14 @@ nonisolated enum PDFWorkConverter {
     /// Rasterizes a page through CoreGraphics rather than `PDFPage.thumbnail`,
     /// which returns `UIImage` on iOS and `NSImage` on macOS — this keeps one code
     /// path for both platforms and hands Vision a `CGImage` directly.
-    private static func render(_ page: PDFPage, scale: CGFloat = 2) -> CGImage? {
+    ///
+    /// Scale 3, not 2: at 2, Vision on iOS 27.3 drops a typed `* * *` line altogether.
+    /// The longest side stops at 6000 px (36 MB of grey at most), because a page box
+    /// can be 14,400 points wide.
+    private static func render(_ page: PDFPage) -> CGImage? {
         guard let pageRef = page.pageRef else { return nil }
         let box = page.bounds(for: .mediaBox)
+        let scale = min(3, 6000 / max(box.width, box.height, 1))
         let width = Int(box.width * scale)
         let height = Int(box.height * scale)
         guard width > 0, height > 0,

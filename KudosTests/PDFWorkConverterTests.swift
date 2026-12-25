@@ -122,12 +122,15 @@ struct PDFWorkConverterTests {
 
     @Test func aTypedSceneBreakStaysInsideItsChapter() throws {
         // No outline, so this takes the plain-text path, where `* * *` alone on a line used to start a new chapter.
+        // Over 200 characters, or the page would be OCR'd instead (`textLayerThreshold`).
         let url = try makePDF(pages: [[
             "The first scene ends with the door closing behind her.",
             "",
             "* * *",
             "",
-            "The second scene opens on the morning after the storm."
+            "The second scene opens on the morning after the storm.",
+            "The rain had stopped by the time the carriage reached the bridge, and the river",
+            "below ran high and brown with everything the storm had carried down from the hills."
         ]])
         defer { try? FileManager.default.removeItem(at: url) }
         let result = try convert(url)
@@ -296,6 +299,7 @@ struct PDFWorkConverterTests {
 
     @Test func aPrivateUseCharacterInTheProseStaysProse() throws {
         // The plain-text path used to replace every U+E000, so this sentence became a second scene break.
+        // Over 200 characters, or the page would be OCR'd instead (`textLayerThreshold`).
         let marked = "She wrote \u{E000} in the margin."
         let url = try makePDF(pages: [[
             "The first scene ends with the door closing behind her.",
@@ -304,14 +308,16 @@ struct PDFWorkConverterTests {
             "",
             marked,
             "",
-            "The second scene opens on the morning after the storm."
+            "The second scene opens on the morning after the storm.",
+            "The rain had stopped by the time the carriage reached the bridge, and the river",
+            "below ran high and brown with everything the storm had carried down from the hills."
         ]])
         defer { try? FileManager.default.removeItem(at: url) }
         let result = try convert(url)
         #expect(result.chapters.count == 1)
         let body = bodies(result)
         #expect(sceneBreakCount(in: body) == 1)
-        #expect(body.contains("She wrote"))
+        #expect(body.contains(marked))
         #expect(!body.contains("She wrote * * *"))
         let first = try #require(body.range(of: "door closing behind her"))
         let rule = try #require(body.range(of: "* * *"))
@@ -603,12 +609,31 @@ struct PDFWorkConverterTests {
 
     // MARK: - OCR
 
+    @Test func aTypedSceneBreakSurvivesOCR() throws {
+        // Under 200 characters on purpose, so the page is rendered and read by Vision. At scale 2, Vision on iOS 27.3
+        // returned no line at all for the break.
+        let url = try makePDF(pages: [[
+            "The first scene ends with the door closing behind her.",
+            "",
+            "* * *",
+            "",
+            "The second scene opens on the morning after the storm."
+        ]])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let result = try convert(url)
+        #expect(result.chapters.count == 1)
+        let body = bodies(result)
+        let first = try #require(body.range(of: "door closing behind her"))
+        let rule = try #require(body.range(of: "* * *"))
+        let second = try #require(body.range(of: "morning after the storm"))
+        #expect(first.upperBound < rule.lowerBound && rule.upperBound < second.lowerBound)
+    }
+
     @Test func aPDFWithNoTextLayerTakesTheOCRPathAndFailsHonestlyWhenThereIsNothingToRead() throws {
         // A grey rectangle has no text layer *and* no glyphs to recognize, so this
         // asserts the OCR path runs and then reports honestly rather than importing a
-        // blank work. A real scan of prose would return text here; generating one
-        // legibly enough for Vision is not something a unit test can promise, so the
-        // positive OCR case is left to the on-device check recorded in TASKS.md.
+        // blank work. A real, noisy scan is left to the on-device check recorded in
+        // TASKS.md; `aTypedSceneBreakSurvivesOCR` covers a cleanly drawn page.
         let url = try makeImageOnlyPDF()
         defer { try? FileManager.default.removeItem(at: url) }
 
