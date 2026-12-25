@@ -84,7 +84,9 @@ struct ImportedChapterCountCorrectionTests {
         let fromAO3 = try savedWork(
             in: context, chapters: "3/3", preface: true, sourceURL: "https://archiveofourown.org/works/900000123"
         )
-        let before = oldImport.lastModifiedAt
+        let before = Date(timeIntervalSince1970: 1_700_000_000)
+        oldImport.lastModifiedAt = before
+        noPreface.lastModifiedAt = before
         try context.save()
         defer {
             for work in [oldImport, noPreface, fromAO3] { try? FileManager.default.removeItem(at: work.fileURL) }
@@ -100,9 +102,11 @@ struct ImportedChapterCountCorrectionTests {
         #expect(byID[oldImport.id]?.chapters == "2/2")
         #expect(byID[noPreface.id]?.chapters == "2/2")
         #expect(byID[fromAO3.id]?.chapters == "3/3")
-        // Marked modified, so Folder Sync carries the corrected count to other devices.
-        #expect((byID[oldImport.id]?.lastModifiedAt ?? .distantPast) >= before)
-        #expect(byID[noPreface.id]?.lastModifiedAt == noPreface.lastModifiedAt)
+        // The clock moves just past the old stamp, so Folder Sync carries the corrected
+        // count rather than the folder's equally dated old one; an untouched work keeps its.
+        let stepped = before.addingTimeInterval(ImportedChapterCountCorrection.clockStep)
+        #expect(byID[oldImport.id]?.lastModifiedAt == stepped)
+        #expect(byID[noPreface.id]?.lastModifiedAt == before)
     }
 
     /// A sync that brings the old count back, or a work restored later, is corrected

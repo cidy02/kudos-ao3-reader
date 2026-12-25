@@ -19,14 +19,18 @@ import SwiftData
 /// It runs at each launch, but each work is looked at once for a given count: the
 /// count it was checked at is remembered, so only works that are new here (restored,
 /// synced in, a file that arrived since) or whose count changed are opened again. A
-/// correction marks the work modified, so Folder Sync carries the corrected count to
-/// other devices instead of bringing the old one back.
+/// correction moves the work's clock just past its own last change (`clockStep`), so
+/// Folder Sync carries the corrected count instead of bringing the old, equally dated
+/// one back, while a real edit made on another device since still wins.
 @ModelActor
 actor ImportedChapterCountCorrection {
     /// Work id → the chapter count it was last checked at.
     static let checkedKey = "importedChapterCountCorrection.checked"
     /// Files opened per launch at most, so a large library spreads the cost.
     static let filesPerPass = 30
+    /// How far a correction moves the work's clock: past an equal copy in the sync
+    /// folder (stamps travel with millisecond precision), never past a real later edit.
+    nonisolated static let clockStep: TimeInterval = 0.01
 
     /// The corrected count, or nil when this work's count must stay as it is.
     nonisolated static func correctedChapters(current: String, spineCount: Int, storyCount: Int?) -> String? {
@@ -73,7 +77,12 @@ actor ImportedChapterCountCorrection {
                 guard FileManager.default.fileExists(atPath: fileURL.path) else { continue }
                 opened += 1
                 let key = work.id.uuidString
-                guard let package = try? EPUBDocument.inspectPackage(ofEPUBAt: fileURL) else { continue }
+                // An unreadable file stays unreadable: record it, so it doesn't use up a
+                // later launch's budget ahead of works that can be corrected.
+                guard let package = try? EPUBDocument.inspectPackage(ofEPUBAt: fileURL) else {
+                    checked[key] = work.chapters
+                    continue
+                }
                 let spine = package.readableItemCount
                 guard Self.spineShapedCount(work.chapters) == spine,
                       ImportedEPUBStatedChapters.chapters(inEPUBAt: fileURL).isEmpty
@@ -85,12 +94,11 @@ actor ImportedChapterCountCorrection {
                 guard let corrected = Self.correctedChapters(
                     current: work.chapters, spineCount: spine, storyCount: story
                 ) else {
-                    // Couldn't measure: leave it unrecorded so a later launch tries again.
-                    if story != nil { checked[key] = work.chapters }
+                    checked[key] = work.chapters
                     continue
                 }
                 work.chapters = corrected
-                work.markModified()
+                work.markModified(work.lastModifiedAt.addingTimeInterval(Self.clockStep))
                 checked[key] = corrected
                 changed = true
             }
