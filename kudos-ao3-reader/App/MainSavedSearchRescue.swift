@@ -5,9 +5,32 @@ import SwiftData
 
 /// `SavedSearch` as every `main` build stored it (bfd6b3d67 on). `filters.language`
 /// was one code column and `filters` had no `title`, which Core Data cannot fill for a
-/// row that exists. Frozen: never edit it to follow the app's models. Text columns the
-/// store allows to be NULL stay optional here where a NULL has a meaning.
+/// row that exists. Frozen: never edit it to follow the app's models. `language` must
+/// stay this enum: declared as `String?` it reads every language as nil, with no error.
 enum MainStoreShape {
+    nonisolated enum Language: String, Codable {
+        case any = ""
+        case english = "en"
+        case spanish = "es"
+        case french = "fr"
+        case german = "de"
+        case chinese = "zh"
+        case japanese = "ja"
+        case korean = "ko"
+        case russian = "ru"
+        case portuguese = "ptBR"
+        case italian = "it"
+        case arabic = "ar"
+        case indonesian = "id"
+        case dutch = "nl"
+        case polish = "pl"
+        case filipino = "fil"
+        case hindi = "hi"
+        case thai = "th"
+        case vietnamese = "vi"
+        case turkish = "tr"
+    }
+
     @Model final class SavedSearch {
         var id: UUID = UUID()
         var name: String = ""
@@ -39,7 +62,7 @@ enum MainStoreShape {
         var wordsFrom: String = ""
         var wordsTo: String = ""
         var updated: AO3SearchFilters.Updated = .any
-        var language: String?
+        var language: Language = .any
         var sort: AO3SearchFilters.Sort = .relevance
 
         var current: AO3SearchFilters {
@@ -51,7 +74,7 @@ enum MainStoreShape {
                 includeNotRated: includeNotRated, warnings: warnings, excludedWarnings: excludedWarnings,
                 categories: categories, excludedCategories: excludedCategories, crossover: crossover,
                 completion: completion, wordsFrom: wordsFrom, wordsTo: wordsTo, updated: updated,
-                language: AO3SearchFilters.Language(id: language ?? ""), sort: sort
+                language: AO3SearchFilters.Language(id: language.rawValue), sort: sort
             )
         }
     }
@@ -215,6 +238,8 @@ enum MainSavedSearchRescue {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let copyURL = directory.appendingPathComponent(storeURL.lastPathComponent)
         try LibraryStoreOpener.copyStoreFiles(from: storeURL, to: copyURL)
+        // The column allows NULL, the enum does not.
+        try execute("UPDATE ZSAVEDSEARCH SET ZLANGUAGE = '' WHERE ZLANGUAGE IS NULL", at: copyURL)
         let container = try mainContainer(at: copyURL)
         // A context does not keep its container alive.
         return try withExtendedLifetime(container) {
