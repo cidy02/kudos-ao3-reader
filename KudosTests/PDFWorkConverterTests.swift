@@ -622,11 +622,48 @@ struct PDFWorkConverterTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let result = try convert(url)
         #expect(result.chapters.count == 1)
-        let body = bodies(result)
-        let first = try #require(body.range(of: "door closing behind her"))
-        let rule = try #require(body.range(of: "* * *"))
-        let second = try #require(body.range(of: "morning after the storm"))
-        #expect(first.upperBound < rule.lowerBound && rule.upperBound < second.lowerBound)
+        let paragraphs = bodies(result).components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(paragraphs == [
+            "<p>The first scene ends with the door closing behind her.</p>",
+            "<p>* * *</p>",
+            "<p>The second scene opens on the morning after the storm.</p>"
+        ])
+    }
+
+    private let sceneEnd = "The first scene ends with the door closing behind her."
+    private let sceneStart = "The second scene opens on the morning after the storm."
+
+    @Test(arguments: ["* * *", "***", "** *", "~~~", "o0o"])
+    func anOCRdBreakIsItsOwnParagraph(_ line: String) {
+        // The prose lines fill the measure, so nothing but the break itself ends the paragraph before it.
+        let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, line, sceneStart]).filter { !$0.isEmpty }
+        #expect(joined == [sceneEnd, "* * *", sceneStart])
+    }
+
+    @Test func anOCRdBreakAfterAHyphenLeavesTheHyphen() {
+        let cutOff = "The first scene ends with the door closing behind her and-"
+        let joined = PDFWorkConverter.ocrParagraphs([cutOff, "~~~", sceneStart]).filter { !$0.isEmpty }
+        #expect(joined == [cutOff, "* * *", sceneStart])
+    }
+
+    @Test func ocrdBreaksAtPageEdgesAndInARowSurviveTheRepairPass() {
+        let pages = [
+            ["~~~", sceneEnd, "~~~"],
+            ["***", sceneStart, sceneEnd, "~~~", "~~~"]
+        ].map(PDFWorkConverter.ocrParagraphs)
+        #expect(PDFParagraphRepair.repair(pages) == [
+            ["* * *", sceneEnd, "* * *"],
+            ["* * *", sceneStart + " " + sceneEnd, "* * *", "* * *"]
+        ])
+    }
+
+    @Test func ocrScaleIsThreeUntilThePageIsHuge() {
+        #expect(PDFWorkConverter.ocrScale(for: CGSize(width: 612, height: 792)) == 3)
+        // The largest page box stays within 64 million pixels.
+        let huge = PDFWorkConverter.ocrScale(for: CGSize(width: 14_400, height: 14_400))
+        #expect(abs(huge * 14_400 - 8000) < 1)
+        // A story printed as one tall page keeps at least the old scale.
+        #expect(PDFWorkConverter.ocrScale(for: CGSize(width: 612, height: 20_000)) > 2)
     }
 
     @Test func aPDFWithNoTextLayerTakesTheOCRPathAndFailsHonestlyWhenThereIsNothingToRead() throws {

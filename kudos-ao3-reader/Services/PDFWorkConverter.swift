@@ -242,14 +242,10 @@ nonisolated enum PDFWorkConverter {
     /// Rasterizes a page through CoreGraphics rather than `PDFPage.thumbnail`,
     /// which returns `UIImage` on iOS and `NSImage` on macOS — this keeps one code
     /// path for both platforms and hands Vision a `CGImage` directly.
-    ///
-    /// Scale 3, not 2: at 2, Vision on iOS 27.3 drops a typed `* * *` line altogether.
-    /// The longest side stops at 6000 px (36 MB of grey at most), because a page box
-    /// can be 14,400 points wide.
     private static func render(_ page: PDFPage) -> CGImage? {
         guard let pageRef = page.pageRef else { return nil }
         let box = page.bounds(for: .mediaBox)
-        let scale = min(3, 6000 / max(box.width, box.height, 1))
+        let scale = ocrScale(for: box.size)
         let width = Int(box.width * scale)
         let height = Int(box.height * scale)
         guard width > 0, height > 0,
@@ -271,6 +267,15 @@ nonisolated enum PDFWorkConverter {
         context.translateBy(x: -box.origin.x, y: -box.origin.y)
         context.drawPDFPage(pageRef)
         return context.makeImage()
+    }
+
+    /// 3, not 2: at 2, Vision on iOS 27.3 drops a typed `* * *` line altogether.
+    ///
+    /// A page stops at 64 million pixels (64 MB of grey), because a page box can be
+    /// 14,400 points square. The limit is on area, not on the longest side: a story
+    /// printed as one very tall page has to stay legible.
+    static func ocrScale(for size: CGSize) -> CGFloat {
+        min(3, (64_000_000 / max(size.width * size.height, 1)).squareRoot())
     }
 
     private static func recognizeText(in image: CGImage) -> [String] {
@@ -308,7 +313,9 @@ nonisolated enum PDFWorkConverter {
     /// Chosen over the obvious alternative — "a line ending in `.`/`!`/`?` ends a
     /// paragraph" — because fanfic is dialogue-heavy, and that rule turns every
     /// sentence into its own paragraph.
-    private static func ocrParagraphs(_ lines: [String]) -> [String] {
+    ///
+    /// Internal for tests: Vision reads a break differently on each OS version.
+    static func ocrParagraphs(_ lines: [String]) -> [String] {
         let trimmed = lines.map { $0.trimmingCharacters(in: .whitespaces) }
         let widths = trimmed.filter { !$0.isEmpty }.map(\.count).sorted()
         guard !widths.isEmpty else { return [] }
@@ -335,6 +342,14 @@ nonisolated enum PDFWorkConverter {
 
         for line in trimmed {
             guard !line.isEmpty else {
+                flush()
+                continue
+            }
+            // A scene break is its own paragraph, however it is drawn. The heading rule
+            // below matches three asterisks only, so `~~~` or `o0o` joined the prose.
+            if PDFParagraphRepair.isSeparator(line) {
+                flush()
+                current = PDFParagraphRepair.normalizedSeparator
                 flush()
                 continue
             }
