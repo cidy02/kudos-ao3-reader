@@ -982,12 +982,57 @@ extension CommentSubmissionTests {
         #expect(fixture.stored == ["alice|\(fixture.oldKey)": "old, and more"])
     }
 
+    /// The hold is on the text the session was shown. When a sync puts another old draft in its
+    /// place (another device on an older build), the session is not shown it, and getting its
+    /// name neither takes it nor removes it.
+    @Test func aHeldOldDraftASyncReplacedIsNeitherTakenNorRemoved() {
+        let fixture = OldDraftFixture(workID: 94_017, drafts: ["w94017-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let store = CommentDraftStore(defaults: fixture.defaults)
+        let context = AO3CommentContext(workID: 94_017, chapterID: nil, parentCommentID: nil)
+        let session = CommentDraftIdentity.unnamedSession(1)
+        store.save("old, and more", for: context, identity: session, takingOld: "old")
+        #expect(fixture.stored == [fixture.oldKey: "old", "\(session)|\(fixture.oldKey)": "old, and more"])
+        fixture.defaults.set(
+            fixture.stored.merging([fixture.oldKey: "other"]) { $1 }, forKey: Self.draftsKey
+        )
+
+        #expect(!store.showsOldDraft(for: context, identity: session))
+        #expect(store.shownOldDraft(for: context, identity: session) == nil)
+        store.move(from: session, to: "alice")
+        #expect(fixture.stored == ["alice|\(fixture.oldKey)": "old, and more", fixture.oldKey: "other"])
+    }
+
+    /// The same when the sync lands while the session's post is on its way: the post clears
+    /// what it took, not the old draft that came in meanwhile.
+    @Test func postingFromAnUnnamedSessionKeepsAnOldDraftSyncedInMeanwhile() async {
+        let fixture = OldDraftFixture(workID: 94_018, drafts: ["w94018-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let defaults = fixture.defaults
+        let oldKey = fixture.oldKey
+        var posted: [String] = []
+        let nameless = Self.oldDraftAuth(unnamed: true)
+        await nameless.login(username: "alice", password: "password")
+        let model = fixture.model(submitter: { _, _, body, _, _, _ in
+            posted.append(body)
+            var all = defaults.dictionary(forKey: Self.draftsKey) as? [String: String] ?? [:]
+            all[oldKey] = "other"
+            defaults.set(all, forKey: Self.draftsKey)
+        })
+        model.startComposer(auth: nameless)
+        model.composerText = "old, and more"
+        model.saveDraft()
+        await model.submit(auth: nameless)
+        #expect(posted == ["old, and more"])
+        #expect(fixture.stored == [oldKey: "other"])
+    }
+
     /// If that session never gets a name, the hold ends with the launch.
     @Test func anEarlierLaunchsHoldFreesTheOldDraft() async {
         let fixture = OldDraftFixture(workID: 94_006, drafts: ["w94006-c0-p0": "old"])
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
         fixture.defaults.set(
-            [fixture.oldKey: "unknown-session:earlier-launch:3"], forKey: "ao3CommentDraftsHeldForSession"
+            [fixture.oldKey: ["unknown-session:earlier-launch:3", "old"]], forKey: "ao3CommentDraftsHeldForSession"
         )
         let auth = Self.oldDraftAuth()
         await auth.login(username: "alice", password: "password")

@@ -379,14 +379,22 @@ enum CommentDraftIdentity {
 /// account moves it to that account. A session with no name yet cannot be given it for good,
 /// so its edits go under the session and the original is only held for it (`heldKey`): it
 /// goes with the edits when the session gets its name, and is free again at the next launch
-/// if it never does. Signed out, its edits go under the signed-out key, never shown to an
-/// account, and the original stays for any. Opening one there without changing it takes nothing.
+/// if it never does. The hold keeps the text it was taken on, and lasts only while the old
+/// draft still says that: one a sync puts there later is free, and never removed by the hold.
+/// Signed out, its edits go under the signed-out key, never shown to an account, and the
+/// original stays for any. Opening one there without changing it takes nothing.
 @MainActor
 final class CommentDraftStore {
     private let defaults: UserDefaults
     private let storageKey = "ao3CommentDrafts"
-    /// Old key → the unnamed session that edited or sent that draft. Device-local.
+    /// Old key → the unnamed session that edited or sent that draft, and the draft's text then,
+    /// stored as `[holder, text]`. Device-local.
     private let heldKey = "ao3CommentDraftsHeldForSession"
+
+    private struct Hold: Equatable {
+        let holder: String
+        let text: String
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -404,7 +412,7 @@ final class CommentDraftStore {
         let all = drafts()
         if let own = all[key(for: context, identity: identity)] { return own }
         let old = oldKey(for: context)
-        return isOldDraftFree(old, for: identity) ? all[old] ?? "" : ""
+        return isOldDraftFree(old, for: identity, in: all) ? all[old] ?? "" : ""
     }
 
     /// Whether what `draft(for:identity:)` returns is, or came from, a draft with no owner.
@@ -414,8 +422,8 @@ final class CommentDraftStore {
         let all = drafts()
         let old = oldKey(for: context)
         guard all[old] != nil else { return false }
-        if held()[old] == identity { return true }
-        return all[key(for: context, identity: identity)] == nil && isOldDraftFree(old, for: identity)
+        if holder(of: old, in: all) == identity { return true }
+        return all[key(for: context, identity: identity)] == nil && isOldDraftFree(old, for: identity, in: all)
     }
 
     /// The old draft's text, when `showsOldDraft`. A session it is held for is shown its own
@@ -424,9 +432,15 @@ final class CommentDraftStore {
         showsOldDraft(for: context, identity: identity) ? drafts()[oldKey(for: context)] : nil
     }
 
-    private func isOldDraftFree(_ old: String, for identity: String) -> Bool {
-        guard let holder = held()[old], holder != identity else { return true }
+    private func isOldDraftFree(_ old: String, for identity: String, in all: [String: String]) -> Bool {
+        guard let holder = holder(of: old, in: all), holder != identity else { return true }
         return !CommentDraftIdentity.isUnnamedInThisLaunch(holder)
+    }
+
+    /// Who holds the old draft at `old`, while it still says what it said when they took it.
+    private func holder(of old: String, in all: [String: String]) -> String? {
+        guard let hold = held()[old], all[old] == hold.text else { return nil }
+        return hold.holder
     }
 
     /// Hands every draft filed under one identity to another. Where the other already has a
@@ -447,11 +461,14 @@ final class CommentDraftStore {
             all.removeValue(forKey: key)
             changed = true
         }
-        // The originals of the old drafts this session edited follow their edits.
+        // The originals of the old drafts this session edited follow their edits, while they
+        // still say what the session took. Another text there now was never on its screen.
         var holders = held()
-        for (place, holder) in holders where holder == old {
-            if CommentDraftIdentity.isUnnamed(new) {
-                holders[place] = new
+        for (place, hold) in holders where hold.holder == old {
+            if all[place] != hold.text {
+                holders[place] = nil
+            } else if CommentDraftIdentity.isUnnamed(new) {
+                holders[place] = Hold(holder: new, text: hold.text)
             } else {
                 holders[place] = nil
                 all[place] = nil
@@ -480,7 +497,7 @@ final class CommentDraftStore {
         let old = oldKey(for: context)
         let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let takingOld = loadedOld != nil && all[old] == loadedOld
-        if loadedOld != nil, !takingOld, held()[old] == identity {
+        if loadedOld != nil, !takingOld, held()[old]?.holder == identity {
             // Held for edits made from another text: the one there now is not theirs to take.
             var holders = held()
             holders[old] = nil
@@ -499,7 +516,7 @@ final class CommentDraftStore {
             var holders = held()
             if CommentDraftIdentity.isUnnamed(identity), !isEmpty {
                 guard sending || all[own] != nil || text != original else { return original }
-                holders[old] = identity
+                holders[old] = Hold(holder: identity, text: original)
             } else {
                 all[old] = nil
                 holders[old] = nil
@@ -524,8 +541,10 @@ final class CommentDraftStore {
         let sent = sentBody.map(CommentSubmissionKey.normalize)
         for (key, text) in all where key.hasSuffix(suffix) {
             let isOwn = key.hasPrefix("\(identity)|\(place)")
-            let isTakenOld = key.hasPrefix(place) && (holders[key] == identity
-                || (isOldDraftFree(key, for: identity) && CommentSubmissionKey.normalize(text) == sent))
+            let isHeld = holders[key].map { $0.holder == identity && $0.text == text } ?? false
+            let isTakenOld = key.hasPrefix(place) && (isHeld
+                || (isOldDraftFree(key, for: identity, in: all) && CommentSubmissionKey.normalize(text) == sent))
+            if holders[key]?.holder == identity, !isHeld { holders[key] = nil }
             guard isOwn || isTakenOld else { continue }
             all[key] = nil
             holders[key] = nil
@@ -534,14 +553,18 @@ final class CommentDraftStore {
         setHeld(holders)
     }
 
-    private func held() -> [String: String] {
-        defaults.dictionary(forKey: heldKey) as? [String: String] ?? [:]
+    /// A hold stored without its text (an earlier test build) is not read: the draft is free.
+    private func held() -> [String: Hold] {
+        let stored = defaults.dictionary(forKey: heldKey) as? [String: [String]] ?? [:]
+        return stored.compactMapValues { pair in
+            pair.count == 2 ? Hold(holder: pair[0], text: pair[1]) : nil
+        }
     }
 
     /// Writes only a change: most saves have none, and every write wakes the settings observer.
-    private func setHeld(_ holders: [String: String]) {
+    private func setHeld(_ holders: [String: Hold]) {
         guard holders != held() else { return }
-        defaults.set(holders, forKey: heldKey)
+        defaults.set(holders.mapValues { [$0.holder, $0.text] }, forKey: heldKey)
     }
 
     private func drafts() -> [String: String] {
