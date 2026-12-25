@@ -4,10 +4,10 @@ import io.github.cidy02.kudos.network.ao3.AO3Error
 import io.github.cidy02.kudos.network.ao3.AO3Result
 import io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient
 import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import java.time.Instant
 
 /**
  * How one queue preservation ended (iOS `ReadingQueueService.PreservationOutcome`, T-684). It

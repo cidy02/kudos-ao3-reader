@@ -156,3 +156,102 @@ list: `AO3ResultsParityComposeTest` (Room "connection pool has been closed", the
 legend still loading, "16 KB not shown"; the screen this package does not touch). The Kokoro v1.0
 variant job passed. No new or changed test failed. Attempt 2 (failed job rerun) broke on
 infrastructure: 107 classes could not fetch Robolectric's `android-all-instrumented` artifact.
+
+## Fix round 1
+
+Review: verdict FIX (P2-1, P3-1, P3-3 fixed; P3-2 recorded). iOS re-read at
+`claude/kudos-iphone-redesign-74f213` head: `Services/WorkAvailability.swift` (`confirm` reads
+anonymously through `AO3Client.shared.workMetadata(workID:)`), `Services/WorkMetadataRefresh.swift`
+(`refresh` and `remoteMetadata` read **signed in** through `authenticatedRequest(workID:auth:)`,
+falling back to anonymous when signed out), `Services/ReadingQueueService.swift` (`preserveSeries`
+confirms every flagged work, restricted or not).
+
+### P2-1: restricted works
+
+- **Series run** (`ReadingQueueRepository.preserveSeries`): a flagged work whose listing says
+  restricted is counted `unavailable` with no request and no pause. Anonymously AO3 sends its page
+  to sign-in, which `confirm` must read as inconclusive, so the read was certain to be wasted on
+  every run. The run still reads nothing signed in (owner 2026-10-07 "nor add an authenticated bulk
+  read"; docs/AO3_NETWORKING_POLICY.md "No background or bulk scraping of logged-in pages").
+- **Signed-in heal**: `WorkAvailabilityCheck.confirm(workId, signedIn)` reads the work page through
+  `AO3WorkMetadataRepository.fetchSignedIn` when given the reader's session (the same paced client,
+  the same one request, never retried for a 404 or a sign-in redirect). The verdicts are unchanged: a
+  page that loads clears the flag, a 404 sets it, a sign-in redirect (the session expired) or any
+  other failure records nothing. A session that changes while AO3 answers (the authenticated
+  client's own fence throws) is inconclusive; a real cancellation still propagates.
+  `WorkImporter.preserveQueuedWork(work, allowDownload, signedIn)` passes it to the check after a
+  download 404, and with `allowDownload = false` (a restricted work: the anonymous download can't
+  serve it) it checks a **flagged** work once in the session, with no download; an unflagged
+  restricted work, or any restricted work signed out, makes no request, as before. Only Work
+  Detail passes a session (Save for Later, Add to Queue, Retry), read at the tap from `authState`;
+  the series run, DownloadQueue and every background path pass none.
+- **Refresh Metadata** (`WorkMetadataRefresh`, and Work Detail's remote-only branch): reads signed
+  in when the reader is, as iOS `refresh` / `remoteMetadata` do. Same one read; signed out it is the
+  anonymous read it was. A session change mid-read writes nothing.
+- Requests against iOS: a flagged restricted work in a series run costs 0 (iOS 1: an anonymous read
+  that lands on a 200 sign-in page). Work Detail on a flagged restricted work known restricted
+  (`state.remote.isRestricted`): 1 signed-in read signed in, 0 signed out (iOS: download + read).
+  Opened from the Library (restricted unknown): download + 1 read, signed in when the reader is (iOS:
+  download + anonymous read). No new request anywhere.
+
+### P3-1: Retry
+
+Work Detail's Retry passes `allowDownload = state.remote?.isRestricted != true` and the session,
+as Add to Queue and Save for Later do, and hands `preserveQueuedWork` the row as it is now
+(`workRepository.getWork`), not the sheet's `state.local` snapshot, so a flag a series run cleared
+meanwhile is not written back.
+
+### P3-3: tests
+
+- `library/PreservationAvailabilityTest.kt`: `aSignInRedirectForTheWorkPageIsInconclusiveAndRecordsNothing`,
+  `aFlaggedRestrictedWorkInASeriesRunMakesNoAnonymousRead`, `aSignedInCheckHealsAFlaggedRestrictedWorkWithOneRead`,
+  `aSignedInCheckKeepsTheRulesFor404AndSignIn`, `aRestrictedWorkMakesNoRequestSignedOutOrWhenNotFlagged`,
+  `aSignedInRetryReadsTheWorkPageInTheSession`, `aSessionChangeDuringTheSignedInCheckIsInconclusive`,
+  `cancellationDuringTheCheckPropagates` (left "queued", flag and date untouched),
+  `cancellationDuringTheSeriesCheckCountsTheRunCancelled`.
+- `works/WorkDetailFlaggedPreservationTest.kt` (Compose): Save for Later and Add to Queue on a
+  flagged work download once, read the page once and clear the flag (they skipped it before
+  PRES-1); signed-in Retry reads the page in the session (one more signed-in read, no anonymous one).
+- `works/WorkAvailabilityTest.refreshMetadataReadsSignedInWhenTheReaderIsSignedIn`.
+
+### Decisions (fix round 1), and how to reverse each
+
+1. **A flagged restricted work in a series run is counted unavailable, no request.** iOS reads it
+   anonymously and (its client does not detect the sign-in redirect) clears the flag. Clearing it
+   from the listing alone, with no request, would match iOS's outcome; not done, since nothing has
+   read the work page. To reverse: delete the `existing.ao3Unavailable && summary.isRestricted`
+   block in `preserveSeries`.
+2. **The sign-in redirect stays inconclusive** (decision 3 above, unchanged); healing
+   comes from the signed-in read instead. To read it as present: map `AO3Error.AuthenticationRequired`
+   to `Verdict.Present` in `WorkAvailabilityCheck.confirm` (owner's call).
+3. **The check reads signed in from Work Detail for any work, not only restricted ones,** because
+   a Library-opened page does not know whether the work is restricted. Same one request. To limit
+   it: pass `signedIn` only when `state.remote?.isRestricted == true`.
+4. **Refresh Metadata reads signed in**, as iOS. To reverse: drop the third argument at
+   `WorkDetailScreen`'s `WorkMetadataRefresh(...)` and use `repo.fetch` in its remote branch.
+5. **`allowDownload = false` checks only a flagged work, and only with a session.** iOS checks only
+   after a download 404, and Android makes no download there. To reverse: restore the early
+   `return WorkImportResult.Failure(..., AO3Error.AuthenticationRequired)` in `preserveQueuedWork`.
+
+### P3-2 (follow-up, also for iOS)
+
+Backup merge ORs `ao3Unavailable` on both platforms (Android `BackupMergeService`, iOS
+`KudosBackup.swift`), and `lastAvailabilityCheck` merges as the newer date, so a work healed here
+can be flagged again by a snapshot from a device on an older build and then skipped by the 7-day
+sweep. Not changed: it needs iOS to agree (for example, the newer `lastAvailabilityCheck` decides
+the flag).
+
+### Seen, not changed
+
+- Signed in, Work Detail already reads the same work page (`AO3WriteUrls.workUrl`) for the
+  Subscribe/Bookmark states on open (`fetchWorkActionStates`). Its answer could clear a wrong flag
+  at no extra request; neither platform does that today.
+- docs/AO3_NETWORKING_POLICY.md's 404 row ("callers mark `ao3Unavailable`") is now true only for
+  work-page reads; the doc is outside this package's files, so it is not edited here.
+
+### Not verified (fix round 1)
+
+Nothing run locally (no SDK); CI only. On a phone, signed in: a restricted work flagged by an older
+build, opened from a search listing, Save for Later (expect the Last Copy badge gone and "AO3 didn't
+provide a download" on Retry); the same signed out (expect no request and the flag kept); a series
+containing it (expect "1 unavailable" and no delay for that work).
