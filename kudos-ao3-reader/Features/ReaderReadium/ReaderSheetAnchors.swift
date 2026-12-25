@@ -54,6 +54,13 @@ final class ReaderSheetAnchors {
         frames[origin] == nil ? nil : origin
     }
 
+    /// The panel (the sheet, or the Duo's settings panel) has closed: VoiceOver goes back to
+    /// whichever control asked for it.
+    func panelClosed(returnsFocus: Bool = true) {
+        if returnsFocus { returnFocus(to: panel) }
+        panel = nil
+    }
+
     func returnFocus(to origin: ReaderSheetOrigin?) {
         guard let origin else { return }
         focusReturn = FocusReturn(origin: origin, count: (focusReturn?.count ?? 0) + 1)
