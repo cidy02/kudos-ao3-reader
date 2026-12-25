@@ -266,10 +266,12 @@ struct KudosBackupTests {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         // The work merges (and its pin reconciles) before the fonts are checked, so this restore
-        // fails after the pin changed and rolls it back.
+        // fails after the pin changed and rolls it back. Two fonts under one name is what still
+        // fails there: a font that is only unusable is left out (T-692).
         let defaults = try testDefaults()
         let base = try KudosBackupService.makeContents(
-            works: [incoming], bookmarks: [], fonts: [CustomFont(name: "Bad", fileName: "bad.txt")],
+            works: [incoming], bookmarks: [],
+            fonts: [CustomFont(name: "Bad", fileName: "bad.txt"), CustomFont(name: "Bad 2", fileName: "bad.txt")],
             readingQueues: [], defaults: defaults)
         let failing = KudosBackupContents(manifest: base.manifest, fontFiles: ["bad.txt": Data(repeating: 0x41, count: 16)])
         #expect(throws: KudosBackupError.self) {
@@ -376,7 +378,8 @@ struct KudosBackupTests {
             name: "Backup Font",
             fileName: "\(UUID().uuidString).ttf"
         )
-        let fontData = Data("font-data".utf8)
+        // A real font: an export leaves out one a restore would not take (T-692).
+        let fontData = CrossPlatformFixtureFields.fontBytes
         try fontData.write(to: font.fileURL)
         defer {
             try? FileManager.default.removeItem(at: work.fileURL)

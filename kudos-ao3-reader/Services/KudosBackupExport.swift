@@ -20,11 +20,14 @@ nonisolated struct KudosBackupExportPlan: Sendable {
     let manifestData: Data
     let assets: [Asset]
     var missingOriginalTitles: [String] = []
+    /// Installed fonts a restore would not take, by name.
+    var omittedFontNames: [String] = []
 }
 
 nonisolated struct KudosBackupArchiveExportResult: Sendable {
     let skippedEntries: [String]
     let omittedOriginalTitles: [String]
+    var omittedFontNames: [String] = []
 
     var skippedOtherAssetCount: Int {
         skippedEntries.filter { !$0.hasPrefix("Originals/") || $0.hasSuffix(Storage.conversionRecordSuffix) }.count
@@ -161,32 +164,33 @@ extension KudosBackupService {
             guard seenNames.insert(entryName).inserted else { continue }
             assets.append(.init(entryName: entryName, fileURL: work.fileURL))
         }
-        // Fonts a restore would refuse are left out of the archive rather than
-        // carried into it. Restore rejects the entire backup over one bad font,
-        // so including it trades a decoration for the whole library — and a
-        // library already holding such a font, installed back when nothing
-        // checked, still exports something that restores.
+        // Fonts a restore would leave out are left out of the archive, and the
+        // reader is told now, while they still have them. Builds that shipped
+        // before the rules installed any font, so an upgraded library can hold
+        // one; builds that shipped with them reject a whole backup over it.
         //
-        // The manifest goes on listing them: restore skips a font whose bytes
-        // are absent, and the entry preserves the name so the reader can see
-        // what to install again. Dropping it from the manifest instead would
-        // drop the `readerFontID` pointing at it.
+        // The manifest goes on listing them, so the restore can name what to
+        // install again.
         var aggregateFontBytes = 0
+        var omittedFontNames: [String] = []
         for font in fonts.sorted(by: { $0.fileName < $1.fileName }) {
             let name = font.fileName
             let entryName = "Fonts/\(name)"
-            guard let data = try? Data(contentsOf: font.fileURL, options: .mappedIfSafe) else {
-                Log.library.error("Backup skips unreadable font \(name, privacy: .private).")
+            let data: Data
+            switch KudosBackupContents.installedFont(fileName: name, at: font.fileURL) {
+            case .missing:
+                Log.library.error("Backup skips missing font \(name, privacy: .private).")
                 continue
-            }
-            if let reason = KudosBackupContents.fontRejectionReason(fileName: name, data: data) {
+            case let .unusable(reason):
                 Log.library.error("Backup skips font \(name, privacy: .private): \(reason, privacy: .private)")
+                omittedFontNames.append(font.name)
                 continue
+            case let .usable(bytes):
+                data = bytes
             }
-            // The total cap sinks a backup just as firmly as the per-font one,
-            // so eight individually-valid fonts can still cost a library.
             guard aggregateFontBytes <= KudosBackupContents.maxTotalFontBytes - data.count else {
                 Log.library.error("Backup skips font \(name, privacy: .private): total reached.")
+                omittedFontNames.append(font.name)
                 continue
             }
             guard seenNames.insert(entryName).inserted else { continue }
@@ -217,7 +221,8 @@ extension KudosBackupService {
         return KudosBackupExportPlan(
             manifestData: try KudosBackupContents(manifest: manifest).manifestData(),
             assets: assets,
-            missingOriginalTitles: missingOriginalTitles
+            missingOriginalTitles: missingOriginalTitles,
+            omittedFontNames: omittedFontNames.sorted()
         )
     }
 
@@ -309,7 +314,8 @@ extension KudosBackupService {
             throw error
         }
         return KudosBackupArchiveExportResult(
-            skippedEntries: skipped.sorted(), omittedOriginalTitles: omittedTitles.sorted()
+            skippedEntries: skipped.sorted(), omittedOriginalTitles: omittedTitles.sorted(),
+            omittedFontNames: plan.omittedFontNames
         )
     }
 

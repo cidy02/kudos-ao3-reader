@@ -33,44 +33,13 @@ nonisolated struct KudosBackupContents {
     static let maxFontEntryBytes = 4 * 1024 * 1024
     static let maxTotalFontBytes = 32 * 1024 * 1024
 
-    /// Every condition a restore enforces on one custom font, in the one place
-    /// installation and export can ask before creating a font that cannot come
-    /// back.
-    ///
-    /// Restore treats a font it will not accept as grounds to reject the
-    /// **whole** backup, deliberately — a payload that fails these checks is
-    /// not distinguishable from a hostile one, and
-    /// `KudosBackupFontRestoreTests` pins that. The consequence is that an
-    /// unvalidated install is a way to make an entire library unrestorable:
-    /// the font is accepted here, written into the backup, and then the reader
-    /// finds out only on the new phone, when the one thing they needed back
-    /// refuses to open. Fonts are decoration; the library is the point, so the
-    /// rules run when the font arrives instead.
-    ///
-    /// Returns nil when the font is fine, or a reader-facing reason when it is
-    /// not. The aggregate cap belongs to the caller — it needs a running total.
-    nonisolated static func fontRejectionReason(fileName: String, data: Data) -> String? {
-        guard isSafeFileName(fileName),
-              URL(fileURLWithPath: fileName).lastPathComponent == fileName
-        else { return "Its file name can't be stored in a backup." }
-
-        let ext = (fileName as NSString).pathExtension.lowercased()
-        guard ["ttf", "otf"].contains(ext) else {
-            return "Only TrueType (.ttf) and OpenType (.otf) fonts can be backed up."
-        }
-        guard data.count <= maxFontEntryBytes else {
-            return "It's bigger than the \(maxFontEntryBytes / (1024 * 1024)) MB "
-                + "a backup can carry for one font."
-        }
-        guard let provider = CGDataProvider(data: data as CFData), CGFont(provider) != nil else {
-            return "The system can't read it as a font."
-        }
-        return nil
-    }
-
     let manifest: KudosBackupManifest
     let epubFiles: [UUID: Data]
     let fontFiles: [String: Data]
+    /// Fonts found in the source and refused without keeping their bytes (`KudosBackupFonts`).
+    let unusableFontFiles: Set<String>
+    /// Installed fonts an export left out, by the name the reader knows them by.
+    let omittedFontNames: [String]
     /// Imported originals, keyed by their on-disk file name (`<workID>.<ext>`,
     /// and `<workID>.conversion.json` for the record beside it). Named rather
     /// than keyed by UUID because each work has two of them and the extension
@@ -153,6 +122,8 @@ nonisolated struct KudosBackupContents {
         manifest: KudosBackupManifest,
         epubFiles: [UUID: Data] = [:],
         fontFiles: [String: Data] = [:],
+        unusableFontFiles: Set<String> = [],
+        omittedFontNames: [String] = [],
         originalFiles: [String: Data] = [:],
         omittedOriginalTitles: [String] = [],
         zip: MiniZip? = nil,
@@ -161,6 +132,8 @@ nonisolated struct KudosBackupContents {
         self.manifest = manifest
         self.epubFiles = epubFiles
         self.fontFiles = fontFiles
+        self.unusableFontFiles = unusableFontFiles
+        self.omittedFontNames = omittedFontNames
         self.originalFiles = originalFiles
         self.omittedOriginalTitles = omittedOriginalTitles
         self.zip = zip
@@ -195,20 +168,26 @@ nonisolated struct KudosBackupContents {
 
         let fontWrappers = rootFiles["Fonts"]?.fileWrappers ?? [:]
         var fonts: [String: Data] = [:]
+        var unusableFonts = Set<String>()
         var aggregateFontBytes = 0
         for font in manifest.fonts {
-            guard Self.isSafeFileName(font.fileName),
-                  let data = fontWrappers[font.fileName]?.regularFileContents
+            guard Self.isSafeFileName(font.fileName), let wrapper = fontWrappers[font.fileName]
             else { continue }
-            guard data.count <= Self.maxFontEntryBytes,
+            let size = (wrapper.fileAttributes[FileAttributeKey.size.rawValue] as? NSNumber)?.intValue ?? 0
+            guard Self.fontRejectionReason(fileName: font.fileName, byteCount: size) == nil,
+                  let data = wrapper.regularFileContents,
+                  data.count <= Self.maxFontEntryBytes,
                   aggregateFontBytes <= Self.maxTotalFontBytes - data.count
             else {
-                throw KudosBackupError.invalidPackage
+                unusableFonts.insert(font.fileName)
+                continue
             }
             aggregateFontBytes += data.count
             fonts[font.fileName] = data
         }
         fontFiles = fonts
+        unusableFontFiles = unusableFonts
+        omittedFontNames = []
         // Read lazily from the archive/directory, not held here.
         originalFiles = [:]
         omittedOriginalTitles = []
@@ -229,30 +208,10 @@ nonisolated struct KudosBackupContents {
     }
 
     /// Reads the legacy directory package without materializing EPUBs or fonts.
-    /// Font limits are checked from metadata (or a discarded bounded read when
-    /// size is unavailable) so a hostile tree still fails before confirm/restore
-    /// holds the bytes. `epubData`/`fontData` pull one file later.
+    /// `epubData`/`fontData` pull one file later, and `fontData` holds the font limit.
     nonisolated static func readLegacyDirectory(from rootURL: URL) throws -> Self {
         let manifestURL = rootURL.appendingPathComponent("manifest.json")
         let manifest = try decodeManifest(Data(contentsOf: manifestURL, options: .mappedIfSafe))
-
-        let fontsDirectory = rootURL.appendingPathComponent("Fonts", isDirectory: true)
-        var aggregateFontBytes = 0
-        for font in manifest.fonts where isSafeFileName(font.fileName) {
-            let url = fontsDirectory.appendingPathComponent(font.fileName)
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            let remainingBytes = maxTotalFontBytes - aggregateFontBytes
-            guard remainingBytes > 0 else { throw KudosBackupError.invalidPackage }
-            let cap = min(maxFontEntryBytes, remainingBytes)
-            if let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                guard fileSize <= cap else { throw KudosBackupError.invalidPackage }
-                aggregateFontBytes += fileSize
-                continue
-            }
-            // No size metadata: bound-read and discard so the cap still holds.
-            let data = try readBoundedData(from: url, maxBytes: cap)
-            aggregateFontBytes += data.count
-        }
         return Self(
             manifest: manifest,
             epubFiles: [:],
@@ -380,30 +339,19 @@ nonisolated struct KudosBackupContents {
             throw KudosBackupError.unsupportedVersion(manifest.version)
         }
 
-        // M4: Defer EPUBs *and* fonts. Size-check fonts from the central
-        // directory so a decompression bomb still fails here, but do not
-        // inflate the payloads until `fontData(for:)` / restore asks.
+        // M4: Defer EPUBs *and* fonts. Nothing is inflated until
+        // `fontData(for:)` / restore asks, and `fontData(for:)` refuses a font
+        // over the limit from its declared size, so a bomb is never inflated.
         epubFiles = [:]
         fontFiles = [:]
+        unusableFontFiles = []
+        omittedFontNames = []
         // Read lazily from the archive/directory, not held here.
         originalFiles = [:]
         omittedOriginalTitles = []
         zip = parsed
         zipSource = source
         directoryURL = nil
-
-        var aggregateFontBytes = 0
-        for font in manifest.fonts {
-            guard Self.isSafeFileName(font.fileName) else { continue }
-            let entryName = "Fonts/\(font.fileName)"
-            guard let size = parsed.uncompressedSize(named: entryName) else { continue }
-            guard size <= Self.maxFontEntryBytes,
-                  aggregateFontBytes <= Self.maxTotalFontBytes - size
-            else {
-                throw KudosBackupError.invalidPackage
-            }
-            aggregateFontBytes += size
-        }
     }
 
     nonisolated func epubData(for id: UUID) -> Data? {
@@ -462,7 +410,9 @@ nonisolated struct KudosBackupContents {
     nonisolated func fontData(for fileName: String) -> Data? {
         guard Self.isSafeFileName(fileName) else { return nil }
         if let data = fontFiles[fileName] { return data }
-        if let data = zipSource?.data(named: "Fonts/\(fileName)") {
+        let entryName = "Fonts/\(fileName)"
+        if let size = zip?.uncompressedSize(named: entryName), size <= Self.maxFontEntryBytes,
+           let data = zipSource?.data(named: entryName) {
             return data
         }
         if let dir = directoryURL {
@@ -3271,6 +3221,8 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
     var removedWorks: Int = 0
     var removedCollections: Int = 0
     var removedQueues: Int = 0
+    /// Custom fonts in the backup that this restore could not install, by name.
+    var leftOutFonts: [String] = []
 
     /// Everything the merge actually changed, one item per line, for the
     /// post-import confirmation. Separate from `conflictMessage`, which reports
@@ -3318,6 +3270,7 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
     var conflictMessage: String {
         var parts: [String] = []
         if let warning = Self.originalRestoreWarning(failedOriginals) { parts.append(warning) }
+        if let warning = KudosBackupContents.fontRestoreWarning(for: leftOutFonts) { parts.append(warning) }
         if skippedInvalidEPUBs > 0 {
             parts.append("Skipped \(skippedInvalidEPUBs) invalid EPUB file"
                 + "\(skippedInvalidEPUBs == 1 ? "" : "s") to protect your existing copy.")
@@ -3433,10 +3386,14 @@ enum KudosBackupService {
         }
 
         var fontFiles: [String: Data] = [:]
+        // As in `makeExportPlan`: a font a restore would not take stays out, listed by name only.
+        // No total cap here: Folder Sync takes a large set in batches.
+        var omittedFontNames: [String] = []
         for font in fonts {
-            // M17 RESIDUAL: .mappedIfSafe can cause SIGBUS if the underlying file is truncated by another process while mapped.
-            if let data = try? Data(contentsOf: font.fileURL, options: .mappedIfSafe) {
-                fontFiles[font.fileName] = data
+            switch KudosBackupContents.installedFont(fileName: font.fileName, at: font.fileURL) {
+            case .missing: break
+            case let .usable(data): fontFiles[font.fileName] = data
+            case .unusable: omittedFontNames.append(font.name)
             }
         }
 
@@ -3488,6 +3445,7 @@ enum KudosBackupService {
             manifest: manifest,
             epubFiles: epubFiles,
             fontFiles: fontFiles,
+            omittedFontNames: omittedFontNames.sorted(),
             originalFiles: originalFiles,
             omittedOriginalTitles: omittedOriginalTitles
         )
@@ -4950,20 +4908,33 @@ enum KudosBackupService {
         )
 
         // M21: validate the entire applicable font set *before* writing any file.
-        // One bad font rejects the whole batch — no partial font state on disk.
+        // A font this app can't use is left out and named to the reader (T-692); it
+        // never costs them the rest of the backup. A path in a name or two fonts
+        // under one name still rejects the whole file.
         let maxSingleFontBytes = KudosBackupContents.maxFontEntryBytes
-        let maxAggregateFontBytes = KudosBackupContents.maxTotalFontBytes
-        let allowedExtensions: Set<String> = ["ttf", "otf"]
 
         // Collect only fonts that have incoming bytes (the ones that would be written).
         var validatedFonts: [(archived: KudosBackupFont, data: Data)] = []
         var validatedFileNames = Set<String>()
+        var leftOutFonts: [String] = []
         var aggregateBytes = 0
+        func leaveOut(_ archived: KudosBackupFont) {
+            // Still installed here, so the reader has lost nothing.
+            let isInstalled = existingFonts.contains {
+                $0.fileName == archived.fileName && FileManager.default.fileExists(atPath: $0.fileURL.path)
+            }
+            if !isInstalled { leftOutFonts.append(archived.name) }
+        }
         for archived in contents.manifest.fonts {
-            guard let data = contents.fontData(for: archived.fileName) else { continue }
+            let fileName = archived.fileName
+            guard contents.carriesFont(named: fileName) else {
+                // Listed without its file: the export that wrote this left it out. A sync
+                // leaves the reporting to the device that has the font.
+                if !fromSync, KudosBackupContents.isSafeFileName(fileName) { leaveOut(archived) }
+                continue
+            }
 
             // Basename-only: no path separators, no traversal.
-            let fileName = archived.fileName
             guard KudosBackupContents.isSafeFileName(fileName),
                   URL(fileURLWithPath: fileName).lastPathComponent == fileName
             else {
@@ -4973,29 +4944,17 @@ enum KudosBackupService {
                 throw KudosBackupError.invalidPackage
             }
 
-            // Extension must be .ttf or .otf (case-insensitive).
-            let ext = (fileName as NSString).pathExtension.lowercased()
-            guard allowedExtensions.contains(ext) else {
-                throw KudosBackupError.invalidPackage
-            }
-
-            // Per-font size limit.
-            guard data.count <= maxSingleFontBytes else {
-                throw KudosBackupError.invalidPackage
-            }
-
-            aggregateBytes += data.count
-            guard aggregateBytes <= maxAggregateFontBytes else {
-                throw KudosBackupError.invalidPackage
-            }
-
-            // Font must be loadable by the system font stack.
-            guard let provider = CGDataProvider(data: data as CFData),
-                  CGFont(provider) != nil
+            // The name is judged before any bytes are read, and `fontData` reads none for a
+            // font over the per-font limit.
+            guard KudosBackupContents.fontRejectionReason(fileName: fileName, byteCount: 0) == nil,
+                  let data = contents.fontData(for: fileName),
+                  KudosBackupContents.fontRejectionReason(fileName: fileName, data: data) == nil,
+                  aggregateBytes <= KudosBackupContents.maxTotalFontBytes - data.count
             else {
-                throw KudosBackupError.invalidPackage
+                leaveOut(archived)
+                continue
             }
-
+            aggregateBytes += data.count
             validatedFonts.append((archived: archived, data: data))
         }
 
@@ -5224,7 +5183,8 @@ enum KudosBackupService {
             suppressedAnnotations: suppressedAnnotations,
             removedWorks: removedWorks,
             removedCollections: removedCollections,
-            removedQueues: removedQueues
+            removedQueues: removedQueues,
+            leftOutFonts: leftOutFonts
         )
     }
 

@@ -671,12 +671,12 @@ private struct ReaderFontImporter: ViewModifier {
         // Checked against the rules a restore enforces, before anything is
         // written. Nothing used to check: the picker's `.font` type accepts
         // `.ttc`, `.woff` and the rest, and no size was looked at — so a font
-        // the app installed happily could make the reader's whole library
-        // backup refuse to restore, discovered only on the new phone.
+        // the app installed happily would be missing from the reader's next
+        // phone, with nothing said until then.
         if let reason = KudosBackupContents.fontRejectionReason(fileName: fileName, data: data) {
             fontNotice = SettingsNotice(
                 title: "Couldn't Add Font",
-                message: reason + " Keeping it would stop your library backup from restoring."
+                message: reason + " It would be left out of your library backup."
             )
             return
         }
@@ -700,9 +700,9 @@ private struct ReaderFontImporter: ViewModifier {
         fontID = font.selectionID
     }
 
-    /// Restore caps the *total* font payload too, and rejects the whole backup
-    /// when the set is over it — so fonts that are each perfectly valid can
-    /// still cost a library between them. Measured against what is installed,
+    /// A backup caps the *total* font payload too, and leaves out what goes over
+    /// it — so a font that is perfectly valid can still be missing from it.
+    /// Measured against what is installed,
     /// fetched at the add itself (a modifier has no `@Query` of its own).
     private func fontTotalRejectionReason(adding newBytes: Int) -> String? {
         let customFonts = (try? context.fetch(FetchDescriptor<CustomFont>())) ?? []
@@ -712,7 +712,7 @@ private struct ReaderFontImporter: ViewModifier {
         guard installed + newBytes > KudosBackupContents.maxTotalFontBytes else { return nil }
         let limit = KudosBackupContents.maxTotalFontBytes / (1024 * 1024)
         return "Your fonts would go over the \(limit) MB a backup can carry, "
-            + "which would stop your library backup from restoring."
+            + "so this one would be left out of your library backup."
     }
 }
 

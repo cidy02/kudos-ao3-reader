@@ -12,9 +12,9 @@ import Testing
 /// already permanently swapped every EPUB it had reached and thrown the
 /// originals away, while reporting an error as though nothing had happened.
 ///
-/// The failure used here is the real one that makes this reachable: fonts are
-/// validated after the works are written, and one unreadable font rejects the
-/// whole package.
+/// The failure used here is a real one that makes this reachable: fonts are
+/// validated after the works are written, and two fonts under one name reject
+/// the whole package. (An unreadable font did too, until T-692.)
 extension PersistenceGateSuites {
 @MainActor
 @Suite(.serialized)
@@ -64,8 +64,8 @@ struct FailedRestoreKeepsEPUBsTests {
         try localBytes.write(to: work.fileURL, options: .atomic)
         defer { try? FileManager.default.removeItem(at: work.fileURL) }
 
-        // A backup carrying a different copy of the same work, and a font that
-        // will fail validation — which happens after the works are written.
+        // A backup carrying a different copy of the same work, and one font name
+        // listed twice — which is refused after the works are written.
         let staging = try makeContext()
         let archivedWork = SavedWork(id: work.id, title: "Kept", author: "Writer")
         archivedWork.hasEPUB = true
@@ -74,7 +74,7 @@ struct FailedRestoreKeepsEPUBsTests {
         staging.insert(badFont)
         try staging.save()
         let manifest = try KudosBackupService.makeContents(
-            works: [archivedWork], bookmarks: [], fonts: [badFont], readingQueues: [],
+            works: [archivedWork], bookmarks: [], fonts: [badFont, badFont], readingQueues: [],
             defaults: try testDefaults()
         ).manifest
         let contents = KudosBackupContents(

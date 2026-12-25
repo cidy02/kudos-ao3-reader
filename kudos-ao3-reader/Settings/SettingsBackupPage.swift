@@ -197,6 +197,9 @@ struct SettingsBackupPage: View {
         if let result, let warning = KudosBackupOriginalFiles.exportWarning(for: result.omittedOriginalTitles) {
             parts.append(warning)
         }
+        if let warning = KudosBackupContents.fontExportWarning(for: result?.omittedFontNames ?? []) {
+            parts.append(warning)
+        }
         let missingAssets = result?.skippedOtherAssetCount ?? 0
         if missingAssets > 0 {
             let subject = missingAssets == 1 ? "file was" : "files were"

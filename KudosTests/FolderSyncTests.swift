@@ -275,7 +275,45 @@ struct FolderSyncTests {
         #expect(try Data(contentsOf: restored.fileURL) == validEPUB)
     }
 
-    @Test func syncDownRejectsInvalidFontWithoutPersistenceOrSelectorChange() async throws {
+    /// Someone who upgraded in place still has a font the old build let them install. The folder
+    /// must not get it, the reader must hear of it, and another device must be able to read the rest.
+    @Test func syncUpLeavesOutAnInstalledFontOverTheLimit() async throws {
+        let sourceContainer = try container()
+        let context = sourceContainer.mainContext
+        let defaults = try testDefaults()
+        let folder = try temporaryDirectory()
+        let font = CustomFont(name: "Big Font", fileName: "big-\(UUID().uuidString).ttf")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { try? FileManager.default.removeItem(at: font.fileURL) }
+        defer { FolderSyncService.disconnect(defaults: defaults) }
+        try insertWork(into: context, title: "Beside The Font", ao3WorkID: 6920)
+        context.insert(font)
+        try context.save()
+        try FileManager.default.createDirectory(at: Storage.fontsDirectory, withIntermediateDirectories: true)
+        try Data(repeating: 0, count: KudosBackupContents.maxFontEntryBytes + 1).write(to: font.fileURL)
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+
+        let up = try await FolderSyncService.syncUp(in: context, defaults: defaults)
+
+        let remoteFont = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+            .appendingPathComponent(FolderSyncService.fontsSubdirectoryName).appendingPathComponent(font.fileName)
+        #expect(up.omittedFontNames == ["Big Font"])
+        #expect(!FileManager.default.fileExists(atPath: remoteFont.path))
+        let status = FolderSyncService.snapshot(defaults: defaults)
+        #expect(status.lastError == "1 custom font couldn't be included.\n• Big Font")
+        #expect(!status.isDirty)
+
+        let otherContainer = try container()
+        let otherContext = otherContainer.mainContext
+        let otherDefaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: otherDefaults) }
+        try FolderSyncService.connect(to: folder, defaults: otherDefaults)
+        let down = try await FolderSyncService.syncDown(in: otherContext, defaults: otherDefaults)
+        #expect(down.restoredWorks == 1)
+        #expect(FolderSyncService.snapshot(defaults: otherDefaults).lastError.isEmpty)
+    }
+
+    @Test func syncDownLeavesOutAnInvalidFontWithoutPersistenceOrSelectorChange() async throws {
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let targetContainer = try container()
@@ -292,17 +330,11 @@ struct FolderSyncTests {
         try writeRemoteFont(manifest: manifest, fileName: fileName, data: invalidBytes, to: folder)
         try FolderSyncService.connect(to: folder, defaults: targetDefaults)
 
-        do {
-            _ = try await FolderSyncService.syncDown(in: targetContext, defaults: targetDefaults)
-            Issue.record("Expected live folder sync to reject the invalid custom font.")
-        } catch let error as KudosBackupError {
-            guard case .invalidPackage = error else {
-                Issue.record("Expected invalidPackage, got \(error).")
-                return
-            }
-            #expect(error.localizedDescription == "This file is not a valid Kudos backup.")
-        }
+        let result = try await FolderSyncService.syncDown(in: targetContext, defaults: targetDefaults)
 
+        #expect(result.leftOutFonts == ["Remote"])
+        #expect(FolderSyncService.snapshot(defaults: targetDefaults).lastError
+            == "1 custom font couldn't be restored: Remote.")
         #expect(try targetContext.fetch(FetchDescriptor<CustomFont>()).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: installedURL.path))
         #expect(targetDefaults.string(forKey: "readerFontID") == "custom:local-font.ttf")
@@ -363,6 +395,22 @@ struct FolderSyncTests {
             restoredBookmarks.map(\.title) == ["Unrelated Bookmark"],
             "Sync-down must restore unrelated manifest state after skipping an oversized font."
         )
+
+        // No retry can bring it in, so the folder counts as read. The reader is still told.
+        #expect(result.leftOutFonts == ["Oversized"])
+        let second = try await FolderSyncService.syncDown(in: targetContext, defaults: targetDefaults)
+        #expect(second.skippedUnchanged)
+        #expect(FolderSyncService.snapshot(defaults: targetDefaults).lastError
+            == "1 custom font couldn't be restored: Oversized.")
+
+        // This device's manifest cannot list the font, which is not a deletion: it stays in the
+        // folder for the device that put it there.
+        _ = try await FolderSyncService.syncUp(in: targetContext, defaults: targetDefaults)
+        #expect(FileManager.default.fileExists(
+            atPath: folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+                .appendingPathComponent(FolderSyncService.fontsSubdirectoryName)
+                .appendingPathComponent(fileName).path
+        ))
     }
 
     @Test func syncDownPreservesCollidingFontBytesAndLocalSelector() async throws {

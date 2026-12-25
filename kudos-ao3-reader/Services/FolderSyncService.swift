@@ -45,6 +45,10 @@ struct FolderSyncResult: Equatable {
     var failedOriginalIDs: Set<UUID> = []
     var pendingOriginalIDs: Set<UUID> = []
     var omittedOriginalTitles: [String] = []
+    /// Fonts in the folder that could not be installed here, and fonts here that were left
+    /// out of the folder, by name (`KudosBackupFonts`).
+    var leftOutFonts: [String] = []
+    var omittedFontNames: [String] = []
 
     var unavailableOriginalIDs: Set<UUID> { pendingOriginalIDs.union(failedOriginalIDs) }
     var hasPendingOriginals: Bool { !failedOriginalIDs.isEmpty || !pendingOriginalIDs.isEmpty }
@@ -55,6 +59,12 @@ struct FolderSyncResult: Equatable {
         revivedQueues += summary.revivedQueues
         ambiguousQueueConflicts += summary.ambiguousQueueConflicts
         failedOriginalIDs.formUnion(summary.failedOriginalIDs)
+        addLeftOutFonts(summary.leftOutFonts)
+    }
+
+    /// The legacy package, the folder and its conflict versions can all carry the same font.
+    private mutating func addLeftOutFonts(_ names: [String]) {
+        leftOutFonts += names.filter { !leftOutFonts.contains($0) }
     }
 
     /// Folds another result's counts into this one — used when a sub-step (e.g. resolving
@@ -70,6 +80,8 @@ struct FolderSyncResult: Equatable {
         failedOriginalIDs.formUnion(other.failedOriginalIDs)
         pendingOriginalIDs.formUnion(other.pendingOriginalIDs)
         omittedOriginalTitles += other.omittedOriginalTitles
+        addLeftOutFonts(other.leftOutFonts)
+        omittedFontNames += other.omittedFontNames
         foldedConflicts += other.foldedConflicts
         didReadRemoteFile = didReadRemoteFile || other.didReadRemoteFile
         didWriteRemoteFile = didWriteRemoteFile || other.didWriteRemoteFile
@@ -149,6 +161,8 @@ enum FolderSyncService {
     private static let lastSyncAtKey = "folderSyncLastSyncAt"
     private static let lastErrorKey = "folderSyncLastError"
     private static let originalExportWarningKey = "folderSyncOriginalExportWarning"
+    /// Kept until the folder is read again: a sync that skips an unchanged folder says nothing new.
+    private static let fontRestoreWarningKey = "folderSyncFontRestoreWarning"
     private static let dirtyFlagKey = "hasPendingFolderSyncChanges"
     private static let autoSyncEnabledKey = "folderSyncAutoSyncEnabled"
     // Re-read once after upgrading from a build that skipped corrected originals.
@@ -166,7 +180,7 @@ enum FolderSyncService {
             folderDisplayName: defaults.string(forKey: folderDisplayNameKey) ?? "",
             folderPath: defaults.string(forKey: folderPathKey) ?? "",
             lastSyncAt: defaults.object(forKey: lastSyncAtKey) as? Date,
-            lastError: [lastErrorKey, originalExportWarningKey]
+            lastError: [lastErrorKey, originalExportWarningKey, fontRestoreWarningKey]
                 .compactMap { defaults.string(forKey: $0) }
                 .filter { !$0.isEmpty }.joined(separator: "\n\n"),
             isDirty: defaults.bool(forKey: dirtyFlagKey),
@@ -203,6 +217,7 @@ enum FolderSyncService {
         defaults.set(folderURL.path, forKey: folderPathKey)
         defaults.set("", forKey: lastErrorKey)
         defaults.removeObject(forKey: originalExportWarningKey)
+        defaults.removeObject(forKey: fontRestoreWarningKey)
         // Connecting a folder *is* configuring one, so record it here rather
         // than at the call sites. Settings and onboarding both connect, but
         // only onboarding used to record it, which left the welcome cover
@@ -219,6 +234,7 @@ enum FolderSyncService {
         defaults.removeObject(forKey: lastSyncAtKey)
         defaults.removeObject(forKey: lastErrorKey)
         defaults.removeObject(forKey: originalExportWarningKey)
+        defaults.removeObject(forKey: fontRestoreWarningKey)
         defaults.removeObject(forKey: dirtyFlagKey)
         defaults.removeObject(forKey: lastRestoredRemoteStampKey)
         defaults.removeObject(forKey: lastRestoredLegacyStampKey)
@@ -387,7 +403,8 @@ enum FolderSyncService {
             result.absorb(try KudosBackupService.restore(
                 KudosBackupContents(
                     manifest: manifest, epubFiles: assets.epubFiles,
-                    fontFiles: assets.fontFiles, originalFiles: assets.originalFiles
+                    fontFiles: assets.fontFiles, unusableFontFiles: assets.unusableFontFiles,
+                    originalFiles: assets.originalFiles
                 ),
                 into: context, defaults: defaults, fromSync: true
             ))
@@ -411,6 +428,7 @@ enum FolderSyncService {
                             manifest: conflictManifest,
                             epubFiles: assets.epubFiles,
                             fontFiles: assets.fontFiles,
+                            unusableFontFiles: assets.unusableFontFiles,
                             originalFiles: assets.originalFiles
                         ),
                         missingAssetCount: assets.missingAssetCount,
@@ -502,6 +520,8 @@ enum FolderSyncService {
                 }.value
                 result.didWriteRemoteFile = true
                 result.omittedOriginalTitles = (contents.omittedOriginalTitles + writeOmissions).sorted()
+                // Not dirty for a font: a later sync cannot carry it either.
+                result.omittedFontNames = contents.omittedFontNames
                 if !result.omittedOriginalTitles.isEmpty { markDirty(defaults: defaults) }
                 // Stamp our own manifest write so the next sync-down can skip it
                 // once all asset fetches finish.
@@ -713,9 +733,17 @@ enum FolderSyncService {
         let waiting = pending == 0 ? nil : "\(pending.formatted()) \(subject) still waiting to sync."
         defaults.set([failed, waiting].compactMap { $0 }.joined(separator: "\n"), forKey: lastErrorKey)
         if result.didWriteRemoteFile {
-            defaults.set(
+            let warnings = [
                 KudosBackupOriginalFiles.exportWarning(for: result.omittedOriginalTitles),
-                forKey: originalExportWarningKey
+                KudosBackupContents.fontExportWarning(for: result.omittedFontNames)
+            ].compactMap { $0 }
+            defaults.set(
+                warnings.isEmpty ? nil : warnings.joined(separator: "\n\n"), forKey: originalExportWarningKey
+            )
+        }
+        if result.didReadRemoteFile {
+            defaults.set(
+                KudosBackupContents.fontRestoreWarning(for: result.leftOutFonts), forKey: fontRestoreWarningKey
             )
         }
     }
@@ -852,6 +880,8 @@ nonisolated private func syncDirectoryHoldsNothing(_ url: URL) -> Bool {
 nonisolated private struct RemoteAssetSelection: Sendable {
     var epubFiles: [UUID: Data] = [:]
     var fontFiles: [String: Data] = [:]
+    /// Fonts no retry can bring in. Not counted as missing: the folder is read as far as it can be.
+    var unusableFontFiles: Set<String> = []
     var originalFiles: [String: Data] = [:]
     var pendingOriginalIDs: Set<UUID> = []
     var missingAssetCount = 0
@@ -937,12 +967,23 @@ nonisolated private func readChangedRemoteAssets(
         // byte match is already converged and consumes none of the batch aggregate.
         let remoteURL = fontsDirectory.appendingPathComponent(font.fileName)
         guard remoteAssetExists(remoteURL) else { continue }
+        // From its size alone, so a font over the limit is neither downloaded nor read.
+        guard KudosBackupContents.fontRejectionReason(
+            fileName: font.fileName, byteCount: fileSize(of: remoteURL) ?? 0
+        ) == nil else {
+            selection.unusableFontFiles.insert(font.fileName)
+            continue
+        }
         requestDownloadIfNeeded(remoteURL)
         do {
             let data = try coordinatedReadData(
                 from: remoteURL,
                 maxBytes: KudosBackupContents.maxFontEntryBytes
             )
+            guard KudosBackupContents.fontRejectionReason(fileName: font.fileName, data: data) == nil else {
+                selection.unusableFontFiles.insert(font.fileName)
+                continue
+            }
             let localURL = Storage.fontsDirectory.appendingPathComponent(font.fileName)
             if localFontFileNames.contains(font.fileName),
                fileSize(of: localURL) == data.count,
@@ -957,9 +998,9 @@ nonisolated private func readChangedRemoteAssets(
             totalFontBytes += data.count
             selection.fontFiles[font.fileName] = data
         } catch {
-            // Per-entry oversize and temporarily unreadable iCloud files make this
-            // pass incomplete, but must not block unrelated manifest state.
-            // Withholding the stamp makes a later pass retry.
+            // A temporarily unreadable iCloud file makes this pass incomplete, but
+            // must not block unrelated manifest state. Withholding the stamp makes
+            // a later pass retry.
             selection.missingAssetCount += 1
         }
     }
@@ -1128,10 +1169,20 @@ nonisolated private func writeSyncDirectoryContents(
         }
         removeOrphans(
             in: fontsDirectory,
-            keeping: Set(contents.manifest.fonts.map(\.fileName))
+            keeping: Set(contents.manifest.fonts.map(\.fileName)).union(unusableFonts(in: fontsDirectory))
         )
     }
     return omittedOriginals
+}
+
+/// Fonts another device put in the folder that this app will not install. This device's manifest
+/// cannot list them, which is not the same as the reader having removed them.
+nonisolated private func unusableFonts(in directory: URL) -> [String] {
+    ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).filter { name in
+        guard !name.hasPrefix("."), let size = fileSize(of: directory.appendingPathComponent(name))
+        else { return false }
+        return KudosBackupContents.fontRejectionReason(fileName: name, byteCount: size) != nil
+    }
 }
 
 nonisolated private func writeSyncOriginals(_ contents: KudosBackupContents, to directory: URL) throws -> [String] {

@@ -5,17 +5,14 @@ import Testing
 
 /// A font must never be able to cost a reader their library.
 ///
-/// Restore refuses the **entire** backup over a single font it will not accept
-/// — `KudosBackupFontRestoreTests` pins that deliberately, because a font that
-/// fails these checks is not distinguishable from a hostile payload. Font
-/// installation, meanwhile, checked nothing at all: it read the file, wrote it,
+/// Font installation once checked nothing at all: it read the file, wrote it,
 /// and inserted the row. The picker's `.font` content type happily offers
-/// `.ttc` and `.woff`, and no size was ever looked at.
+/// `.ttc` and `.woff`, and no size was ever looked at. Such a font went into
+/// every backup, and restoring one refused the **entire** backup over it.
 ///
-/// So the app could accept a font, put it in every backup it wrote, and then
-/// refuse to restore those backups — with the reader finding out on the new
-/// phone, at the one moment the library had to come back. These tests pin the
-/// shared rule that installation and export now apply up front.
+/// Restore now leaves the font out and names it (T-692,
+/// `KudosBackupFontRestoreTests`). These tests pin the shared rule that
+/// installation, export and restore all apply.
 struct CustomFontBackupCompatibilityTests {
     /// A genuine installed font, so "valid" means what the system font stack
     /// means by it rather than what a fixture asserts.

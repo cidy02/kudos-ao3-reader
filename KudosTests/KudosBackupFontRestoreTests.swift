@@ -73,7 +73,162 @@ struct KudosBackupFontRestoreTests {
         #expect(try Data(contentsOf: installedURL) == fontData)
     }
 
-    @Test func invalidBytesWithSFNTSignatureAreRejected() throws {
+    // MARK: A font that can't be used is left out, and the rest comes back (T-692)
+
+    private struct MixedFontBackup {
+        let contents: KudosBackupContents
+        let goodURL: URL
+        let bigFileName: String
+        let collectionFileName: String
+    }
+
+    /// What a build that checked no font could write: a work, settings, a good font, one over
+    /// the size limit and a font collection, with the oversized one chosen in the reader.
+    private func mixedFontBackup() throws -> MixedFontBackup {
+        let id = UUID().uuidString
+        let good = CustomFont(name: "Good Font", fileName: "good-\(id).ttf")
+        let big = CustomFont(name: "Big Font", fileName: "big-\(id).ttf")
+        let collection = CustomFont(name: "Collection Font", fileName: "collection-\(id).ttc")
+        let bytes = CrossPlatformFixtureFields.fontBytes
+        let archiveDefaults = try testDefaults()
+        archiveDefaults.set("sepia", forKey: "appTheme")
+        archiveDefaults.set("custom:\(big.fileName)", forKey: "readerFontID")
+        let manifest = try KudosBackupService.makeContents(
+            works: [SavedWork(title: "Beside The Fonts", author: "Writer")], bookmarks: [],
+            fonts: [big, collection, good], readingQueues: [], defaults: archiveDefaults
+        ).manifest
+        return MixedFontBackup(
+            contents: KudosBackupContents(manifest: manifest, fontFiles: [
+                good.fileName: bytes,
+                big.fileName: bytes + Data(repeating: 0, count: KudosBackupContents.maxFontEntryBytes),
+                collection.fileName: bytes
+            ]),
+            goodURL: Storage.fontsDirectory.appendingPathComponent(good.fileName),
+            bigFileName: big.fileName, collectionFileName: collection.fileName
+        )
+    }
+
+    private func expectEverythingButTheUnusableFonts(
+        of backup: MixedFontBackup, readFrom url: URL
+    ) throws -> KudosBackupContents {
+        let context = try setupSchema()
+        let defaults = try testDefaults()
+        defaults.set("georgia", forKey: "readerFontID")
+        defer { try? FileManager.default.removeItem(at: backup.goodURL) }
+
+        let decoded = try KudosBackupContents.read(from: url)
+        let summary = try KudosBackupService.restore(decoded, into: context, defaults: defaults)
+
+        #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["Beside The Fonts"])
+        #expect(defaults.string(forKey: "appTheme") == "sepia")
+        #expect(try Data(contentsOf: backup.goodURL) == CrossPlatformFixtureFields.fontBytes)
+        #expect(try context.fetch(FetchDescriptor<CustomFont>()).map(\.name) == ["Good Font"])
+        #expect(summary.fonts == 1)
+        #expect(summary.leftOutFonts == ["Big Font", "Collection Font"])
+        #expect(summary.conflictMessage.contains("2 custom fonts couldn't be restored: Big Font, Collection Font."))
+        // The reader was on a font that did not come back, so this device's choice stays.
+        #expect(defaults.string(forKey: "readerFontID") == "georgia")
+        #expect(decoded.fontData(for: backup.bigFileName) == nil)
+        return decoded
+    }
+
+    @Test func aZipRestoresEverythingButTheFontsItCannotUse() throws {
+        let backup = try mixedFontBackup()
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mixed-\(UUID().uuidString).kudosbackup")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try backup.contents.zipData().write(to: url)
+
+        let decoded = try expectEverythingButTheUnusableFonts(of: backup, readFrom: url)
+
+        // The limit is held from the declared size: the entry is never inflated.
+        #expect(!decoded.extractedZipEntryNames.contains("Fonts/\(backup.bigFileName)"))
+        #expect(!decoded.extractedZipEntryNames.contains("Fonts/\(backup.collectionFileName)"))
+    }
+
+    @Test func aLegacyPackageRestoresEverythingButTheFontsItCannotUse() throws {
+        let backup = try mixedFontBackup()
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mixed-\(UUID().uuidString).kudosbackup", isDirectory: true)
+        let fonts = url.appendingPathComponent("Fonts", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try FileManager.default.createDirectory(at: fonts, withIntermediateDirectories: true)
+        try backup.contents.manifestData().write(to: url.appendingPathComponent("manifest.json"))
+        for (name, data) in backup.contents.fontFiles {
+            try data.write(to: fonts.appendingPathComponent(name))
+        }
+
+        _ = try expectEverythingButTheUnusableFonts(of: backup, readFrom: url)
+    }
+
+    /// Two entries under one name is not something the app ever wrote, so it is not forgiven,
+    /// even where the fonts themselves would be.
+    @Test func twoFontsUnderOneNameStillRejectTheBackup() throws {
+        for ext in ["ttf", "ttc"] {
+            let name = "twice-\(UUID().uuidString).\(ext)"
+            defer { try? FileManager.default.removeItem(at: Storage.fontsDirectory.appendingPathComponent(name)) }
+            let manifest = try KudosBackupService.makeContents(
+                works: [], bookmarks: [],
+                fonts: [CustomFont(name: "One", fileName: name), CustomFont(name: "Two", fileName: name)],
+                readingQueues: [], defaults: try testDefaults()
+            ).manifest
+            let zipped = try KudosBackupContents(zipData: KudosBackupContents(
+                manifest: manifest, fontFiles: [name: CrossPlatformFixtureFields.fontBytes]
+            ).zipData())
+            let context = try setupSchema()
+            #expect(throws: KudosBackupError.invalidPackage) {
+                _ = try KudosBackupService.restore(zipped, into: context, defaults: try testDefaults())
+            }
+            #expect(try context.fetch(FetchDescriptor<CustomFont>()).isEmpty)
+        }
+    }
+
+    /// Someone who upgraded in place still has the font the old build let them install. Neither
+    /// writer may put it in a backup, and both must say so.
+    @Test func bothExportersLeaveOutAnInstalledFontARestoreWouldNotTake() throws {
+        let id = UUID().uuidString
+        let good = CustomFont(name: "Good Font", fileName: "good-\(id).ttf")
+        let big = CustomFont(name: "Big Font", fileName: "big-\(id).ttf")
+        let collection = CustomFont(name: "Collection Font", fileName: "collection-\(id).ttc")
+        let bytes = CrossPlatformFixtureFields.fontBytes
+        try FileManager.default.createDirectory(at: Storage.fontsDirectory, withIntermediateDirectories: true)
+        try bytes.write(to: good.fileURL)
+        try (bytes + Data(repeating: 0, count: KudosBackupContents.maxFontEntryBytes)).write(to: big.fileURL)
+        try bytes.write(to: collection.fileURL)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).kudosbackup")
+        defer {
+            for file in [good.fileURL, big.fileURL, collection.fileURL, url] {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+        let fonts = [good, big, collection]
+
+        let contents = try KudosBackupService.makeContents(
+            works: [], bookmarks: [], fonts: fonts, readingQueues: [], defaults: try testDefaults()
+        )
+        #expect(Array(contents.fontFiles.keys) == [good.fileName])
+        #expect(contents.omittedFontNames == ["Big Font", "Collection Font"])
+
+        let result = try KudosBackupService.writeArchive(
+            KudosBackupService.makeExportPlan(
+                works: [], bookmarks: [], fonts: fonts, readingQueues: [], defaults: try testDefaults()
+            ), to: url
+        )
+        #expect(result.omittedFontNames == ["Big Font", "Collection Font"])
+        #expect(KudosBackupContents.fontExportWarning(for: result.omittedFontNames)
+            == "2 custom fonts couldn't be included.\n• Big Font\n• Collection Font")
+
+        // On the next phone, the restore still names them: the manifest lists what is missing.
+        for file in fonts { try FileManager.default.removeItem(at: file.fileURL) }
+        let context = try setupSchema()
+        let summary = try KudosBackupService.restore(
+            KudosBackupContents.read(from: url), into: context, defaults: try testDefaults()
+        )
+        #expect(summary.leftOutFonts.sorted() == ["Big Font", "Collection Font"])
+        #expect(try context.fetch(FetchDescriptor<CustomFont>()).map(\.name) == ["Good Font"])
+    }
+
+    @Test func invalidBytesWithSFNTSignatureAreLeftOut() throws {
         let context = try setupSchema()
         let fileName = "invalid-\(UUID().uuidString).ttf"
         let sfntData = Data([
@@ -87,12 +242,15 @@ struct KudosBackupFontRestoreTests {
         )
         let contents = KudosBackupContents(manifest: baseContents.manifest, fontFiles: [fileName: sfntData])
 
-        #expect(throws: KudosBackupError.self) {
-            _ = try KudosBackupService.restore(contents, into: context, defaults: try testDefaults())
-        }
+        let summary = try KudosBackupService.restore(contents, into: context, defaults: try testDefaults())
+        #expect(summary.leftOutFonts == ["Invalid"])
+        #expect(try context.fetch(FetchDescriptor<CustomFont>()).isEmpty)
+        #expect(!FileManager.default.fileExists(
+            atPath: Storage.fontsDirectory.appendingPathComponent(fileName).path
+        ))
     }
 
-    @Test func unsupportedExtensionIsRejected() throws {
+    @Test func unsupportedExtensionIsLeftOut() throws {
         let context = try setupSchema()
         let (fontData, _) = try getValidFontData()
         let fileName = "font-\(UUID().uuidString).txt"
@@ -103,12 +261,12 @@ struct KudosBackupFontRestoreTests {
         )
         let contents = KudosBackupContents(manifest: baseContents.manifest, fontFiles: [fileName: fontData])
 
-        #expect(throws: KudosBackupError.self) {
-            _ = try KudosBackupService.restore(contents, into: context, defaults: try testDefaults())
-        }
+        let summary = try KudosBackupService.restore(contents, into: context, defaults: try testDefaults())
+        #expect(summary.leftOutFonts == ["Invalid Ext"])
+        #expect(try context.fetch(FetchDescriptor<CustomFont>()).isEmpty)
     }
 
-    @Test func zipOversizedEntryIsRejectedBeforeExtraction() throws {
+    @Test func zipOversizedEntryIsLeftOutBeforeExtraction() throws {
         let (fontData, ext) = try getValidFontData()
         // limit is 4MiB, we add 4MiB to make it clearly over
         let oversizedData = fontData + Data(repeating: 0, count: 4 * 1024 * 1024)
@@ -120,15 +278,19 @@ struct KudosBackupFontRestoreTests {
         )
         let contents = KudosBackupContents(manifest: baseContents.manifest, fontFiles: [fileName: oversizedData])
 
+        let zipped = try KudosBackupContents(zipData: contents.zipData())
+        let summary = try KudosBackupService.restore(
+            zipped, into: try setupSchema(), defaults: try testDefaults()
+        )
+        #expect(summary.leftOutFonts == ["Huge Font"])
         #expect(
-            throws: KudosBackupError.self,
+            zipped.extractedZipEntryNames == ["manifest.json"],
             "ZIP font size limits must be enforced before entry extraction."
-        ) {
-            _ = try KudosBackupContents(zipData: contents.zipData())
-        }
+        )
     }
 
-    @Test func zipOversizedAggregateIsRejectedBeforeExtraction() throws {
+    /// Fonts fill the total in the manifest's order; what goes over it is left out.
+    @Test func zipFontsOverTheTotalAreLeftOut() throws {
         let (fontData, ext) = try getValidFontData()
 
         var fontFiles: [String: Data] = [:]
@@ -147,15 +309,20 @@ struct KudosBackupFontRestoreTests {
         )
         let contents = KudosBackupContents(manifest: baseContents.manifest, fontFiles: fontFiles)
 
-        #expect(
-            throws: KudosBackupError.self,
-            "ZIP aggregate font limits must be enforced before entry extraction."
-        ) {
-            _ = try KudosBackupContents(zipData: contents.zipData())
+        defer {
+            for name in fontFiles.keys {
+                try? FileManager.default.removeItem(at: Storage.fontsDirectory.appendingPathComponent(name))
+            }
         }
+        let context = try setupSchema()
+        let summary = try KudosBackupService.restore(
+            KudosBackupContents(zipData: contents.zipData()), into: context, defaults: try testDefaults()
+        )
+        #expect(summary.leftOutFonts == ["Font 9"])
+        #expect(try context.fetch(FetchDescriptor<CustomFont>()).count == 9)
     }
 
-    @Test func legacyDirectoryOversizedEntryIsRejectedBeforeRead() throws {
+    @Test func legacyDirectoryOversizedEntryIsLeftOutUnread() throws {
         let (fontData, ext) = try getValidFontData()
         let oversizedData = fontData + Data(repeating: 0, count: 4 * 1024 * 1024)
         let fileName = "legacy-huge-\(UUID().uuidString).\(ext)"
@@ -175,12 +342,15 @@ struct KudosBackupFontRestoreTests {
         try contents.manifestData().write(to: packageURL.appendingPathComponent("manifest.json"))
         try oversizedData.write(to: fontsURL.appendingPathComponent(fileName))
 
+        let decoded = try KudosBackupContents.read(from: packageURL)
         #expect(
-            throws: KudosBackupError.self,
+            decoded.fontData(for: fileName) == nil,
             "Legacy font size limits must be enforced before the full file is read."
-        ) {
-            _ = try KudosBackupContents.read(from: packageURL)
-        }
+        )
+        let context = try setupSchema()
+        let summary = try KudosBackupService.restore(decoded, into: context, defaults: try testDefaults())
+        #expect(summary.leftOutFonts == ["Legacy Huge"])
+        #expect(try context.fetch(FetchDescriptor<CustomFont>()).isEmpty)
     }
 
     @Test func unreadableLocalBytesAndOrphanSuffixArePreserved() throws {
