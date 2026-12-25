@@ -50,7 +50,10 @@ struct HomeCollectionShelf: View {
             ) {
                 ForEach(works.prefix(limit)) { work in
                     NavigationLink(value: LocalWorkDestination.reader(work)) {
-                        SensitiveWorkCoverCard(work: work, progress: work.isFinished ? nil : work.readingProgress)
+                        SensitiveWorkCoverCard(
+                            work: work,
+                            progress: work.isFinished ? nil : work.startedReadingProgress
+                        )
                     }
                     .buttonStyle(.plain)
                     .localWorkContextMenu(work: work)

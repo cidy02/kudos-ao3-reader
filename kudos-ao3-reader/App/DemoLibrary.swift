@@ -71,8 +71,8 @@ enum DemoLibrary {
         if changed { try? context.save() }
     }
 
-    static func seedIfRequested(in context: ModelContext) {
-        guard UserDefaults.standard.bool(forKey: "KudosDemoLibrary") else { return }
+    static func seedIfRequested(in context: ModelContext, defaults: UserDefaults = .standard) {
+        guard defaults.bool(forKey: "KudosDemoLibrary") else { return }
         let existing = (try? context.fetch(FetchDescriptor<SavedWork>())) ?? []
         backfillDemoMetadata(existing: existing, in: context)
         guard !existing.contains(where: { $0.title == samples[0].title }) else {
@@ -112,7 +112,7 @@ enum DemoLibrary {
             applyWorkTags(from: sample, to: work)
             context.insert(work)
             if sample.onDevice {
-                writePlaceholder(for: work)
+                writePlaceholder(for: work, defaults: defaults)
             } else {
                 work.hasEPUB = false
             }
@@ -216,12 +216,8 @@ enum DemoLibrary {
         try? context.save()
     }
 
-    private static func writePlaceholder(for work: SavedWork) {
-        let url = work.fileURL
-        try? FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        try? Data(repeating: 0, count: 2_048).write(to: url)
+    private static func writePlaceholder(for work: SavedWork, defaults: UserDefaults = .standard) {
+        DebugLaunchRoute.createDemoEPUB(for: work, defaults: defaults)
     }
 
     /// Sources on the first demo queue for the Queue-Sources shots. Each is stamped
@@ -1149,28 +1145,26 @@ enum DebugLaunchRoute {
         return HomeSectionKind(rawValue: String(value.dropFirst("homesection:".count)))
     }
 
-    /// With `-KudosFixtureDir`, demo works get the fixture EPUB in place of the
-    /// zero-filled placeholder, so the reader has a real book to open.
-    static func installFixtureEPUBs(in works: [SavedWork]) {
-        guard let directory = DemoNetworkBlock.fixtureDirectory else { return }
-        // A well-formed XHTML book; `sample.epub` is bare XML and renders unstyled.
-        let source = directory.appendingPathComponent("demo_work.epub")
-        guard let epub = try? Data(contentsOf: source) else { return }
-        for work in works {
-            let url = work.fileURL
-            let payload = chapterEndNoteEPUB(for: work) ?? epub
-            // Demo works only ever hold a placeholder or this book.
-            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  size != payload.count else { continue }
-            try? payload.write(to: url)
-        }
+    /// Only a newly seeded work may receive a demo book. Exclusive creation also
+    /// protects an orphaned or concurrently downloaded file at the same path.
+    /// Existing books are never replaced, even when they resemble a demo fixture.
+    static func createDemoEPUB(for work: SavedWork, defaults: UserDefaults = .standard) {
+        let url = work.fileURL
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        let route = defaults.string(forKey: "KudosDebugRoute")
+        let bytes = chapterEndNoteEPUB(for: work, route: route)
+            ?? chapteredEPUB(for: work) ?? sharedFixtureEPUB(defaults: defaults)
+            ?? twoChapterDemoEPUB(for: work) ?? Data(repeating: 0, count: 2_048)
+        try? bytes.write(to: url, options: .withoutOverwriting)
     }
 
     /// `shot:readerchapterendnote` opens River on a chapter whose closing note the card
     /// repeats. The shared `demo_work.epub` has no end note, so the page-end screenshot
     /// would have nothing to hide. Other shots keep `demo_work.epub`.
-    private static func chapterEndNoteEPUB(for work: SavedWork) -> Data? {
-        guard shotName == "readerchapterendnote", work.title == "What the River Keeps" else { return nil }
+    private static func chapterEndNoteEPUB(for work: SavedWork, route: String?) -> Data? {
+        guard route == "shot:readerchapterendnote", work.title == "What the River Keeps" else { return nil }
         return try? chapterEndNoteEPUB()
     }
 

@@ -2123,13 +2123,6 @@ struct ReadiumReaderView: View {
     private func openBook() async {
         // Capture references (not the view struct) so the escaping callback is clean.
         let work = work
-        #if DEBUG
-        // The shared demo EPUB has no author end note. This shot swaps in a
-        // two-chapter book that has one, before the navigator reads the file.
-        if DebugLaunchRoute.shotName == "readerchapterendnote" {
-            DebugLaunchRoute.installFixtureEPUBs(in: [work])
-        }
-        #endif
         let context = modelContext
         let router = router
         let progressPersistence = progressPersistence

@@ -1,6 +1,20 @@
 import Foundation
+import SwiftData
+import SwiftUI
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 @testable import Kudos
+
+#if os(iOS)
+/// The Resume button as hosted. `width` and `height` are the button, not the card.
+private struct HostedResumeButton {
+    var frame: CGRect
+    var width: CGFloat { frame.width }
+    var height: CGFloat { frame.height }
+}
+#endif
 
 /// T-477: bar widths (I-15), read / current / posted / unposted, and the
 /// chapter-length cache dropping a record when the file changes.
@@ -219,7 +233,27 @@ struct ChapterBarsTests {
         #expect(cardLayout.trackFill == nil)
         #expect(model.postedLabel == "12 of 20 posted")
         #expect(model.postedShortLabel == "12 of 20")
-        #expect(model.detailPrimaryTitle(fallback: "Read") == "Resume Chapter 7")
+        // Work Detail passes "Continue Reading" for an in-progress work. The short
+        // form is what the pill's ViewThatFits tries when "Chapter" will not fit.
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading") == "Resume Chapter 7")
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Resume Ch 7")
+    }
+
+    /// The demo's shared two-chapter book never matched a 4/6 work, so its bars fell back to one
+    /// height. A generated book measures one uneven chapter per posted chapter.
+    @Test func demoBookForAMultiChapterWorkMeasuresOneUnevenChapterPerPostedChapter() throws {
+        let work = SavedWork(title: "Winter Garden", author: "frostbitten")
+        work.chapters = "4/6"
+        let data = try #require(DebugLaunchRoute.chapteredEPUB(for: work))
+        let url = FileManager.default.temporaryDirectory.appending(path: "demo-\(UUID().uuidString).epub")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let lengths = try EPUBDocument.storyChapterLengths(ofEPUBAt: url)
+        // Each chapter's words plus its two-word "Chapter N" heading.
+        #expect(lengths.words == [402, 1_102, 202, 702])
+        #expect(lengths.positions.count == 4)
+        work.chapters = "2/3"
+        #expect(DebugLaunchRoute.chapteredEPUB(for: work) == nil)
     }
 
     @Test func unknownTotalDrawsPostedBarsAndThreeFadingDotsWithoutDashedBars() {
@@ -284,7 +318,8 @@ struct ChapterBarsTests {
             updated: "Mar 3",
             newChapterCount: 0
         )
-        #expect(model.detailPrimaryTitle(fallback: "Read") == "Resume")
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading") == "Resume")
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Resume")
         #expect(model.postedLabel == "One chapter")
     }
 
@@ -388,5 +423,414 @@ struct ChapterBarsTests {
 
         let rowOpenFresh = ChapterBarGeometry.layout(planned: nil, posted: 5, newChapterCount: 1, scale: .row)
         #expect(rowOpenFresh.accessibilityLabel == "1 new chapter, 5 posted, total not set by the author")
+    }
+
+    /// The real seeder creates uneven demo chapters and never replaces an existing file.
+    @Test @MainActor func freshDemoLaunchCreatesBooksButLaterLaunchPreservesExistingEPUBs() throws {
+        let suite = "rd-feel1-seed-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "KudosDemoLibrary")
+        let schema = Schema([
+            SavedWork.self, ReadingQueue.self, SavedSearch.self, QueueSavedSearchLink.self,
+            WorkCollection.self, Tag.self, ReadingSession.self
+        ])
+        let container = try ModelContainer(
+            for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        defer {
+            let seeded = (try? context.fetch(FetchDescriptor<SavedWork>())) ?? []
+            for work in seeded { try? FileManager.default.removeItem(at: work.fileURL) }
+        }
+        DemoLibrary.seedIfRequested(in: context, defaults: defaults)
+        let works = try context.fetch(FetchDescriptor<SavedWork>())
+        let winter = try #require(works.first { $0.title == "Winter Garden" })
+        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: winter.fileURL).words == [402, 1_102, 202, 702])
+
+        let downloaded = try MiniZip.archiveData([
+            (name: "demo-chapters-real.xhtml", data: Data("real download".utf8)),
+            (name: "OEBPS/content.opf", data: Data("urn:uuid:kudos-demo-work".utf8))
+        ])
+        try downloaded.write(to: winter.fileURL)
+        DemoLibrary.seedIfRequested(in: context, defaults: defaults)
+        #expect(try Data(contentsOf: winter.fileURL) == downloaded)
+        DebugLaunchRoute.createDemoEPUB(for: winter, defaults: defaults)
+        #expect(try Data(contentsOf: winter.fileURL) == downloaded)
+    }
+
+    /// The seed writer chooses the two-chapter fallback and the end-note shot
+    /// before its first write; neither path may replace an existing file.
+    @Test func newDemoBooksChooseTheirFixtureOnce() throws {
+        let suite = "rd-feel1-new-demo-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let two = SavedWork(title: "Night Market", author: "lanternlight")
+        two.chapters = "2/3"
+        let river = SavedWork(title: "What the River Keeps", author: "saltmarsh")
+        river.chapters = "2/2"
+        defer { for work in [two, river] { try? FileManager.default.removeItem(at: work.fileURL) } }
+        DebugLaunchRoute.createDemoEPUB(for: two, defaults: defaults)
+        #expect(try EPUBDocument.storyChapterLengths(ofEPUBAt: two.fileURL).words == [402, 1_102])
+        defaults.set("shot:readerchapterendnote", forKey: "KudosDebugRoute")
+        DebugLaunchRoute.createDemoEPUB(for: river, defaults: defaults)
+        let original = try Data(contentsOf: river.fileURL)
+        #expect(original.range(of: Data("chapter-end-note-shot".utf8)) != nil)
+        defaults.removeObject(forKey: "KudosDebugRoute")
+        DebugLaunchRoute.createDemoEPUB(for: river, defaults: defaults)
+        #expect(try Data(contentsOf: river.fileURL) == original)
+    }
+
+    /// Deletes `readerEndSeed(for:)`'s last-chapter math and `shot:readerend` opens
+    /// chapter 2 of the 30-chapter book for "What the River Keeps".
+    @Test func readerEndSeedUsesTheLastChapterOfTheGeneratedBook() {
+        let river = SavedWork(title: "What the River Keeps", author: "undertow")
+        river.chapters = "30/30"
+        let seed = DebugLaunchRoute.readerEndSeed(for: river)
+        #expect(seed.spineIndex == 29)
+        #expect(seed.locator == #"{"href":"ch30.xhtml","locations":{"progression":1.0,"totalProgression":1.0}}"#)
+
+        let two = SavedWork(title: "Sodium Lights", author: "nine_of_wands")
+        two.chapters = "2/2"
+        let short = DebugLaunchRoute.readerEndSeed(for: two)
+        #expect(short.spineIndex == 1)
+        #expect(short.locator.contains("ch2.xhtml"))
+    }
+
+    /// Deletes `WorkDetailPresentation.completionChip`'s use of `completionStatus` and a
+    /// complete import with no AO3 id shows "?" again.
+    @Test func completeImportWithoutAnAO3IDShowsTheCheck() {
+        let imported = SavedWork(title: "Local", author: "a", sourceURL: "file:///tmp/x.epub")
+        imported.isComplete = true
+        #expect(imported.ao3WorkID == nil)
+        #expect(WorkDetailPresentation.completionChip(work: imported, remoteIsComplete: nil) == .complete)
+
+        let unknown = SavedWork(title: "Undated", author: "a")
+        #expect(unknown.completionStatus == .unknown)
+        #expect(WorkDetailPresentation.completionChip(work: unknown, remoteIsComplete: nil) == .unknown)
+        #expect(WorkDetailPresentation.completionChip(work: unknown, remoteIsComplete: true) == .complete)
+        #expect(WorkDetailPresentation.completionChip(work: unknown, remoteIsComplete: false) == .inProgress)
+        #expect(WorkDetailPresentation.completionChip(work: nil, remoteIsComplete: nil) == .unknown)
+
+        let wip = SavedWork(title: "Serial", author: "a", sourceURL: "https://archiveofourown.org/works/42")
+        wip.ao3WorkID = 42
+        wip.isComplete = false
+        #expect(WorkDetailPresentation.completionChip(work: wip, remoteIsComplete: true) == .inProgress)
+    }
+
+    /// Deletes `QueueUpNextAction.continues` (Home's queue card and the Up next card) and
+    /// an unopened "2/3" work says "Resume", because `readingProgress` guesses 1/3.
+    @Test func unopenedMultiChapterQueueCardSaysStart() {
+        let work = SavedWork(title: "Night Market", author: "lanternlight")
+        work.chapters = "2/3"
+        #expect(work.hasStartedReading == false)
+        #expect(work.readingProgress != nil)
+        #expect(QueueUpNextAction.continues(work) == false)
+        #expect(QueueUpNextAction.title(for: work) == "Start")
+        #expect(QueueUpNextAction.title(for: nil) == "Start")
+        work.lastReadDate = Date()
+        work.legacyReaderProgress = 0.5
+        #expect(QueueUpNextAction.title(for: work) == "Start")
+        work.readiumLocator = "{\"href\":\"chapter.xhtml\"}"
+        #expect(QueueUpNextAction.title(for: work) == "Resume")
+        work.readiumLocator = ""
+        work.lastSpineIndex = 2
+        #expect(QueueUpNextAction.title(for: work) == "Resume")
+        work.lastSpineIndex = 0
+        work.lastScrollFraction = 0.25
+        #expect(QueueUpNextAction.title(for: work) == "Resume")
+    }
+
+    /// Deletes the `hasStartedReading` guard in `ResumeCardModel.init(work:)` and the Up next
+    /// card draws a filled Chapter 1, "Chapter 1", and "33 percent read" beside "Start".
+    @Test @MainActor func unopenedMultiChapterCardDrawsNoProgress() {
+        let work = SavedWork(title: "Night Market", author: "lanternlight")
+        work.chapters = "2/3"
+        #expect(work.readingProgress != nil)
+        let model = ResumeCardModel(work: work)
+        #expect(model.progress == nil)
+        #expect(model.displayedChapterName == "Not started")
+        #expect(model.workPercent == 0)
+        #expect(model.chapterBarLayout(lengths: nil).bars.map(\.role) == [
+            .postedUnread, .postedUnread, .notPosted
+        ])
+        work.lastReadDate = Date()
+        let opened = ResumeCardModel(work: work)
+        #expect(opened.progress != nil)
+        #expect(opened.displayedChapterName != "Not started")
+    }
+
+    /// Deletes `startedReadingProgress` on `WorkRow`, `WorkCoverCard`, or
+    /// `HomeNewChapterRow` and an unopened 2/3 work fills Chapter 1 / prints "Ch 1 · 33%".
+    /// Deletes `QueueUpNextAction.title(for:)` in `ReaderEndCard.upNextButtonCopy(for:)`
+    /// and macOS Up next still says "Start" for an in-progress work.
+    @Test @MainActor func unopenedMultiChapterRowsCoversAndReaderEndUpNextMatchStartedState() {
+        let work = SavedWork(title: "Three Chapters", author: "Author")
+        work.chapters = "2/3"
+        #expect(work.hasStartedReading == false)
+        #expect(work.readingProgress != nil)
+        #expect(work.startedReadingProgress == nil)
+
+        #expect(WorkRow.chapterBarLayout(for: work).bars.map(\.role) == [
+            .postedUnread, .postedUnread, .notPosted
+        ])
+        #expect(WorkRow.chapterProgressLabel(for: work) == nil)
+        #expect(WorkRow.standardProgress(for: work) == nil)
+        #expect(WorkCoverCard.resolvedProgress(for: work) == nil)
+        #expect(HomeNewChapterRow.chapterBarLayout(for: work, newCount: 1).bars.map(\.role) == [
+            .postedUnread, .newChapter, .notPosted
+        ])
+        let unopenedCopy = ReaderEndCard.upNextButtonCopy(for: work)
+        #expect(unopenedCopy.title == "Start")
+        #expect(unopenedCopy.accessibilityLabel == "Start reading Three Chapters")
+
+        work.lastReadDate = Date()
+        #expect(work.startedReadingProgress != nil)
+        #expect(WorkRow.chapterBarLayout(for: work).bars.first?.role != .postedUnread)
+        #expect(WorkRow.chapterProgressLabel(for: work) != nil)
+        #expect(WorkRow.standardProgress(for: work) != nil)
+        #expect(WorkCoverCard.resolvedProgress(for: work) != nil)
+        #expect(HomeNewChapterRow.chapterBarLayout(for: work).bars.first?.role != .postedUnread)
+        work.readiumLocator = "{\"href\":\"chapter.xhtml\"}"
+        let startedCopy = ReaderEndCard.upNextButtonCopy(for: work)
+        #expect(startedCopy.title == "Resume")
+        #expect(startedCopy.accessibilityLabel == "Resume reading Three Chapters")
+    }
+
+    #if os(iOS)
+    /// Deletes the detail `ViewThatFits` in `primaryLabelContent` (or its `"Resume"`
+    /// compact candidate) and the narrow Resume pill wraps "Resume Chapter N" again.
+    /// The accessibility-size case still has to reach that label inside the card.
+    @Test @MainActor func detailResumePillStaysOneLineAndReachable() async throws {
+        let model = resumeCard(chapters: "20/40", progress: 0.4, chapterName: "Chapter 20")
+        let full = "Resume Chapter 20"
+        let short = "Resume Ch 20"
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading") == full)
+        #expect(model.detailPrimaryTitle(fallback: "Continue Reading", short: true) == short)
+        #expect(model.detailCompactPrimaryTitle(fallback: "Continue Reading") == "Resume")
+
+        let traits = UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
+        let font = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traits)
+        func textWidth(_ text: String) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: font]).width
+        }
+        let fullWidth = textWidth(full)
+        let shortWidth = textWidth(short)
+        #expect(shortWidth + 8 < fullWidth)
+
+        let wideProbe = try await hostedResumeButton(model, width: 640, height: 900, size: .xxxLarge, label: full)
+        let chrome = 640 - wideProbe.width
+        // Button padding and the play icon sit inside the measured button.
+        let interior: CGFloat = 76
+        let slot = shortWidth + (fullWidth - shortWidth) * 0.35
+        let narrowCard = slot + interior + chrome
+        let narrow = try await hostedResumeButton(
+            model, width: narrowCard, height: 900, size: .xxxLarge, label: full
+        )
+        let wide = try await hostedResumeButton(
+            model, width: 900, height: 900, size: .xxxLarge, label: full
+        )
+        // The full title does not fit this button on one line. ViewThatFits takes
+        // "Resume Ch 20" instead, so the button stays as short as the wide one.
+        #expect(abs(narrow.height - wide.height) < 2)
+        #expect(narrow.frame.minX >= -1)
+        #expect(narrow.frame.maxX <= narrowCard + 1)
+
+        // Three circle buttons (Contents, Read Aloud, Update) on a 375 pt iPhone
+        // (343 pt card) and upright Duo (320 pt card) leave no room for "Resume Ch 123".
+        // ViewThatFits must try one-line "Resume" before wrapping "Resume Chapter 123".
+        let updated = resumeCard(
+            chapters: "123/200", progress: 0.6, chapterName: "Chapter 123", newChapterCount: 2
+        )
+        let updatedFull = "Resume Chapter 123"
+        let wideThree = try await hostedResumeButton(
+            updated, width: 640, height: 900, size: .large, label: updatedFull, onUpdate: {}
+        )
+        for cardWidth in [CGFloat(343), CGFloat(320)] {
+            let narrowThree = try await hostedResumeButton(
+                updated, width: cardWidth, height: 900, size: .large, label: updatedFull, onUpdate: {}
+            )
+            #expect(abs(narrowThree.height - wideThree.height) < 2)
+            #expect(narrowThree.frame.minX >= -1)
+            #expect(narrowThree.frame.maxX <= cardWidth + 1)
+        }
+
+        let accessible = try await hostedResumeButton(
+            model, width: 320, height: 2_400, size: .accessibility5, label: full
+        )
+        #expect(accessible.frame.minX >= -1)
+        #expect(accessible.frame.maxX <= 321)
+        #expect(accessible.frame.minY >= -1)
+        #expect(accessible.frame.maxY <= 2_401)
+        #expect(accessible.height > 20)
+    }
+    #endif
+
+    #if os(iOS)
+    /// Reverting WorkDetailView.displayCompletionStatus to the AO3-ID-only rule
+    /// makes the actual status grid announce Unknown instead of Complete.
+    @Test @MainActor func workDetailPresentsCompleteForAnImportedWork() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .localDetails)
+        defer { fixture.cleanUp() }
+        fixture.work.rating = "General Audiences"
+        fixture.work.sourceURL = "file:///tmp/import.epub"
+        fixture.work.ao3WorkID = nil
+        fixture.work.isComplete = true
+        let detail = NavigationStack { WorkDetailView(work: fixture.work, isLibraryPane: true) }
+        let host = try SweepWindow(root: fixture.root(hosting: detail))
+        defer { host.close() }
+        let surface = try await host.read(until: "Complete", attempts: 12)
+        #expect(surface.accessibility.contains { $0.hasSuffix(", Complete") })
+    }
+
+    /// These host the actual two callers: replacing either card's title with
+    /// a literal Start fails for the saved position, and clearing that position
+    /// must make both actions Start while leaving the shelf date intact.
+    @Test @MainActor func queueCardsPresentTheSavedPositionAction() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .queue)
+        defer { fixture.cleanUp() }
+        let work = fixture.work
+        work.rating = "General Audiences"
+        work.chapters = "2/3"
+        work.isFinished = false
+        work.lastReadDate = nil
+        work.readiumLocator = ""
+        work.lastSpineIndex = 0
+        work.lastScrollFraction = 0
+        work.legacyReaderProgress = nil
+
+        func checkCards(_ expected: String) async throws {
+            let hero = HomeResumeHero(work: work, variant: .next, onPrimary: {})
+            let heroHost = try SweepWindow(root: fixture.root(hosting: hero))
+            let heroSurface = try await heroHost.read(until: expected, attempts: 12)
+            heroHost.close()
+            #expect(heroSurface.accessibility.contains(expected))
+
+            let row = HomeQueueRow(queue: fixture.queue, onOpenQueue: {}, onStartWork: { _ in })
+            let rowHost = try SweepWindow(root: fixture.root(hosting: row))
+            let rowLabel = "\(expected) \(work.title)"
+            let rowSurface = try await rowHost.read(until: rowLabel, attempts: 12)
+            rowHost.close()
+            #expect(rowSurface.accessibility.contains(rowLabel))
+        }
+
+        try await checkCards("Start")
+        work.lastReadDate = Date()
+        work.readiumLocator = #"{"href":"chapter.xhtml","locations":{"progression":0.5}}"#
+        try await checkCards("Resume")
+        let cleared = LocalDataClearing.clearReadingPositions(from: [work], in: fixture.container.mainContext)
+        #expect(cleared == 1)
+        #expect(work.lastReadDate != nil)
+        try await checkCards("Start")
+    }
+    #endif
+
+    #if os(iOS)
+    /// Hosts the real Work Detail card in `SweepWindow` (which enables simulator
+    /// accessibility automation and locks the window frame to the requested size)
+    /// and returns the Resume button's frame. The spoken label stays "Resume Chapter N"
+    /// even when the pill draws "Resume Ch N" or "Resume", so height is what shows a wrap.
+    @MainActor
+    private func hostedResumeButton(
+        _ model: ResumeCardModel,
+        width: CGFloat,
+        height: CGFloat,
+        size: DynamicTypeSize,
+        label: String,
+        onUpdate: (() -> Void)? = nil
+    ) async throws -> HostedResumeButton {
+        let suite = "rd-feel1-resume-pill-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let card = WorkResumeCard(
+            model: model,
+            localWork: nil,
+            variant: .detail,
+            primaryLabel: "Continue Reading",
+            isInteractive: true,
+            onPrimary: {},
+            onReadAloud: {},
+            onContents: {},
+            onUpdate: onUpdate
+        )
+        .environment(AppRouter(writingStateStore: WritingTabStateStore(defaults: defaults)))
+        .environment(DownloadQueue())
+        .environment(ThemeManager())
+        .environment(\.dynamicTypeSize, size)
+        .frame(width: width, height: height, alignment: .top)
+
+        let host = try SweepWindow(root: AnyView(card), size: CGSize(width: width, height: height))
+        defer { host.close() }
+        host.window.rootViewController?.traitOverrides.preferredContentSizeCategory = contentSizeCategory(size)
+        host.window.layoutIfNeeded()
+
+        let frames = try await host.frames(of: [label], scrolling: false)
+        let frame = try #require(frames[label], "No Resume button labeled \(label)")
+        return HostedResumeButton(frame: frame)
+    }
+
+    private func contentSizeCategory(_ size: DynamicTypeSize) -> UIContentSizeCategory {
+        return switch size {
+        case .xxxLarge: .extraExtraExtraLarge
+        case .accessibility5: .accessibilityExtraExtraExtraLarge
+        default: .large
+        }
+    }
+    #endif
+
+    /// Deletes the "Read" / "Opening…" guard in `detailPrimaryTitle` and a finished or
+    /// busy Work Detail pill says "Resume Chapter N". Deletes the `short` or compact
+    /// branch and narrow pills lose their one-line fallbacks.
+    @Test func detailPillKeepsReadAndOpeningAndShortensALongResume() {
+        let reading = resumeCard(chapters: "12/20", progress: 0.58, chapterName: "Ch 7, The Salt Road")
+        #expect(reading.detailPrimaryTitle(fallback: "Continue Reading") == "Resume Chapter 7")
+        #expect(reading.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Resume Ch 7")
+        #expect(reading.detailCompactPrimaryTitle(fallback: "Continue Reading") == "Resume")
+        #expect(reading.detailPrimaryTitle(fallback: "Read") == "Read")
+        #expect(reading.detailPrimaryTitle(fallback: "Read", short: true) == "Read")
+        #expect(reading.detailCompactPrimaryTitle(fallback: "Read") == nil)
+        #expect(reading.detailPrimaryTitle(fallback: "Opening…") == "Opening…")
+        #expect(reading.detailPrimaryTitle(fallback: "Opening…", short: true) == "Opening…")
+        #expect(reading.detailCompactPrimaryTitle(fallback: "Opening…") == nil)
+
+        let unread = resumeCard(chapters: "4/6", progress: nil, chapterName: nil)
+        #expect(unread.detailPrimaryTitle(fallback: "Continue Reading") == "Continue Reading")
+        #expect(unread.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Continue Reading")
+        #expect(unread.detailCompactPrimaryTitle(fallback: "Continue Reading") == nil)
+
+        let one = resumeCard(chapters: "1/1", progress: 0.38, chapterName: "Chapter 1")
+        #expect(one.isOneChapter)
+        #expect(one.detailPrimaryTitle(fallback: "Continue Reading") == "Resume")
+        #expect(one.detailPrimaryTitle(fallback: "Continue Reading", short: true) == "Resume")
+        #expect(one.detailCompactPrimaryTitle(fallback: "Continue Reading") == nil)
+        #expect(one.detailPrimaryTitle(fallback: "Read") == "Read")
+    }
+
+    private func resumeCard(
+        chapters: String,
+        progress: Double?,
+        chapterName: String?,
+        newChapterCount: Int = 0
+    ) -> ResumeCardModel {
+        ResumeCardModel(
+            coverRecipe: GeneratedCoverRecipe(id: nil, title: "Card", author: "", fandoms: []),
+            title: "Card",
+            authors: ["wren"],
+            authorIdentities: [],
+            fandoms: ["Original Work"],
+            rating: "T",
+            categories: ["Gen"],
+            warnings: [],
+            completion: .inProgress,
+            words: 1_000,
+            kudos: 10,
+            chapters: chapters,
+            progress: progress,
+            chapterProgress: nil,
+            chapterName: chapterName,
+            published: "Mar 3",
+            updated: "Oct 21",
+            newChapterCount: newChapterCount
+        )
     }
 }
