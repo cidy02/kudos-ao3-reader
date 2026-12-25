@@ -424,6 +424,9 @@ struct CommentThreadHandlers {
     var onOpenAuthor: ((AO3AuthorRoute) -> Void)?
     /// Mutes a commenter on AO3 through the shared moderation confirm/submit path.
     var onMute: ((AO3AuthorRoute) -> Void)?
+    /// Delete chosen in a comment's "…" button, whose question opens from that
+    /// button. `onDelete` is the swipe and the press-and-hold menu.
+    var onDeleteFromMenu: ((AO3Comment) -> Void)?
 
     static let noop = CommentThreadHandlers(
         onReply: { _ in },
@@ -435,6 +438,70 @@ struct CommentThreadHandlers {
         onGoToChapter: { _ in },
         onRequestLogin: {}
     )
+
+    /// The same actions for the "…" button, whose Delete asks from the button.
+    var forOverflowMenu: CommentThreadHandlers {
+        var handlers = self
+        if let onDeleteFromMenu { handlers.onDelete = onDeleteFromMenu }
+        return handlers
+    }
+}
+
+/// Where a comment's Delete was chosen, which decides where its question shows.
+enum CommentDeleteOrigin: Equatable {
+    /// A swipe or a press-and-hold: a centred alert.
+    case row
+    /// The "…" button of a row in the Comments list, or in a pushed thread.
+    case listMenu
+    case threadMenu
+}
+
+/// The Delete question a comment's "…" button is asking, if one is.
+struct CommentDeleteQuestion {
+    var commentID: Int?
+    var confirm: () -> Void = {}
+    var dismiss: () -> Void = {}
+
+    static let none = CommentDeleteQuestion()
+}
+
+/// One real row's place in the list's skeleton handoff.
+struct CommentRowHandoff {
+    let model: LoadingHandoffModel
+    let phase: LoadingHandoffPhase
+    let index: Int
+    let count: Int
+}
+
+/// Fades a row's content in over its skeleton. Inside the row's list traits, which a
+/// modifier around them can drop (see `CommentRowChrome`).
+private struct CommentRowFade: ViewModifier {
+    let handoff: CommentRowHandoff?
+
+    func body(content: Content) -> some View {
+        if let handoff {
+            content.handoffRow(
+                handoff.model, phase: handoff.phase, index: handoff.index, count: handoff.count
+            ) { CommentSkeletonRow() }
+        } else {
+            content
+        }
+    }
+}
+
+/// The rails and the rule are the row's background, so they fade on their own.
+private struct CommentRailFade: ViewModifier {
+    let handoff: CommentRowHandoff?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.opacity(opacity)
+    }
+
+    private var opacity: Double {
+        guard let handoff, handoff.model.stage(for: handoff.phase) == .fading else { return 1 }
+        return handoff.model.visual(phase: handoff.phase, reduceMotion: reduceMotion).contentOpacity
+    }
 }
 
 private struct CommentHighlightIDKey: EnvironmentKey {
@@ -446,6 +513,8 @@ private struct CommentThreadHandlersKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var commentDeleteQuestion = CommentDeleteQuestion.none
+
     var commentHighlightID: Int? {
         get { self[CommentHighlightIDKey.self] }
         set { self[CommentHighlightIDKey.self] = newValue }
@@ -795,6 +864,8 @@ struct CommentConversationRow: View {
     var onContinueThread: () -> Void = {}
     /// Invoked by a root comment's collapse caret.
     var onToggleCollapse: () -> Void = {}
+    /// Nil on a list that never loads: the pushed thread.
+    var handoff: CommentRowHandoff?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -810,6 +881,7 @@ struct CommentConversationRow: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(CommentRowFade(handoff: handoff))
             .modifier(CommentRowChrome(
                 depth: depth,
                 isLastSibling: isLastSibling,
@@ -817,7 +889,8 @@ struct CommentConversationRow: View {
                 nextDepth: nextDepth,
                 startsConversation: startsConversation,
                 commentID: item.actionableComment?.id,
-                ancestorIDs: ancestorIDs
+                ancestorIDs: ancestorIDs,
+                handoff: handoff
             ))
     }
 
@@ -905,6 +978,7 @@ private struct CommentRowChrome: ViewModifier {
     let startsConversation: Bool
     var commentID: Int?
     var ancestorIDs: [Int] = []
+    var handoff: CommentRowHandoff?
 
     @Environment(ThemeManager.self) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -971,7 +1045,10 @@ private struct CommentRowChrome: ViewModifier {
                 ),
                 // The air above a conversation stays the page's.
                 fillTop: startsConversation ? CommentThreadGeometry.conversationGap * 1.5 : 0
-            ) { hidden in rowBackground(indents: resolved, hidesRule: hidden.contains(.top)) }
+            ) { hidden in
+                rowBackground(indents: resolved, hidesRule: hidden.contains(.top))
+                    .modifier(CommentRailFade(handoff: handoff))
+            }
             .listRowSeparator(.hidden)
     }
 
@@ -1094,6 +1171,7 @@ private struct CommentPostRow: View {
     @Environment(AO3AuthService.self) private var auth
     @Environment(ThemeManager.self) private var theme
     @Environment(\.commentThreadHandlers) private var handlers
+    @Environment(\.commentDeleteQuestion) private var deleteQuestion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// `CommentThread`: 15 pt semibold at every depth, scaled with `.subheadline`.
     @ScaledMetric(relativeTo: .subheadline) private var nameSize: CGFloat = 15
@@ -1135,7 +1213,7 @@ private struct CommentPostRow: View {
                 let showsReply = CommentActionRowLayout.showsLeadingReply(
                     canReply: comment.canReply, isLoggedIn: auth.isLoggedIn
                 )
-                commentMenuItems(showsReply: showsReply)
+                commentMenuItems(showsReply: showsReply, handlers: handlers)
             }
         }
     }
@@ -1502,7 +1580,7 @@ private struct CommentPostRow: View {
             }
             Spacer(minLength: 0)
             Menu {
-                commentMenuItems(showsReply: showsReply)
+                commentMenuItems(showsReply: showsReply, handlers: handlers.forOverflowMenu)
             } label: {
                 CommentOverflowButtonLabel()
             }
@@ -1512,12 +1590,25 @@ private struct CommentPostRow: View {
             .buttonStyle(.borderless)
             .padding(.trailing, -12)
             .accessibilityLabel("More actions for \(comment.author)'s comment")
+            .confirmationDialog(
+                "Delete this comment?",
+                isPresented: Binding(
+                    get: { deleteQuestion.commentID == comment.id },
+                    set: { if !$0 { deleteQuestion.dismiss() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive, action: deleteQuestion.confirm)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This removes the comment on AO3. It cannot be undone.")
+            }
         }
         .padding(.vertical, -overlap)
     }
 
     @ViewBuilder
-    private func commentMenuItems(showsReply: Bool) -> some View {
+    private func commentMenuItems(showsReply: Bool, handlers: CommentThreadHandlers) -> some View {
         CommentMenuItems(
             comment: comment,
             isLoggedIn: auth.isLoggedIn,

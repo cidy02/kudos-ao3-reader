@@ -1,0 +1,54 @@
+#if os(iOS)
+import SwiftUI
+import Testing
+import UIKit
+@testable import Kudos
+
+/// What the Comments list shows while it loads, and where a Delete asks its question.
+@MainActor
+struct CommentsLoadingTests {
+    @Test func everyModelStateHasOnePlaceInTheHandoff() {
+        #expect(CommentsLoading.phase(.idle, hasPage: false, isEmpty: true) == .loading)
+        #expect(CommentsLoading.phase(.loading, hasPage: false, isEmpty: true) == .loading)
+        #expect(CommentsLoading.phase(.failed("No"), hasPage: false, isEmpty: true) == .failed)
+        #expect(CommentsLoading.phase(.loaded, hasPage: true, isEmpty: true) == .empty)
+        #expect(CommentsLoading.phase(.loaded, hasPage: true, isEmpty: false) == .loaded)
+        // Between the two reads of a newest-first load: not "No Comments Yet".
+        #expect(CommentsLoading.phase(.loaded, hasPage: false, isEmpty: true) == .loading)
+    }
+
+    /// The "…" button's Delete and the swipe's take different ways to the question.
+    @Test func onlyTheMenuButtonsDeleteAsksFromTheButton() {
+        var asked: [String] = []
+        var handlers = CommentThreadHandlers.noop
+        handlers.onDelete = { _ in asked.append("alert") }
+        handlers.onDeleteFromMenu = { _ in asked.append("button") }
+        let comment = AO3Comment(id: 7, author: "Reader", isGuest: false)
+
+        handlers.forOverflowMenu.onDelete(comment)
+        handlers.onDelete(comment)
+        #expect(asked == ["button", "alert"])
+    }
+
+    /// A list with no button route (none is wired) still deletes.
+    @Test func aMenuWithNoRouteOfItsOwnFallsBackToTheAlert() {
+        var asked = 0
+        var handlers = CommentThreadHandlers.noop
+        handlers.onDelete = { _ in asked += 1 }
+        handlers.forOverflowMenu.onDelete(AO3Comment(id: 7, author: "Reader", isGuest: false))
+        #expect(asked == 1)
+    }
+
+    /// `defaultHeight` decides how many rows fill the screen, so it has to be the
+    /// row's own height at the default text size.
+    @Test func theAssumedSkeletonHeightIsTheRealOne() {
+        let host = UIHostingController(rootView: CommentSkeletonRow()
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(ThemeManager())
+            .dynamicTypeSize(.large))
+        let height = host.sizeThatFits(in: CGSize(width: 361, height: 10_000)).height
+            + CommentThreadGeometry.rowTopPadding
+        #expect(abs(height - CommentSkeletonRow.defaultHeight) <= 8, "\(height)")
+    }
+}
+#endif
