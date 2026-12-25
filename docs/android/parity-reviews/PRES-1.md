@@ -149,4 +149,10 @@ download (the pacer); a new test counts "1 not downloadable from AO3" for a live
 
 ## CI
 
-See the final report for the run id and result.
+Android run 51812525980 on c4351899 (the code and tests; later commits are docs only).
+Attempt 1: "Build and unit tests" 5669 tests, 2 failed, 10 skipped. Both failures are on the flaky
+list: `AO3ResultsParityComposeTest` (Room "connection pool has been closed", the teardown race) and
+`SettingsSet1ParityTest.storageLegendUsesTheSameFootprintAndOnlyOpensAvailabilityOnTap` (the storage
+legend still loading, "16 KB not shown"; the screen this package does not touch). The Kokoro v1.0
+variant job passed. No new or changed test failed. Attempt 2 (failed job rerun) broke on
+infrastructure: 107 classes could not fetch Robolectric's `android-all-instrumented` artifact.
