@@ -84,21 +84,7 @@ struct InboxLoadingTests {
             for await _ in gate {}
             return AO3AuthorProfileFetcher.Page(html: Self.html(replied: false), isStale: false)
         })
-        let screen = NavigationStack {
-            AccountInboxScreen(
-                model: model, onOpen: { _ in }, onReply: { _ in }, onOpenChapter: { _ in },
-                workContext: { AO3CommentsWorkContext(title: $0.workTitle, authors: []) },
-                metadataTaskID: "", onEnrichVisible: {}
-            )
-        }
-        let host = try SweepWindow(
-            root: AnyView(screen
-                .environment(ThemeManager())
-                .environment(auth)
-                .environment(AppRouter())
-                .environment(PrivacyGate())),
-            size: CGSize(width: 393, height: 800)
-        )
+        let host = try window(model, auth: auth)
         defer { host.close() }
 
         model.activate(auth: auth)
@@ -109,6 +95,140 @@ struct InboxLoadingTests {
         open.finish()
         // The counts line and the one message.
         try await expectRows(2, in: host)
+    }
+
+    /// A page of the Inbox is not a result count, and an empty filter is not "0 results".
+    @Test func voiceOverHearsThatTheInboxLoaded() async throws {
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "alice", password: "password")
+        var isHeld = true
+        let model = AO3InboxModel(pageLoader: { url, _, _, _, _ in
+            while isHeld { try await Task.sleep(for: .milliseconds(10)) }
+            let query = url.absoluteString.removingPercentEncoding ?? url.absoluteString
+            let isReplied = query.contains("filters[replied_to]=true")
+            return AO3AuthorProfileFetcher.Page(html: Self.html(replied: isReplied), isStale: false)
+        })
+        var heard: [String] = []
+        let host = try window(model, auth: auth) { heard.append($0) }
+        defer { host.close() }
+
+        model.activate(auth: auth)
+        // Past the show delay: nothing is said for a load nobody saw.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(heard.isEmpty)
+        isHeld = false
+        for _ in 0..<150 where heard.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(heard == ["Inbox loaded"])
+
+        #expect(try await host.read(until: "5 comments", attempts: 12).contains("5 comments"))
+
+        isHeld = true
+        model.applyFilters(AO3InboxPill.replied.values, auth: auth)
+        try await Task.sleep(for: .milliseconds(500))
+        // The last filter's counts do not stand over the new one's skeleton.
+        #expect(!(try await host.read(until: "Loading Inbox", attempts: 12).contains("5 comments")))
+        isHeld = false
+        for _ in 0..<150 where heard.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        // Long enough to hear a second one that should not come.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.items.isEmpty)
+        #expect(heard == ["Inbox loaded", "Inbox loaded"])
+    }
+
+    /// Deleting the only message on page 2 leaves a page with a way back, and asks
+    /// AO3 for nothing more than the reload every delete already makes.
+    /// A failed request from there takes neither the page controls nor the retry.
+    @Test func anEmptiedLaterPageKeepsItsWayBack() async throws {
+        struct Offline: Error {}
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "alice", password: "password")
+        let fixture = try #require(
+            Bundle(for: BundleAnchor.self).url(forResource: "ao3_inbox_manage", withExtension: "html")
+        )
+        let full = try String(contentsOf: fixture, encoding: .utf8)
+        let list = try #require(full.range(
+            of: "<ol class=\"comment index group\">[\\s\\S]*?</ol>", options: .regularExpression
+        ))
+        let emptied = full.replacingCharacters(in: list, with: "<ol class=\"comment index group\"></ol>")
+        var isDeleted = false
+        var isOffline = false
+        var pages: [Int] = []
+        let model = AO3InboxModel(
+            pageLoader: { url, _, _, _, _ in
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                let page = items.first { $0.name == "page" }.flatMap { Int($0.value ?? "") } ?? 1
+                pages.append(page)
+                if isOffline { throw Offline() }
+                return AO3AuthorProfileFetcher.Page(
+                    html: page == 2 && isDeleted ? emptied : full, isStale: false
+                )
+            },
+            bulkActionSubmitter: { action, _, _, _, _ in
+                isDeleted = true
+                return action.successMessage
+            }
+        )
+        model.syncAuthenticationContext(auth: auth)
+        await model.refresh(auth: auth)
+        model.goToPage(2, auth: auth)
+        for _ in 0..<150 where model.currentPage != 2 { try await Task.sleep(for: .milliseconds(20)) }
+        let item = try #require(model.items.first)
+        let host = try window(model, auth: auth)
+        defer { host.close() }
+
+        await model.startItemAction(.delete, item: item, auth: auth)?.value
+        #expect(model.items.isEmpty)
+        #expect(pages == [1, 2, 2])
+
+        isOffline = true
+        #expect(try await host.activate("Previous page"))
+        for _ in 0..<150 {
+            if case .failed = model.phase { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(pages == [1, 2, 2, 1])
+        #expect(try await host.read(until: "Try Again", attempts: 40).contains("Try Again"))
+
+        isOffline = false
+        #expect(try await host.activate("Previous page"))
+        for _ in 0..<150 where model.items.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.currentPage == 1)
+        #expect(pages == [1, 2, 2, 1, 1])
+    }
+
+    private final class BundleAnchor {}
+
+    private func window(
+        _ model: AO3InboxModel, auth: AO3AuthService, hears: @escaping (String) -> Void = { _ in }
+    ) throws -> SweepWindow {
+        let screen = NavigationStack {
+            AccountInboxScreen(
+                model: model, onOpen: { _ in }, onReply: { _ in }, onOpenChapter: { _ in },
+                workContext: { AO3CommentsWorkContext(title: $0.workTitle, authors: []) },
+                metadataTaskID: "", onEnrichVisible: {}
+            )
+        }
+        return try SweepWindow(
+            root: AnyView(screen
+                .environment(\.loadingHandoffAnnouncer, hears)
+                .environment(ThemeManager())
+                .environment(auth)
+                .environment(AppRouter())
+                .environment(PrivacyGate())),
+            size: CGSize(width: 393, height: 800)
+        )
     }
 
     private func expectRows(_ count: Int, in host: SweepWindow) async throws {

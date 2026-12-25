@@ -72,19 +72,19 @@ struct AccountInboxScreen: View {
         let staleRows = model.isShowingStaleCache ? 1 : 0
         List {
             Section {
-                if let tallyParts {
+                // Not while loading: over a new filter's skeleton it would still
+                // count the last one's messages.
+                if let tallyParts, handoff.phase != .loading {
                     inboxTallyRow(tallyParts)
+                        // Not the list's first row: that one carries the waiting
+                        // line and VoiceOver's focus.
+                        .handoffRow(handoffModel, phase: handoff.phase, index: 1, count: 2) { tallySkeleton }
                         .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                } else if handoff.phase == .loading {
+                } else if handoffModel.keepsPlaceholder(for: handoff.phase) {
                     // Its place is kept, so the rows do not move when it arrives.
-                    SkeletonLineBox(font: .subheadline, height: 12, width: 200)
-                        .skeletonShimmer()
-                        .padding(.horizontal, SubjectMetrics.accountGutter)
-                        .environment(\.skeletonPulseSource, handoffModel)
-                        .opacity(handoffModel.stage(for: .loading) == .skeleton ? 1 : 0)
-                        .accessibilityHidden(true)
+                    HandoffPlaceholderLine(handoff: handoffModel, phase: handoff.phase) { tallySkeleton }
                         .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -130,22 +130,22 @@ struct AccountInboxScreen: View {
                             action: onSeeAll
                         )
                     }
-                    if model.totalPages > 1 {
-                        SearchPaginationBar(
-                            currentPage: model.currentPage,
-                            totalPages: model.totalPages
-                        ) { page in
-                            model.goToPage(page, auth: auth)
-                        }
-                        // The pill floats, as on every other paged list; a
-                        // card behind it read as a second, empty panel.
-                        .bareListRow()
-                        .disabled(model.isPerformingBulkAction)
-                    }
-                    if case .paginationFailed = model.phase, failureAboveRows == nil {
-                        inboxStatus
-                    }
                 } else if handoff.phase != .loading {
+                    inboxStatus
+                }
+                if AccountInboxHandoff.showsPager(handoff.phase, totalPages: model.totalPages) {
+                    SearchPaginationBar(
+                        currentPage: model.currentPage,
+                        totalPages: model.totalPages
+                    ) { page in
+                        model.goToPage(page, auth: auth)
+                    }
+                    // The pill floats, as on every other paged list; a
+                    // card behind it read as a second, empty panel.
+                    .bareListRow()
+                    .disabled(model.isPerformingBulkAction)
+                }
+                if handoff.phase == .loaded, case .paginationFailed = model.phase, failureAboveRows == nil {
                     inboxStatus
                 }
             }
@@ -156,7 +156,6 @@ struct AccountInboxScreen: View {
             phase: handoff.phase,
             sectionName: "Inbox",
             waitingOnAO3: model.pacingWait.isWaiting,
-            resultCount: model.items.count,
             countKey: countKey,
             rowCount: model.items.count,
             refreshWaiting: { model.pacingWait.refresh() }
@@ -273,6 +272,12 @@ struct AccountInboxScreen: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, SubjectMetrics.accountGutter)
         .accessibilityLabel(parts.spoken)
+    }
+
+    private var tallySkeleton: some View {
+        SkeletonLineBox(font: .subheadline, height: 12, width: 200)
+            .skeletonShimmer()
+            .padding(.horizontal, SubjectMetrics.accountGutter)
     }
 
     private var handoff: AccountInboxHandoff {

@@ -208,12 +208,10 @@ struct CommentsView: View {
                             // waiting line and VoiceOver's focus.
                             .handoffRow(handoff, phase: loadingPhase, index: 1, count: 2) { metaLineSkeleton }
                             .pageBodyRow(top: 10, gutter: gutter)
-                    } else if loadingPhase == .loading {
+                    } else if handoff.keepsPlaceholder(for: loadingPhase) {
                         // Its place is kept, so the rows under it do not move when
-                        // the counts arrive.
-                        metaLineSkeleton
-                            .environment(\.skeletonPulseSource, handoff)
-                            .opacity(handoff.stage(for: .loading) == .skeleton ? 1 : 0)
+                        // the counts arrive, nor while a failure fades in.
+                        HandoffPlaceholderLine(handoff: handoff, phase: loadingPhase) { metaLineSkeleton }
                             .pageBodyRow(top: 10, gutter: gutter)
                     }
                     filterRail.pageBodyRow(top: 10, gutter: gutter)

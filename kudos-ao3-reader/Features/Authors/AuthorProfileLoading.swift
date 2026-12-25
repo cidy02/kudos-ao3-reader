@@ -65,17 +65,21 @@ struct AuthorOverviewHandoffs {
     let seriesWait = AO3PacingWaitToken()
     let bookmarksWait = AO3PacingWaitToken()
 
+    /// About has none of its own: it is read with the page.
+    var waitIDs: [AuthorProfileOverviewSection: UInt64] {
+        [.popular: popularWait.id, .series: seriesWait.id, .bookmarks: bookmarksWait.id]
+    }
+
     /// Runs `start`, which sends one section's request, under that section's wait.
     func request(_ section: AuthorProfileOverviewSection, _ start: () -> Void) {
-        let wait: AO3PacingWaitToken? = switch section {
-        case .about: nil
-        case .popular: popularWait
-        case .series: seriesWait
-        case .bookmarks: bookmarksWait
-        }
-        guard let wait else { return start() }
-        AO3PacingWaitScope.$tokenID.withValue(wait.id) { start() }
+        guard let id = waitIDs[section] else { return start() }
+        AO3PacingWaitScope.$tokenID.withValue(id) { start() }
     }
+}
+
+extension EnvironmentValues {
+    /// The author page's own wait, for the requests its list rows send. Nil in Account.
+    @Entry var authorPageWait: AO3PacingWaitToken?
 }
 
 /// Fades a row in over a tab's skeleton. Nil leaves the row alone: Account shows

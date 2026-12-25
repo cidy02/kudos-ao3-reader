@@ -280,6 +280,11 @@ final class LoadingHandoffModel {
     }
 }
 
+extension EnvironmentValues {
+    /// Hears an arrival in place of VoiceOver, which is off in a test.
+    @Entry var loadingHandoffAnnouncer: ((String) -> Void)?
+}
+
 /// Runs a model's clock and its VoiceOver arrival. The only view that has to be
 /// evaluated on every frame when the rows are inside a `List`.
 struct LoadingHandoffDriver: ViewModifier {
@@ -299,6 +304,7 @@ struct LoadingHandoffDriver: ViewModifier {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.loadingHandoffAnnouncer) private var announcer
 
     func body(content: Content) -> some View {
         content
@@ -314,8 +320,12 @@ struct LoadingHandoffDriver: ViewModifier {
             .onChange(of: settleToken) { _, token in
                 guard token != nil else { return }
                 let text = handoff.arrive(phase: phase, sectionName: sectionName, resultCount: resultCount)
-                guard let text, announces, voiceOver else { return }
-                AccessibilityNotification.Announcement(text).post()
+                guard let text, announces else { return }
+                if let announcer {
+                    announcer(text)
+                } else if voiceOver {
+                    AccessibilityNotification.Announcement(text).post()
+                }
             }
             .onChange(of: countToRemember, initial: true) { _, count in
                 if let count, let countKey { SkeletonRowCount.remember(count, key: countKey) }
@@ -401,6 +411,8 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
     var layout: LoadingHandoffLayout
     var waitingOnAO3: Bool
     var resultCount: Int?
+    /// False where the page's own rows are still to come and announce themselves.
+    var announces: Bool
     var countKey: String?
     var rowCount: Int?
     var refreshWaiting: () -> Void
@@ -415,6 +427,7 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
         layout: LoadingHandoffLayout = .page,
         waitingOnAO3: Bool = false,
         resultCount: Int? = nil,
+        announces: Bool = true,
         countKey: String? = nil,
         rowCount: Int? = nil,
         refreshWaiting: @escaping () -> Void = {},
@@ -428,6 +441,7 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
         self.layout = layout
         self.waitingOnAO3 = waitingOnAO3
         self.resultCount = resultCount
+        self.announces = announces
         self.countKey = countKey
         self.rowCount = rowCount
         self.refreshWaiting = refreshWaiting
@@ -446,6 +460,7 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
             layout: layout,
             waitingOnAO3: waitingOnAO3,
             resultCount: resultCount,
+            announces: announces,
             countKey: countKey,
             rowCount: rowCount,
             refreshWaiting: refreshWaiting,
@@ -476,6 +491,7 @@ private struct LoadingHandoffSurface<Skeleton: View, Page: View>: View {
     let layout: LoadingHandoffLayout
     let waitingOnAO3: Bool
     let resultCount: Int?
+    let announces: Bool
     let countKey: String?
     let rowCount: Int?
     let refreshWaiting: () -> Void
@@ -489,7 +505,7 @@ private struct LoadingHandoffSurface<Skeleton: View, Page: View>: View {
 
     init(
         phase: LoadingHandoffPhase, sectionName: String, layout: LoadingHandoffLayout,
-        waitingOnAO3: Bool, resultCount: Int?, countKey: String?, rowCount: Int?,
+        waitingOnAO3: Bool, resultCount: Int?, announces: Bool, countKey: String?, rowCount: Int?,
         refreshWaiting: @escaping () -> Void, skeleton: Skeleton, page: Page
     ) {
         self.phase = phase
@@ -497,6 +513,7 @@ private struct LoadingHandoffSurface<Skeleton: View, Page: View>: View {
         self.layout = layout
         self.waitingOnAO3 = waitingOnAO3
         self.resultCount = resultCount
+        self.announces = announces
         self.countKey = countKey
         self.rowCount = rowCount
         self.refreshWaiting = refreshWaiting
@@ -523,6 +540,7 @@ private struct LoadingHandoffSurface<Skeleton: View, Page: View>: View {
             sectionName: sectionName,
             waitingOnAO3: waitingOnAO3,
             resultCount: resultCount,
+            announces: announces,
             countKey: countKey,
             rowCount: rowCount,
             refreshWaiting: refreshWaiting

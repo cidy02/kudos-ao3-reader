@@ -88,7 +88,9 @@ struct AuthorProfileView: View {
         initialWorksSort: AO3WorksSort? = nil,
         showsDashboard: Bool = false,
         preloadedWorksHTML: String? = nil,
-        onWorksPageOneLoaded: (@MainActor () -> Void)? = nil
+        onWorksPageOneLoaded: (@MainActor () -> Void)? = nil,
+        /// A test's pages, in place of AO3's.
+        pageLoader: AO3AuthorProfileModel.PageLoader? = nil
     ) {
         isContentDestination = initialTab != nil
         let overviewMode = !showsDashboard && initialTab == nil
@@ -96,6 +98,7 @@ struct AuthorProfileView: View {
             route: route,
             dashboardOnly: showsDashboard,
             overviewMode: overviewMode,
+            pageLoader: pageLoader,
             preloadedWorksHTML: preloadedWorksHTML,
             onWorksPageOneLoaded: onWorksPageOneLoaded
         )
@@ -231,6 +234,7 @@ struct AuthorProfileView: View {
             .onAppear(perform: migrateYourWorksArrangement)
             .onChange(of: authenticationScope, initial: true) { _, _ in
                 bulkSelection.exitSelectMode()
+                model.overviewWaitIDs = overviewHandoffs.waitIDs
                 paced { model.activate(auth: auth) }
             }
             .onDisappear {
@@ -257,6 +261,11 @@ private extension AuthorProfileView {
     /// The model starts its own task, which inherits this screen's pacing token.
     private func paced(_ start: () -> Void) {
         AO3PacingWaitScope.$tokenID.withValue(pacingWait.id, operation: start)
+    }
+
+    private func selectScope(_ route: AO3AuthorRoute) {
+        bulkSelection.exitSelectMode()
+        paced { model.selectScope(route, auth: auth) }
     }
 
     private var headerLanding: LoadingHandoffPhase {
@@ -304,6 +313,8 @@ private extension AuthorProfileView {
             sectionName: "Author",
             layout: .list,
             waitingOnAO3: pacingWait.isWaiting,
+            // A list is not there until its rows are: they say so.
+            announces: showsDashboard || isOverview,
             countKey: contentCountKey,
             refreshWaiting: { pacingWait.refresh() },
             skeleton: { AO3AuthorProfileSkeleton(shape: skeletonShape, tab: model.selectedTab) },
@@ -321,6 +332,7 @@ private extension AuthorProfileView {
             model: model,
             pacingWait: pacingWait
         ))
+        .environment(\.authorPageWait, pacingWait)
         .subjectScreenWash(
             palette: washesInAuthorColor ? authorPalette : theme.scopePalette,
             role: washesInAuthorColor ? .subjectWash : .grouped
@@ -701,8 +713,7 @@ private extension AuthorProfileView {
             Menu {
                 if let allPseuds = AO3AuthorRoute(username: model.route.username) {
                     Button {
-                        bulkSelection.exitSelectMode()
-                        model.selectScope(allPseuds, auth: auth)
+                        selectScope(allPseuds)
                     } label: {
                         Label(
                             "All Pseuds",
@@ -712,8 +723,7 @@ private extension AuthorProfileView {
                 }
                 ForEach(pseuds) { pseud in
                     Button {
-                        bulkSelection.exitSelectMode()
-                        model.selectScope(pseud.route, auth: auth)
+                        selectScope(pseud.route)
                     } label: {
                         Label(
                             pseud.name,
@@ -808,8 +818,7 @@ private extension AuthorProfileView {
                 Section("Pseuds") {
                     ForEach(about.pseuds) { pseud in
                         Button {
-                            bulkSelection.exitSelectMode()
-                            model.selectScope(pseud.route, auth: auth)
+                            selectScope(pseud.route)
                         } label: {
                             HStack {
                                 Label(pseud.name, systemImage: "person")
@@ -1356,8 +1365,8 @@ private extension AuthorProfileView {
 }
 
 /// The clocks of the rows inside the page. Outside `LoadingHandoff`, so a tab's
-/// skeleton starts with the page's and is already up when the author lands. Only
-/// the page itself is announced.
+/// skeleton starts with the page's and is already up when the author lands. A list
+/// is announced when its rows land; the overview's sections are not.
 private struct AuthorContentHandoffs: ViewModifier {
     let content: LoadingHandoffModel
     let contentPhase: LoadingHandoffPhase
@@ -1375,7 +1384,8 @@ private struct AuthorContentHandoffs: ViewModifier {
             phase: contentPhase,
             sectionName: tab.rawValue,
             waitingOnAO3: pacingWait.isWaiting,
-            announces: false,
+            // The dashboard and the overview have no list to load, so none is heard.
+            announces: true,
             countKey: countKey,
             rowCount: rowCount,
             refreshWaiting: { pacingWait.refresh() }

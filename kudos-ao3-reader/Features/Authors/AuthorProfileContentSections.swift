@@ -29,6 +29,7 @@ struct AO3AuthorContentMessage: View {
     var handoff: AuthorSectionHandoff?
 
     @Environment(AO3AuthService.self) private var auth
+    @Environment(\.authorPageWait) private var pageWait
 
     var body: some View {
         if case let .failed(message) = model.contentPhase {
@@ -37,7 +38,9 @@ struct AO3AuthorContentMessage: View {
                 systemImage: "exclamationmark.triangle",
                 message: message,
                 actionTitle: "Try Again",
-                action: { model.retry(auth: auth) }
+                action: {
+                    AO3PacingWaitScope.$tokenID.withValue(pageWait?.id) { model.retry(auth: auth) }
+                }
             )
             .modifier(AuthorSectionFade(handoff: handoff, index: 0))
             .cardRow()
