@@ -1,0 +1,80 @@
+import SwiftUI
+
+/// How Home's Subscriptions section loads. It is the only section that waits on AO3, so
+/// it hands off on its own: slow or failed, the sections around it are left alone.
+enum HomeSubscriptionsHandoff {
+    static let countKey = "home.subscriptions"
+
+    /// `hasAnswer` is false until this session's list has loaded or failed once. After
+    /// that a refresh keeps what is on screen, the empty and failed states included:
+    /// pull to refresh has its own spinner.
+    static func phase(
+        isLoggedIn: Bool, hasRows: Bool, hasAnswer: Bool, loadFailed: Bool
+    ) -> LoadingHandoffPhase {
+        if hasRows { return .loaded }
+        guard isLoggedIn else { return .empty }
+        guard hasAnswer else { return .loading }
+        return loadFailed ? .failed : .empty
+    }
+
+    /// As many rows as last time, never more than the section shows.
+    static func skeletonCount(defaults: UserDefaults = .standard) -> Int {
+        SkeletonRowCount.rows(
+            key: countKey, screenful: HomeBoardCopy.subscriptionVisibleRowLimit, defaults: defaults
+        )
+    }
+}
+
+/// `HomeNewChapterRow` before its work is known: the same symbols, title, chapter bars
+/// and byline, each as tall as the real one at every text size.
+struct HomeUpdateRowSkeleton: View {
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+    @Environment(\.colorSchemeContrast) private var contrast
+    @AppStorage(WorkSymbolPlacement.storageKey) private var symbolPlacement: WorkSymbolPlacement = .defaultValue
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            if symbolPlacement == .beside {
+                symbols(.grid, tileSize: 24)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                SkeletonWaitingSlot {
+                    SkeletonLineBox(font: .body.weight(.semibold), height: 17, width: 200)
+                }
+                if symbolPlacement == .underTitle {
+                    symbols(.row, tileSize: 18)
+                }
+                SkeletonBlock(height: 16)
+                    .skeletonShimmer()
+                SkeletonLineBox(font: .footnote, height: 13, width: 220)
+                    .skeletonShimmer()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .accessibilityHidden(true)
+    }
+
+    /// The real grid, hidden, so the block is exactly its size.
+    private func symbols(_ arrangement: WorkStatusIconGrid.Arrangement, tileSize: CGFloat) -> some View {
+        WorkStatusIconGrid(
+            rating: nil,
+            categories: [],
+            warnings: [],
+            completion: .unknown,
+            tileSize: tileSize,
+            announcesToVoiceOver: false,
+            arrangement: arrangement,
+            backed: true
+        )
+        .hidden()
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: WorkStatusIconGrid.backingCornerRadius(tileSize: tileSize), style: .continuous
+            )
+            .fill(SkeletonBlock.fill(theme: themeManager?.appTheme, increaseContrast: contrast == .increased))
+        }
+        .skeletonShimmer()
+    }
+}

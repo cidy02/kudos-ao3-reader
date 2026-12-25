@@ -508,21 +508,18 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
 
     private var dashboard: some View {
         DashboardRegionHost {
-            Group {
-                if hasSectionCache {
-                    if showsEmptyLibrary {
-                        emptyLibraryView
-                    } else {
-                        realDashboard
-                    }
+            // The section cache is usually ready one yield after the first paint.
+            DashboardTabHandoff(
+                isReady: hasSectionCache,
+                title: "Library",
+                sectionTitles: pageArrangement.sections.map(\.id.title)
+                    + (pageArrangement.buttons.isEmpty ? [] : ["Shelves"]),
+                showFilterChips: true
+            ) {
+                if showsEmptyLibrary {
+                    emptyLibraryView
                 } else {
-                    // First paint inside the progressive tab content — keep showing
-                    // skeletons until the section cache is ready (usually one yield).
-                    TabDashboardShell(
-                        sectionTitles: pageArrangement.sections.map(\.id.title)
-                            + (pageArrangement.buttons.isEmpty ? [] : ["Shelves"]),
-                        showFilterChips: true
-                    )
+                    realDashboard
                 }
             }
         }

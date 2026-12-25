@@ -599,7 +599,7 @@ struct ContentView: View {
 
     /// The detail content for the selected section.
     ///
-    /// Heavy tabs (Home / Library) paint a skeleton shell first so the tab bar's
+    /// Heavy tabs (Home / Library) paint only their title first so the tab bar's
     /// Liquid Glass morph can finish; real content mounts after a short hold and
     /// then stays warm for later switches. Lighter tabs use a blank shell only.
     @ViewBuilder
@@ -607,25 +607,9 @@ struct ContentView: View {
         Group {
             switch tab {
             case .home:
-                ProgressiveTabContent(
-                    shell: .dashboard(
-                        title: "Home",
-                        sections: ["Reading Now", "Recently Updated", "Subscriptions", "Favorites"],
-                        showFilterChips: false
-                    )
-                ) {
-                    HomeView()
-                }
+                ProgressiveTabContent(shell: .titled("Home")) { HomeView() }
             case .library:
-                ProgressiveTabContent(
-                    shell: .dashboard(
-                        title: "Library",
-                        sections: ["Reading Now", "Want to Read", "Finished", "Reading Queues"],
-                        showFilterChips: true
-                    )
-                ) {
-                    LibraryView()
-                }
+                ProgressiveTabContent(shell: .titled("Library")) { LibraryView() }
             case .writing:
                 ProgressiveTabContent(shell: .blank) { WritingStudioView() }
             case .browse:
