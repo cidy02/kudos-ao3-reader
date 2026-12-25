@@ -680,6 +680,22 @@ struct PDFWorkConverterTests {
         #expect(joined == [sceneEnd + " " + word, sceneStart])
     }
 
+    private let shortLine = "Things to pack:"
+
+    @Test(arguments: ["*", "§", "❖", "◆", "★", "✦", "~", "#", "•", "·", "--", "Oooo", "xxx", "OOO"])
+    func aMarkOrAWordInOneCaseAfterAShortLineStaysProse(_ line: String) {
+        // The short line has already ended its paragraph, so the mark would stand alone and
+        // the repair pass would replace it with a break.
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "", shortLine, line, sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd, shortLine + " " + line, sceneStart]])
+    }
+
+    @Test(arguments: ["* * *", "❦", "⁂", "§§", "xXx", "~o0o~", "x x x", "Line Break", "o0o"])
+    func aBreakAfterAShortLineIsStillABreak(_ line: String) {
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "", shortLine, line, sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd, shortLine, "* * *", sceneStart]])
+    }
+
     @Test func aLetterOrnamentAfterALineEndingInALetterStaysProse() {
         let start = "The first scene ends with the door closing behind her and"
         let joined = PDFWorkConverter.ocrParagraphs([start, "xXx", sceneStart]).filter { !$0.isEmpty }

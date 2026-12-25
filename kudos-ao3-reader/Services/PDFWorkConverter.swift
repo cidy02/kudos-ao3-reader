@@ -341,6 +341,8 @@ nonisolated enum PDFWorkConverter {
 
         var result: [String] = []
         var current = ""
+        // Set when a short prose line has just ended its paragraph, the last block in `result`.
+        var lastParagraphEndedShort = false
 
         func flush() {
             let paragraph = current.trimmingCharacters(in: .whitespaces)
@@ -354,6 +356,7 @@ nonisolated enum PDFWorkConverter {
         for line in trimmed {
             guard !line.isEmpty else {
                 flush()
+                lastParagraphEndedShort = false
                 continue
             }
             // A line of symbols is a scene break and its own paragraph. The heading rule
@@ -365,6 +368,14 @@ nonisolated enum PDFWorkConverter {
                 flush()
                 current = PDFParagraphRepair.normalizedSeparator
                 flush()
+                lastParagraphEndedShort = false
+                continue
+            }
+            // A lone `•` or "xxx" after a short line would stand alone, and `PDFParagraphRepair`
+            // would replace it with a break and lose it. It is not a break by the rules above,
+            // so it stays with the paragraph that just ended.
+            if current.isEmpty, lastParagraphEndedShort, result.count >= 2, passesForABreakOnItsOwn(line) {
+                result[result.count - 2] += " " + line
                 continue
             }
             // A heading always stands alone. Without this, "Chapter 2" followed
@@ -382,7 +393,10 @@ nonisolated enum PDFWorkConverter {
             } else {
                 current += " " + line
             }
-            if isHeading || line.count < raggedWidth { flush() }
+            if isHeading || line.count < raggedWidth {
+                flush()
+                lastParagraphEndedShort = !isHeading
+            }
         }
         flush()
         return result
@@ -404,6 +418,16 @@ nonisolated enum PDFWorkConverter {
         return symbols.count >= 3
             || symbols.allSatisfy { loneBreakMarks.contains($0) }
             || (symbols.count >= 2 && symbols.allSatisfy { clearOrnaments.contains($0) })
+    }
+
+    /// Whether `isSeparator` accepts a line that the rules above do not make a break: symbols that
+    /// `isSeparatorLine` refuses (a lone `•`, `*` or `§`), or one word in letters that
+    /// `isLetterOrnamentLine` refuses ("xxx", "Oooo", "OOO"). "x x x", "Line Break" and `o0o`
+    /// are not one word, so standing alone they are still breaks.
+    private static func passesForABreakOnItsOwn(_ line: String) -> Bool {
+        guard PDFParagraphRepair.isSeparator(line) else { return false }
+        if !line.contains(where: { $0.isLetter || $0.isNumber }) { return !isSeparatorLine(line) }
+        return line.allSatisfy { $0.isLetter } && !isLetterOrnamentLine(line)
     }
 
     /// Marks that are never a bullet or a footnote mark, so one alone on a line is a break.
