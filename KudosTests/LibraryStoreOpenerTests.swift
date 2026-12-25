@@ -312,7 +312,9 @@ struct LibraryStoreOpenerTests {
     /// Commits one SavedWork title change, then puts the pre-close files back.
     /// Closing the connection checkpoints, so the uncheckpointed `-wal` is the
     /// copy taken while that connection was still open.
-    private func leaveUncheckpointedFrame(at url: URL) throws {
+    private func leaveUncheckpointedFrame(
+        at url: URL, sql: String = "UPDATE ZSAVEDWORK SET ZTITLE = 'WALFRAME';"
+    ) throws {
         var db: OpaquePointer?
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
             let message = db.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "no handle"
@@ -332,9 +334,9 @@ struct LibraryStoreOpenerTests {
             }
         }
         try exec("PRAGMA wal_autocheckpoint=0;")
-        try exec("UPDATE ZSAVEDWORK SET ZTITLE = 'WALFRAME';")
+        try exec(sql)
         guard sqlite3_changes(db) > 0 else {
-            throw StoreFixtureError("update matched no SavedWork row")
+            throw StoreFixtureError("update matched no row")
         }
         let side = FileManager.default.temporaryDirectory
             .appendingPathComponent("kudos-wal-frame-\(UUID().uuidString)", isDirectory: true)
@@ -534,19 +536,12 @@ extension LibraryStoreOpenerTests {
 
     /// KNOWN LIMIT, not a wish. Before 5f0717763 `filters` had no `title`, and Core
     /// Data cannot fill that mandatory column for a row that exists, so SwiftData
-    /// throws. The app before T-677 trapped here. The store must stay unchanged until
-    /// a real migration exists; when one does, this test should fail and be replaced.
+    /// throws. The app before T-677 trapped here. T-691 carries `main`'s searches over
+    /// (`mainLibraryOpensWithEverySavedSearch`), but not those of the redesign builds of
+    /// 2026-08-05 and 06, which stored a language title. Their store stays unchanged.
     @Test func searchesSavedBeforeFilterTitleCannotMigrateAndKeepBytes() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let enumURL = directory.appendingPathComponent("Enum.store")
-        try writeFixture(types: [LanguageEnumStoreSchema.SavedSearch.self], at: enumURL) {
-            var filters = LanguageEnumStoreSchema.Filters()
-            filters.query = "slow burn"
-            filters.language = .french
-            $0.insert(LanguageEnumStoreSchema.SavedSearch(name: "Mine", filters: filters))
-        }
-        try expectRefusedUnchanged(enumURL, in: directory)
         let titleURL = directory.appendingPathComponent("TitleOnly.store")
         try writeFixture(types: [LanguageTitleOnlyStoreSchema.SavedSearch.self], at: titleURL) {
             var filters = LanguageTitleOnlyStoreSchema.Filters()
@@ -675,5 +670,328 @@ extension LibraryStoreOpenerTests {
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
             throw StoreFixtureError(String(cString: sqlite3_errmsg(db)))
         }
+    }
+}
+
+/// T-691: a library the public `main` build wrote, with saved searches Core Data cannot
+/// migrate and links that all get one id.
+extension LibraryStoreOpenerTests {
+    private typealias Rescue = MainSavedSearchRescue
+
+    @Test(arguments: [0, 1, 7])
+    func mainLibraryOpensWithEverySavedSearch(count: Int) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let expected = try writeMainStore(at: storeURL, searches: count)
+        try expectColumn("ZLANGUAGE", type: "VARCHAR", in: "ZSAVEDSEARCH", at: storeURL)
+        try expectColumn("ZID", type: "BLOB", in: "ZSAVEDSEARCH", at: storeURL)
+        let before = try digest(directory)
+        var linkIDs: [String: UUID] = [:]
+        // The second open must change nothing more.
+        for launch in 1...2 {
+            let container = try openedContainer(storeURL)
+            let context = ModelContext(container)
+            #expect(try savedSearches(in: container) == expected, "launch \(launch)")
+            let works = try context.fetch(FetchDescriptor<SavedWork>())
+            #expect(works.map(\.title).sorted() == ["Kept", "Other"])
+            let work = try #require(works.first { $0.title == "Kept" })
+            #expect(work.wordCount == 1234)
+            #expect(work.tags.map(\.name) == ["T"])
+            #expect(work.collections.map(\.name) == ["Shelf"])
+            #expect(work.queueMemberships.map(\.note) == ["N"])
+            #expect(work.queueMemberships.first?.queue?.name == "Queue")
+            #expect(try context.fetch(FetchDescriptor<CustomFont>()).map(\.name) == ["Font"])
+            #expect(try context.fetch(FetchDescriptor<SyncTombstone>()).map(\.sourceURL) == ["gone"])
+            let links = try context.fetch(FetchDescriptor<Kudos.Bookmark>())
+            #expect(links.map(\.urlString).sorted() == ["u0", "u1", "u2"])
+            #expect(Set(links.map(\.id)).count == 3)
+            let ids = Dictionary(uniqueKeysWithValues: links.map { ($0.urlString, $0.id) })
+            if launch == 2 { #expect(ids == linkIDs) }
+            linkIDs = ids
+            #expect(!FileManager.default.fileExists(atPath: Rescue.fileURL(for: storeURL).path))
+        }
+        let copy = Rescue.rollbackDirectory(for: storeURL)
+        #expect(FileManager.default.fileExists(atPath: copy.path) == (count > 0))
+        if count > 0 { #expect(try digest(copy) == before) }
+    }
+
+    /// Core Data allows NULL in this column, and a NULL must not stop the launch.
+    @Test func mainSearchWithNoLanguageValueOpensAsAnyLanguage() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeMainStore(at: storeURL, searches: 1)
+        try execute("UPDATE ZSAVEDSEARCH SET ZLANGUAGE = NULL", at: storeURL)
+        let found = try savedSearches(in: openedContainer(storeURL))
+        #expect(found.values.map(\.filters.language) == [.any])
+    }
+
+    /// The files as they are after each step, taken while the store is open, are what a
+    /// killed app leaves behind.
+    @Test func anInterruptionAfterAnyStepLosesAndRepeatsNoSearch() throws {
+        let directory = try makeDirectory()
+        let stops = try makeDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: stops)
+        }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let expected = try writeMainStore(at: storeURL, searches: 3)
+        var copied: [Rescue.Step: URL] = [:]
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL) { step in
+            let stop = stops.appendingPathComponent("\(step)", isDirectory: true)
+            do {
+                try FileManager.default.copyItem(at: directory, to: stop)
+                copied[step] = stop.appendingPathComponent("Library.store")
+            } catch {
+                Issue.record("copy at \(step): \(error)")
+            }
+        }
+        guard case .opened = outcome else { throw StoreFixtureError("refused a main library") }
+        #expect(copied.count == Rescue.Step.allCases.count)
+        for (step, stoppedURL) in copied {
+            for launch in 1...2 {
+                let container = try openedContainer(stoppedURL)
+                #expect(try savedSearches(in: container) == expected, "\(step), launch \(launch)")
+            }
+            #expect(!FileManager.default.fileExists(atPath: Rescue.fileURL(for: stoppedURL).path), "\(step)")
+        }
+    }
+
+    @Test func mainLibraryWithUncheckpointedWalKeepsTheLatestSearch() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeMainStore(at: storeURL, searches: 1)
+        try leaveUncheckpointedFrame(at: storeURL, sql: "UPDATE ZSAVEDSEARCH SET ZNAME = 'WALFRAME';")
+        let found = try savedSearches(in: openedContainer(storeURL))
+        #expect(found.values.map(\.name) == ["WALFRAME"])
+    }
+
+    /// The trigger makes the row deletion fail, on the copy as it would on the library.
+    @Test func failedRehearsalOrNoRoomForTheCopyKeepsBytes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeMainStore(at: storeURL, searches: 2)
+        let before = try digest(directory)
+        if case .opened = LibraryStoreOpener.open(storeURL: storeURL, freeBytes: 1) {
+            Issue.record("opened with no room for the rollback copy")
+        }
+        #expect(try digest(directory) == before)
+        try execute(
+            "CREATE TRIGGER KEEP BEFORE DELETE ON ZSAVEDSEARCH BEGIN SELECT RAISE(ABORT, 'kept'); END",
+            at: storeURL
+        )
+        try expectRefusedUnchanged(storeURL, in: directory)
+    }
+
+    @Test func onlyMainsShapeEntersTheRescue() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let currentURL = directory.appendingPathComponent("Current.store")
+        try writeFixture(types: LibraryStoreOpener.modelTypes, at: currentURL) {
+            $0.insert(SavedSearch(name: "Mine", filters: AO3SearchFilters(query: "q")))
+        }
+        let betweenURL = directory.appendingPathComponent("Between.store")
+        try writeLanguageTitleStore(at: betweenURL)
+        for url in [currentURL, betweenURL] {
+            let outcome = LibraryStoreOpener.open(storeURL: url) { step in
+                Issue.record("\(url.lastPathComponent) reached \(step)")
+            }
+            guard case .opened(let container) = outcome else { throw StoreFixtureError("refused \(url)") }
+            #expect(try savedSearches(in: container).values.map(\.name) == ["Mine"])
+            #expect(!FileManager.default.fileExists(atPath: Rescue.rollbackDirectory(for: url).path))
+        }
+        // `main`'s table with a column it never had: reading it with `main`'s shape would
+        // lose that column's values, so it is refused as before.
+        let mixedURL = directory.appendingPathComponent("Mixed.store")
+        try writeMainStore(at: mixedURL, searches: 1)
+        try execute("ALTER TABLE ZSAVEDSEARCH ADD COLUMN ZCREATORS VARCHAR", at: mixedURL)
+        try expectRefusedUnchanged(mixedURL, in: directory)
+    }
+
+    @Test func anUnreadableFileBlocksNothingAndIsKept() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let garbage = Data("not json".utf8)
+        let currentURL = directory.appendingPathComponent("Current.store")
+        try writeCurrentStore(at: currentURL)
+        try garbage.write(to: Rescue.fileURL(for: currentURL))
+        _ = try openedContainer(currentURL)
+        #expect(try Data(contentsOf: Rescue.fileURL(for: currentURL)) == garbage)
+
+        let mainURL = directory.appendingPathComponent("Main.store")
+        let expected = try writeMainStore(at: mainURL, searches: 2)
+        try garbage.write(to: Rescue.fileURL(for: mainURL))
+        #expect(try savedSearches(in: openedContainer(mainURL)) == expected)
+        let aside = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("Main.store.saved-searches.json.unreadable-") }
+        #expect(try aside.map { try Data(contentsOf: $0) } == [garbage])
+    }
+
+    /// Stopped after the rows were deleted, opened by a `main` build that saved another
+    /// search, then updated again: the file has the only copy of the first ones.
+    @Test func searchesInAFileFromAnEarlierRunJoinTheOnesInTheStore() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let inStore = try writeMainStore(at: storeURL, searches: 1)
+        let earlier = Rescue.Row(
+            id: UUID(), name: "Earlier", dateAdded: Date(timeIntervalSince1970: 5),
+            filters: AO3SearchFilters(query: "earlier")
+        )
+        try JSONEncoder().encode([earlier]).write(to: Rescue.fileURL(for: storeURL))
+        let found = try savedSearches(in: openedContainer(storeURL))
+        #expect(found == inStore.merging([earlier.id: earlier]) { first, _ in first })
+    }
+
+    @Test func rollbackCopyIsRemovedOnTheFirstLaunchAfterThirtyDays() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeMainStore(at: storeURL, searches: 1)
+        _ = try openedContainer(storeURL)
+        let copy = Rescue.rollbackDirectory(for: storeURL)
+        for (days, isKept) in [(29.0, true), (31.0, false)] {
+            try FileManager.default.setAttributes(
+                [.creationDate: Date().addingTimeInterval(-days * 86_400)], ofItemAtPath: copy.path
+            )
+            _ = try openedContainer(storeURL)
+            #expect(FileManager.default.fileExists(atPath: copy.path) == isKept, "\(days) days")
+        }
+    }
+
+    @Test func everyLinkOfASharedIDGetsItsOwnAndAUniqueIDStays() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let shared = UUID()
+        let unique = UUID()
+        try writeFixture(types: LibraryStoreOpener.modelTypes, at: storeURL) { context in
+            // "a" was saved twice.
+            for (title, url, id) in [("1", "a", shared), ("2", "a", shared), ("3", "b", shared), ("4", "c", unique)] {
+                let link = Kudos.Bookmark(title: title, urlString: url)
+                link.id = id
+                context.insert(link)
+            }
+        }
+        let container = try openedContainer(storeURL)
+        let links = try ModelContext(container).fetch(FetchDescriptor<Kudos.Bookmark>())
+        #expect(links.count == 4)
+        #expect(Set(links.map(\.id)).count == 4)
+        #expect(!links.contains { $0.id == shared })
+        #expect(links.first { $0.title == "4" }?.id == unique)
+    }
+
+    /// The loss itself: Replace Library drops one link of a migrated library and records
+    /// a deletion for its id, and the next merge deleted every link that had that id.
+    @Test func replaceThatDropsAMigratedLinkThenAMergeKeepsTheOthers() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeMainStore(at: storeURL, searches: 0)
+        let container = try openedContainer(storeURL)
+        let context = ModelContext(container)
+        let suite = "LibraryStoreOpenerTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let kept = try context.fetch(FetchDescriptor<Kudos.Bookmark>()).filter { $0.urlString != "u1" }
+        let contents = try KudosBackupService.makeContents(
+            works: [], bookmarks: kept, fonts: [], readingQueues: [], defaults: defaults
+        )
+        for mode in [BackupImportMode.replaceLibrary, .merge] {
+            _ = try KudosBackupService.restore(contents, into: context, defaults: defaults, mode: mode)
+            let left = try context.fetch(FetchDescriptor<Kudos.Bookmark>()).map(\.urlString).sorted()
+            #expect(left == ["u0", "u2"], "\(mode)")
+        }
+    }
+
+    /// Traps on a repeated id, so a search that came back twice cannot pass.
+    private func savedSearches(in container: ModelContainer) throws -> [UUID: Rescue.Row] {
+        let searches = try ModelContext(container).fetch(FetchDescriptor<SavedSearch>())
+        return Dictionary(uniqueKeysWithValues: searches.map {
+            ($0.id, Rescue.Row(id: $0.id, name: $0.name, dateAdded: $0.dateAdded, filters: $0.filters))
+        })
+    }
+
+    @discardableResult
+    private func writeMainStore(at url: URL, searches count: Int) throws -> [UUID: Rescue.Row] {
+        var expected: [UUID: Rescue.Row] = [:]
+        try writeFixture(types: MainStoreSchema.types, at: url) { context in
+            let work = MainStoreSchema.SavedWork(title: "Kept", author: "A")
+            work.wordCount = 1234
+            let tag = MainStoreSchema.Tag(name: "T")
+            let shelf = MainStoreSchema.WorkCollection(name: "Shelf")
+            let queue = MainStoreSchema.ReadingQueue(name: "Queue")
+            context.insert(work)
+            context.insert(MainStoreSchema.SavedWork(title: "Other", author: "B"))
+            context.insert(tag)
+            context.insert(shelf)
+            context.insert(queue)
+            work.tags = [tag]
+            work.collections = [shelf]
+            context.insert(MainStoreSchema.ReadingQueueMembership(queue: queue, work: work, note: "N"))
+            context.insert(MainStoreSchema.CustomFont(name: "Font"))
+            context.insert(MainStoreSchema.SyncTombstone(sourceURL: "gone"))
+            for index in 0..<3 {
+                context.insert(MainStoreSchema.Bookmark(title: "Link \(index)", urlString: "u\(index)"))
+            }
+            for index in 0..<count {
+                let (old, current) = mainFilters(index)
+                let search = LanguageEnumStoreSchema.SavedSearch(name: "Search \(index)", filters: old)
+                search.dateAdded = Date(timeIntervalSinceReferenceDate: 700_000_000.123_456 + Double(index))
+                context.insert(search)
+                expected[search.id] = Rescue.Row(
+                    id: search.id, name: search.name, dateAdded: search.dateAdded, filters: current
+                )
+            }
+        }
+        return expected
+    }
+
+    /// The first search sets every field `main` had, the second none of them.
+    private func mainFilters(_ index: Int) -> (LanguageEnumStoreSchema.Filters, AO3SearchFilters) {
+        var old = LanguageEnumStoreSchema.Filters()
+        if index == 1 { return (old, AO3SearchFilters()) }
+        if index > 1 {
+            let languages: [LanguageEnumStoreSchema.Language] = [.english, .portuguese, .filipino, .chinese]
+            old.query = "query \(index)"
+            old.language = languages[index % languages.count]
+            return (old, AO3SearchFilters(query: old.query, language: .init(id: old.language.rawValue)))
+        }
+        old.query = "slow \"burn\" é"
+        old.fandom = "Naruto,Bleach"
+        old.characters = "c"
+        old.relationships = "r"
+        old.additionalTags = "t"
+        old.excludedFandoms = "xf"
+        old.excludedCharacters = "xc"
+        old.excludedRelationships = "xr"
+        old.excludedAdditionalTags = "xt"
+        old.rating = .teen
+        old.ratingMatch = .orHigher
+        old.includeNotRated = false
+        old.warnings = [.violence, .death]
+        old.excludedWarnings = [.nonCon]
+        old.categories = [.ff, .gen]
+        old.excludedCategories = [.mm]
+        old.crossover = .exclude
+        old.completion = .complete
+        old.wordsFrom = "100"
+        old.wordsTo = "9,000"
+        old.updated = .sixMonths
+        old.language = .french
+        old.sort = .kudos
+        return (old, AO3SearchFilters(
+            query: "slow \"burn\" é", fandom: "Naruto,Bleach", characters: "c", relationships: "r",
+            additionalTags: "t", excludedFandoms: "xf", excludedCharacters: "xc",
+            excludedRelationships: "xr", excludedAdditionalTags: "xt", rating: .teen,
+            ratingMatch: .orHigher, includeNotRated: false, warnings: [.violence, .death],
+            excludedWarnings: [.nonCon], categories: [.ff, .gen], excludedCategories: [.mm],
+            crossover: .exclude, completion: .complete, wordsFrom: "100", wordsTo: "9,000",
+            updated: .sixMonths, language: .init(id: "fr"), sort: .kudos
+        ))
     }
 }

@@ -4889,15 +4889,29 @@ enum KudosBackupService {
             existingBookmarks.map { ($0.urlString, $0) },
             uniquingKeysWith: { first, _ in first }
         )
+        // T-691. A deletion recorded for an id several links shared names none of them, and
+        // a link must not take such an id from an archive. `ownID` is what the opener gave
+        // the link, so an older archive still meets the renumbered link and its deletion.
+        let sharedBookmarkIDs = BookmarkIdentity.sharedIDs(
+            archived: contents.manifest.bookmarks, existing: existingBookmarks
+        )
+        for bookmark in existingBookmarks where sharedBookmarkIDs.contains(bookmark.id) {
+            bookmark.id = BookmarkIdentity.ownID(for: bookmark.urlString, sharedID: bookmark.id)
+        }
+        let localBookmarkIDs = Set(existingBookmarks.map(\.id))
         var suppressedBookmarkIDsByURL: [String: UUID] = [:]
         for archived in contents.manifest.bookmarks {
+            let ownID = BookmarkIdentity.ownID(for: archived.urlString, sharedID: archived.id)
+            let wasShared = sharedBookmarkIDs.contains(archived.id) || localBookmarkIDs.contains(ownID)
+                || tombstones.bookmarkResolution(id: ownID, incomingModifiedAt: archived.dateAdded) != .noTombstone
+            let archivedID = wasShared ? ownID : archived.id
             if mode != .replaceLibrary {
                 switch tombstones.bookmarkResolution(
-                    id: archived.id,
+                    id: archivedID,
                     incomingModifiedAt: archived.dateAdded
                 ) {
                 case .suppressStaleData:
-                    suppressedBookmarkIDsByURL[archived.urlString] = archived.id
+                    suppressedBookmarkIDsByURL[archived.urlString] = archivedID
                     continue
                 case .reviveNewerData, .preserveAmbiguous, .noTombstone:
                     break
@@ -4908,7 +4922,7 @@ enum KudosBackupService {
                 bookmark = existing
             } else {
                 bookmark = Bookmark(title: archived.title, urlString: archived.urlString)
-                bookmark.id = archived.id
+                bookmark.id = archivedID
                 context.insert(bookmark)
                 bookmarksByURL[archived.urlString] = bookmark
             }

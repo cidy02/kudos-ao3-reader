@@ -31,14 +31,33 @@ enum LibraryStoreOpener {
     /// `storeURL == nil` is the app's default library file. `inMemory` is the
     /// preview and any caller that must not touch a file. A newer or unreadable
     /// store returns `.newerVersion` before `ModelContainer` opens that file.
-    /// An older store is opened, which lightweight-migrates it.
-    static func open(storeURL: URL? = nil, inMemory: Bool = false) -> LibraryStoreOpenOutcome {
+    /// An older store is opened, which lightweight-migrates it. The saved searches of a
+    /// `main` library go around that migration (`MainSavedSearchRescue`), and are back
+    /// before the container is returned. `freeBytes` and `step` are for tests.
+    static func open(
+        storeURL: URL? = nil,
+        inMemory: Bool = false,
+        freeBytes: Int? = nil,
+        step: (MainSavedSearchRescue.Step) -> Void = { _ in }
+    ) -> LibraryStoreOpenOutcome {
         let configuration = configuration(storeURL: storeURL, inMemory: inMemory)
-        if refusesExistingStore(configuration) {
+        var rescuesSearches = false
+        if refusesExistingStore(configuration, rescuesSearches: &rescuesSearches) {
             return refused()
         }
         do {
+            if rescuesSearches {
+                try MainSavedSearchRescue.keepRollbackCopy(of: configuration.url, freeBytes: freeBytes)
+                step(.copyKept)
+                try MainSavedSearchRescue.setAside(at: configuration.url, step: step)
+            }
             let container = try ModelContainer(for: schema, configurations: [configuration])
+            if rescuesSearches { step(.storeMigrated) }
+            if !configuration.isStoredInMemoryOnly {
+                try MainSavedSearchRescue.putBack(into: container, storeURL: configuration.url, step: step)
+                MainSavedSearchRescue.removeExpiredRollbackCopy(of: configuration.url)
+                BookmarkIdentity.separateSharedIDs(in: container)
+            }
             return .opened(container)
         } catch {
             return refused()
@@ -81,8 +100,11 @@ enum LibraryStoreOpener {
 
     /// True when a file is already at the store URL and this schema must not
     /// open it. A missing file is a first launch, not a refusal. An older
-    /// store is not a refusal: SwiftData lightweight-migrates it.
-    private static func refusesExistingStore(_ configuration: ModelConfiguration) -> Bool {
+    /// store is not a refusal: SwiftData lightweight-migrates it. `rescuesSearches`
+    /// becomes true for a `main` library with saved searches, rehearsed on the copy.
+    private static func refusesExistingStore(
+        _ configuration: ModelConfiguration, rescuesSearches: inout Bool
+    ) -> Bool {
         guard !configuration.isStoredInMemoryOnly else { return false }
         let url = configuration.url
         var isDirectory: ObjCBool = false
@@ -142,7 +164,7 @@ enum LibraryStoreOpener {
         // lightweight migration drops it. Compare a copy with this schema, and
         // migrate that copy only when every table and column is already here or
         // is one an older Kudos is known to have written.
-        return !copyKeepsRows(copyURL, in: directory)
+        return !copyKeepsRows(copyURL, in: directory, rescuesSearches: &rescuesSearches)
     }
 
     /// True when `NSStoreModelVersionIdentifiers` contains a `Schema.Version`
@@ -192,7 +214,9 @@ enum LibraryStoreOpener {
 
     /// `copyURL` is the copy `refusesExistingStore` already made. This never
     /// opens the live store.
-    private static func copyKeepsRows(_ copyURL: URL, in directory: URL) -> Bool {
+    private static func copyKeepsRows(
+        _ copyURL: URL, in directory: URL, rescuesSearches: inout Bool
+    ) -> Bool {
         // A table or column this schema lacks would be dropped by the migration
         // below. Refuse before that, unless an older Kudos is what wrote it.
         if storeAddsStructure(copyURL, in: directory) {
@@ -200,7 +224,12 @@ enum LibraryStoreOpener {
         }
         guard let before = sqliteEntityRowCount(at: copyURL) else { return false }
         do {
-            try migrateCopy(at: copyURL)
+            rescuesSearches = try MainSavedSearchRescue.isNeeded(at: copyURL, in: directory)
+            if rescuesSearches {
+                try MainSavedSearchRescue.rehearse(at: copyURL)
+            } else {
+                try withExtendedLifetime(currentContainer(at: copyURL)) {}
+            }
         } catch {
             return false
         }
@@ -265,17 +294,15 @@ enum LibraryStoreOpener {
     }
 
     private static func writeEmptyReference(at url: URL) throws {
-        let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
-        let container = try ModelContainer(for: schema, configurations: [configuration])
-        withExtendedLifetime(container) {}
+        try withExtendedLifetime(currentContainer(at: url)) {}
     }
 
-    private struct SQLiteColumn {
+    struct SQLiteColumn: Hashable {
         var name: String
         var type: String
     }
 
-    private static func sqliteColumns(at url: URL) -> [String: [SQLiteColumn]]? {
+    static func sqliteColumns(at url: URL) -> [String: [SQLiteColumn]]? {
         var db: OpaquePointer?
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
             if db != nil { sqlite3_close(db) }
@@ -308,13 +335,13 @@ enum LibraryStoreOpener {
         return columns
     }
 
-    private static func migrateCopy(at url: URL) throws {
+    /// Opens a copy or a scratch file with this schema, which migrates it.
+    static func currentContainer(at url: URL) throws -> ModelContainer {
         let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
-        let container = try ModelContainer(for: schema, configurations: [configuration])
-        withExtendedLifetime(container) {}
+        return try ModelContainer(for: schema, configurations: [configuration])
     }
 
-    private static func copyStoreFiles(from source: URL, to destination: URL) throws {
+    static func copyStoreFiles(from source: URL, to destination: URL) throws {
         let manager = FileManager.default
         try manager.copyItem(at: source, to: destination)
         for suffix in ["-wal", "-shm", "-journal"] {
