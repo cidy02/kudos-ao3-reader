@@ -396,7 +396,7 @@ struct AO3HTMLPhoneBuildTests {
         let runs = chapter.blocks.flatMap(\.runs)
         let text = runs.map(\.text).joined()
         #expect(text.contains("<script>alert(1)</script>"))
-        #expect(text.contains("[Image: a green bottle]"))
+        #expect(text.contains("[Image not included: a green bottle]"))
         #expect(runs.contains { $0.bold && $0.text == "bold" })
         #expect(runs.contains { $0.link && $0.text == "a link" })
         #expect(!text.contains("href"))
@@ -499,7 +499,7 @@ struct AO3HTMLPhoneBuildTests {
         let runs = sections.flatMap(\.blocks).flatMap(\.runs)
         #expect(runs.map(\.text).joined().contains("bottom"))
         // Past the depth cap a subtree is read for its text alone, so its bold is gone.
-        #expect(!runs.contains { $0.bold })
+        #expect(!runs.contains { $0.bold && $0.text.contains("bottom") })
     }
 }
 

@@ -190,7 +190,7 @@ struct HTMLReaderView: View {
 
     private var navigationTitle: String {
         guard isRevealed, let sections, sections.indices.contains(index) else { return "" }
-        let parts = partCount > 1 ? "Part \(part + 1) of \(partCount)" : ""
+        let parts = partCount > 1 ? "Section \(part + 1) of \(partCount)" : ""
         let base: String
         if !sections[index].isChapter {
             base = sections[index].title
@@ -210,7 +210,7 @@ struct HTMLReaderView: View {
     /// What Previous or Next goes to: a part, a chapter, or a section by name
     /// (About This Work, Afterword).
     private func stepLabel(forward: Bool, in sections: [HTMLReaderDocument.Section]) -> String {
-        if forward ? part < partCount - 1 : part > 0 { return forward ? "Next Part" : "Previous Part" }
+        if forward ? part < partCount - 1 : part > 0 { return forward ? "Next Section" : "Previous Section" }
         let target = index + (forward ? 1 : -1)
         guard sections.indices.contains(target), !sections[target].isChapter else {
             return forward ? "Next Chapter" : "Previous Chapter"
@@ -235,6 +235,7 @@ struct HTMLReaderView: View {
             } label: {
                 Label("Text Size", systemImage: "textformat.size")
             }
+            .accessibilityValue("\(Int((fontScale * 100).rounded())) percent")
         }
         ToolbarItemGroup(placement: Self.chapterButtonsPlacement) {
             Button(stepLabel(forward: false, in: sections), systemImage: "chevron.backward") {
@@ -390,8 +391,9 @@ struct HTMLReaderView: View {
         #if canImport(UIKit)
         guard isRevealed, let sections, sections.indices.contains(index) else { return }
         let title = sections[index].title
-        let parts = partCount > 1 ? ", part \(part + 1) of \(partCount)" : ""
-        UIAccessibility.post(notification: .screenChanged, argument: title + parts)
+        let parts = partCount > 1 ? ", section \(part + 1) of \(partCount)" : ""
+        // An announcement, not a screen change: VoiceOver's focus stays on the button.
+        UIAccessibility.post(notification: .announcement, argument: title + parts)
         #endif
     }
 
@@ -561,13 +563,18 @@ struct HTMLReaderView: View {
             sectionParts = loadedParts
             sections = loaded
             if opensContents { showingContents = true }
+            if startChapter != nil, linked == nil {
+                toastCenter?.showNotice("That chapter isn't in your downloaded copy yet. Update the work to get it.")
+            }
             saveProgress()
             returnToHistory()
             openReadingSession()
             // Settings' "Keep works you read", as the EPUB reader applies it.
             if let context = work.modelContext { WorkLifecycle.keepIfKeepingWorksYouRead(work, in: context) }
             if requestedReadAloud {
-                toastCenter?.showNotice("Read Aloud isn't available for downloaded HTML copies yet.")
+                toastCenter?.showNotice(
+                "Read Aloud isn't available for this work yet. AO3 sent it in a format Kudos can't read aloud."
+            )
             }
         case let .failure(error):
             loadError = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
@@ -624,7 +631,10 @@ enum HTMLReaderTextBuilder {
         for section: HTMLReaderDocument.Section, blocks: Range<Int>, look: Look, page: ReaderPageColors
     ) -> NSAttributedString {
         // The Reading setting's size, following Dynamic Type as body text does.
-        let baseSize = UIFontMetrics(forTextStyle: .body).scaledValue(for: CGFloat(look.fontSize)) * look.scale
+        // Capped, since this multiplies the reader's own scale too.
+        let baseSize = min(
+            UIFontMetrics(forTextStyle: .body).scaledValue(for: CGFloat(look.fontSize)) * look.scale, 64
+        )
         let textColor = UIColor(page.text)
         let linkColor = Color(hex: page.linkHex).map { UIColor($0) } ?? textColor
         let fonts = FontCache()

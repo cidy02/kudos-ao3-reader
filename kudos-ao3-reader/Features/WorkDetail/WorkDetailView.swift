@@ -1216,8 +1216,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 // or the app was closed), which only Retry picks up again.
                 return preservingStatusIsBusy
                     ? "Want to Read. Its download is waiting to be kept on your device."
-                    : "Want to Read. Its download hasn't finished. If no download is running, "
-                        + "tap Retry Queue Preservation."
+                    : "Want to Read. Its download stopped before it finished. "
+                        + "Tap Retry Queue Preservation to try again."
             case .notPreserved:
                 return "Want to Read."
             }
@@ -1563,7 +1563,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 queueNotice = "Preservation was cancelled."
                 return
             } catch {
-                loadError = "The EPUB couldn't be preserved right now."
+                loadError = AO3HTMLLibraryGate.isEnabled
+                    ? "The work couldn't be downloaded right now. Try again later."
+                    : "The EPUB couldn't be preserved right now."
                 return
             }
             if work.epubPreservationStatus == .preserved {
@@ -1798,7 +1800,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             guard let spineIndex = LinkedChapterTarget.spineIndex(
                 chapterID: linkedChapterID, chapters: chapters, sections: sections
             ) else {
-                loadError = "This chapter is not in the downloaded work."
+                loadError = "This chapter isn't in your downloaded copy yet. Update the work to get it."
                 return
             }
             readerInitialSpineIndex = spineIndex
@@ -1828,7 +1830,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             guard auth.sessionGeneration == generation, !Task.isCancelled else { throw CancellationError() }
             guard let position = chapters.first(where: { $0.id == linkedChapterID })?.position,
                   position <= (AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterCount ?? Int.max) else {
-                loadError = "This chapter is not in the downloaded work."
+                loadError = "This chapter isn't in your downloaded copy yet. Update the work to get it."
                 return
             }
             readerInitialHTMLChapter = position

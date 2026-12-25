@@ -126,6 +126,11 @@ struct LiveAO3SessionValidator: AO3SessionValidating {
         guard let cookieHeader = storedSession.cookieHeader(for: url) else {
             return .expired
         }
+        // AO3 asked the app to wait (a 429 hold, kept across a relaunch): no request
+        // now. A throw reads as "couldn't verify", which keeps the session.
+        if url.host == AO3DownloadPlan.archiveHost, await AO3Client.shared.rateLimitHoldRemaining != nil {
+            throw AO3Error.rateLimited(retryAfter: nil)
+        }
         var request = URLRequest(url: url)
         request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
 

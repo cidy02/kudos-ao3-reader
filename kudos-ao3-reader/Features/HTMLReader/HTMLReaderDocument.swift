@@ -567,7 +567,7 @@ nonisolated enum HTMLReaderDocument {
             var image = style
             image.italic = true
             let alt = collapseWhitespace((try? element.text()) ?? "").trimmingCharacters(in: .whitespaces)
-            builder.append(alt.isEmpty ? "[Image]" : "[Image: " + alt + "]", style: image)
+            builder.append(alt.isEmpty ? "[Image not included]" : "[Image not included: " + alt + "]", style: image)
         default:
             style = inlineStyle(for: tag, inside: style)
             if blockTags.contains(tag) {

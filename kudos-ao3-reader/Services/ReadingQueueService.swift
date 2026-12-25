@@ -953,7 +953,7 @@ enum ReadingQueueService {
             "This work is no longer on AO3."
         case .preserved, .notQueued, .failed:
             AO3HTMLLibraryGate.isEnabled
-                ? "The work couldn't be downloaded right now. If it's for registered users, sign in and try again."
+                ? "The work couldn't be downloaded right now. Try again later."
                 : "The EPUB couldn't be preserved right now."
         }
     }
