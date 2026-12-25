@@ -187,6 +187,7 @@ private struct UpdateSourceCard: View {
 #if os(iOS)
 struct MailConnectionView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     // Isolation spelled out: see `UpdateSourcesView.onConnectMail` (T-659).
     let onConnect: nonisolated(nonsending) (String, String) async throws -> Void
 
@@ -244,7 +245,8 @@ struct MailConnectionView: View {
                         Text("Checking Gmail…").foregroundStyle(Color.primary)
                     }
                     .padding()
-                    .glassEffect(.regular, in: .capsule)
+                    // A card at the accessibility sizes, where the label wraps.
+                    .glassEffect(.regular, in: SubjectMetrics.controlShape(dynamicTypeSize))
                 }
             }
             .interactiveDismissDisabled(isConnecting)

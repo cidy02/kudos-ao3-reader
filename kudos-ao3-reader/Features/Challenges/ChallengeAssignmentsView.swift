@@ -715,14 +715,9 @@ extension ChallengeAssignmentsView {
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
                     .fixedSize(horizontal: false, vertical: true)
-                    .background(
-                        SubjectMetrics.controlShape(dynamicTypeSize)
-                            .fill(theme.appTheme.glassFill(0.10))
-                            .overlay(
-                                SubjectMetrics.controlShape(dynamicTypeSize)
-                                    .strokeBorder(theme.appTheme.glassStroke(0.16), lineWidth: 0.5)
-                            )
-                    )
+                    // The bar floats over the list, so this is the system's glass, not a fill.
+                    .contentShape(SubjectMetrics.controlShape(dynamicTypeSize))
+                    .glassEffect(.regular, in: SubjectMetrics.controlShape(dynamicTypeSize))
             }
             .buttonStyle(.plain)
             .disabled(reportable.isEmpty || itemInFlight != nil)

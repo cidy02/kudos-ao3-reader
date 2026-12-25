@@ -567,21 +567,25 @@ extension AO3PreferencesView {
             // At the accessibility sizes the words wrap: the button goes under them and the
             // capsule becomes a card, whose corners don't cut into the text.
             let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
                 : AnyLayout(HStackLayout(spacing: 10))
             layout {
                 bannerView(banner)
+                    .padding(.vertical, 10)
                 if !bannerIsSuccess(banner) {
                     Button("Try Again") { Task { await save() } }
                         .font(.system(size: retryButtonSize, weight: .semibold))
                         .disabled(isSaving)
+                        .minimumHitTarget()
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 10)
             .frame(minHeight: 44)
             // One layer of the system's glass, so it follows the level set in Settings.
             .glassEffect(.regular, in: SubjectMetrics.controlShape(dynamicTypeSize))
+            // Glass alone may let a tap through: a near miss of Try Again must not flip the
+            // preference under the message.
+            .background { Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true) }
             .padding(.horizontal, SubjectMetrics.gutter)
             .padding(.bottom, 18)
             .transition(.move(edge: .bottom).combined(with: .opacity))
