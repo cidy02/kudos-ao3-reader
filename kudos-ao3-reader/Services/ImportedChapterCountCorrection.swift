@@ -56,6 +56,16 @@ actor ImportedChapterCountCorrection {
         origin == .archiveOfOurOwn || origin == .archiveOfOurOwnMirror
     }
 
+    /// The work as the store holds it now, in a context of its own, so nothing read
+    /// earlier in the pass stands in for it.
+    private func currentWork(id: UUID) throws -> (work: SavedWork, context: ModelContext)? {
+        let context = ModelContext(modelContainer)
+        var descriptor = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        guard let work = try context.fetch(descriptor).first else { return nil }
+        return (work, context)
+    }
+
     func run(defaults: UserDefaults = .standard) async throws {
         guard await MainActor.run(body: { PersistenceOperationGate.begin(.migration) }) else { return }
         do {
@@ -97,13 +107,20 @@ actor ImportedChapterCountCorrection {
                     checked[key] = work.chapters
                     continue
                 }
-                work.chapters = corrected
-                work.markModified(work.lastModifiedAt.addingTimeInterval(Self.clockStep))
+                // Write from a fresh read, saved at once: the pass can take a while, and
+                // the user may have opened or changed this work since it began. Stepping
+                // a stale clock would move the record's clock backwards.
+                guard let live = try currentWork(id: work.id), !live.work.isPendingDeletion,
+                      live.work.chapters == work.chapters
+                else { continue }
+                live.work.chapters = corrected
+                live.work.markModified(live.work.lastModifiedAt.addingTimeInterval(Self.clockStep))
+                // One work's failed save leaves it for a later launch; the rest go on.
+                do { try live.context.save() } catch { continue }
                 checked[key] = corrected
                 changed = true
             }
             if changed {
-                try modelContext.save()
                 // The sync observer looks only at row counts and whole-second stamps, so
                 // a 10 ms step goes unseen: ask for the next upload directly, or another
                 // device keeps reading the old count until something else changes here.
