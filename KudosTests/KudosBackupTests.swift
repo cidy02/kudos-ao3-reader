@@ -2705,7 +2705,80 @@ struct KudosBackupTests {
 
     /// The id the opener gives `name` in place of `shared`.
     private func ownID(_ name: String, _ shared: UUID) -> UUID {
-        BookmarkIdentity.ownID(for: "https://archiveofourown.org/works/\(name)", sharedID: shared)
+        BookmarkIdentity.ownID(
+            for: "https://archiveofourown.org/works/\(name)", title: name,
+            dateAdded: Date(timeIntervalSince1970: 100), sharedID: shared
+        )
+    }
+
+    /// Two links to one address, named "Alpha" and "Beta", with the ids the opener gave them.
+    private func siblings(_ shared: UUID) -> [Bookmark] {
+        ["Alpha", "Beta"].map { title in
+            let bookmark = Bookmark(title: title, urlString: "https://archiveofourown.org/works/1")
+            bookmark.dateAdded = Date(timeIntervalSince1970: 100)
+            bookmark.id = BookmarkIdentity.ownID(
+                for: bookmark.urlString, title: title, dateAdded: bookmark.dateAdded, sharedID: shared
+            )
+            return bookmark
+        }
+    }
+
+    /// The archive still lists the deleted link, so its address is judged as well. The
+    /// other link at that address is not the deleted one.
+    @Test func aDeletionOfOneLinkLeavesTheOtherLinkToItsAddress() throws {
+        let defaults = try testDefaults()
+        let peer = TombstoneSigning.makePrivateKey()
+        #expect(TombstoneTrustStore.add(TombstoneSigning.publicKeyHex(of: peer), defaults: defaults))
+        let context = try coverContext()
+        let shared = UUID()
+        siblings(shared).forEach(context.insert)
+        try context.save()
+        let deleted = siblings(shared)[0]
+        let deletion = SyncTombstone(
+            recordID: deleted.id, recordType: .bookmark, createdAt: Date(timeIntervalSince1970: 400)
+        )
+        TombstoneSigning.sign(deletion, key: peer)
+        let archive = try linkArchive([deleted], tombstones: [deletion], defaults: defaults)
+        _ = try KudosBackupService.restore(archive, into: context, defaults: defaults, mode: .merge)
+        #expect(try context.fetch(FetchDescriptor<Bookmark>()).map(\.title) == ["Beta"])
+    }
+
+    /// Both orders, because either link here may be the first one found at the address.
+    @Test(arguments: [false, true])
+    func linksToOneAddressKeepTheirOwnTitlesInAMerge(isReversed: Bool) throws {
+        let defaults = try testDefaults()
+        let context = try coverContext()
+        let shared = UUID()
+        siblings(shared).forEach(context.insert)
+        try context.save()
+        let links = isReversed ? siblings(shared).reversed() : siblings(shared)
+        let archive = try linkArchive(links, defaults: defaults)
+        _ = try KudosBackupService.restore(archive, into: context, defaults: defaults, mode: .merge)
+        let found = try context.fetch(FetchDescriptor<Bookmark>())
+        #expect(Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0.title) })
+            == Dictionary(uniqueKeysWithValues: links.map { ($0.id, $0.title) }))
+    }
+
+    /// Renumbered here, then its title and date changed. An older archive lists it alone
+    /// with the shared id and a deletion of that id, which must not reach it.
+    @Test func aChangedLinkIsStillKnownToAnOlderArchive() throws {
+        let defaults = try testDefaults()
+        let peer = TombstoneSigning.makePrivateKey()
+        #expect(TombstoneTrustStore.add(TombstoneSigning.publicKeyHex(of: peer), defaults: defaults))
+        let context = try coverContext()
+        let shared = UUID()
+        let local = link("1", id: ownID("1", shared))
+        local.title = "Changed"
+        local.dateAdded = Date(timeIntervalSince1970: 200)
+        context.insert(local)
+        try context.save()
+        let deletion = SyncTombstone(
+            recordID: shared, recordType: .bookmark, createdAt: Date(timeIntervalSince1970: 400)
+        )
+        TombstoneSigning.sign(deletion, key: peer)
+        let archive = try linkArchive([link("1", id: shared)], tombstones: [deletion], defaults: defaults)
+        _ = try KudosBackupService.restore(archive, into: context, defaults: defaults, mode: .merge)
+        #expect(try context.fetch(FetchDescriptor<Bookmark>()).map(\.id) == [ownID("1", shared)])
     }
 
     private func linkArchive(

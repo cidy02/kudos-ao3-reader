@@ -7,16 +7,33 @@ import SwiftData
 /// existed the same default id (T-691). A deletion recorded for that id then named all
 /// of them. An id shared by links to different addresses identifies none of them.
 enum BookmarkIdentity {
-    /// The id a link gets instead of a shared one. Derived, so every device and every
-    /// older archive that had the same shared id arrives at the same new one, and a
-    /// deletion recorded for it still travels. `copy` tells apart rows with one address.
-    static func ownID(for urlString: String, sharedID: UUID, copy: Int = 0) -> UUID {
-        let source = "bookmark|\(sharedID.uuidString.lowercased())|\(copy)|\(urlString)"
-        let digest = Array(SHA256.hash(data: Data(source.utf8)).prefix(16))
+    /// The id a link gets instead of a shared one. Derived, so every device and every older
+    /// archive that has the same link arrives at the same id, and a deletion of it travels.
+    ///
+    /// The first half comes from the shared id and the address. It says "one of the links
+    /// that shared this id here", whatever their title or date is now. The second half
+    /// comes from what the link holds, and `copy` counts only links equal in all of it. A
+    /// device where the title or date differs gets another id and misses the deletion. It
+    /// can never get the id of a different link. The date counts in whole seconds: an
+    /// archive does not keep more than milliseconds.
+    static func ownID(
+        for urlString: String, title: String, dateAdded: Date, sharedID: UUID, copy: Int = 0
+    ) -> UUID {
+        let group = "bookmark|\(sharedID.uuidString.lowercased())|\(urlString)"
+        let seconds = dateAdded.timeIntervalSince1970.rounded(.down)
+        let first = Array(SHA256.hash(data: Data(group.utf8)).prefix(8))
+        let link = "\(group)|\(seconds)|\(copy)|\(title)"
+        let second = Array(SHA256.hash(data: Data(link.utf8)).prefix(8))
         return UUID(uuid: (
-            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
-            digest[8], digest[9], digest[10], digest[11], digest[12], digest[13], digest[14], digest[15]
+            first[0], first[1], first[2], first[3], first[4], first[5], first[6], first[7],
+            second[0], second[1], second[2], second[3], second[4], second[5], second[6], second[7]
         ))
+    }
+
+    /// The first half of an id. Equal for two different ids only when both came from
+    /// `ownID`, for links that shared one id and one address.
+    static func group(of id: UUID) -> [UInt8] {
+        withUnsafeBytes(of: id.uuid) { Array($0.prefix(8)) }
     }
 
     /// Runs on every open, before anything else sees the library. All links of a group
@@ -28,12 +45,16 @@ enum BookmarkIdentity {
                 .filter { $0.value.count > 1 }
             guard !groups.isEmpty else { return }
             for (sharedID, links) in groups {
-                var copies: [String: Int] = [:]
-                // Not in fetch order: two devices must number one address the same way.
-                for link in links.sorted(by: { ($0.dateAdded, $0.title) < ($1.dateAdded, $1.title) }) {
-                    let copy = copies[link.urlString, default: 0]
-                    copies[link.urlString] = copy + 1
-                    link.id = ownID(for: link.urlString, sharedID: sharedID, copy: copy)
+                var used: Set<UUID> = []
+                for link in links {
+                    var copy = 0
+                    repeat {
+                        link.id = ownID(
+                            for: link.urlString, title: link.title, dateAdded: link.dateAdded,
+                            sharedID: sharedID, copy: copy
+                        )
+                        copy += 1
+                    } while !used.insert(link.id).inserted
                 }
             }
             try context.save()

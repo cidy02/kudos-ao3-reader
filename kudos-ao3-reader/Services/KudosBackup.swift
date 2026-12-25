@@ -4898,13 +4898,21 @@ enum KudosBackupService {
             archived: contents.manifest.bookmarks, existing: existingBookmarks
         )
         for bookmark in existingBookmarks where sharedBookmarkIDs.contains(bookmark.id) {
-            bookmark.id = BookmarkIdentity.ownID(for: bookmark.urlString, sharedID: bookmark.id)
+            bookmark.id = BookmarkIdentity.ownID(
+                for: bookmark.urlString, title: bookmark.title, dateAdded: bookmark.dateAdded,
+                sharedID: bookmark.id
+            )
         }
-        let localBookmarkIDs = Set(existingBookmarks.map(\.id))
+        let bookmarksByID = Dictionary(existingBookmarks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // Judged by the first half of the id: the title or date here may have changed since.
+        let bookmarkGroups = Set(existingBookmarks.map { BookmarkIdentity.group(of: $0.id) })
         var suppressedBookmarkIDsByURL: [String: UUID] = [:]
         for archived in contents.manifest.bookmarks {
-            let ownID = BookmarkIdentity.ownID(for: archived.urlString, sharedID: archived.id)
-            let wasShared = sharedBookmarkIDs.contains(archived.id) || localBookmarkIDs.contains(ownID)
+            let ownID = BookmarkIdentity.ownID(
+                for: archived.urlString, title: archived.title, dateAdded: archived.dateAdded, sharedID: archived.id
+            )
+            let wasShared = sharedBookmarkIDs.contains(archived.id)
+                || bookmarkGroups.contains(BookmarkIdentity.group(of: ownID))
                 || tombstones.bookmarkResolution(id: ownID, incomingModifiedAt: archived.dateAdded) != .noTombstone
             let archivedID = wasShared ? ownID : archived.id
             if mode != .replaceLibrary {
@@ -4920,7 +4928,10 @@ enum KudosBackupService {
                 }
             }
             let bookmark: Bookmark
-            if let existing = bookmarksByURL[archived.urlString] {
+            // The same link before another one at its address, which would take its title.
+            if let same = bookmarksByID[archivedID], same.urlString == archived.urlString {
+                bookmark = same
+            } else if let existing = bookmarksByURL[archived.urlString] {
                 bookmark = existing
             } else {
                 bookmark = Bookmark(title: archived.title, urlString: archived.urlString)
@@ -4946,7 +4957,11 @@ enum KudosBackupService {
             if case .suppressStaleData = tombstones.bookmarkResolution(
                 id: bookmark.id, incomingModifiedAt: bookmark.dateAdded
             ) { return .suppressStaleData }
-            guard let archivedID = suppressedBookmarkIDsByURL[bookmark.urlString] else { return .noTombstone }
+            // Not when both ids came from one shared id: then this is the other link there.
+            guard let archivedID = suppressedBookmarkIDsByURL[bookmark.urlString],
+                  archivedID == bookmark.id
+                  || BookmarkIdentity.group(of: archivedID) != BookmarkIdentity.group(of: bookmark.id)
+            else { return .noTombstone }
             return tombstones.bookmarkResolution(id: archivedID, incomingModifiedAt: bookmark.dateAdded)
         }
         if mode == .replaceLibrary {

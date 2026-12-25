@@ -1007,6 +1007,49 @@ extension LibraryStoreOpenerTests {
         #expect(numbered[0] == numbered[1])
     }
 
+    /// Codex's case: an older restore changed one link's date or title on the second device,
+    /// so the two links sort the other way round there. The first device deletes "Alpha".
+    @Test(arguments: [("Alpha", 300.0, 200.0), ("Zeta", 100.0, 100.0)])
+    func aDeletionNeverRemovesTheOtherLinkOnADeviceWithOtherValues(
+        title: String, seconds: Double, betaSeconds: Double
+    ) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "LibraryStoreOpenerTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let shared = UUID()
+        func device(_ name: String, _ alpha: (String, Double)) throws -> ModelContainer {
+            let storeURL = directory.appendingPathComponent("\(name).store")
+            try writeFixture(types: LibraryStoreOpener.modelTypes, at: storeURL) { context in
+                for (title, seconds) in [alpha, ("Beta", betaSeconds)] {
+                    let link = Kudos.Bookmark(title: title, urlString: "a")
+                    link.id = shared
+                    link.dateAdded = Date(timeIntervalSince1970: seconds)
+                    context.insert(link)
+                }
+            }
+            return try openedContainer(storeURL)
+        }
+        let first = try device("First", ("Alpha", 100))
+        let second = try device("Second", (title, seconds))
+        let deleted = try #require(try ModelContext(first).fetch(FetchDescriptor<Kudos.Bookmark>())
+            .first { $0.title == "Alpha" })
+        let key = TombstoneSigning.makePrivateKey()
+        #expect(TombstoneTrustStore.add(TombstoneSigning.publicKeyHex(of: key), defaults: defaults))
+        let deletion = SyncTombstone(
+            recordID: deleted.id, recordType: .bookmark, createdAt: Date(timeIntervalSince1970: 400)
+        )
+        TombstoneSigning.sign(deletion, key: key)
+        let contents = try KudosBackupService.makeContents(
+            works: [], bookmarks: [], fonts: [], readingQueues: [], tombstones: [deletion], defaults: defaults
+        )
+        let context = ModelContext(second)
+        _ = try KudosBackupService.restore(contents, into: context, defaults: defaults, mode: .merge)
+        // The changed link stays too: a missed deletion is the safe side.
+        #expect(Set(try context.fetch(FetchDescriptor<Kudos.Bookmark>()).map(\.title)) == [title, "Beta"])
+    }
+
     private func addMainSearch(_ name: String, at url: URL) throws -> Rescue.Row {
         var filters = LanguageEnumStoreSchema.Filters()
         filters.query = name
