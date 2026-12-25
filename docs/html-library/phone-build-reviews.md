@@ -1187,6 +1187,25 @@ EPUB Update falls back to HTML; Want to Read skips the EPUB's after-download ste
 card's failed Read leaves a record; bulk runs cost more requests; the rate-limit message
 says a minute for a two-minute hold.
 
+## Round 27 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 26 | 0 | 0 | 2 |
+| The five most-used paths on the phone | 0 | 1 | 2 |
+| macOS, iPad and visionOS | 0 | 2 (macOS reader) | 5 |
+| Want to Read and Keep offline | 0 | 1 | 7 |
+
+Fixed in 1ae8b4a: opening an HTML copy from Home marked its new chapters seen; waiting works
+in a live run read as stopped with Retry; runs paused for works already offline; the place
+after an Update that adds chapters; the chapter-link hold and restores; the macOS banner.
+
+Left: the macOS HTML reader keeps no place and ignores text settings (P1, macOS only, for the
+parity task); long lines on wide iPad and visionOS windows; visionOS large reader title;
+macOS VoiceOver announcements; an EPUB sent for an HTML-read work gives no notice; turning
+Keep offline off doesn't stop an add-to-queue run; queue runs don't stop after refusals in a
+row; Keep offline runs stop silently; "Needs restore" for a work never downloaded.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
