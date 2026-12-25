@@ -18,37 +18,52 @@ struct LinkedWorkLandingView: View {
     @State private var isNotFound = false
     @State private var needsLogin = false
     @State private var showingBrowser = false
+    @State private var pacingWait = AO3PacingWaitToken()
 
     var body: some View {
         AO3SeriesNavigationStack(path: $path, isPresented: { router.isPresentingLinkedWork }) {
-            Group {
-                if let localWork {
-                    WorkDetailView(work: localWork, linkedChapterID: chapterID)
-                } else if let summary {
-                    WorkDetailView(remote: summary, linkedChapterID: chapterID)
-                } else if needsLogin {
-                    ContentUnavailableView {
-                        Label("Log In to AO3", systemImage: "lock")
-                    } description: {
-                        Text(BrowseBoardCopy.restrictedWorkMessage)
-                    } actions: {
-                        Button("Log In to AO3") {
-                            router.requestLinkedWorkLogin(sessionGeneration: auth.sessionGeneration)
+            LoadingHandoff(
+                phase: LinkedWorkLandingLoad.phase(
+                    hasWork: localWork != nil,
+                    hasSummary: summary != nil,
+                    hasError: error != nil,
+                    needsLogin: needsLogin
+                ),
+                sectionName: "Work",
+                waitingOnAO3: pacingWait.isWaiting,
+                refreshWaiting: { pacingWait.refresh() },
+                skeleton: { WorkDetailSkeleton() },
+                content: {
+                    if let localWork {
+                        WorkDetailView(work: localWork, linkedChapterID: chapterID)
+                    } else if let summary {
+                        WorkDetailView(remote: summary, linkedChapterID: chapterID)
+                    }
+                },
+                failure: {
+                    if needsLogin {
+                        ContentUnavailableView {
+                            Label("Log In to AO3", systemImage: "lock")
+                        } description: {
+                            Text(BrowseBoardCopy.restrictedWorkMessage)
+                        } actions: {
+                            Button("Log In to AO3") {
+                                router.requestLinkedWorkLogin(sessionGeneration: auth.sessionGeneration)
+                            }
+                        }
+                    } else if let error {
+                        ContentUnavailableView {
+                            Label(isNotFound ? "Work Not Found" : "Couldn't Open Work",
+                                  systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(error)
+                        } actions: {
+                            Button("Retry") { Task { await load() } }
                         }
                     }
-                } else if let error {
-                    ContentUnavailableView {
-                        Label(isNotFound ? "Work Not Found" : "Couldn't Open Work",
-                              systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        Button("Retry") { Task { await load() } }
-                    }
-                } else {
-                    ProgressView("Opening work…")
-                }
-            }
+                },
+                empty: { EmptyView() }
+            )
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close", systemImage: "xmark") { dismiss() }
@@ -120,7 +135,9 @@ struct LinkedWorkLandingView: View {
         }
         if !Self.canFetchRemote(status: auth.status) { return }
         do {
-            let metadata = try await WorkMetadataRefresh.remoteMetadata(workID: workID, auth: auth)
+            let metadata = try await pacingWait.scoped {
+                try await WorkMetadataRefresh.remoteMetadata(workID: workID, auth: auth)
+            }
             guard !Task.isCancelled, router.pendingWorkLink?.id == workID,
                   router.pendingWorkLink?.chapterID == chapterID else { return }
             summary = metadata.summaryValue
@@ -144,5 +161,17 @@ struct LinkedWorkLandingView: View {
 
     static func requiresLogin(_ error: AO3Error, isLoggedIn: Bool) -> Bool {
         error == .authenticationRequired || (!isLoggedIn && error == .parse)
+    }
+}
+
+/// The landing's load, as the phase `LoadingHandoff` draws. A work or a summary
+/// wins over an error so a late failure flag cannot hide a page that arrived.
+enum LinkedWorkLandingLoad {
+    static func phase(
+        hasWork: Bool, hasSummary: Bool, hasError: Bool, needsLogin: Bool
+    ) -> LoadingHandoffPhase {
+        if hasWork || hasSummary { return .loaded }
+        if hasError || needsLogin { return .failed }
+        return .loading
     }
 }

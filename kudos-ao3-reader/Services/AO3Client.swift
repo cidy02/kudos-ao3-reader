@@ -294,6 +294,19 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         // `step.nextAllowed` is plannedStart + gap; the budget can only move the start later.
         nextAllowedRequestAt = budget.start.addingTimeInterval(minRequestInterval)
         do {
+            // Read-only. The task-local token is the screen that started this
+            // task. Screens that joined the same coalesced fetch are on the hub
+            // under `AO3PacingFetchKey`, and get a hold for this sleep only.
+            // The sleep is the same call as before.
+            let pacingToken = AO3PacingWaitScope.tokenID
+            let joined = AO3PacingWaitHub.shared.beginJoinedHolds(
+                key: AO3PacingFetchKey.current, excluding: pacingToken
+            )
+            AO3PacingWaitHub.shared.beginHold(pacingToken)
+            defer {
+                AO3PacingWaitHub.shared.endJoinedHolds(joined)
+                AO3PacingWaitHub.shared.endHold(pacingToken)
+            }
             try await paceSleep(wait)
             try Task.checkCancellation()
             // A request that waited here must not go out after another one met
@@ -446,8 +459,17 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         feature: AO3AutomatedFeature? = nil
     ) async throws -> (data: Data, finalURL: URL?) {
         try Self.rejectIfUntrusted(url)
+        // A screen that joins this URL's in-flight fetch never runs the closure
+        // below, so its token is not the one `pace()` reads off the task. The
+        // watch is how that screen's "Waiting on AO3…" line still lights.
+        let paceKey = url.absoluteString
+        let pacingToken = AO3PacingWaitScope.tokenID
+        if let pacingToken { AO3PacingWaitHub.shared.watch(paceKey, token: pacingToken) }
+        defer { if let pacingToken { AO3PacingWaitHub.shared.unwatch(paceKey, token: pacingToken) } }
         return try await coalescer.shared(url) { [self] in
-            try await performFetch(from: url, feature: feature)
+            try await AO3PacingFetchKey.$current.withValue(paceKey) {
+                try await performFetch(from: url, feature: feature)
+            }
         }
     }
 
@@ -1257,10 +1279,17 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         ) + "|retry=\(retryTransientFailures)"
         // Capture a let so the coalescer closure does not close over the mutable `var request`.
         let fetchRequest = request
+        // Same join as `fetchDataWithURL`. The key matches `authCoalescer`, so an
+        // anonymous fetch of this URL cannot light a signed-in screen.
+        let pacingToken = AO3PacingWaitScope.tokenID
+        if let pacingToken { AO3PacingWaitHub.shared.watch(key, token: pacingToken) }
+        defer { if let pacingToken { AO3PacingWaitHub.shared.unwatch(key, token: pacingToken) } }
         let (data, responseURL) = try await authCoalescer.shared(key) { [self] in
-            try await performAuthenticatedFetch(
-                for: fetchRequest, retryTransientFailures: retryTransientFailures
-            )
+            try await AO3PacingFetchKey.$current.withValue(key) {
+                try await performAuthenticatedFetch(
+                    for: fetchRequest, retryTransientFailures: retryTransientFailures
+                )
+            }
         }
         if Self.isLoginRedirect(path: responseURL?.path) {
             throw AO3Error.authenticationRequired
