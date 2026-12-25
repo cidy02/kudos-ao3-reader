@@ -163,9 +163,21 @@ extension View {
 /// Wireframe roughly matching `AO3WorkRow` / `WorkRow`: title, author, fandom,
 /// summary lines, and a stats row.
 struct AO3WorkRowSkeleton: View {
+    /// The real row's. `.fandomTop` (Search and Browse results) is measured against
+    /// that row at every text size; the others share the older, looser shape.
+    var presentation: AO3WorkRow.Presentation = .standard
+
     @AppStorage(WorkSymbolPlacement.storageKey) private var symbolPlacement: WorkSymbolPlacement = .defaultValue
 
     var body: some View {
+        if presentation == .fandomTop {
+            SearchWorkRowSkeleton()
+        } else {
+            plainRow
+        }
+    }
+
+    private var plainRow: some View {
         // Matches the plain work row: the 24 pt grid leads (or, Under the Title,
         // a row of four follows the title), then title, author, fandom, summary
         // and stats. The separator is the row's own.
