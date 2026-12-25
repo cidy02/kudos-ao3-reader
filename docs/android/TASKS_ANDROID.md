@@ -85,9 +85,9 @@ note and merge hunks (before 2026-12-20); **adv** means an independent adversari
 | A-054 | READ-13 Reader failure state | `claude/android-parity-read-13` | green (51419950744) | adv r1 LAND (6 P3) | 2 | ✅ |
 | A-055 | DATA-14 Account hub and More on AO3 copy | `claude/android-parity-data-14` | green (51413534506) | adv r1 LAND (3 P3) | 2 | ✅ |
 | A-056 | SHELL-14 Demo library reading history | `claude/android-parity-shell-14` | green (51412697629) | adv r1 LAND (3 P3) | 2 | ✅ |
-| A-057 | READ-14 Honest reader fonts | `claude/android-parity-read-14` | — | — | 2 | ⏳ |
-| A-058 | SHELL-13 External import result and file types | `claude/android-parity-shell-13` | — | — | 2 | ⏳ |
-| A-059 | WORK-6 Mute a commenter from Comments | `claude/android-parity-work-6` | — | — | 2 | ⏳ |
+| A-057 | READ-14 Honest reader fonts | `claude/android-parity-read-14` | green (51648651805) | adv r1 LAND (4 P3) | 2 | ✅ |
+| A-058 | SHELL-13 External import result and file types | `claude/android-parity-shell-13` | green (51684127000) | adv r1 FIX (P2) → r2 FIX (P3) → r3 FIX (P3) → r4 LAND | 2 | ✅ |
+| A-059 | WORK-6 Mute a commenter from Comments | `claude/android-parity-work-6` | green (51651537281) | adv r1 LAND (4 P3) | 2 | ✅ |
 
 Kokoro (KOKORO-G2P, KOKORO-ENGINE, KOKORO-JOIN) lives on `claude/android-parity-kokoro`, outside
 the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
@@ -123,6 +123,9 @@ the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
 | A-F20 | READ-13 | Never-downloaded work (reachable from the end card's Up next) gets the generic failure copy with no download hint; Rebuild re-enables before the reload starts, so a double tap can rebuild twice; Remove offline copy stays live during a rebuild; reader close after a rebuild can list the open book as a held copy (older race); in-app PDF preview not built; tests miss the openGeneration no-frame case. |
 | A-F21 | DATA-14 | Backup & Sync detail squeezes the title at 200% text (iOS stacks it); preview row's TalkBack action label probably lost; inbox time spoken in UTC; backup date pattern not locale-ordered; native Co-creator requests and Import works screens not ported; signed-out card copy differs; no test of the unread badge label. |
 | A-F22 | SHELL-14 | Changed affinity test no longer covers a demo with no sittings; demo works in Recently Deleted get no sittings (iOS seeds them); edge-day test doesn't pin slot days. |
+| A-F23 | READ-14 | Display sheet uses the page family as the font id for one frame (a tap then could store nyserif over palatino); no tests for Customize Theme's font tap or the view model's setter; orphaned doc comment in SettingsPages2; test cites the wrong iOS suite. Owner: bundling stand-in fonts (OFL or other) for the seven Apple fonts. |
+| A-F24 | SHELL-13 | onNewIntent offers without the receiving window, so a stopped window can show the same file's confirmation twice (N7); DOCX and RTF not advertised until the importer converts them; no SEND_MULTIPLE filter; raw write errors can still show from rebuild and AO3 downloads; KudosApp wiring of the result host untested. |
+| A-F25 | WORK-6 | Demo answers every confirm address with one fixture (wrong name in debug); comment parser searches the whole comment for the author link (iOS reads only the byline); no tests of the dialog buttons or the AppNavHost wiring; note wrong about rotation. Comments screen has no privacy boundary (iOS checks before Mute). |
 | A-F08 | Docs | `docs/KUDOSBACKUP_FORMAT.md` and `docs/SYNC_OPERATION_MATRIX.md` rows 37, 42–46 are out of date (shared docs). |
 
 ## Owner questions open

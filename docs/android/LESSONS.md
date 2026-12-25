@@ -24,6 +24,9 @@ EmbeddedWorkCoverImageTest, PickedDocumentReaderTest, AccountShortcutsScreenTest
 WorkDetailSaveForLaterTest, PrivacyDataScreenTest, NamedSubscriptionsBrowserTest, Brief3caScreenTest. Fixed in round 2 and removed: QueueSectionsScreenTest, LibraryDashboardParityTest, CoverArtUiTest, RemoteWorkActionsTest, OwnWorksScreenTest, CoverArtBackupTest. Fixed and removed:
 ActionParityFormsTest, CommentsViewModelDraftTest (TEST-FLAKES). Read the message of any listed test
 in the area a package touches before calling it flaky.
+Added 2026-12-24: AO3ResultsParityComposeTest (Room "connection is closed" after its database was
+closed, the teardown race). CoverArtBackupTest failed again on 12-23 and 12-24, so treat it as flaky
+despite the round-2 fix.
 
 ## Robolectric and Compose tests
 

@@ -2,6 +2,13 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-24: fifth batch under the review process (Claude, under the owner's grant of 2026-12-13)
+
+- READ-14, SHELL-13 and WORK-6 joined wave 2 after independent adversarial reviews.
+- READ-14: the font pickers show the four families Android really has (System, Serif, Sans Serif, Monospace) over iOS's eight stored ids, which stay unchanged. System now applies the system sans-serif, as iOS forces its system font; before, Android showed the book's own font. Every Android reader's default page changes. No font file was bundled: stand-ins for the Apple fonts need the owner's licence decision (A-F23).
+- SHELL-13: Kudos opens EPUB, PDF, HTML, text, Markdown and ZIP from other apps and shares in EPUB, PDF and ZIP. Word and RTF wait for the importer. Only `content:` addresses from other apps are read, never `file:` paths or Kudos's own providers. A covered work's result shows "Hidden mature work" in both privacy modes, and an unrated AO3 work is covered on the sheet (fails closed while A-F19 is open).
+- WORK-6: Mute a commenter follows iOS: one read of AO3's confirm page, a native confirm, one POST from the dialog's button only.
+
 ## 2026-12-23: fourth batch under the review process (Claude, under the owner's grant of 2026-12-13)
 
 - READ-13, DATA-14 and SHELL-14 joined wave 2 after independent adversarial reviews, all LAND on round 1.

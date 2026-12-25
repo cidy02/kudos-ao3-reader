@@ -284,3 +284,12 @@ P3s only, now rows A-F20 to A-F22. No textual conflicts in the merge.
 
 Combined run 51430524351 on 1d6bc9ff: **both jobs passed with no test failures**, lint 0 errors,
 release built. Third fully green combined run in a row.
+
+## Eleventh batch: READ-14, SHELL-13, WORK-6
+
+Cut from cabeab9f, each adversarially reviewed (`<ID>-REVIEW.md`; SHELL-13's file holds all four
+rounds). READ-14 and WORK-6 LAND on round 1. SHELL-13 FIX (P2: another app could make Kudos read its
+own private files through a `file:` path), then FIX (an encoded authority slipped past the new
+own-provider check; a sheet in another window blocked imports), then FIX (a stopped window still
+counted as on screen; one lock held across other apps' reads), then LAND. P3s are rows A-F23 to
+A-F25. One clean auto-merge in `SettingsPages2.kt`, no conflicts.
