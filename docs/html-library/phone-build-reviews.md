@@ -1121,6 +1121,29 @@ reinstall don't carry HTML copies or places, and only the export says so; a `<` 
 attribute refuses a download; the size cap is checked after the body is in memory; run
 merging copies strings; Larger Text stays enabled at the size cap.
 
+## Round 24 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of the switch to HTML | 0 | 0 | 5 |
+| The switch to HTML end to end | 0 | 2 | 5 |
+| Home and Library with HTML copies | 0 | 1 | 4 |
+| Long runs over many works | 0 | 4 | 6 |
+
+Fixed in 4d5a088: the switch's first place counts the EPUB's chapters and moves on to the
+first new chapter; download sizes count HTML copies; chapter bars measure the copy that
+opens; the availability sweep; series runs that AO3 stopped say so; queue downloads that
+leave works behind say how many; a remote bulk Download stopped by leaving the screen says
+so; download dates for EPUBs from the menu; the long-paragraph split.
+
+Left: a restore or Folder Sync after a switch brings the old EPUB back with its new
+chapters counted as seen (P1, HTML copies don't travel in this build); library bulk
+Download has no overall progress or Cancel (P1); a switched work's EPUB can't be opened;
+an Update that returns an EPUB on an HTML work; bulk Want to Read and Keep offline stop
+silently; waiting works read as stopped during a live run; a 429 on Retry blames sign-in;
+single-work queue paths are anonymous; the Stopped Reading sheet reads the EPUB place;
+the stored chapter count can trail the copy's.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
