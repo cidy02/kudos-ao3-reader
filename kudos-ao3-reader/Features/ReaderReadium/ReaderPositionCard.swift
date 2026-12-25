@@ -270,6 +270,7 @@ struct ReaderPositionCard: View {
         .accessibilityAddTraits(item.isOn ? [.isSelected] : [])
         // Fixed-size glyphs, as in the Duo group: the large content viewer stands in for Dynamic Type.
         .accessibilityShowsLargeContentViewer()
+        .readerSheetControl(ReaderSheetOrigin(itemID: item.id))
     }
 
     @ViewBuilder

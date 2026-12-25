@@ -39,7 +39,8 @@ struct BookReaderView: View {
     }
 
     var body: some View {
-        reader.keepScreenAwakeWhileReading()
+        reader.sheetOriginScope()
+            .keepScreenAwakeWhileReading()
             .accentTint(theme.effectiveTint, on: theme.readerChromeTheme)
             .onAppear {
                 guard !recordedSeriesView else { return }
@@ -292,6 +293,8 @@ struct ReadiumReaderView: View {
     /// `.sheet(isPresented: $showingWorkDetail)` below for why — not a push).
     @State private var showingWorkDetail = false
     @State private var workDetailPath = NavigationPath()
+    /// Where the controls stand that the sheets and the Duo panel grow out of.
+    @State private var sheetAnchors = ReaderSheetAnchors()
     /// `startsReadAloud` fires once per open, on the first settled location
     /// after `.ready` (not at `.ready`, where `currentLocator` is only the seed).
     @State private var autoStart = ReadAloudAutoStart()
@@ -345,8 +348,9 @@ struct ReadiumReaderView: View {
             // second while the first is still dismissing — setting both in the
             // same update simply drops the editor. Handing it off here runs it
             // once the panel is really gone.
-            .sheet(isPresented: readerPanelBinding, onDismiss: presentPendingNoteEditor) {
+            .sheet(isPresented: readerPanelBinding, onDismiss: readerPanelDismissed) {
                 readerSheet.workPrivacyBoundary(privacyTarget, close: { router.panel = .none })
+                    .sheetOriginDestination(sheetAnchors.panel)
             }
             .commentsSheet(
                 isPresented: $showingComments,
@@ -369,6 +373,8 @@ struct ReadiumReaderView: View {
                         .listen, for: work, playbackRate: ReaderSpeechPreferences.rateMultiplier
                     )
                 }
+                sheetAnchors.returnFocus(to: sheetAnchors.speech)
+                if !showingSpeechSettings { sheetAnchors.speech = nil }
             }) {
                 ReaderSpeechSettingsSheet(
                     characterTags: speechCastTags,
@@ -376,6 +382,7 @@ struct ReadiumReaderView: View {
                     workContext: pronunciationWorkContext
                 )
                 .workPrivacyBoundary(privacyTarget, close: { showingSpeechSettings = false })
+                .sheetOriginDestination(sheetAnchors.speech)
             }
             .sheet(item: $correctingPronunciation) { target in
                 ReaderPronunciationEditor(word: target.word, ipa: target.existing) { word, ipa in
@@ -414,13 +421,14 @@ struct ReadiumReaderView: View {
             // frozen the UI mid-transition (nav stack and status-bar ownership
             // fight). A sheet keeps the immersive reader underneath intact and
             // avoids Detail→Reader→Detail stack bloat.
-            .sheet(isPresented: $showingWorkDetail, onDismiss: { workDetailPath = NavigationPath() }) {
+            .sheet(isPresented: $showingWorkDetail, onDismiss: workDetailDismissed) {
                 AO3SeriesNavigationStack(path: $workDetailPath, isPresented: { showingWorkDetail }) {
                     WorkDetailView(work: work, remote: remote, openedFromReader: true)
                         .standaloneWorkDestinations()
                 }
                 .preferredColorScheme(readerPageColors.colorScheme)
                 .presentationDragIndicator(.visible)
+                .sheetOriginDestination(sheetAnchors.workDetail)
             }
             .onChange(of: book.isAtPublicationEnd) { _, atEnd in
                 if atEnd {
@@ -1437,13 +1445,18 @@ struct ReadiumReaderView: View {
                         .allowsHitTesting(!fanMenuOpen)
                 }
                 .overlay {
-                    duoSettingsScrimLayer.animation(ReaderChromeAutoHide.fade, value: showsDuoSettingsPanel)
+                    duoSettingsScrimLayer.motion(.grow, value: showsDuoSettingsPanel)
+                }
+                .onChange(of: showsDuoSettingsPanel) { _, shows in
+                    if !shows, router.panel == .none { sheetAnchors.returnFocus(to: .settings) }
                 }
                 .overlay(alignment: .top) { duoTopLayer }
                 .overlay {
-                    duoSettingsPanelLayer.animation(ReaderChromeAutoHide.fade, value: showsDuoSettingsPanel)
+                    duoSettingsPanelLayer.motion(.grow, value: showsDuoSettingsPanel)
                 }
                 .background(readerPageColors.background)
+                .coordinateSpace(.named(ReaderSheetAnchors.space))
+                .environment(\.readerSheetAnchors, sheetAnchors)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // `host.safeAreaRegions = []` (inside the peel host) only stops the
@@ -1456,6 +1469,7 @@ struct ReadiumReaderView: View {
         // bottom padding bug. This is the modifier the "peel host zeroes SwiftUI
         // safe regions" comments elsewhere assumed was already in effect.
         .ignoresSafeArea()
+        .overlay { ReaderSheetAnchorLayer(anchors: sheetAnchors) }
         .background {
             ReaderFoldProbe(bookPose: $bookPose, tabletopPose: $tabletopPose)
         }
@@ -1509,7 +1523,7 @@ struct ReadiumReaderView: View {
                         pills: fanPills, shareURL: shareURL, roundActions: fanRoundActions,
                         accentColor: themeManager.effectiveTint,
                         // The end card's Bookmark toggles the page bookmark when there is no AO3 page (`endCard(for:)`).
-                        endCardBookmarksPage: ao3WorkID == nil, workDetail: $showingWorkDetail,
+                        endCardBookmarksPage: ao3WorkID == nil, workDetail: workDetailFromMore,
                         accessibilityHidden: !chromeVisible
                     ),
                     reduceMotion: reduceMotion,
@@ -1880,7 +1894,7 @@ struct ReadiumReaderView: View {
             onSeekHoldEnd: { handleSpeechSeekHoldEnd() },
             // Empty areas of the bar show chrome, as tapping the page does.
             onBackgroundTap: { book.setChromeHidden(false) },
-            onOpenSettings: { showingSpeechSettings = true }
+            onOpenSettings: { openSpeechSettings(from: .speech) }
         )
     }
 
@@ -2079,7 +2093,7 @@ struct ReadiumReaderView: View {
         }
         // Keep settings reachable before playback; the mini-player's waveform
         // only exists after a session starts.
-        .withSettingsAction { showingSpeechSettings = true })
+        .withSettingsAction { openSpeechSettings(from: .more) })
         let rotationLocked = orientationLock.isLocked
         actions.append(ReaderFanRoundAction(
             id: "rotationLock",
@@ -2402,6 +2416,47 @@ extension ReadiumReaderView {
             get: { base.wrappedValue && !panelShowsDisplay() },
             set: { if !$0, !panelShowsDisplay() { base.wrappedValue = false } }
         )
+    }
+
+    // MARK: What the sheets grow out of
+
+    /// Opens a reader panel out of the control that asked. A panel already up keeps its origin:
+    /// changing it would rebuild the sheet.
+    private func openPanel(_ panel: AppRouter.Panel, from origin: ReaderSheetOrigin) {
+        if !readerPanelBinding.wrappedValue { sheetAnchors.panel = sheetAnchors.placed(origin) }
+        router.panel = panel
+    }
+
+    private func openSpeechSettings(from origin: ReaderSheetOrigin) {
+        if !showingSpeechSettings { sheetAnchors.speech = sheetAnchors.placed(origin) }
+        showingSpeechSettings = true
+    }
+
+    /// Work Details from More: the sheet grows out of •••.
+    private var workDetailFromMore: Binding<Bool> {
+        Binding(
+            get: { showingWorkDetail },
+            set: { shows in
+                if shows, !showingWorkDetail { sheetAnchors.workDetail = sheetAnchors.placed(.more) }
+                showingWorkDetail = shows
+            }
+        )
+    }
+
+    private func readerPanelDismissed() {
+        // Opened again before the last one had gone: the new sheet's origin stays.
+        if !readerPanelBinding.wrappedValue {
+            if pendingNoteAfterPanelDismiss == nil { sheetAnchors.returnFocus(to: sheetAnchors.panel) }
+            sheetAnchors.panel = nil
+        }
+        presentPendingNoteEditor()
+    }
+
+    private func workDetailDismissed() {
+        workDetailPath = NavigationPath()
+        guard !showingWorkDetail else { return }
+        sheetAnchors.returnFocus(to: sheetAnchors.workDetail)
+        sheetAnchors.workDetail = nil
     }
 
     // MARK: Contents sheet helpers
@@ -2805,11 +2860,11 @@ extension ReadiumReaderView {
         var pills: [ReaderFanMenuPill] = [
             ReaderFanMenuPill(id: "contents", title: contentsPillTitle, systemImage: "list.bullet") {
                 contentsSegment = .chapters
-                router.panel = .readerChapters
+                openPanel(.readerChapters, from: .more)
             },
             ReaderFanMenuPill(id: "bookmarks", title: bookmarksPillTitle, systemImage: "bookmark") {
                 contentsSegment = .bookmarks
-                router.panel = .readerChapters
+                openPanel(.readerChapters, from: .more)
             },
             ReaderFanMenuPill(
                 id: "find", title: "Find in Work", systemImage: "magnifyingglass",
@@ -2818,7 +2873,7 @@ extension ReadiumReaderView {
                 // box that can never return anything.
                 isEnabled: ReaderSearchModel.isSearchable(book.publication)
             ) {
-                router.panel = .readerFind
+                openPanel(.readerFind, from: .more)
             }
         ]
         if ao3WorkID != nil {
@@ -2836,7 +2891,7 @@ extension ReadiumReaderView {
             })
         }
         pills.append(ReaderFanMenuPill(id: "settings", title: "Themes & Settings", systemImage: "textformat.size") {
-            router.panel = .readerDisplay
+            openPanel(.readerDisplay, from: .more)
         })
         return pills
     }
@@ -2922,7 +2977,11 @@ extension ReadiumReaderView {
         if let contents = pills.first(where: { $0.id == "contents" }) {
             items.append(ReaderDuoGroupItem(
                 id: contents.id, accessibilityLabel: contents.title, systemImage: contents.systemImage,
-                isOn: router.panel == .readerChapters, action: contents.action
+                isOn: router.panel == .readerChapters,
+                action: {
+                    contentsSegment = .chapters
+                    openPanel(.readerChapters, from: .contents)
+                }
             ))
         }
         let actions = fanRoundActions
@@ -3062,6 +3121,11 @@ extension ReadiumReaderView {
     /// does not reflow the text.
     @ViewBuilder
     private var duoSettingsPanelLayer: some View {
+        // The card and its contents are two layers: closing, the contents go first.
+        if showsDuoSettingsPanel, let placement = duoSettingsPanelPlacement {
+            ReaderDuoSettingsPanelCard(placement: placement, fill: themeManager.appTheme.cardBackdrop)
+                .transition(duoPanelTransition(.card, placement: placement))
+        }
         if showsDuoSettingsPanel, let placement = duoSettingsPanelPlacement {
             ReaderDuoSettingsPanel(placement: placement, onClose: { router.panel = .none }) {
                 // No NavigationStack here: inside the pushed reader one takes over the
@@ -3070,12 +3134,26 @@ extension ReadiumReaderView {
                     panelDone: { router.panel = .none },
                     twoPageSpreadApplies: chromeLayout.allowsTwoPageSpread
                 )
-                .background(themeManager.appTheme.cardBackdrop)
                 .accentTint(themeManager.effectiveTint, on: themeManager.readerChromeTheme)
                 .environment(\.colorScheme, readerPageColors.colorScheme)
             }
-            .transition(.opacity)
+            .transition(duoPanelTransition(.contents, placement: placement))
         }
+    }
+
+    private func duoPanelTransition(
+        _ layer: ReaderPanelGrowTransition.Layer, placement: ReaderDuoSettingsPanelPlacement
+    ) -> ReaderPanelGrowTransition {
+        let size = book.pageBoxGeometry.size
+        let panel = CGRect(
+            x: placement.leading(in: size.width, layoutDirection: layoutDirection), y: placement.top,
+            width: placement.width, height: placement.height
+        )
+        return ReaderPanelGrowTransition(
+            layer: layer,
+            points: .resolve(control: sheetAnchors.frames[.settings], panel: panel, container: size),
+            reduceMotion: reduceMotion
+        )
     }
 
     @ViewBuilder

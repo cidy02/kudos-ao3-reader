@@ -195,6 +195,7 @@ struct ReaderFanMenu: View {
             Label("More", systemImage: "ellipsis")
         }
         .accessibilityHidden(isAccessibilityHidden)
+        .readerSheetControl(.more)
         .tint(Color.primary)
         // The rail's menu opens upward from low on the screen; keep the board's
         // order (top row first) instead of the system's mirrored one.
@@ -294,6 +295,14 @@ struct ReaderPhoneFanMenu: View {
                     .accessibilityHidden(true)
             }
         }
+        // Where ••• stands, open or folded: the sheet a pill opens grows out of it.
+        .overlay(alignment: .topTrailing) {
+            Color.clear
+                .frame(width: 44, height: 44)
+                .readerSheetAnchor(.more)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private var container: some View {
@@ -370,7 +379,9 @@ struct ReaderPhoneFanMenu: View {
         // Ink that reads on the app colour, light or dark (a custom accent can be pale).
         let glyphColor: Color = action.isEmphasized
             ? ThemeManager.label(on: menu.accentColor) : (action.isEnabled ? .primary : Color.primary.opacity(0.45))
-        return LongPressableRoundAction(action: action) {
+        // The fan folds as the settings sheet starts, as it does for a pill.
+        let settings = action.settingsAction.map { open in { close(); open() } }
+        return LongPressableRoundAction(action: action, settings: settings) {
             roundActionGlyph(action, color: glyphColor)
                 .frame(width: widths.round, height: Self.roundActionHeight)
                 .contentShape(.capsule)
@@ -390,7 +401,7 @@ struct ReaderPhoneFanMenu: View {
         // VoiceOver cannot long-press: Read Aloud's settings are a custom action too. Offered
         // even while Read Aloud can't start, since a missing voice is when they are needed.
         .accessibilityActions {
-            if let settings = action.settingsAction {
+            if let settings {
                 Button("Read Aloud Settings", action: settings)
             }
         }
@@ -426,6 +437,7 @@ struct ReaderPhoneFanMenu: View {
         .glassEffectID(Self.rootGlassID, in: glassNamespace)
         .accessibilityLabel("More")
         .accessibilityShowsLargeContentViewer { Label("More", systemImage: "ellipsis") }
+        .readerSheetFocus(.more)
     }
 
     /// A gently damped spring, shared by open and close so both directions match.
@@ -454,6 +466,8 @@ struct ReaderPhoneFanMenu: View {
     /// flag could latch and eat the next real tap.
     private struct LongPressableRoundAction<Content: View>: View {
         let action: ReaderFanRoundAction
+        /// The hold's action, or nil for a button that has none.
+        let settings: (() -> Void)?
         @ViewBuilder var content: () -> Content
         @State private var longPressedAt: Date?
 
@@ -471,7 +485,7 @@ struct ReaderPhoneFanMenu: View {
             .buttonStyle(.plain)
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.4).onEnded { _ in
-                    guard let settings = action.settingsAction else { return }
+                    guard let settings else { return }
                     longPressedAt = Date()
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     settings()
