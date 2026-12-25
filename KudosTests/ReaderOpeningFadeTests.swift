@@ -4,7 +4,9 @@ import Testing
 
 @MainActor
 struct ReaderOpeningFadeTests {
-    @Test func theReaderOpensOnTheSkeletonHandoffClock() {
+    /// Only the value. That both readers use it, for page and position controls together, is
+    /// checked by eye in the simulator.
+    @Test func theOpeningFadeLastsAsLongAsTheSkeletonHandoff() {
         #expect(ReaderOpeningFade.duration(reduceMotion: false) == 0.180)
         #expect(ReaderOpeningFade.duration(reduceMotion: true) == 0.150)
     }
