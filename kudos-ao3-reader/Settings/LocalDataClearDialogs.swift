@@ -64,7 +64,7 @@ struct LocalDataClearDialogs: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(AO3HTMLLibraryGate.isEnabled
+                Text(AO3HTMLLibraryStore.mentionsHTMLCopies
                     ? "Removes the EPUB copies of works you've finished reading and didn't download, "
                         + "favourite or queue. If you open one again, AO3 may send it as HTML, which "
                         + "shows no highlights and has no Read Aloud yet. HTML downloads stay."

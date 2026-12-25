@@ -42,6 +42,8 @@ struct HTMLReaderView: View {
     /// Opened at a chapter link: the saved place stays until the reader moves, as the
     /// EPUB reader keeps it, so a glance at a linked chapter doesn't replace it.
     @State private var holdsSavedPlace = false
+    /// Where the linked chapter opened: moving away from it releases the hold.
+    @State private var heldFrom = 0.0
     @State private var fontScale: Double = HTMLReaderView.storedFontScale()
     // The app's Reading settings, as the EPUB reader uses them.
     @AppStorage("readerFontPt") private var fontSizePt: Double = ReaderTextStyle.defaultFontSizePt
@@ -132,7 +134,10 @@ struct HTMLReaderView: View {
                 currentFraction: fraction,
                 restoreFraction: restoreFraction,
                 onScroll: {
-                    if holdsSavedPlace, abs($0 - fraction) > 0.02 { holdsSavedPlace = false }
+                    // Only the reader's own scrolling: a restore reports the place it set.
+                    if holdsSavedPlace, restoreFraction == nil, abs($0 - heldFrom) > 0.02 {
+                        holdsSavedPlace = false
+                    }
                     fraction = $0
                     noteReading()
                 },
@@ -315,7 +320,9 @@ struct HTMLReaderView: View {
             showPart(part + 1, at: 0)
         } else {
             // Next from the last chapter's end (into the Afterword) is reaching the end.
-            if let sections, isOnLastPart(sections), place.endArmed || fraction >= 0.9 {
+            // Armed (not a reread) and read to near its end: a tap past an unread last
+            // chapter doesn't finish the work.
+            if let sections, isOnLastPart(sections), place.endArmed, fraction >= 0.9 {
                 noteEndIfReached(sections, movingPastEnd: true)
             }
             go(to: index + 1)
@@ -572,6 +579,7 @@ struct HTMLReaderView: View {
             fraction = place.fraction
             restoreFraction = fraction
             holdsSavedPlace = linked != nil
+            heldFrom = fraction
             sectionParts = loadedParts
             sections = loaded
             if opensContents { showingContents = true }

@@ -55,7 +55,7 @@ struct SettingsDownloadsPage: View {
                     + "if no copy is stored. Keep works you read keeps every work you open "
                     + "downloaded; when it's off, finishing a work removes its copy unless you "
                     + "downloaded, favorited, or queued it."
-                    + (AO3HTMLLibraryGate.isEnabled ? " HTML downloads stay until you delete the work." : ""))
+                    + (AO3HTMLLibraryStore.mentionsHTMLCopies ? " HTML downloads stay until you delete the work." : ""))
             }
             Section {
                 Toggle("Show zero counts", isOn: $showsZeroStats).accentFill()

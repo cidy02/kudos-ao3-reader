@@ -62,7 +62,8 @@ enum AO3HTMLLibraryStore {
     }
 
     static func hasReadableHTML(for work: SavedWork) -> Bool {
-        AO3HTMLLibraryGate.isEnabled && FileManager.default.fileExists(atPath: htmlURL(for: work).path)
+        // The in-memory index first: most works have no copy, and lists ask for every row.
+        hasCopy(forWorkID: work.id) && FileManager.default.fileExists(atPath: htmlURL(for: work).path)
     }
 
     // MARK: Copy index
@@ -89,6 +90,9 @@ enum AO3HTMLLibraryStore {
         if indexedCopies == nil { indexedCopies = scanCopies() }
         return indexedCopies?.isEmpty == false
     }
+
+    /// Whether text about HTML copies applies: some are here, or AO3 is sending them.
+    @MainActor static var mentionsHTMLCopies: Bool { hasAnyCopy || AO3DownloadPlan.epubLikelyRefused }
 
     nonisolated private static func setIndexed(_ id: UUID, _ present: Bool) {
         indexLock.lock()

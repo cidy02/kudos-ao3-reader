@@ -662,7 +662,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// EPUB and an HTML copy (owner, Dec 25). Each copy keeps its own place.
     @ViewBuilder var copyChoiceMenu: some View {
         let _ = copyChoiceRevision
-        if AO3HTMLLibraryGate.isEnabled, !isWorkConcealed, let work = localWork,
+        // Not over an open reader: Read there goes back to the copy already open.
+        if AO3HTMLLibraryGate.isEnabled, !isWorkConcealed, !openedFromReader, let work = localWork,
            work.hasEPUB, FileManager.default.fileExists(atPath: work.fileURL.path),
            AO3HTMLLibraryStore.hasReadableHTML(for: work) {
             let opensHTML = AO3HTMLLibraryStore.opensHTML(forWorkID: work.id)
@@ -1226,7 +1227,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     var statusFooter: String {
         guard let work = localWork else {
-            if AO3HTMLLibraryGate.isEnabled {
+            if AO3HTMLLibraryStore.mentionsHTMLCopies {
                 return "Reading keeps a copy on your device. An HTML copy stays until you delete the work; "
                     + "an EPUB copy is removed after you finish unless you download, favorite, or queue it."
             }
