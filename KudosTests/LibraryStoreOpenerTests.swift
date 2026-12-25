@@ -463,3 +463,217 @@ struct LibraryStoreOpenerTests {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
+
+/// Stores an older Kudos wrote with a column this schema lacks. The shapes are in
+/// `RetiredStoreSchemas.swift`. Deleting a `retiredColumns` row in the opener fails
+/// the test of the shape that had the column.
+extension LibraryStoreOpenerTests {
+    @Test func isDeletedStoreOpensAndKeepsTheLibrary() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        // The whole schema d808a5e38's parent passed to ModelContainer.
+        try writeFixture(types: [
+            IsDeletedStoreSchema.SavedWork.self, IsDeletedStoreSchema.Tag.self, Kudos.Bookmark.self,
+            CustomFont.self, IsDeletedStoreSchema.WorkCollection.self, IsDeletedStoreSchema.ReadingQueue.self,
+            IsDeletedStoreSchema.ReadingQueueMembership.self, LanguageEnumStoreSchema.SavedSearch.self,
+            SyncTombstone.self
+        ], at: storeURL) { context in
+            let work = IsDeletedStoreSchema.SavedWork(title: "Kept", author: "A")
+            work.wordCount = 1234
+            let tag = IsDeletedStoreSchema.Tag(name: "T")
+            let shelf = IsDeletedStoreSchema.WorkCollection(name: "Shelf")
+            let queue = IsDeletedStoreSchema.ReadingQueue(name: "Queue")
+            context.insert(work)
+            context.insert(tag)
+            context.insert(shelf)
+            context.insert(queue)
+            work.tags = [tag]
+            work.collections = [shelf]
+            context.insert(IsDeletedStoreSchema.ReadingQueueMembership(queue: queue, work: work, note: "N"))
+        }
+        for table in ["ZSAVEDWORK", "ZWORKCOLLECTION", "ZREADINGQUEUE", "ZREADINGQUEUEMEMBERSHIP"] {
+            try expectColumn("ZISDELETED", type: "INTEGER", in: table, at: storeURL)
+        }
+        try expectIncompatible(storeURL)
+        let context = try ModelContext(openedContainer(storeURL))
+        let work = try #require(try context.fetch(FetchDescriptor<SavedWork>()).first)
+        #expect(work.title == "Kept")
+        #expect(work.wordCount == 1234)
+        #expect(work.tags.map(\.name) == ["T"])
+        #expect(work.collections.map(\.name) == ["Shelf"])
+        #expect(work.queueMemberships.map(\.note) == ["N"])
+        #expect(work.queueMemberships.first?.queue?.name == "Queue")
+    }
+
+    @Test func languageEnumStoreWithNoSavedSearchOpens() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeFixture(types: [LanguageEnumStoreSchema.SavedSearch.self, Kudos.Bookmark.self], at: storeURL) {
+            $0.insert(Kudos.Bookmark(title: "Kept", urlString: "u"))
+        }
+        try expectColumn("ZLANGUAGE", type: "VARCHAR", in: "ZSAVEDSEARCH", at: storeURL)
+        try expectColumn("ZID", type: "BLOB", in: "ZSAVEDSEARCH", at: storeURL)
+        try expectIncompatible(storeURL)
+        let context = try ModelContext(openedContainer(storeURL))
+        #expect(try context.fetch(FetchDescriptor<Kudos.Bookmark>()).map(\.title) == ["Kept"])
+    }
+
+    @Test func languageTitleOnlyStoreWithNoSavedSearchOpens() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeFixture(types: [LanguageTitleOnlyStoreSchema.SavedSearch.self, Kudos.Bookmark.self], at: storeURL) {
+            $0.insert(Kudos.Bookmark(title: "Kept", urlString: "u"))
+        }
+        try expectIncompatible(storeURL)
+        let context = try ModelContext(openedContainer(storeURL))
+        #expect(try context.fetch(FetchDescriptor<Kudos.Bookmark>()).map(\.title) == ["Kept"])
+    }
+
+    /// KNOWN LIMIT, not a wish. Before 5f0717763 `filters` had no `title`, and Core
+    /// Data cannot fill that mandatory column for a row that exists, so SwiftData
+    /// throws. The app before T-677 trapped here. The store must stay unchanged until
+    /// a real migration exists; when one does, this test should fail and be replaced.
+    @Test func searchesSavedBeforeFilterTitleCannotMigrateAndKeepBytes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let enumURL = directory.appendingPathComponent("Enum.store")
+        try writeFixture(types: [LanguageEnumStoreSchema.SavedSearch.self], at: enumURL) {
+            var filters = LanguageEnumStoreSchema.Filters()
+            filters.query = "slow burn"
+            filters.language = .french
+            $0.insert(LanguageEnumStoreSchema.SavedSearch(name: "Mine", filters: filters))
+        }
+        try expectRefusedUnchanged(enumURL, in: directory)
+        let titleURL = directory.appendingPathComponent("TitleOnly.store")
+        try writeFixture(types: [LanguageTitleOnlyStoreSchema.SavedSearch.self], at: titleURL) {
+            var filters = LanguageTitleOnlyStoreSchema.Filters()
+            filters.query = "slow burn"
+            $0.insert(LanguageTitleOnlyStoreSchema.SavedSearch(name: "Mine", filters: filters))
+        }
+        try expectRefusedUnchanged(titleURL, in: directory)
+    }
+
+    /// `true` is 67850e414, whose encoder left the language title NULL.
+    @Test(arguments: [false, true])
+    func languageTitleStoreOpensAndKeepsTheSearch(titleIsNull: Bool) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeLanguageTitleStore(at: storeURL)
+        if titleIsNull {
+            try execute("UPDATE ZSAVEDSEARCH SET ZTITLE1 = NULL", at: storeURL)
+        }
+        try expectColumn("ZTITLE1", type: "VARCHAR", in: "ZSAVEDSEARCH", at: storeURL)
+        try expectIncompatible(storeURL)
+        try expectSavedSearch(in: openedContainer(storeURL))
+    }
+
+    @Test func fandomUnionStoreOpensAndKeepsTheSearch() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeFixture(types: [FandomUnionStoreSchema.SavedSearch.self], at: storeURL) {
+            var filters = FandomUnionStoreSchema.Filters()
+            filters.query = "slow burn"
+            filters.title = "Lights"
+            filters.rating = .teen
+            filters.warnings = [.violence]
+            filters.language = AO3SearchFilters.Language(id: "fr")
+            $0.insert(FandomUnionStoreSchema.SavedSearch(name: "Mine", filters: filters))
+        }
+        try expectColumn("ZFANDOMUNION", type: "BLOB", in: "ZSAVEDSEARCH", at: storeURL)
+        try expectIncompatible(storeURL)
+        try expectSavedSearch(in: openedContainer(storeURL))
+    }
+
+    /// The same store opens without the added column
+    /// (`languageTitleStoreOpensAndKeepsTheSearch`). An unknown name, a retired name
+    /// with another type, and a retired name on another table are all a newer Kudos.
+    @Test(arguments: [
+        "ALTER TABLE ZSAVEDSEARCH ADD COLUMN ZUNKNOWN VARCHAR",
+        "ALTER TABLE ZSAVEDSEARCH ADD COLUMN ZFANDOMUNION VARCHAR",
+        "ALTER TABLE ZBOOKMARK ADD COLUMN ZFANDOMUNION BLOB"
+    ])
+    func columnThatIsNotRetiredIsRefusedWithBytesUnchanged(sql: String) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeLanguageTitleStore(at: storeURL)
+        try execute(sql, at: storeURL)
+        try expectIncompatible(storeURL)
+        try expectRefusedUnchanged(storeURL, in: directory)
+    }
+
+    /// The T-536 lane's event table never landed. Its `postedDate` was text, which
+    /// Core Data cannot turn into today's date, so its columns are not `retiredColumns`.
+    @Test func unlandedChapterEventStoreIsRefusedWithBytesUnchanged() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeFixture(types: [UnlandedChapterEventStoreSchema.ChapterUpdateEvent.self], at: storeURL) {
+            $0.insert(UnlandedChapterEventStoreSchema.ChapterUpdateEvent(postedDate: "2026-11-21"))
+        }
+        try expectRefusedUnchanged(storeURL, in: directory)
+    }
+
+    private func writeLanguageTitleStore(at url: URL) throws {
+        try writeFixture(types: [LanguageTitleStoreSchema.SavedSearch.self, Kudos.Bookmark.self], at: url) {
+            var filters = LanguageTitleStoreSchema.Filters()
+            filters.query = "slow burn"
+            filters.title = "Lights"
+            filters.rating = .teen
+            filters.warnings = [.violence]
+            filters.language = .init(id: "fr", title: "Français")
+            $0.insert(LanguageTitleStoreSchema.SavedSearch(name: "Mine", filters: filters))
+        }
+    }
+
+    private func expectSavedSearch(in container: ModelContainer) throws {
+        let context = ModelContext(container)
+        let searches = try context.fetch(FetchDescriptor<SavedSearch>())
+        #expect(searches.map(\.name) == ["Mine"])
+        let filters = try #require(searches.first?.filters)
+        #expect(filters.query == "slow burn")
+        #expect(filters.title == "Lights")
+        #expect(filters.rating == .teen)
+        #expect(filters.warnings == [.violence])
+        #expect(filters.language.id == "fr")
+    }
+
+    private func openedContainer(_ url: URL) throws -> ModelContainer {
+        guard case .opened(let container) = MyApp.openLaunchStore(storeURL: url) else {
+            throw StoreFixtureError("refused a store an older Kudos wrote")
+        }
+        return container
+    }
+
+    private func expectRefusedUnchanged(_ url: URL, in directory: URL) throws {
+        let before = try digest(directory)
+        let outcome = MyApp.openLaunchStore(storeURL: url)
+        let after = try digest(directory)
+        #expect(before == after)
+        if case .opened = outcome {
+            Issue.record("opened \(url.lastPathComponent)")
+        }
+    }
+
+    private func expectColumn(_ name: String, type: String, in table: String, at url: URL) throws {
+        let db = try openSQLite(url)
+        defer { sqlite3_close(db) }
+        let types = try sqliteTextColumn(
+            db, "SELECT type FROM pragma_table_info('\(table)') WHERE name = '\(name)'"
+        )
+        #expect(types == [type], "\(table).\(name)")
+    }
+
+    private func execute(_ sql: String, at url: URL) throws {
+        let db = try openSQLite(url)
+        defer { sqlite3_close(db) }
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+            throw StoreFixtureError(String(cString: sqlite3_errmsg(db)))
+        }
+    }
+}

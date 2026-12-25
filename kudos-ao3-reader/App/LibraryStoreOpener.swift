@@ -140,7 +140,8 @@ enum LibraryStoreOpener {
         }
         // Same names, different hashes. An added column is still a newer store:
         // lightweight migration drops it. Compare a copy with this schema, and
-        // migrate that copy only when every table and column is already here.
+        // migrate that copy only when every table and column is already here or
+        // is one an older Kudos is known to have written.
         return !copyKeepsRows(copyURL, in: directory)
     }
 
@@ -193,7 +194,7 @@ enum LibraryStoreOpener {
     /// opens the live store.
     private static func copyKeepsRows(_ copyURL: URL, in directory: URL) -> Bool {
         // A table or column this schema lacks would be dropped by the migration
-        // below. Refuse before that.
+        // below. Refuse before that, unless an older Kudos is what wrote it.
         if storeAddsStructure(copyURL, in: directory) {
             return false
         }
@@ -207,8 +208,37 @@ enum LibraryStoreOpener {
         return true
     }
 
+    nonisolated private struct RetiredColumn: Hashable {
+        var table: String
+        var name: String
+        var type: String
+    }
+
+    /// Every column an older Kudos wrote that this schema lacks or types
+    /// differently. The names are Core Data's own, read from stores written with
+    /// the old shapes (`RetiredStoreSchemas.swift` in KudosTests). Match all three
+    /// fields: anything else unknown was written by a newer Kudos. Add a row
+    /// whenever a stored property is removed, renamed or retyped.
+    private static let retiredColumns: Set<RetiredColumn> = [
+        // `isDeleted`, 56adb3a38 to d808a5e38. Now `isPendingDeletion`.
+        RetiredColumn(table: "ZSAVEDWORK", name: "ZISDELETED", type: "INTEGER"),
+        RetiredColumn(table: "ZWORKCOLLECTION", name: "ZISDELETED", type: "INTEGER"),
+        RetiredColumn(table: "ZREADINGQUEUE", name: "ZISDELETED", type: "INTEGER"),
+        RetiredColumn(table: "ZREADINGQUEUEMEMBERSHIP", name: "ZISDELETED", type: "INTEGER"),
+        // `filters.language` as a raw String enum, bfd6b3d67 to 0c71a7307. With no
+        // `Language.id` column, ZID was the search's own UUID. Today that is ZID1,
+        // and ZID is the language code.
+        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZLANGUAGE", type: "VARCHAR"),
+        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZID", type: "BLOB"),
+        // `filters.language.title`, 5f0717763 to c3f1b5667.
+        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZTITLE1", type: "VARCHAR"),
+        // `filters.fandomUnion`, ad4685c4e to dc9374309.
+        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZFANDOMUNION", type: "BLOB")
+    ]
+
     /// True when `copyURL` has an entity table or column that an empty store of
-    /// this schema does not, or a shared column whose declared type differs.
+    /// this schema does not, or a shared column whose declared type differs,
+    /// unless it is one of `retiredColumns`.
     /// Unreadable sqlite is treated as newer so the live file stays closed.
     private static func storeAddsStructure(_ copyURL: URL, in directory: URL) -> Bool {
         let referenceURL = directory.appendingPathComponent("Reference.store")
@@ -226,9 +256,9 @@ enum LibraryStoreOpener {
             for column in referenceColumns {
                 referenceTypes[column.name] = column.type
             }
-            for column in columns {
-                guard let referenceType = referenceTypes[column.name] else { return true }
-                if referenceType != column.type { return true }
+            for column in columns where referenceTypes[column.name] != column.type {
+                let found = RetiredColumn(table: table, name: column.name, type: column.type)
+                if !retiredColumns.contains(found) { return true }
             }
         }
         return false
