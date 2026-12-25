@@ -263,6 +263,9 @@ private nonisolated struct UserEPUBInspection {
     let package: EPUBPackageInspection
     let extracted: ExtractedAO3EPUBMetadata
     let chapterAnalysis: AO3EPUBChapterWordCounter.Analysis?
+    /// Story chapters as `EPUBDocument.storyChapterLengths` finds them, which is what
+    /// the chapter bars measure. Nil when the chapters couldn't be measured.
+    var storyChapterCount: Int?
 
     var metadata: EPUBMetadata {
         package.metadata
@@ -296,13 +299,14 @@ private nonisolated struct UserEPUBInspection {
         firstNonEmpty(extracted.updatedDate, metadata.updatedDate)
     }
 
-    /// Story chapters, counted the way the chapter bars count them: front matter
-    /// (a converted PDF's "Preface", a title page) is left out. The spine count
-    /// included it, so an import without AO3's own chapter figure read one chapter
-    /// more than the bars measured, and the mismatch drew every bar one height.
-    /// Falls back to the spine count when the chapters couldn't be measured.
+    /// Story chapters, counted by the same function the chapter bars measure with, so
+    /// the two always agree: front matter (a converted PDF's "Preface", a title page)
+    /// is left out. The spine count included it, so an import without AO3's own
+    /// chapter figure read one chapter more than the bars measured, and the mismatch
+    /// drew every bar one height. Falls back to the spine count when the chapters
+    /// couldn't be measured.
     var localChapterCount: Int {
-        let measured = chapterAnalysis?.chapterWordCounts.count ?? 0
+        let measured = storyChapterCount ?? 0
         return measured > 0 ? measured : package.readableItemCount
     }
 
@@ -313,7 +317,10 @@ private nonisolated struct UserEPUBInspection {
             epubURL: url,
             language: extracted.groups.language.isEmpty ? package.metadata.language : extracted.groups.language
         )
-        return Self(package: package, extracted: extracted, chapterAnalysis: analysis)
+        let storyChapters = (try? EPUBDocument.storyChapterLengths(ofEPUBAt: url))?.words.count
+        return Self(
+            package: package, extracted: extracted, chapterAnalysis: analysis, storyChapterCount: storyChapters
+        )
     }
 
     private func firstNonEmpty(_ first: String, _ second: String) -> String {

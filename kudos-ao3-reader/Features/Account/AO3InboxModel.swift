@@ -723,9 +723,13 @@ final class AO3InboxModel {
                 guard isCurrent(expected, auth) else { return false }
                 stoppedMetadataRevision = metadataRevision
                 return false
-            } catch {
+            } catch AO3Error.parse {
                 // An unreadable search page: the per-work loop covers these works.
                 return true
+            } catch {
+                // A server error or no connection: work pages would meet the same
+                // answer, so none go out behind it. The next pass asks again.
+                return false
             }
         }
         return true

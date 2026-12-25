@@ -88,6 +88,18 @@ struct AO3InboxBatchMetadataTests {
         #expect(await log.singles.isEmpty)
     }
 
+    @Test func aServerErrorFromTheSearchSendsNoWorkPages() async {
+        let auth = await signedIn()
+        let log = InboxLookupLog()
+        let model = makeModel(log: log, searchable: [], searchError: AO3Error.server(status: 502))
+        model.syncAuthenticationContext(auth: auth)
+
+        await model.enrichVisibleWorkContexts(workIDs: [331, 332], seededContexts: [:], auth: auth)
+
+        #expect(await log.batches.count == 1)
+        #expect(await log.singles.isEmpty)
+    }
+
     @Test func anUnreadableSearchFallsBackToWorkPages() async {
         let auth = await signedIn()
         let log = InboxLookupLog()

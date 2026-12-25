@@ -48,6 +48,23 @@ private final class WorkIDSearchStubProtocol: URLProtocol, @unchecked Sendable {
 }
 
 /// Records what the enricher asked AO3 for, and answers from a fixed table.
+/// Holds a stubbed search until the test opens it.
+private actor SearchGate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters = []
+    }
+}
+
 private actor LookupLog {
     private(set) var searches: [[Int]] = []
     private(set) var workFetches: [Int] = []
@@ -144,7 +161,8 @@ struct AO3SparseWorkEnricherBatchTests {
 
     @Test func rowsAskingTogetherShareOneSearch() async {
         let log = LookupLog()
-        let enricher = makeEnricher(log: log, searchable: [21, 22, 23], window: .milliseconds(80))
+        // A wide window, so all three rows join before it closes even on a busy host.
+        let enricher = makeEnricher(log: log, searchable: [21, 22, 23], window: .milliseconds(500))
 
         async let first = enricher.enrich(Self.sparse(21))
         async let second = enricher.enrich(Self.sparse(22))
@@ -223,6 +241,53 @@ struct AO3SparseWorkEnricherBatchTests {
         await enricher.prefetch((201...230).map(Self.sparse))
         // The first 20 stopped; the next 10 were never asked for.
         #expect(await log.searches.map(\.count) == [20])
+    }
+
+    @Test func aServerErrorLeavesRowsSparseWithoutPerWorkPages() async {
+        let log = LookupLog()
+        let enricher = makeEnricher(log: log, searchable: [], searchError: AO3Error.server(status: 502))
+        let rows = (71...72).map(Self.sparse)
+
+        await enricher.prefetch(rows)
+        for row in rows {
+            #expect(await enricher.enrich(row) == nil)
+        }
+        #expect(await log.searches.count == 1)
+        #expect(await log.workFetches.isEmpty)
+
+        // Not a pause: the next appearance asks again.
+        await enricher.prefetch(rows)
+        #expect(await log.searches.count == 2)
+    }
+
+    @Test func aLookupStillGatheringWhenAnotherStopsSendsNothing() async {
+        let log = LookupLog()
+        let gate = SearchGate()
+        let enricher = AO3SparseWorkEnricher(
+            searchByIDs: { ids in
+                await log.search(ids)
+                await gate.wait()
+                throw AO3Error.forbidden
+            },
+            fetchWork: { id in
+                await log.fetch(id)
+                return Self.full(id)
+            },
+            gatherWindow: .milliseconds(200),
+            now: { Date() }
+        )
+
+        let first = Task { await enricher.prefetch([Self.sparse(91), Self.sparse(92)]) }
+        while await log.searches.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+        // The first search is out; a second page of rows starts gathering behind it.
+        let second = Task { await enricher.prefetch([Self.sparse(93), Self.sparse(94)]) }
+        try? await Task.sleep(for: .milliseconds(20))
+        await gate.open()
+        await first.value
+        await second.value
+
+        #expect(await log.searches.count == 1)
+        #expect(await log.workFetches.isEmpty)
     }
 
     @Test func anUnreadableSearchPageFallsBackPerWork() async {

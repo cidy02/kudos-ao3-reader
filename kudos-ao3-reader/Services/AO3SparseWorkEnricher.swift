@@ -105,6 +105,10 @@ actor AO3SparseWorkEnricher {
     /// Which lookup each waiting or searching id belongs to. The task's value is
     /// the ids whose search stopped on a fatal error and must not fall back.
     private var lookupFor: [Int: Task<Set<Int>, Never>] = [:]
+    /// Ids a finished lookup did not return, until their own page fetch starts. A row
+    /// that asks for one in between goes straight to that fetch (or waits for it)
+    /// instead of joining a second search.
+    private var awaitingFallback: Set<Int> = []
 
     /// A fuller version of `work`, or nil if there is nothing to add or the fetch
     /// failed. Returns immediately for a work that already has its metadata.
@@ -116,11 +120,14 @@ actor AO3SparseWorkEnricher {
 
         // Join (or start) a batched id lookup, unless a work-page fetch for this
         // work is already running.
-        if inFlight[work.id] == nil {
+        if inFlight[work.id] == nil, !awaitingFallback.contains(work.id) {
             let lookup = lookupFor[work.id] ?? join([work])
             let stopped = await lookup.value
             if let cached = enriched[work.id] { return cached }
-            if stopped.contains(work.id) || failed.contains(work.id) || isPaused { return nil }
+            if stopped.contains(work.id) || failed.contains(work.id) || isPaused {
+                awaitingFallback.remove(work.id)
+                return nil
+            }
         }
 
         // Await someone else's fetch, then fall through to the *same* merge and
@@ -132,6 +139,7 @@ actor AO3SparseWorkEnricher {
             return enriched[work.id]
         }
 
+        awaitingFallback.remove(work.id)
         let fetchWork = fetchWork
         let task = Task<AO3WorkSummary?, Never> {
             do {
@@ -172,6 +180,7 @@ actor AO3SparseWorkEnricher {
             Self.isSparse(work) && work.id > 0 && seen.insert(work.id).inserted
                 && enriched[work.id] == nil && !failed.contains(work.id)
                 && inFlight[work.id] == nil && lookupFor[work.id] == nil
+                && !awaitingFallback.contains(work.id)
         }
         // Nothing new, or paused: answer at once with nothing stopped. `enrich`
         // checks the pause itself.
@@ -205,7 +214,10 @@ actor AO3SparseWorkEnricher {
         defer { for work in works { lookupFor[work.id] = nil } }
 
         // A lone work: its own page costs the same one request and never misses.
-        guard works.count > 1 else { return [] }
+        guard works.count > 1 else {
+            awaitingFallback.formUnion(works.map(\.id))
+            return []
+        }
 
         let listing = Dictionary(works.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ids = works.map(\.id)
@@ -215,6 +227,12 @@ actor AO3SparseWorkEnricher {
         }
         var stopped = Set<Int>()
         for (index, chunk) in chunks.enumerated() {
+            // Another lookup may have met a stop while this one waited out its
+            // gathering window: send nothing behind it.
+            if isPaused {
+                for rest in chunks[index...] { stopped.formUnion(rest) }
+                break
+            }
             do {
                 let results = try await searchByIDs(chunk)
                 let asked = Set(chunk)
@@ -225,6 +243,7 @@ actor AO3SparseWorkEnricher {
                 }
             } catch {
                 Log.network.notice(
+                    // swiftlint:disable:next line_length
                     "Work id lookup for \(chunk.count, privacy: .public) works failed: \(error.localizedDescription, privacy: .public)"
                 )
                 if Self.stopsFallback(error) {
@@ -236,10 +255,14 @@ actor AO3SparseWorkEnricher {
                     }
                     break
                 }
-                // Anything else (an unreadable page, a server hiccup): these works
-                // fall back to their own pages.
+                if case AO3Error.parse = error { continue } // An unreadable page: own pages.
+                // A server error or no connection: work pages would meet the same
+                // answer. Nothing more goes out now; the next appearance asks again.
+                for rest in chunks[index...] { stopped.formUnion(rest) }
+                break
             }
         }
+        awaitingFallback.formUnion(ids.filter { enriched[$0] == nil && !stopped.contains($0) })
         return stopped
     }
 

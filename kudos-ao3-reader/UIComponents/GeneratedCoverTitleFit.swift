@@ -42,8 +42,10 @@ enum GeneratedCoverTitleFit {
         let room = columnWidth * safety
         var size = designedSize
         for word in breakableWords(in: text) {
-            // Width at 1 pt, then solve size * unit + tracking * characters <= room.
-            let unit = width(of: word, size: 1, style: style)
+            // Width per point, measured at the designed size and not rounded (rounding
+            // a tiny measurement up would shrink covers that already fit), then solve
+            // size * unit + tracking * characters <= room.
+            let unit = rawWidth(of: word, size: designedSize, style: style) / designedSize
             guard unit > 0 else { continue }
             let trackingWidth = tracking * CGFloat(word.count)
             let fits = (room - trackingWidth) / unit
@@ -55,12 +57,21 @@ enum GeneratedCoverTitleFit {
     }
 
     /// The pieces a line can break between: words split at white space, and after a
-    /// hyphen, dash or slash, which Core Text also breaks after.
+    /// hyphen, dash or slash, which Core Text also breaks after. Scripts written
+    /// without spaces (Chinese, Japanese, Thai and their neighbours) break between
+    /// characters, so each of their characters is a piece of its own; treating a
+    /// whole title as one word would shrink it for nothing.
     static func breakableWords(in text: String) -> [String] {
         var pieces: [String] = []
         for word in text.split(whereSeparator: \.isWhitespace) {
             var current = ""
             for character in word {
+                if breaksAround(character) {
+                    if !current.isEmpty { pieces.append(current) }
+                    pieces.append(String(character))
+                    current = ""
+                    continue
+                }
                 current.append(character)
                 if "-\u{2010}\u{2013}\u{2014}/".contains(character) {
                     pieces.append(current)
@@ -72,11 +83,37 @@ enum GeneratedCoverTitleFit {
         return pieces
     }
 
+    /// Characters of scripts that line-break between characters rather than at spaces.
+    private static func breaksAround(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first?.value else { return false }
+        switch scalar {
+        case 0x0E00...0x0EFF, // Thai, Lao
+             0x1000...0x109F, // Myanmar
+             0x1780...0x17FF, // Khmer
+             0x2E80...0x2FFF, // CJK radicals
+             0x3000...0x303F, // CJK punctuation
+             0x3040...0x30FF, // Hiragana, Katakana
+             0x3100...0x31FF, // Bopomofo, Katakana extensions
+             0x3400...0x4DBF, // CJK extension A
+             0x4E00...0x9FFF, // CJK unified ideographs
+             0xF900...0xFAFF, // CJK compatibility ideographs
+             0xFF00...0xFFEF, // Full-width forms
+             0x20000...0x3FFFF: // CJK extensions B and later
+            return true
+        default:
+            return false
+        }
+    }
+
     /// The width of `word` in the cover's title font for `style` at `size` points:
     /// 2 is bold sans, 1 semibold serif italic, anything else semibold serif.
     static func width(of word: String, size: CGFloat, style: Int) -> CGFloat {
+        ceil(rawWidth(of: word, size: size, style: style))
+    }
+
+    private static func rawWidth(of word: String, size: CGFloat, style: Int) -> CGFloat {
         let font = titleFont(size: size, style: style)
-        return ceil((word as NSString).size(withAttributes: [.font: font]).width)
+        return (word as NSString).size(withAttributes: [.font: font]).width
     }
 
     private static let cache: NSCache<NSString, NSNumber> = {
@@ -91,8 +128,14 @@ enum GeneratedCoverTitleFit {
         guard style != 2 else { return base }
         var descriptor = base.fontDescriptor
         if let serif = descriptor.withDesign(.serif) { descriptor = serif }
-        if style == 1, let italic = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitItalic)) {
-            descriptor = italic
+        if style == 1 {
+            // `withSymbolicTraits` can drop the semibold weight (weight isn't a symbolic
+            // trait), which would measure a narrower font than SwiftUI draws. Set the
+            // italic trait and the weight together instead.
+            var traits = descriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any] ?? [:]
+            traits[.symbolic] = descriptor.symbolicTraits.union(.traitItalic).rawValue
+            traits[.weight] = UIFont.Weight.semibold.rawValue
+            descriptor = descriptor.addingAttributes([.traits: traits])
         }
         return UIFont(descriptor: descriptor, size: size)
     }

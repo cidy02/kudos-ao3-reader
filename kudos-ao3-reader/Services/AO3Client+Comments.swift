@@ -109,7 +109,7 @@ extension AO3Client {
         var result = AO3CommentsPage(currentPage: page, totalPages: page)
         result.workAuthorIdentities = try parseCommentsWorkAuthors(doc)
         result.workAuthors = result.workAuthorIdentities.map(\.displayName)
-        result.workContext = parseCommentsWorkContext(html)
+        result.workContext = parseCommentsWorkContext(doc)
 
         guard let placeholder = try doc.select("#comments_placeholder").first() else {
             throw AO3Error.parse
@@ -138,10 +138,17 @@ extension AO3Client {
     /// from the same response instead of a second request for the work page. Only
     /// read when the block is present; a page without it (a standalone thread, a
     /// changed layout) returns nil and the caller's existing fallback applies.
-    static func parseCommentsWorkContext(_ html: String) -> AO3CommentsWorkContext? {
-        guard html.contains("work meta group"),
-              let metadata = try? parseWorkMetadata(from: html)
+    /// Reuses the page already parsed for the comments: only the work header (the
+    /// meta block and the preface) is handed to the work-page parser, so a long
+    /// `view_full_work` page is not parsed a second time in full.
+    static func parseCommentsWorkContext(_ doc: Document) -> AO3CommentsWorkContext? {
+        guard let meta = try? doc.select("dl.work.meta").first(),
+              let metaHTML = try? meta.outerHtml()
         else { return nil }
+        let prefaceHTML = (try? doc.select("#workskin .preface, .preface.group").first()?.outerHtml()) ?? ""
+        let header = "<html><body><div id=\"main\">\(metaHTML)<div id=\"workskin\">"
+            + "\(prefaceHTML)</div></div></body></html>"
+        guard let metadata = try? parseWorkMetadata(from: header) else { return nil }
         let context = AO3CommentsWorkContext(metadata: metadata)
         let hasSummary = !context.fandoms.isEmpty || !context.rating.isEmpty || !context.chapters.isEmpty
         return hasSummary ? context : nil

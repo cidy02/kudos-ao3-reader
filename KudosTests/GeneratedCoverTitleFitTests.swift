@@ -55,6 +55,31 @@ struct GeneratedCoverTitleFitTests {
         #expect(GeneratedCoverTitleFit.breakableWords(in: "   ").isEmpty)
     }
 
+    /// A word that already fits keeps the designed size exactly: the measurement is
+    /// not rounded up at a tiny size first, which shrank covers that fit.
+    @Test func aWordThatJustFitsIsNotShrunk() {
+        for style in 0...2 {
+            let word = style == 2 ? "LANTERNS" : "Lanterns"
+            let fitted = GeneratedCoverTitleFit.width(of: word, size: 22, style: style)
+            let column = fitted / GeneratedCoverTitleFit.safety + 0.5
+            let size = GeneratedCoverTitleFit.fontSize(
+                title: "Lanterns", designedSize: 22, style: style, columnWidth: column
+            )
+            #expect(size == 22, "style \(style)")
+        }
+    }
+
+    /// Titles written without spaces break between characters, so they are not shrunk
+    /// as one long word.
+    @Test func scriptsWithoutSpacesBreakBetweenCharacters() {
+        #expect(GeneratedCoverTitleFit.breakableWords(in: "灯台の夜") == ["灯", "台", "の", "夜"])
+        #expect(GeneratedCoverTitleFit.breakableWords(in: "Night 灯台") == ["Night", "灯", "台"])
+        let size = GeneratedCoverTitleFit.fontSize(
+            title: "灯台守の長い夜と小さな舟", designedSize: 22, style: 1, columnWidth: 90
+        )
+        #expect(size == 22)
+    }
+
     @Test func degenerateInputsKeepTheDesignedSize() {
         #expect(GeneratedCoverTitleFit.fontSize(title: "", designedSize: 15, style: 1, columnWidth: 90) == 15)
         #expect(GeneratedCoverTitleFit.fontSize(title: "Anything", designedSize: 15, style: 1, columnWidth: 0) == 15)
