@@ -120,6 +120,31 @@ struct KudosHeartTests {
         #expect(saves == 0)
     }
 
+    /// A failed kudos stops saying so after a while, but that never ends the retry that replaced it.
+    @Test func aFailureClearsItselfButNotTheRetryAfterIt() async {
+        let auth = await signedInAuth()
+        let write = HeldWrite(), ledger = KudosLedger(failureLifetime: .milliseconds(50))
+        let model = model(write, ledger)
+        func phase() -> KudosPhase { model.kudosPhase(workID: 42, auth: auth, saved: false) }
+        func fail(_ count: Int) async {
+            await write.waitUntilSent(count)
+            write.answer(.failure(AO3WriteError.rejected("AO3 is busy.")))
+            await model.waitForCurrentTask()
+        }
+
+        model.giveKudos(workID: 42, auth: auth)
+        await fail(1)
+        #expect(phase().failureMessage != nil)
+        model.giveKudos(workID: 42, auth: auth)
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(phase() == .pending)
+
+        await fail(2)
+        #expect(phase().failureMessage != nil)
+        for _ in 0 ..< 200 where phase() != .notGiven { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(phase() == .notGiven)
+    }
+
     private func savedWork(id: Int) throws -> (work: SavedWork, container: ModelContainer) {
         let schema = Schema([SavedWork.self, Tag.self, WorkCollection.self, ChapterUpdateEvent.self])
         let container = try ModelContainer(

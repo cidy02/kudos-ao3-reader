@@ -46,6 +46,8 @@ final class KudosLedger {
     static let shared = KudosLedger()
 
     private struct Entry {
+        /// Tells a retry's entry from the failed one it replaced.
+        let id: Int
         let generation: Int
         let account: String?
         var phase: KudosPhase = .pending
@@ -60,6 +62,13 @@ final class KudosLedger {
     private var entries: [Int: Entry] = [:]
     /// The last count a screen showed, so a confirmation knows what to add one to.
     @ObservationIgnored private var shownCounts: [Int: Int] = [:]
+    @ObservationIgnored private var lastEntryID = 0
+    /// How long a failed kudos keeps saying so before its heart goes back to plain.
+    private let failureLifetime: Duration
+
+    init(failureLifetime: Duration = .seconds(15)) {
+        self.failureLifetime = failureLifetime
+    }
 
     /// A pending or failed heart belongs to the sign-in that sent it and a given one to its
     /// account, so signing out or switching never shows someone else's.
@@ -74,8 +83,10 @@ final class KudosLedger {
     /// False when there is nothing to send: one is on its way, or already given.
     func begin(workID: Int, auth: AO3AuthService) -> Bool {
         guard !phase(workID: workID, auth: auth).isFilled else { return false }
+        lastEntryID += 1
         entries[workID] = Entry(
-            generation: auth.sessionGeneration, account: auth.username, countBefore: shownCounts[workID]
+            id: lastEntryID, generation: auth.sessionGeneration, account: auth.username,
+            countBefore: shownCounts[workID]
         )
         return true
     }
@@ -87,8 +98,17 @@ final class KudosLedger {
         }
     }
 
+    /// The failure shows on every screen for a while, then the heart is plain again.
     func fail(workID: Int, generation: Int, message: String) {
+        guard let id = entries[workID]?.id else { return }
         update(workID, generation) { $0.phase = .failed(message) }
+        let lifetime = failureLifetime
+        Task {
+            try? await Task.sleep(for: lifetime)
+            guard let entry = self.entries[workID], entry.id == id,
+                  entry.phase.failureMessage != nil else { return }
+            self.entries[workID] = nil
+        }
     }
 
     /// Ends a request that finished without an answer (cancelled, or the session went away).

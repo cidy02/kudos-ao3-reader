@@ -43,8 +43,12 @@ nonisolated enum ReaderChapterScrub {
 
     // MARK: Snap points
 
-    /// How near the chapter's start or end (as a share of the track) the thumb is drawn to it.
-    static let endMagnet = 0.025
+    /// How near the chapter's start or end (as a share of the track) the thumb is drawn to it:
+    /// never past the first or last page's own half-step, so in a long chapter the pages beside
+    /// an end can still be stopped on.
+    static func endMagnet(pageCount: Int) -> Double {
+        min(0.025, 0.5 / Double(max(1, pageCount - 1)))
+    }
 
     /// The places the thumb settles on. The bar spans the current chapter only, so the
     /// chapter's own start and end are the only chapter boundaries on it.
@@ -61,9 +65,10 @@ nonisolated enum ReaderChapterScrub {
         guard pageCount > 1 else { return value }
         let page = page(sliderValue: value, pageCount: pageCount)
         let start = origin?.clamped01
+        let magnet = endMagnet(pageCount: pageCount)
         if let start, page == self.page(sliderValue: start, pageCount: pageCount) { return start }
-        if page == 1 || (value <= endMagnet && (start ?? 1) > endMagnet) { return 0 }
-        if page == pageCount || (value >= 1 - endMagnet && (start ?? 0) < 1 - endMagnet) { return 1 }
+        if page == 1 || (value < magnet && (start ?? 1) > magnet) { return 0 }
+        if page == pageCount || (value > 1 - magnet && (start ?? 0) < 1 - magnet) { return 1 }
         return value
     }
 

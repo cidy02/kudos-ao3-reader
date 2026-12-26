@@ -63,8 +63,8 @@ struct ReaderChapterScrubTests {
         func settled(_ value: Double, from origin: Double?) -> Double {
             ReaderChapterScrub.settled(value: value, origin: origin, pageCount: 101)
         }
-        #expect(settled(0.02, from: 0.5) == 0)
-        #expect(settled(0.98, from: 0.5) == 1)
+        #expect(settled(0.004, from: 0.5) == 0)
+        #expect(settled(0.996, from: 0.5) == 1)
         #expect(settled(0.03, from: 0.5) == 0.03)
         #expect(settled(0.733, from: 0.5) == 0.733)
         // The starting page still wins, and one that stands by an end keeps its neighbours reachable.
@@ -72,6 +72,19 @@ struct ReaderChapterScrubTests {
         #expect(settled(0.01, from: 0) == 0.01)
         #expect(settled(0.01, from: 0.02) == 0.01)
         #expect(settled(0.99, from: 1) == 0.99)
+    }
+
+    /// In a long chapter the end magnet reaches no further than the first and last pages, so a
+    /// drag can still stop on page 2 and on the page before the last.
+    @Test(arguments: [61, 101, 400]) func pagesBesideTheEndsStayReachable(pageCount: Int) {
+        let step = 1 / Double(pageCount - 1)
+        for page in [2, 3, pageCount - 2, pageCount - 1] {
+            let value = Double(page - 1) * step
+            let settled = ReaderChapterScrub.settled(value: value, origin: 0.5, pageCount: pageCount)
+            #expect(ReaderChapterScrub.page(sliderValue: settled, pageCount: pageCount) == page)
+        }
+        #expect(ReaderChapterScrub.settled(value: step * 0.4, origin: 0.5, pageCount: pageCount) == 0)
+        #expect(ReaderChapterScrub.settled(value: 1 - step * 0.4, origin: 0.5, pageCount: pageCount) == 1)
     }
 
     @Test func aSnapPointTicksOnceOnArrival() {

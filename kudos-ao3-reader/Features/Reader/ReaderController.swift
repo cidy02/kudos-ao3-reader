@@ -181,13 +181,21 @@ extension ReaderController: WKNavigationDelegate {
         webView.evaluateJavaScript("true") { [weak self] _, _ in self?.hasLaidOutPage = true }
     }
 
-    /// A chapter that cannot load must not leave the skeleton up for good.
-    func webView(_: WKWebView, didFail _: WKNavigation!, withError _: Error) {
-        hasLaidOutPage = true
+    /// A chapter that cannot load must not leave the skeleton up for good. A load that was only
+    /// cancelled or replaced by the next one is no failure: that next load lifts it.
+    func webView(_: WKWebView, didFail _: WKNavigation!, withError error: Error) {
+        if !Self.isInterruptedLoad(error) { hasLaidOutPage = true }
     }
 
-    func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError _: Error) {
-        hasLaidOutPage = true
+    func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
+        if !Self.isInterruptedLoad(error) { hasLaidOutPage = true }
+    }
+
+    /// NSURLErrorCancelled, or WebKit's 102 "frame load interrupted".
+    static func isInterruptedLoad(_ error: Error) -> Bool {
+        let error = error as NSError
+        return (error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled)
+            || (error.domain == "WebKitErrorDomain" && error.code == 102)
     }
 
     /// Web links in EPUB content (AO3 work/author/tag pages, external sites) should
