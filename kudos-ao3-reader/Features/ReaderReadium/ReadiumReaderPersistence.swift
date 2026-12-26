@@ -145,7 +145,17 @@ enum ReadiumReaderPersistence {
             )
             FolderSyncService.markDirty()
         }
-        ReaderEndOfWorkFacts.applyPublicationEnd(to: work, at: now)
+        // Phone test build: an EPUB that ends before chapters an HTML copy of this work
+        // holds isn't the end of the work, so it doesn't move the work to Finished.
+        let epubChapters = sections.filter { $0.kind == .chapter }.count
+        let htmlCopyHasMore = AO3HTMLLibraryGate.isEnabled
+            && ReaderChapterEndFacts.isCopyBehind(
+                postedChapters: work.postedChapterCount, epubStoryChapters: epubChapters
+            )
+            && AO3HTMLLibraryStore.hasReadableHTML(for: work)
+        if !htmlCopyHasMore {
+            ReaderEndOfWorkFacts.applyPublicationEnd(to: work, at: now)
+        }
         try? modelContext.save()
     }
 

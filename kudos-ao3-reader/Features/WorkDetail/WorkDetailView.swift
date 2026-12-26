@@ -1923,7 +1923,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     if cameAsHTML, !wasHTML, AO3HTMLLibraryStore.opensHTML(forWorkID: workID) {
                         toastCenter?.showNotice(
                             "New chapters saved. AO3 sent them as HTML, so Read opens the HTML copy now. "
-                                + "For highlights and Read Aloud, choose the EPUB under Opens."
+                                + "The EPUB copy under Opens keeps your highlights but not the new chapters."
                         )
                     } else if cameAsHTML {
                         toastCenter?.showNotice(

@@ -1621,6 +1621,12 @@ struct ReadiumReaderView: View {
         return ao3Actions.knownSubscribed(workID: ao3WorkID, generation: auth.sessionGeneration)
     }
 
+    /// Phone test build: this EPUB stops short and an HTML copy holds the chapters
+    /// it lacks, so even a complete work ends here as "End of this copy".
+    private var htmlCopyHasMore: Bool {
+        AO3HTMLLibraryGate.isEnabled && copyBehindAO3 && AO3HTMLLibraryStore.hasReadableHTML(for: work)
+    }
+
     /// AO3 has posted more chapters than the loaded EPUB holds.
     private var copyBehindAO3: Bool {
         ReaderChapterEndFacts.isCopyBehind(
@@ -1651,7 +1657,7 @@ struct ReadiumReaderView: View {
         let bookmarkEnabled = ao3WorkID != nil ? !ao3Actions.isWorking : currentReadingPosition != nil
         return ReaderEndCard(
             title: work.title,
-            isComplete: work.isComplete,
+            isComplete: work.isComplete && !htmlCopyHasMore,
             log: endCardLog,
             isFinished: work.isFinished,
             showsAO3Actions: ao3WorkID != nil,
@@ -1669,7 +1675,7 @@ struct ReadiumReaderView: View {
                 updated: work.dateUpdated,
                 copyBehind: copyBehindAO3
             ),
-            copyBehind: !work.isComplete && copyBehindAO3,
+            copyBehind: (!work.isComplete || htmlCopyHasMore) && copyBehindAO3,
             maxHeight: verticalSizeClass == .compact ? 260 : 520,
             offersSubscribe: !work.isComplete,
             isSubscribed: knownSubscribedState == true,
