@@ -1510,6 +1510,8 @@ struct HomeNewChapterRow: View {
     var onSelect: (() -> Void)?
     var onEnriched: ((AO3WorkSummary) -> Void)?
 
+    static let barSlotHeight: CGFloat = 16
+
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(PrivacyGate.self) private var gate
     @Environment(DownloadQueue.self) private var downloads
@@ -1770,12 +1772,14 @@ struct HomeNewChapterRow: View {
                     rowSymbols(.row)
                 }
 
+                // The slot keeps its height with no bars, so a row whose bars arrive
+                // later (or never) is as tall as its skeleton and does not move.
                 ChapterBars(
                     layout: chapterBarLayout,
                     scale: .row,
-                    height: 16
+                    height: Self.barSlotHeight
                 )
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: Self.barSlotHeight, alignment: .leading)
 
                 Text(dynamicTypeSize.isAccessibilitySize
                     ? AccessibilitySoftBreak.opportunities(in: metaText)

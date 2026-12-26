@@ -55,11 +55,6 @@ struct HomeTabHandoffTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(placement.rawValue, forKey: WorkSymbolPlacement.storageKey)
-        // Short enough for one line at the largest text size.
-        let work = SavedWork(title: "Salt", author: "Wren")
-        work.rating = "General Audiences"
-        fixture.container.mainContext.insert(work)
-
         func height(_ view: some View) -> CGFloat {
             UIHostingController(rootView: fixture.root(
                 hosting: view.fixedSize(horizontal: false, vertical: true)
@@ -68,10 +63,21 @@ struct HomeTabHandoffTests {
             ))
             .sizeThatFits(in: CGSize(width: 393, height: 10_000)).height
         }
-        let row = height(HomeNewChapterRow(work: work))
         let skeleton = height(HomeUpdateRowSkeleton())
         #expect(skeleton > 0)
-        #expect(abs(skeleton - row) <= 1, "\(size), \(placement): \(skeleton) against \(row)")
+        // No chapters (a subscription not looked up yet) and a Library work with bars.
+        for chapters in ["", "2/3"] {
+            // Short enough for one line at the largest text size.
+            let work = SavedWork(title: "Salt", author: "Wren")
+            work.rating = "General Audiences"
+            work.chapters = chapters
+            fixture.container.mainContext.insert(work)
+            let row = height(HomeNewChapterRow(work: work))
+            #expect(
+                abs(skeleton - row) <= 1,
+                "\(size), \(placement), chapters \(chapters): \(skeleton) against \(row)"
+            )
+        }
     }
 
     /// Until the skeleton shows, the section is only as tall as what is on screen, so the

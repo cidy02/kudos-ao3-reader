@@ -50,8 +50,8 @@ struct HomeSubscriptionsSkeletonRows<Row: View>: View {
 }
 
 /// `HomeNewChapterRow` as AO3's subscriptions page fills it: symbols, title and byline,
-/// each as tall as the real one at every text size. No chapter bars: that page gives no
-/// chapter count, so the row that lands has none until its work is looked up.
+/// each as tall as the real one at every text size, and an empty chapter-bar slot the
+/// height the real row keeps whether or not its bars are known yet.
 struct HomeUpdateRowSkeleton: View {
     @Environment(ThemeManager.self) private var themeManager: ThemeManager?
     @Environment(\.colorSchemeContrast) private var contrast
@@ -69,8 +69,8 @@ struct HomeUpdateRowSkeleton: View {
                 if symbolPlacement == .underTitle {
                     symbols(.row, tileSize: 18)
                 }
-                // The spacing the real row keeps around its empty bars.
-                Color.clear.frame(height: 0)
+                // The real row's chapter-bar slot.
+                Color.clear.frame(height: HomeNewChapterRow.barSlotHeight)
                 SkeletonLineBox(font: .footnote, height: 13, width: 220)
                     .skeletonShimmer()
             }

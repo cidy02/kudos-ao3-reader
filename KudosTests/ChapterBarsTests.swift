@@ -554,10 +554,18 @@ struct ChapterBarsTests {
         #expect(model.chapterBarLayout(lengths: nil).bars.map(\.role) == [
             .postedUnread, .postedUnread, .notPosted
         ])
+        // A last-opened date alone holds no position (Clear Reading Positions keeps
+        // it), so the card still draws nothing beside the queue's "Start".
         work.lastReadDate = Date()
+        let cleared = ResumeCardModel(work: work)
+        #expect(cleared.progress == nil)
+        #expect(cleared.workPercent == 0)
+        #expect(QueueUpNextAction.title(for: work) == "Start")
+        work.lastSpineIndex = 1
         let opened = ResumeCardModel(work: work)
         #expect(opened.progress != nil)
         #expect(opened.displayedChapterName != "Not started")
+        #expect(QueueUpNextAction.title(for: work) == "Resume")
     }
 
     /// Deletes `startedReadingProgress` on `WorkRow`, `WorkCoverCard`, or
@@ -584,7 +592,12 @@ struct ChapterBarsTests {
         #expect(unopenedCopy.title == "Start")
         #expect(unopenedCopy.accessibilityLabel == "Start reading Three Chapters")
 
+        // A last-opened date with no position (as Clear Reading Positions leaves it).
         work.lastReadDate = Date()
+        #expect(work.startedReadingProgress == nil)
+        #expect(WorkRow.chapterProgressLabel(for: work) == nil)
+        #expect(WorkCoverCard.resolvedProgress(for: work) == nil)
+        work.lastSpineIndex = 1
         #expect(work.startedReadingProgress != nil)
         #expect(WorkRow.chapterBarLayout(for: work).bars.first?.role != .postedUnread)
         #expect(WorkRow.chapterProgressLabel(for: work) != nil)
@@ -718,10 +731,19 @@ struct ChapterBarsTests {
         work.lastReadDate = Date()
         work.readiumLocator = #"{"href":"chapter.xhtml","locations":{"progression":0.5}}"#
         try await checkCards("Resume")
+        #expect(ResumeCardModel(work: work).progress != nil)
         let cleared = LocalDataClearing.clearReadingPositions(from: [work], in: fixture.container.mainContext)
         #expect(cleared == 1)
         #expect(work.lastReadDate != nil)
         try await checkCards("Start")
+        // What the hero draws beside "Start", and the rows and covers: no progress.
+        let model = ResumeCardModel(work: work)
+        #expect(model.progress == nil)
+        #expect(model.workPercent == 0)
+        #expect(model.displayedChapterName == "Last opened")
+        #expect(work.startedReadingProgress == nil)
+        #expect(WorkRow.chapterProgressLabel(for: work) == nil)
+        #expect(WorkCoverCard.resolvedProgress(for: work) == nil)
     }
     #endif
 
