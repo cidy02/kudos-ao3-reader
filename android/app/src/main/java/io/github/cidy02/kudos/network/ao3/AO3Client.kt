@@ -114,7 +114,8 @@ class OkHttpAO3Client(
         AO3RequestCoalescer(),
     private val retryPolicy: AO3RetryPolicy = AO3RetryPolicy(config),
     private val delay: AO3Delay = CoroutineAO3Delay,
-    private val isAllowedUrl: (HttpUrl) -> Boolean = { AO3RedirectCookieRelay.isTrustedUrl(it) }
+    private val isAllowedUrl: (HttpUrl) -> Boolean = { AO3RedirectCookieRelay.isTrustedUrl(it) },
+    private val pacingWait: AO3PacingWaitHub = AO3PacingWaitHub.shared
 ) : AO3Client, AO3FormPostClient {
     constructor(
         config: AO3NetworkConfig = AO3NetworkConfig()
@@ -184,13 +185,25 @@ class OkHttpAO3Client(
         // Read in the caller's coroutine: the coalesced fetch runs in the coalescer's scope.
         // As on iOS, a read that joins one already in flight shares its User-Agent.
         val feature = currentAO3Feature()
-        return coalescer.coalesce(key) {
-            executeWithRetry(
-                method = AO3HttpMethod.GET,
-                url = key.canonicalUrl,
-                headers = headers,
-                feature = feature
-            )
+        // WORK-16 (iOS T-SKEL): the shared fetch runs in the coalescer's scope, so the caller's
+        // pacing token is not on it. A scoped caller watches the fetch's key instead, which the
+        // pacer reads inside the fetch. The key holds the headers, so an anonymous read of a URL
+        // cannot light a signed-in screen reading the same URL. Read only: pacing is unchanged.
+        val pacingToken = currentCoroutineContext()[AO3PacingWaitScope]?.token
+        if (pacingToken != null) pacingWait.watch(key, pacingToken)
+        try {
+            return coalescer.coalesce(key) {
+                withContext(AO3PacingFetchKey(key)) {
+                    executeWithRetry(
+                        method = AO3HttpMethod.GET,
+                        url = key.canonicalUrl,
+                        headers = headers,
+                        feature = feature
+                    )
+                }
+            }
+        } finally {
+            if (pacingToken != null) pacingWait.unwatch(key, pacingToken)
         }
     }
 
