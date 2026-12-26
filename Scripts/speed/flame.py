@@ -208,7 +208,13 @@ def plain(name):
         elif depth == 0:
             kept += letter
     kept = re.sub(r"\.(getter|modify|read|unsafeAddressor)\b.*$", "", re.sub(r" (async )?(throws )?->.*$", "", kept))
-    return kept.replace("static ", "").strip() or name[:60]
+    kept = kept.replace("static ", "").strip() or name[:60]
+    if re.search(r"(^|\.)(sort|sorted|_?stableSort\w*|_merge\w*|_insertionSort|_finalizeRuns|_findNextRun)$", kept):
+        return "Sorting"
+    return kept
+
+
+SAYS_NOTHING = ("main", "MyApp.$main", "<deduplicated_symbol>", "PersistentModel.persistentBackingData")
 
 
 def tree(stacks, names):
@@ -225,7 +231,7 @@ def tree(stacks, names):
             part = parts[index]
             # A run of one system framework is one block; so is a function and its closures. Start-up frames and
             # the run loop, under everything, say nothing.
-            if part == last or (last is None and part[0] != 0) or part[1] in ("main", "MyApp.$main", "KudosApp.$main"):
+            if part == last or (last is None and part[0] != 0) or part[1] in SAYS_NOTHING:
                 continue
             node = node[1].setdefault(part, [0.0, {}])
             node[0] += ms
