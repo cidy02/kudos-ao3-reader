@@ -140,8 +140,7 @@ trouble() {
     sleep 15
     find "$HOME/Library/Logs/DiagnosticReports" -name 'Kudos*' -mmin -5 -exec cp {} "$to/" \; 2>/dev/null || true
   fi
-  xcrun simctl spawn "$UDID" log show --last 3m --style compact --predicate 'process == "Kudos"' 2>/dev/null \
-    | tail -400 > "$to/log.txt" || true
+  cp "$DATA/Documents/speed/so-far.txt" "$to/" 2>/dev/null || true
 }
 
 KEPT="$HOME_DIR/library-$WORKS"
@@ -183,7 +182,7 @@ one_run() {
   mkdir -p "$dir"
   quit_app; restore "$name"
   before="$(load)"
-  if ! launch 900 times.json -KudosSpeed tour -KudosSpeedLabel "$name" -KudosSpeedPictures YES \
+  if ! launch 1500 times.json -KudosSpeed tour -KudosSpeedLabel "$name" -KudosSpeedPictures YES \
       ${KUDOS_SPEED_ONLY:+-KudosSpeedOnly "$KUDOS_SPEED_ONLY"}; then
     say "  $name round $round: no result (crash or hang)"; return 0
   fi
@@ -218,14 +217,22 @@ runs() {
 # ---- recording ---------------------------------------------------------------------------------------
 
 record() {
-  local out="$1" name="$2" pid seconds="${KUDOS_SPEED_SECONDS:-420}"
+  local out="$1" name="$2" pid tracer waited=0 seconds="${KUDOS_SPEED_SECONDS:-600}"
   [ ! -e "$out" ] || die "$out exists; name a new folder"
   device; mkdir -p "$out"; quit_app; restore "$name"
-  # The app waits ten seconds before its first line of work, which is time to attach.
+  # The app sleeps before its first line of work until the recording is under way.
+  rm -f "${DATA:?}/Documents/speed/go"
   pid="$(xcrun simctl launch "$UDID" "$BUNDLE" -KudosSpeed tour -KudosSpeedLabel "$name" -KudosSpeedMarks YES \
-    -KudosSpeedHold 10 ${KUDOS_SPEED_ONLY:+-KudosSpeedOnly "$KUDOS_SPEED_ONLY"} | awk '{print $NF}')"
-  if xcrun xctrace record --template 'Time Profiler' --attach "$pid" --time-limit "${seconds}s" \
-      --output "$out/$name.trace" --no-prompt > "$out/$name.xctrace.log" 2>&1 && [ -d "$out/$name.trace" ]; then
+    -KudosSpeedHold YES ${KUDOS_SPEED_ONLY:+-KudosSpeedOnly "$KUDOS_SPEED_ONLY"} | awk '{print $NF}')"
+  xcrun xctrace record --template 'Time Profiler' --device "$UDID" --attach "$pid" --time-limit "${seconds}s" \
+    --output "$out/$name.trace" --no-prompt > "$out/$name.xctrace.log" 2>&1 &
+  tracer=$!
+  while [ "$waited" -lt 110 ] && kill -0 "$tracer" 2>/dev/null \
+      && ! grep -q "Starting recording" "$out/$name.xctrace.log"; do sleep 1; waited=$((waited + 1)); done
+  sleep 3; touch "$DATA/Documents/speed/go"
+  # xctrace ends with the app, and may say so with an error although the recording is whole.
+  wait "$tracer" || true
+  if [ -d "$out/$name.trace" ]; then
     xcrun xctrace export --input "$out/$name.trace" \
       --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' --output "$out/$name.xml"
     find_data; cp "$DATA/Documents/speed/times.json" "$out/$name.recorded-times.json" 2>/dev/null || true
@@ -233,9 +240,9 @@ record() {
       "$out/$name.recorded-times.json"
   else
     # Without Instruments, sample(1) still gives the call tree, but not cut into steps.
-    say "xctrace could not record (see $out/$name.xctrace.log); using sample"
+    say "xctrace could not record: $(tail -2 "$out/$name.xctrace.log" | tr '\n' ' '); using sample"
     quit_app; restore "$name"
-    pid="$(xcrun simctl launch "$UDID" "$BUNDLE" -KudosSpeed tour -KudosSpeedHold 5 \
+    pid="$(xcrun simctl launch "$UDID" "$BUNDLE" -KudosSpeed tour \
       ${KUDOS_SPEED_ONLY:+-KudosSpeedOnly "$KUDOS_SPEED_ONLY"} | awk '{print $NF}')"
     sample "$pid" 200 1 -mayDie -file "$out/$name.sample.txt" > /dev/null
     python3 "$HARNESS/Scripts/speed/flame.py" fold "$out/$name.sample.txt" "$out/$name.folded.json.gz"

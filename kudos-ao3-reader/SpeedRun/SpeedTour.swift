@@ -67,6 +67,7 @@ final class SpeedTour {
     private var homeAppeared = 0.0
     private var hasStarted = false
     private var pictures = 0
+    private var soFar = ""
     /// What taking the pictures cost, to leave it out of the totals.
     private var pictureCPU = (main: 0.0, all: 0.0)
 
@@ -141,7 +142,9 @@ final class SpeedTour {
         await list("all-works", LibraryCatalogueDestination(kind: .allWorks))
         await list("finished", LibrarySectionRoute(kind: .finished, originKicker: "Library"))
         await list("favorites", LibrarySectionRoute(kind: .favorites, originKicker: "Library"))
-        await list("queue", AllReadingQueuesDestination(initialQueueID: SpeedLibrary.id(for: 31_000_001)))
+        for size in [100, 200, 400] { await queue(size) }
+        // Takes many minutes on the version measured first, so only on request.
+        if SpeedRun.only.contains("queue-1000") { await queue(1_000) }
     }
 
     private func list(_ name: String, _ destination: some Hashable) async {
@@ -150,6 +153,15 @@ final class SpeedTour {
         await step("\(name)-open", window: 1_800) { self.push(destination, on: .library) }
         await scroll("\(name)-scroll")
         await step("\(name)-back") { self.pop(.library) }
+    }
+
+    private func queue(_ size: Int) async {
+        guard wants("queue-\(size)") else { return }
+        await go(.library)
+        let destination = AllReadingQueuesDestination(initialQueueID: SpeedLibrary.queueID(ofSize: size))
+        await step("queue-\(size)-open", window: 1_800) { self.push(destination, on: .library) }
+        if size == 200 { await scroll("queue-\(size)-scroll") }
+        await step("queue-\(size)-back") { self.pop(.library) }
     }
 
     private func openWork() async {
@@ -257,6 +269,10 @@ final class SpeedTour {
         step.watched = end - start
         step.settled = settled
         steps.append(step)
+        // So that a step that never ends doesn't take the ones before it along.
+        let line = "\(name): finished after \(Int(step.done)) ms, longest freeze \(Int(step.longest)) ms\n"
+        soFar += line
+        SpeedRun.write(Data(soFar.utf8), named: "so-far.txt")
     }
 
     private func note(_ name: String, _ text: String) {

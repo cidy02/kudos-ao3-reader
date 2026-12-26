@@ -17,6 +17,12 @@ enum SpeedLibrary {
     nonisolated static let readingOrdinal = 3
     nonisolated static let detailOrdinal = 11
 
+    /// The first queues, by size: how opening one grows with its length is measured on these.
+    nonisolated static let queueSizes = [100, 200, 400, 1_000]
+    nonisolated static func queueID(ofSize size: Int) -> UUID {
+        id(for: 31_000_001 + (queueSizes.firstIndex(of: size) ?? 0))
+    }
+
     nonisolated static func ao3ID(for ordinal: Int) -> Int { 900_000_000 + ordinal }
 
     nonisolated static func id(for ordinal: Int) -> UUID {
@@ -286,7 +292,8 @@ enum SpeedLibrary {
             queue.keepsWorksOffline = index.isMultiple(of: 3)
             queue.syncStatus = .pending
             context.insert(queue)
-            fill(queue, with: pick(index == 1 ? 1_000 : 8 + random.below(70)), number: index, base: base, in: context)
+            let size = index <= queueSizes.count ? queueSizes[index - 1] : 8 + random.below(70)
+            fill(queue, with: pick(size), number: index, base: base, in: context)
         }
         for index in 0..<6 {
             var filters = AO3SearchFilters()

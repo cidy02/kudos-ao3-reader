@@ -35,9 +35,13 @@ enum SpeedRun {
 
     /// First thing in the app's `init`.
     static func start() {
-        // A recording needs time to attach. Asleep, the app adds nothing to it.
-        let hold = UserDefaults.standard.double(forKey: "KudosSpeedHold")
-        if hold > 0 { Thread.sleep(forTimeInterval: hold) }
+        // A recording needs time to attach: the app sleeps until speed.sh says it is under way (two minutes at most).
+        if UserDefaults.standard.bool(forKey: "KudosSpeedHold") {
+            let go = folder.appendingPathComponent("go")
+            for _ in 0..<600 where !FileManager.default.fileExists(atPath: go.path) {
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+        }
         SpeedMonitor.shared.start()
         SpeedNetwork.installGlobally()
         // The welcome, sync-folder and What's New sheets would cover the screens being timed.
