@@ -1,0 +1,2 @@
+# Changing this file runs .github/workflows/html-phone-build.yml (build and full test suite).
+run 1

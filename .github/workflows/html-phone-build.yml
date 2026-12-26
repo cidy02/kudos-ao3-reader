@@ -1,0 +1,93 @@
+name: HTML phone build
+
+# Builds the HTML phone test build and runs the whole KudosTests target on GitHub's
+# hosted Mac, through Scripts/test.sh (the case-sensitive harness, no parallel
+# testing). Runs only for claude/html-phone-build when this file or
+# Scripts/html-phone-build/run.txt changes. Reads the repository; publishes only
+# the test result bundle as a short-lived run artifact. Signs nothing.
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - 'claude/html-phone-build'
+    paths:
+      - '.github/workflows/html-phone-build.yml'
+      - 'Scripts/html-phone-build/run.txt'
+
+concurrency:
+  group: html-phone-build-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_27.?.app | sort -V | tail -1)"; xcodebuild -version
+
+      - uses: actions/cache@v4
+        id: mupdf
+        with:
+          path: Vendor/MuPDF.xcframework
+          key: speed-mupdf-${{ hashFiles('Scripts/build-mupdf.sh') }}
+      - if: steps.mupdf.outputs.cache-hit != 'true'
+        run: |
+          Scripts/build-mupdf.sh > mupdf.log 2>&1 || { tail -60 mupdf.log; exit 1; }
+          mkdir -p Vendor
+          cp -R build-mupdf/MuPDF.xcframework Vendor/
+      - run: Scripts/fetch-fluidaudio.sh
+      - uses: actions/cache@v4
+        id: mail
+        with:
+          path: build/KudosMail.xcframework
+          key: speed-kudosmail-${{ hashFiles('kudos-mail-core/**', 'Scripts/build-mail-xcframework.sh') }}
+      - if: steps.mail.outputs.cache-hit != 'true'
+        run: |
+          Scripts/build-mail-xcframework.sh > mail.log 2>&1 || { tail -60 mail.log; exit 1; }
+          git checkout -- kudos-ao3-reader/Generated/KudosMail
+
+      - name: Pick and boot an iPhone simulator
+        id: sim
+        run: |
+          xcrun simctl list runtimes
+          udid="$(xcrun simctl list devices available -j \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[]
+                     | select(.name | test("^iPhone"))] | last | .udid')"
+          test -n "$udid" && test "$udid" != null
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      - name: Build and run every test
+        env:
+          KUDOS_TEST_RESULT_BUNDLE: ${{ runner.temp }}/kudos-tests.xcresult
+        run: |
+          set -o pipefail
+          Scripts/test.sh "${{ steps.sim.outputs.udid }}" 2>&1 | tee test.log | grep -E "error:|✘|Test run with|Tests: total" || true
+          exit "${PIPESTATUS[0]}"
+
+      - name: Failed tests and build errors
+        if: always()
+        run: |
+          grep -E "error:" test.log | sort -u | head -60 || true
+          bundle="${{ runner.temp }}/kudos-tests.xcresult"
+          if [ -d "$bundle" ]; then
+            xcrun xcresulttool get test-results summary --path "$bundle" --format json \
+              | jq '{totalTestCount, passedTests, failedTests, skippedTests}'
+            xcrun xcresulttool get test-results tests --path "$bundle" --format json \
+              | jq -r '.. | objects | select(.nodeType? == "Test Case" and .result? == "Failed") | .nodeIdentifier // .name' \
+              | sort -u | head -100
+          fi
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: html-phone-build-tests
+          path: |
+            ${{ runner.temp }}/kudos-tests.xcresult
+            test.log
+          retention-days: 7
+          if-no-files-found: ignore
