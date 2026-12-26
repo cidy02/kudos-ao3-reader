@@ -672,6 +672,45 @@ extension CommentSubmissionTests {
         #expect(model.composerText.isEmpty)
     }
 
+    /// Opening the composer on an old draft and closing it (Cancel and the screen going away
+    /// both save) takes nothing: the next account is still shown it. An edit still takes it.
+    @Test func openingAndClosingAnOldDraftLeavesItForTheNextAccount() async {
+        let fixture = OldDraftFixture(workID: 94_019, drafts: ["w94019-c0-p0": "old"])
+        defer { fixture.defaults.removePersistentDomain(forName: fixture.suiteName) }
+        let auth = Self.oldDraftAuth()
+        await auth.login(username: "alice", password: "password")
+        let alices = fixture.model()
+        alices.startComposer(auth: auth)
+        #expect(alices.composerText == "old")
+        alices.saveDraft()
+        alices.saveDraft()
+        alices.closeComposer()
+        #expect(fixture.stored == [fixture.oldKey: "old"])
+
+        await auth.logout()
+        await auth.login(username: "bob", password: "password")
+        let bobs = fixture.model()
+        bobs.startComposer(auth: auth)
+        #expect(bobs.composerText == "old")
+        bobs.saveDraft()
+        bobs.closeComposer()
+        #expect(fixture.stored == [fixture.oldKey: "old"])
+
+        await auth.logout()
+        await auth.login(username: "alice", password: "password")
+        let alicesAgain = fixture.model()
+        alicesAgain.startComposer(auth: auth)
+        alicesAgain.composerText = "old, and alice's"
+        alicesAgain.saveDraft()
+        #expect(fixture.stored == ["alice|\(fixture.oldKey)": "old, and alice's"])
+
+        await auth.logout()
+        await auth.login(username: "bob", password: "password")
+        let bobsAgain = fixture.model()
+        bobsAgain.startComposer(auth: auth)
+        #expect(bobsAgain.composerText.isEmpty)
+    }
+
     /// Two composers open on the same old draft; Alice takes it in one, then Bob signs in. The
     /// other can neither save it as Bob's nor post it as him.
     @Test func aComposerStillOpenOnATakenOldDraftNeverGivesItToTheNextAccount() async {
@@ -748,9 +787,10 @@ extension CommentSubmissionTests {
         await auth.login(username: "alice", password: "password")
         let alices = fixture.model()
         alices.startComposer(auth: auth)
+        alices.composerText = "old, and alice's"
         alices.saveDraft()
         signedOut.syncAuthenticationContext(auth: auth)
-        #expect(fixture.stored == ["alice|\(fixture.oldKey)": "old"])
+        #expect(fixture.stored == ["alice|\(fixture.oldKey)": "old, and alice's"])
 
         await auth.logout()
         let later = fixture.model()
@@ -774,10 +814,11 @@ extension CommentSubmissionTests {
         await auth.login(username: "alice", password: "password")
         let alices = fixture.model()
         alices.startComposer(auth: auth)
+        alices.composerText = "old, and alice's"
         alices.saveDraft()
         signedOut.syncAuthenticationContext(auth: auth)
         #expect(fixture.stored == [
-            "alice|\(fixture.oldKey)": "old", "|\(fixture.oldKey)": "old, typed signed out"
+            "alice|\(fixture.oldKey)": "old, and alice's", "|\(fixture.oldKey)": "old, typed signed out"
         ])
 
         await auth.logout()

@@ -375,14 +375,14 @@ enum CommentDraftIdentity {
 ///
 /// **Old drafts (T-692).** Builds before drafts had an owner filed them by place alone
 /// (`w1-c0-p0`). Such a draft is shown to whoever opens that place and has no draft of their
-/// own there, until one account takes it: a save, an edit, a send or a clear by a named
-/// account moves it to that account. A session with no name yet cannot be given it for good,
+/// own there, until one account takes it: an edit, a send or a clear by a named account moves
+/// it to that account. Opening it and closing it again takes nothing, for anyone. A session with no name yet cannot be given it for good,
 /// so its edits go under the session and the original is only held for it (`heldKey`): it
 /// goes with the edits when the session gets its name, and is free again at the next launch
 /// if it never does. The hold keeps the text it was taken on, and lasts only while the old
 /// draft still says that: one a sync puts there later is free, and never removed by the hold.
 /// Signed out, its edits go under the signed-out key, never shown to an account, and the
-/// original stays for any. Opening one there without changing it takes nothing.
+/// original stays for any.
 @MainActor
 final class CommentDraftStore {
     private let defaults: UserDefaults
@@ -513,9 +513,11 @@ final class CommentDraftStore {
             return nil
         }
         if takingOld, let original = all[old] {
+            // Unchanged and not sent: the composer was only opened and closed, which takes
+            // nothing, named or not. Only an edit, a clear or a send takes the old draft.
+            guard sending || all[own] != nil || text != original else { return original }
             var holders = held()
             if CommentDraftIdentity.isUnnamed(identity), !isEmpty {
-                guard sending || all[own] != nil || text != original else { return original }
                 holders[old] = Hold(holder: identity, text: original)
             } else {
                 all[old] = nil
