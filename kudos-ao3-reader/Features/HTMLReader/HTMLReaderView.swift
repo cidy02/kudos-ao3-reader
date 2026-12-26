@@ -51,9 +51,9 @@ struct HTMLReaderView: View {
     @AppStorage("readerMargin") private var pageMargin: Double = ReaderTextStyle.defaultMargin
     @AppStorage("readerJustify") private var justifyText = false
     @AppStorage("readerCustomize") private var customizeTheme = false
-    // Bold Text, the app's and iOS's own, as the EPUB reader applies it.
+    // The app's Bold Text, as the EPUB reader applies it. iOS's own Bold Text
+    // already thickens the system font this reader draws with.
     @AppStorage("readerBoldText") private var boldText = false
-    @Environment(\.legibilityWeight) private var legibilityWeight
     #if canImport(UIKit)
     @State private var textCache = HTMLReaderTextCache()
     #endif
@@ -182,7 +182,7 @@ struct HTMLReaderView: View {
             lineHeight: clamp(style.lineHeight, ReaderTextStyle.lineHeightRange),
             margin: clamp(style.margin, ReaderTextStyle.marginRange),
             justify: style.justify,
-            heavier: style.bold || legibilityWeight == .bold
+            heavier: style.bold
         )
     }
     #endif
@@ -651,7 +651,7 @@ enum HTMLReaderTextBuilder {
         var lineHeight: Double
         var margin: Double
         var justify: Bool
-        /// Bold Text is on (Reading settings or iOS): plain text is drawn heavier.
+        /// The app's Bold Text is on: plain text is drawn heavier.
         var heavier = false
 
         var identity: String { "\(fontSize)|\(scale)|\(lineHeight)|\(margin)|\(justify)|\(heavier)" }

@@ -3962,10 +3962,12 @@ enum KudosBackupService {
                            let epub = contents.epubData(for: archived.id) {
                             let staged = FileManager.default.temporaryDirectory
                                 .appendingPathComponent("\(UUID().uuidString).epub")
+                            let readsHTML = AO3HTMLLibraryStore.readsHTMLWithoutEPUB(existing)
                             do {
                                 try epub.write(to: staged, options: .atomic)
                                 try ReadingQueueService.replaceEPUB(for: existing, with: staged)
                                 existing.hasEPUB = true
+                                AO3HTMLLibraryStore.keepOpeningHTML(existing, if: readsHTML)
                                 markPreservedIfFileRestored(existing)
                                 recoveredMissingEPUBs += 1
                             } catch {
@@ -4067,6 +4069,7 @@ enum KudosBackupService {
                 // state; the rest of the restore transaction still completes.
                 let staged = FileManager.default.temporaryDirectory
                     .appendingPathComponent("\(UUID().uuidString).epub")
+                let readsHTML = AO3HTMLLibraryStore.readsHTMLWithoutEPUB(work)
                 do {
                     try epub.write(to: staged, options: .atomic)
                     // Park the copy this is about to replace. `replaceEPUB`
@@ -4075,6 +4078,7 @@ enum KudosBackupService {
                     try journal.displace(work.fileURL)
                     try ReadingQueueService.replaceEPUB(for: work, with: staged)
                     work.hasEPUB = true
+                    AO3HTMLLibraryStore.keepOpeningHTML(work, if: readsHTML)
                     markPreservedIfFileRestored(work)
                     // `replaceEPUB` clears derived chapter counts when EPUB bytes change;
                     // re-apply any validated D3 fields from the matching incoming record.

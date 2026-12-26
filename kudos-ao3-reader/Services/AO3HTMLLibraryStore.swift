@@ -278,6 +278,20 @@ enum AO3HTMLLibraryStore {
         hasCopy(forWorkID: id) && UserDefaults.standard.bool(forKey: opensHTMLKey(id))
     }
 
+    /// Phone test build: call before an EPUB is written for a work that had none (a
+    /// restored backup, Folder Sync). True when its HTML copy is what the reader has been
+    /// opening, so `keepOpeningHTML` keeps it so after the EPUB lands.
+    static func readsHTMLWithoutEPUB(_ work: SavedWork) -> Bool {
+        AO3HTMLLibraryGate.isEnabled && hasReadableHTML(for: work)
+            && !(work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path))
+    }
+
+    /// The EPUB that arrived shows in the copy menu instead of taking over the reader.
+    static func keepOpeningHTML(_ work: SavedWork, if readsHTML: Bool) {
+        guard readsHTML, work.modelContext != nil else { return }
+        setOpensHTML(true, forWorkID: work.id)
+    }
+
     nonisolated static func setOpensHTML(_ opens: Bool, forWorkID id: UUID) {
         if opens {
             UserDefaults.standard.set(true, forKey: opensHTMLKey(id))

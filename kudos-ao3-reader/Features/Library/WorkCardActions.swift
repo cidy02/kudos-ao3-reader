@@ -449,9 +449,12 @@ enum WorkReaderPreparation {
                 let readsHTML = AO3HTMLLibraryStore.hasReadableHTML(for: work)
                     && AO3HTMLLibraryStore.hasProgress(forWorkID: workUUID)
                 try await installRestoredEPUB(temp, for: work, in: context, forReading: forReading)
-                if readsHTML { AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID) }
+                if readsHTML, work.modelContext != nil {
+                    AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID)
+                }
             case let .html(data, updatedAt):
                 let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
+                let hadEPUBFile = work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)
                 let chapterCount = try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
                 // Deleted or hidden while the file was written: take a new copy back out.
                 // A copy that was already there (Update) stays with a work in Recently
@@ -460,6 +463,10 @@ enum WorkReaderPreparation {
                     if !hadCopy || work.modelContext == nil { AO3HTMLLibraryStore.removeCopy(forWorkID: workUUID) }
                     throw CancellationError()
                 }
+                // With no EPUB, this copy is the one that opens from now on: an EPUB that
+                // arrives later (Folder Sync, a restored backup) shows in the copy menu
+                // instead of taking over the reader and its place.
+                if !hadEPUBFile { AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID) }
                 // Download (not Read) leaves Finished as it is.
                 if forReading { work.isFinished = false }
                 // The copy holds the chapters it has: no "new chapters" for those.
