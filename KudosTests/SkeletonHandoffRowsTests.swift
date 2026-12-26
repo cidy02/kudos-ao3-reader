@@ -86,12 +86,18 @@ struct SkeletonHandoffRowsTests {
 
     /// A pull to refresh keeps the empty page up, so results land without a loading
     /// frame between. They are still heard.
+    /// The driver arrives on `phaseBecame`'s answer, so no painted skeleton is needed.
     @Test func resultsStraightAfterTheEmptyPageAreAnnounced() {
         let model = LoadingHandoffModel(phase: .loading)
-        model.phaseBecame(.empty, waitingOnAO3: false)
-        _ = model.arrive(phase: .empty, sectionName: "Search", resultCount: 0)
-        model.phaseBecame(.loaded, waitingOnAO3: false)
-        #expect(model.arrive(phase: .loaded, sectionName: "Search", resultCount: 3) != nil)
+        // The empty page landed inside the show delay: nothing was painted.
+        #expect(!model.phaseBecame(.empty, waitingOnAO3: false))
+        #expect(model.phaseBecame(.loaded, waitingOnAO3: false))
+        #expect(!model.skeletonDidShow)
+        #expect(model.arrive(phase: .loaded, sectionName: "Search", resultCount: 3) == "3 results")
+        // Back to the empty page, or results after a load, is no such move.
+        #expect(!model.phaseBecame(.empty, waitingOnAO3: false))
+        model.phaseBecame(.loading, waitingOnAO3: false)
+        #expect(!model.phaseBecame(.loaded, waitingOnAO3: false))
     }
 
     // MARK: One pulse

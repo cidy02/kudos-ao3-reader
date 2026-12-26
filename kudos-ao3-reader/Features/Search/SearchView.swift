@@ -1161,7 +1161,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         switch shownPhase {
         case .loaded where results.isEmpty && !hasLibrarySections:
             ContentUnavailableView.search(text: filters.query)
-        case let .failed(message) where !hasLibrarySections:
+        case let .failed(message) where results.isEmpty && !hasLibrarySections:
             searchFailedMessage(message)
         default:
             EmptyView()
@@ -1269,6 +1269,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// The failed overlay's Try Again: the page that failed when results are on
     /// screen, a fresh search when the first load itself failed.
     func retryFailedLoad() {
+        // A pull to refresh keeps this message up, with its Try Again, until AO3 answers.
+        guard phase != .loading else { return }
         if let page = SearchRetry.page(
             requested: requestedPage,
             current: currentPage,
@@ -1541,8 +1543,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             runSearch()
             return
         }
-        // Read before `phase` changes: it is what the screen shows now.
+        // Read before `phase` changes: it is what the screen shows now. A cancel
+        // puts back its notice too, and whether that notice's Try Again refreshes.
         let before = shownPhase
+        let failedBefore = failedPage, keptBefore = refreshKept
         refreshKept = refreshing ? before : nil
         phase = .loading
         failedPage = nil
@@ -1608,9 +1612,14 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 else { return }
                 phase = restored
                 requestedPage = nil
-                // Also clears `refreshKept`. Fresh handoffs drop the rows that were
-                // loading without announcing an arrival that did not happen.
+                // Fresh handoffs drop the rows that were loading without announcing
+                // an arrival that did not happen. They clear `refreshKept`; a failure
+                // notice that was up goes back, with whether its Try Again refreshes.
                 startFreshHandoffs()
+                if failedBefore != nil {
+                    failedPage = failedBefore
+                    refreshKept = keptBefore
+                }
             } catch let error as AO3Error {
                 guard token == loadToken else { return }
                 if results.isEmpty {

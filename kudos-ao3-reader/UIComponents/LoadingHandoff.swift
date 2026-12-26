@@ -160,10 +160,11 @@ final class LoadingHandoffModel {
     // MARK: What the driver reports
 
     /// Also called when the driver appears. An opening phase it already knows is
-    /// not a change.
-    func phaseBecame(_ phase: LoadingHandoffPhase, waitingOnAO3: Bool) {
+    /// not a change. True when results replaced the empty or failed page directly.
+    @discardableResult
+    func phaseBecame(_ phase: LoadingHandoffPhase, waitingOnAO3: Bool) -> Bool {
         let old = knownPhase
-        guard phase != old else { return }
+        guard phase != old else { return false }
         knownPhase = phase
         let instant = Date()
         if phase == .loading {
@@ -179,14 +180,16 @@ final class LoadingHandoffModel {
             if LoadingHandoffFocus.clearsContentFocus(onEntering: phase) {
                 contentFocused = false
             }
-            return
+            return false
         }
         // Straight from the empty or failed page to results, as a pull to refresh
-        // that kept that page does: that is an arrival too.
-        if phase == .loaded, old == .empty || old == .failed { didArrive = false }
-        guard old == .loading || old == nil else { return }
+        // that kept that page does: that is an arrival too, skeleton or not.
+        let fromPage = phase == .loaded && (old == .empty || old == .failed)
+        if fromPage { didArrive = false }
+        guard old == .loading || old == nil else { return fromPage }
         noteResolution(phase: phase, at: instant)
         now = instant
+        return fromPage
     }
 
     func noteWaiting(_ waiting: Bool) {
@@ -316,7 +319,10 @@ struct LoadingHandoffDriver: ViewModifier {
         content
             // Keyed on the model too: a screen can hand over a fresh one mid-load.
             .onChange(of: clockID, initial: true) { _, _ in
-                handoff.phaseBecame(phase, waitingOnAO3: waitingOnAO3)
+                // No skeleton settles into results that replace the empty or failed
+                // page, so they arrive here. Only a count of results is said: the
+                // next page's failed footer going away is no arrival.
+                if handoff.phaseBecame(phase, waitingOnAO3: waitingOnAO3), resultCount != nil { arrive() }
             }
             .onChange(of: loadingWaitingMemory, initial: true) { _, waiting in
                 if let waiting { handoff.noteWaiting(waiting) }
@@ -325,14 +331,7 @@ struct LoadingHandoffDriver: ViewModifier {
                 if painted { handoff.noteSkeletonPainted() }
             }
             .onChange(of: settleToken) { _, token in
-                guard token != nil else { return }
-                let text = handoff.arrive(phase: phase, sectionName: sectionName, resultCount: resultCount)
-                guard let text, announces else { return }
-                if let announce {
-                    announce(text)
-                } else if voiceOver {
-                    AccessibilityNotification.Announcement(text).post()
-                }
+                if token != nil { arrive() }
             }
             .onChange(of: countToRemember, initial: true) { _, count in
                 if let count, let countKey { SkeletonRowCount.remember(count, key: countKey) }
@@ -343,6 +342,16 @@ struct LoadingHandoffDriver: ViewModifier {
                     closesRows: closesRows, refreshWaiting: refreshWaiting
                 )
             }
+    }
+
+    private func arrive() {
+        let text = handoff.arrive(phase: phase, sectionName: sectionName, resultCount: resultCount)
+        guard let text, announces else { return }
+        if let announce {
+            announce(text)
+        } else if voiceOver {
+            AccessibilityNotification.Announcement(text).post()
+        }
     }
 
     private var clockID: String {
