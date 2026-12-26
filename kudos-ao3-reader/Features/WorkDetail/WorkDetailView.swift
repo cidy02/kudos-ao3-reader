@@ -146,6 +146,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @State private var showingStopped = false
     @State var working = false // a download / import is in flight
     @State var loadError: String?
+    /// After an Update from inside the open book, which stays as it was opened.
+    @State private var openBookNote: String?
     /// Ready on the first frame unless a Debug launch is holding the skeleton.
     @State private var detailHandoffPhase = WorkDetailDebugDelay.phase(
         forDelay: WorkDetailDebugDelay.seconds
@@ -680,6 +682,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         VStack(alignment: .leading, spacing: 10) {
             resumeCard
             copyChoiceMenu
+            if let openBookNote {
+                Text(openBookNote).font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .pageBodyRow(top: 14)
     }
@@ -1934,6 +1939,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     // Phone test build: an HTML copy gets its new chapters by downloading again.
                     try await WorkReaderPreparation.updateHTMLCopy(for: work, in: context)
                     queue.noteUpdateDownloadProgress(1, for: workID)
+                    noteOpenBookIsBehind(work)
                 } else {
                     let wasHTML = AO3HTMLLibraryStore.opensHTML(forWorkID: workID)
                     let cameAsHTML = try await WorkReaderPreparation.updateDownloadedEPUB(
@@ -1946,7 +1952,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                         }
                     )
                     copyChoiceRevision &+= 1
-                    if cameAsHTML, !wasHTML, AO3HTMLLibraryStore.opensHTML(forWorkID: workID) {
+                    if openedFromReader {
+                        // No Opens menu here, and a notice would be under this sheet.
+                        noteOpenBookIsBehind(work)
+                    } else if cameAsHTML, !wasHTML, AO3HTMLLibraryStore.opensHTML(forWorkID: workID) {
                         toastCenter?.showNotice(
                             "New chapters saved. AO3 sent them as HTML, so Read opens the HTML copy now. "
                                 + "The EPUB is still here: choose it under Opens."
@@ -1967,6 +1976,11 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             queue.endUpdateDownload(for: workID, token: token)
             working = false
         }
+    }
+
+    private func noteOpenBookIsBehind(_ work: SavedWork) {
+        guard openedFromReader, work.modelContext != nil, !work.hasUpdate else { return }
+        openBookNote = "New chapters saved. Close the book and open it again to read them."
     }
 
     /// Subscribing to a work already in the library, but without its EPUB, reads

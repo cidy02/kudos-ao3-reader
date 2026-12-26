@@ -35,6 +35,11 @@ extension AO3Client {
         } catch let error as URLError {
             if error.code == .cancelled { throw CancellationError() }
             return Self.pictureAnswer(failure: error.code)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // A server that breaks the protocol comes back as a POSIX error, not a URLError.
+            return .noAnswer
         }
     }
 

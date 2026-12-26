@@ -187,9 +187,9 @@ struct RevivedWorkBaseline: Equatable {
         }
         if let downloadedAt {
             if work.downloadedAt != downloadedAt { return true }
-        } else if work.downloadedAt != nil, !work.hasEPUB {
-            // `importEPUB` sets `downloadedAt` only alongside `hasEPUB = true`;
-            // a date appearing without an EPUB came from a user edit or sync.
+        } else if work.downloadedAt != nil, !work.hasLocalCopy {
+            // A download sets `downloadedAt` only alongside its copy; a date appearing
+            // without one came from a user edit or sync.
             return true
         }
         return false

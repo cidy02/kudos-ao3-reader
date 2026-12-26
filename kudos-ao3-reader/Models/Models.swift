@@ -696,11 +696,15 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         legacyReaderProgress ?? readiumProgress
     }
 
+    /// The EPUB's place in one string, to tell whether it has moved.
+    var epubPlaceKey: String { "\(lastSpineIndex)|\(lastScrollFraction)|\(readiumLocator)" }
+
     /// Phone test build: this work is read in the HTML reader (an HTML copy with a
     /// place, and no EPUB file), so its place is the HTML one, not an EPUB place left
     /// from before the EPUB was freed. The file is checked only for such works.
     var usesHTMLPlace: Bool {
-        AO3HTMLLibraryStore.hasCopy(forWorkID: id) && AO3HTMLLibraryStore.hasProgress(forWorkID: id)
+        AO3HTMLLibraryStore.hasCopy(forWorkID: id)
+            && AO3HTMLLibraryStore.placeStands(forWorkID: id, epubPlaceKey: epubPlaceKey)
             && (!(hasEPUB && FileManager.default.fileExists(atPath: fileURL.path))
                 || AO3HTMLLibraryStore.opensHTML(forWorkID: id))
     }

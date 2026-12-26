@@ -245,9 +245,25 @@ struct AO3HTMLReadingPlaceTests {
         // No chapter names to go by: the end of what the EPUB had, not of the new chapters.
         #expect(try #require(try seeded("", 1, total: 1, known: 3, now: 5)) == ("kudos-html-chapter-4.html", 0))
         // The last chapter's last page.
-        #expect(try #require(try seeded("Chapter 3", 0.96, known: 3, now: 5)) == ("kudos-html-chapter-4.html", 0))
-        #expect(try #require(try seeded("Chapter 3", 0.96, known: 3, now: 3)) == ("kudos-html-chapter-3.html", 0.96))
-        #expect(try #require(try seeded("Chapter 2", 0.96, known: 3, now: 5)) == ("kudos-html-chapter-2.html", 0.96))
+        #expect(try #require(try seeded("Chapter 3", 0.99, total: 0.98, known: 3, now: 5))
+            == ("kudos-html-chapter-4.html", 0))
+        #expect(try #require(try seeded("Chapter 3", 0.99, total: 0.98, known: 3, now: 3))
+            == ("kudos-html-chapter-3.html", 0.99))
+        #expect(try #require(try seeded("Chapter 2", 0.99, known: 3, now: 5)) == ("kudos-html-chapter-2.html", 0.99))
+        // A few pages short of it.
+        #expect(try #require(try seeded("Chapter 3", 0.96, total: 0.97, known: 3, now: 5))
+            == ("kudos-html-chapter-3.html", 0.96))
+    }
+
+    /// AO3 splits a long chapter over several pages of an EPUB; the first has its title.
+    @MainActor
+    @Test func theFirstPageOfASplitChapterIsNotTheWholeChapter() throws {
+        #expect(try #require(try seeded("Two Nights", 0.9, total: 0.3, known: 1, now: 1))
+            == ("kudos-html-chapter-1.html", 0.3))
+        #expect(try #require(try seeded("Chapter 3", 0.99, total: 0.6, known: 3, now: 5))
+            == ("kudos-html-chapter-3.html", 0.99))
+        // A count that is behind the place itself.
+        #expect(try #require(try seeded("Chapter 5", 0.4, known: 1, now: 6)) == ("kudos-html-chapter-5.html", 0.4))
     }
 
     @MainActor
@@ -288,7 +304,7 @@ struct AO3HTMLReadingPlaceTests {
     }
 
     @Test func readToTheEndThenUpdatedOpensTheFirstNewChapter() throws {
-        let read = try place(book(chapters: 3), 3, 0.97)
+        let read = try place(book(chapters: 3), 3, 0.99)
         let titles = try book(chapters: 4).chapterTitles
         let moved = read.moved(toChapters: titles)
         #expect(moved.chaptersBefore == 3)
@@ -296,7 +312,42 @@ struct AO3HTMLReadingPlaceTests {
         #expect(moved.readAt == read.readAt)
         #expect(moved.moved(toChapters: titles) == moved)
         #expect(try #require(try opened(book(chapters: 4), read)) == ("kudos-html-chapter-4.html", 0))
-        #expect(try #require(try opened(book(chapters: 3), read)) == ("kudos-html-chapter-3.html", 0.97))
+        #expect(try #require(try opened(book(chapters: 3), read)) == ("kudos-html-chapter-3.html", 0.99))
+    }
+
+    @MainActor
+    @Test func thePlaceCarriedOverStandsUntilTheEPUBIsReadOn() async throws {
+        let (work, context) = try work(epubPlace("Chapter 1", 0.2))
+        defer { withExtendedLifetime(context) {} }
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        func stands() -> Bool {
+            AO3HTMLLibraryStore.placeStands(forWorkID: work.id, epubPlaceKey: work.epubPlaceKey)
+        }
+        #expect(!stands())
+        try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(3), updatedAt: 1, for: work)
+        #expect(stands())
+        work.readiumLocator = epubPlace("Chapter 2", 0.5)
+        #expect(!stands())
+        let titles = try book(chapters: 3).chapterTitles
+        #expect(AO3HTMLLibraryStore.placeToOpen(for: work, chapterTitles: titles)?.chapterNumber == 2)
+        #expect(stands())
+        // Cleared on another device before the copy was ever opened.
+        work.readiumLocator = ""
+        #expect(AO3HTMLLibraryStore.placeToOpen(for: work, chapterTitles: titles) == nil)
+        #expect(!AO3HTMLLibraryStore.hasProgress(forWorkID: work.id))
+    }
+
+    @MainActor
+    @Test func aCopyWhoseFileWasLostKeepsItsPlace() async throws {
+        let (work, context) = try work()
+        defer { withExtendedLifetime(context) {} }
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        let copy = try AO3HTMLDownloadSample.numbered(3)
+        try await AO3HTMLLibraryStore.install(copy, updatedAt: 1, for: work)
+        try AO3HTMLLibraryStore.setProgress(place(book(chapters: 3), 2, 0.4), forWorkID: work.id)
+        try FileManager.default.removeItem(at: AO3HTMLLibraryStore.htmlURL(for: work))
+        try await AO3HTMLLibraryStore.install(copy, updatedAt: 2, for: work)
+        #expect(AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterNumber == 2)
     }
 
     @MainActor

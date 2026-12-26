@@ -564,6 +564,8 @@ struct ContentView: View {
                 rootSheets(on: NavigationStack {
                     BookReaderView(work: work, remote: target.remote, preferredCopy: speech.sessionCopy)
                 }, isHost: true)
+                    // The tabs' own is under this cover.
+                    .overlay(alignment: .bottom) { UndoToastOverlay() }
                     .onAppear { readerCoverOnScreen = true }
                     .navigationTransition(.zoom(sourceID: "speechPlayer", in: speechPlayerZoom))
             }

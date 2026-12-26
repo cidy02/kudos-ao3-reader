@@ -230,10 +230,10 @@ struct AO3HTMLPictureSaverTests {
 
         func copy(_ id: UUID) -> URL { folder.appendingPathComponent("\(id.uuidString).html") }
 
-        func saver() -> AO3HTMLPictureSaver {
+        func saver(rest: TimeInterval = 0) -> AO3HTMLPictureSaver {
             let (folder, sites, isOn) = (folder, sites, isOn)
             return AO3HTMLPictureSaver(
-                pause: .zero, defaults: defaults, isOn: { isOn.value },
+                pause: .zero, rest: rest, defaults: defaults, isOn: { isOn.value },
                 copy: { folder.appendingPathComponent("\($0.uuidString).html") }, fetch: { sites.ask($0) }
             )
         }
@@ -418,6 +418,45 @@ struct AO3HTMLPictureSaverTests {
         #expect(test.sites.asked == ["a.example.com/1"])
         #expect(test.saved(id) == 1 && test.unfinished.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: AO3HTMLPictures.folder(besideCopy: test.copy(gone)).path))
+    }
+
+    /// A bad connection looks like silent sites. Coming back to the app over and over in it
+    /// must not use up their tries.
+    @Test(.timeLimit(.minutes(2))) func aSiteThatDidNotAnswerRestsBeforeItIsAskedAgain() async throws {
+        let test = try setup(), id = UUID()
+        let addresses = ["a.example.com/1", "a.example.com/2", "b.example.com/1"]
+        addresses.forEach { test.sites.set($0, .noAnswer) }
+        try test.want(addresses, for: id)
+        let saver = test.saver(rest: 600)
+        await saver.save(forWorkID: id)
+        for _ in 0 ..< 6 {
+            await saver.wait(forWorkID: id, atMost: .seconds(30))
+            await saver.resume()
+        }
+        await saver.wait(forWorkID: id, atMost: .seconds(30))
+        #expect(test.sites.asked.count == 2)
+        #expect(test.left(id).count == 3)
+        #expect(test.unfinished == [id.uuidString])
+    }
+
+    /// The app can be closed between the text and the pictures' list.
+    @Test func picturesAreWrittenDownBeforeTheCopyIsInPlace() throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).html")
+        defer { AO3HTMLPictures.remove(besideCopy: copy) }
+        func picture(_ number: Int) throws -> AO3HTMLPictures.Picture {
+            let url = try #require(URL(string: "https://a.example.com/\(number).png"))
+            return .init(name: AO3HTMLPictures.name(for: url), url: url)
+        }
+        let forget = try AO3HTMLPictures.announce([picture(1)], besideCopy: copy)
+        #expect(try AO3HTMLPictures.wanted(besideCopy: copy) == [picture(1)])
+        forget()
+        #expect(!FileManager.default.fileExists(atPath: AO3HTMLPictures.folder(besideCopy: copy).path))
+
+        try AO3HTMLPictures.prepare([picture(1)], besideCopy: copy)
+        let forgetSecond = try AO3HTMLPictures.announce([picture(1), picture(2)], besideCopy: copy)
+        #expect(try AO3HTMLPictures.wanted(besideCopy: copy) == [picture(1), picture(2)])
+        forgetSecond()
+        #expect(try AO3HTMLPictures.wanted(besideCopy: copy) == [picture(1)])
     }
 
     @Test(.timeLimit(.minutes(1))) func waitingEndsAtItsLimit() async throws {

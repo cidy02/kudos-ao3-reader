@@ -47,8 +47,9 @@ nonisolated extension AO3HTMLLibraryStore.Progress {
         )
     }
 
-    /// A chapter's last page starts a little short of its end.
-    static let chapterEnd = 0.95
+    /// A chapter's last page starts a little short of its end. High, because seeing a last
+    /// page twice costs less than never seeing the last few of a long chapter.
+    static let chapterEnd = 0.98
 
     /// There is a place inside the work to go back to, not only a date it was last read.
     /// The top of the preface is one: it counts the chapters before it (none).

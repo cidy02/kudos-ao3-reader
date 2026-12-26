@@ -92,10 +92,17 @@ nonisolated enum AO3HTMLDownloadCommit {
                 digest: SHA256.hash(data: sanitizedData).map { String(format: "%02x", $0) }.joined()
             )
             return try installLock.withLock {
-                try installDurableHTMLFile(
-                    sanitizedData, at: destinationURL,
-                    attributes: attributeSibling.flatMap(FileAttributes.read) ?? .folderDefault, operations: operations
-                )
+                let forgetPictures = AO3HTMLPictures.announce(pictures.pictures, besideCopy: destinationURL)
+                do {
+                    try installDurableHTMLFile(
+                        sanitizedData, at: destinationURL,
+                        attributes: attributeSibling.flatMap(FileAttributes.read) ?? .folderDefault,
+                        operations: operations
+                    )
+                } catch {
+                    forgetPictures()
+                    throw error
+                }
                 if let source = rawSourceToDiscard,
                    let sourceID = try? fileID(source),
                    let installedID = try? fileID(destinationURL),

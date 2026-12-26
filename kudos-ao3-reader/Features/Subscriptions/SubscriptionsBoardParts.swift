@@ -141,7 +141,7 @@ struct SubscriptionLibraryFacts: Equatable {
         var adult: [Int: String] = [:]
         for work in works where !work.isPendingDeletion {
             guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL), ids.contains(id),
-                  work.hasEPUB || work.hasStartedReading || work.isFinished else { continue }
+                  work.hasLocalCopy || work.hasStartedReading || work.isFinished else { continue }
             if !work.rating.isEmpty, MatureContentRating.isAdult(work.rating) { adult[id] = work.rating }
             if let kept = best[id], !isBetter(work, than: kept) { continue }
             best[id] = work

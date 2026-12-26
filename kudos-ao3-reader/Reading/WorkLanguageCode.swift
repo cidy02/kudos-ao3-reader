@@ -10,7 +10,7 @@ nonisolated enum WorkLanguageCode {
     static func code(forAO3Name name: String) -> String? {
         let wanted = folded(name)
         guard !wanted.isEmpty else { return nil }
-        if let special = special.first(where: { wanted.contains($0.name) }) { return special.code }
+        if let special = special.first(where: { wanted.contains(folded($0.name)) }) { return special.code }
         if let exact = codesByName[wanted] { return exact }
         // "Português brasileiro": the language, then which kind of it.
         guard let first = wanted.split(separator: " ").first else { return nil }
@@ -23,7 +23,13 @@ nonisolated enum WorkLanguageCode {
         ("粵語", "zh-HK"),
         ("中文", "zh"),
         ("bahasa indonesia", "id"),
-        ("bahasa malaysia", "ms")
+        ("bahasa malaysia", "ms"),
+        ("ภาษาไทย", "th"),
+        ("қазақша", "kk"),
+        ("မြန်မာဘာသာ", "my"),
+        ("wikang filipino", "fil"),
+        ("lingua latina", "la"),
+        ("plattdüütsch", "nds")
     ]
 
     /// Every language under its own name for itself, and under its English name where
