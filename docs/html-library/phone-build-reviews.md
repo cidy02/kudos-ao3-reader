@@ -1289,6 +1289,23 @@ The merge dropped `install`'s `seedingFromChapters`: a first HTML copy from an U
 opens at the end of the EPUB's last chapter instead of the top of the first new one. No
 place is lost; it costs one Next tap.
 
+## Round 33 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| The reader's journey, first launch to Recently Deleted | 0 | 1 | 8 |
+| Security, request pacing, personal data, races | 0 | 0 | 6 |
+
+Fixed in e5c7ea6: after an Update switched a work to HTML, the older EPUB chosen under
+Opens ended a complete work as "The End" and moved it to Finished, without the new
+chapters. It now ends as "End of this copy", and the switch's notice no longer steers to it.
+
+New P2s kept for later: the resume card names the old last chapter after a place moves to
+a new one; Update on an HTML copy that gets an EPUB back looks like it did nothing; search
+results' bulk Download has no progress bar or Cancel and doesn't put a revived work back
+on failure; Cancel during a 429 wait doesn't end the run until the wait ends; the cookie
+purge after an anonymous HTML download isn't in a `defer`.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
