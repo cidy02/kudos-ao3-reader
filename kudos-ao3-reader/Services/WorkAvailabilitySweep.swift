@@ -87,8 +87,10 @@ enum WorkAvailabilitySweep {
         spacing: Duration = requestSpacing,
         now: Date = Date(),
         progress: (_ completed: Int, _ total: Int) -> Void = { _, _ in },
-        verify: (SavedWork) async -> Void = {
-            await WorkAvailability.verify($0, in: $0.modelContext!, signedIn: false)
+        verify: (SavedWork) async -> Void = { work in
+            // A work deleted for good during the run has no context: nothing to check.
+            guard let context = work.modelContext else { return }
+            await WorkAvailability.verify(work, in: context, signedIn: false)
         }
     ) async -> Summary {
         var summary = Summary()
@@ -120,8 +122,11 @@ enum WorkAvailabilitySweep {
                 }
             }
 
+            // Deleted for good while the run waited (a sync merge, a purge): skip it.
+            guard work.modelContext != nil else { continue }
             let wasUnavailable = work.ao3Unavailable
             await verify(work)
+            guard work.modelContext != nil else { continue }
             summary.checked += 1
             // Read the flag rather than trusting the call: an inconclusive check (a
             // timeout) deliberately records nothing, and must not be counted either way.
