@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kudos flame graph</title>
+<meta name="claude:search" content="An interactive flame graph (icicle chart) of an iPhone reading app with a very large library. Bars rank how long each action keeps the app from answering; picking one shows which code took the time, and tapping a block zooms into it. White, black and red, like a timetable.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..112,400..800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f4f4f4);--soft:light-dark(#5c5c5c,#a9a9a9);
+--line:light-dark(#ddd,#333);--red:light-dark(#d9002a,#ff4055);--field:light-dark(#f3f3f3,#1a1a1a);
+--kudos:light-dark(#e4002b,#d8102f);--store:light-dark(#111,#f4f4f4);--ui:light-dark(#c9c9c9,#4a4a4a);--parts:light-dark(#ffb3bf,#7d2a37);--system:light-dark(#e6e6e6,#2c2c2c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+section,header{max-width:1240px;margin:auto;padding:clamp(24px,4vw,52px) max(4vw,16px) 0}
+h1{font-size:clamp(32px,5.4vw,52px);line-height:1.05;font-weight:800;font-stretch:112%;margin:0;max-width:20ch;text-wrap:balance}
+h2{font-size:24px;line-height:1.15;font-weight:800;font-stretch:112%;margin:0;padding-top:12px;border-top:6px solid var(--ink)}
+p{max-width:66ch;margin:12px 0}.soft{color:var(--soft)}
+.rows{margin-top:14px}
+.rows button{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) 5.5rem;gap:12px;align-items:center;width:100%;min-height:44px;padding:4px 0;
+border:0;border-bottom:1px solid var(--line);background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.rows button[aria-pressed=true]{background:var(--field);font-weight:700}
+.rows i{display:block;height:20px;background:var(--ui);min-width:2px}.rows .slow i{background:var(--kudos)}
+.rows b{font-variant-numeric:tabular-nums;text-align:end;font-weight:700}
+button:focus-visible,select:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:14px 0 8px}
+select,.bar button{min-height:44px;font:600 16px Archivo,system-ui,sans-serif;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:0;padding:0 12px;max-width:100%}
+.key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px;margin:0;padding:0;list-style:none}.key i{display:inline-block;width:13px;height:13px;margin-inline-end:6px;vertical-align:-1px}
+#graph{position:relative;margin-top:10px;overflow:hidden;background:var(--bg)}
+#graph button{position:absolute;height:25px;margin:0;padding:0 5px;border:0;border-inline-end:1px solid var(--bg);font:500 13px/25px Archivo,system-ui,sans-serif;text-align:start;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;border-radius:0}
+.kudos{background:var(--kudos);color:#fff}.store{background:var(--store);color:var(--bg)}.ui{background:var(--ui);color:var(--ink)}.parts{background:var(--parts);color:var(--ink)}.system{background:var(--system);color:var(--ink)}
+#told{min-height:3em;margin:10px 0 0}
+ol{padding:0;margin:14px 0 0;list-style:none;counter-reset:n}
+ol li{display:grid;grid-template-columns:minmax(0,8rem) minmax(0,1fr);gap:4px 20px;padding:16px 0;border-bottom:1px solid var(--line)}
+ol strong{font-size:30px;line-height:1.05;font-weight:800;font-stretch:112%;color:var(--red)}ol h3{margin:0;font-size:18px}ol p{margin:4px 0 0}
+footer{height:64px}
+@media(max-width:600px){.rows button{grid-template-columns:minmax(0,1fr) 5rem;gap:4px 10px;padding:8px 0}.rows span{grid-column:1}.rows b{grid-column:2;grid-row:1}.rows u{grid-column:1/-1}ol li{grid-template-columns:minmax(0,1fr)}}
+.rows u{text-decoration:none;display:block}
+</style></head><body>
+<header><h1 id="title"></h1><p id="lead"></p></header>
+<section><h2>How long each action keeps you waiting</h2><p class="soft" id="ranknote"></p><div class="rows" id="rows"></div></section>
+<section id="flames"><h2>Where that time goes</h2>
+<p>The full width is all the time the app's main thread worked during the action. A wider block took more of it, and the blocks under it are what it was busy with. Tap a block to zoom in.</p>
+<div class="bar"><select id="pick" aria-label="Action"></select><button id="out" type="button">Zoom out</button></div>
+<ul class="key" id="key"></ul><div id="graph"></div><p id="told" aria-live="polite"></p></section>
+<section><h2>What causes it</h2><ol id="causes"></ol></section>
+<section><h2>How this was measured</h2><div id="how"></div></section><footer></footer>
+<script>{
+const D=/*DATA*/null,$=i=>document.getElementById(i),esc=t=>String(t).replace(/[&<>"']/g,c=>`&#${c.charCodeAt()};`);
+const ms=v=>v>=1000?(v/1000).toFixed(1)+' s':Math.round(v)+' ms';
+$('title').textContent=D.title;$('lead').textContent=D.lead;$('ranknote').textContent=D.ranknote;
+$('causes').innerHTML=D.causes.map(c=>`<li><strong>${esc(c[0])}</strong><div><h3>${esc(c[1])}</h3><p>${esc(c[2])}</p></div></li>`).join('');
+$('how').innerHTML=D.how.map(t=>`<p>${esc(t)}</p>`).join('');
+$('key').innerHTML=D.owners.map(o=>`<li><i class="${o[0]}"></i>${esc(o[1])}</li>`).join('');
+const rank=[...D.steps].sort((a,b)=>b.wait-a.wait),most=rank[0].wait||1;let step=rank[0],zoom=[];
+$('rows').innerHTML=rank.map(s=>`<button type="button" data-id="${esc(s.id)}" class="${s.wait>=D.slow?'slow':''}"><span>${esc(s.title)}</span><u><i style="width:${s.wait/most*100}%"></i></u><b>${ms(s.wait)}</b></button>`).join('');
+$('pick').innerHTML=rank.map(s=>`<option value="${esc(s.id)}">${esc(s.title)}</option>`).join('');
+const say=n=>{const all=step.total;$('told').textContent=n?`${n[1]}: ${ms(n[2])}, ${Math.round(n[2]/all*100)}% of “${step.title}”.`:`“${step.title}”: ${ms(all)} of work on the main thread${step.hitch==null?'':`, and frames came ${Math.round(step.hitch)} ms late in each second`}.`};
+const draw=()=>{const g=$('graph'),w=g.clientWidth,out=[],at=[];const root=zoom.length?zoom[zoom.length-1]:[0,step.title,step.total,step.blocks];let deep=0;
+ const put=(n,x,width,row,own)=>{if(width<2)return;deep=Math.max(deep,row);at.push(n);out.push(`<button type="button" class="${own}" style="left:${x}px;top:${row*26}px;width:${width}px" title="${esc(n[1])}: ${ms(n[2])}">${width>34?esc(n[1]):''}</button>`);let left=x;for(const c of n[3]){const cw=width*c[2]/n[2];put(c,left,cw,row+1,D.owners[c[0]][0]);left+=cw}};
+ put(root,0,w,0,zoom.length?D.owners[root[0]][0]:'system');g.innerHTML=out.join('');g.style.height=(deep+1)*26+'px';$('out').disabled=!zoom.length;
+ [...g.children].forEach((b,i)=>{b.onclick=()=>{if(i===0){zoom.pop()}else{zoom.push(at[i])}draw();say(zoom[zoom.length-1])};b.onmouseenter=()=>say(at[i]===root&&!zoom.length?null:at[i])})};
+const open=id=>{step=D.steps.find(s=>s.id===id);zoom=[];$('pick').value=id;for(const b of $('rows').children)b.setAttribute('aria-pressed',b.dataset.id===id);draw();say()};
+$('rows').onclick=e=>{const b=e.target.closest('button');if(b){open(b.dataset.id);$('flames').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}};
+$('pick').onchange=e=>open(e.target.value);$('out').onclick=()=>{zoom.pop();draw();say(zoom[zoom.length-1])};
+const size=new ResizeObserver(draw);open(step.id);size.observe($('graph'))
+}</script></body></html>

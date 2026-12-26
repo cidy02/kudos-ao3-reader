@@ -5,6 +5,7 @@ name: Speed
 # build answers every web request itself.
 permissions:
   contents: read
+  actions: read
 
 on:
   push:
@@ -21,6 +22,8 @@ jobs:
     outputs:
       builds: ${{ steps.read.outputs.builds }}
       names: ${{ steps.read.outputs.names }}
+      works: ${{ steps.read.outputs.works }}
+      apps: ${{ steps.read.outputs.apps }}
     steps:
       - uses: actions/checkout@v4
       - id: read
@@ -29,8 +32,12 @@ jobs:
           echo "builds=$(printf '%s\n' "$lines" | awk '$1 !~ /-again$/' | jq -Rnc '[inputs | split(" ") | {name: .[0], ref: .[1]}]')" >> "$GITHUB_OUTPUT"
           echo "names=$(printf '%s\n' "$lines" | awk '{printf "%s ", $1}')" >> "$GITHUB_OUTPUT"
 
+          echo "works=$(jq -Rnc '[inputs | select(length > 0) | tonumber]' Scripts/speed/works.txt)" >> "$GITHUB_OUTPUT"
+          echo "apps=$(grep -vE '^#' Scripts/speed/apps-from.txt | head -1)" >> "$GITHUB_OUTPUT"
+
   build:
     needs: plan
+    if: needs.plan.outputs.apps == ''
     runs-on: xcode-27
     timeout-minutes: 120
     strategy:
@@ -86,11 +93,19 @@ jobs:
 
   run:
     needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: xcode-27
     timeout-minutes: 350
-    name: Time and record
+    strategy:
+      fail-fast: false
+      matrix:
+        works: ${{ fromJSON(needs.plan.outputs.works) }}
+    name: Time ${{ matrix.works }} works
     env:
       KUDOS_SPEED_HOME: ${{ github.workspace }}/speed-home
+      KUDOS_SPEED_WORKS: ${{ matrix.works }}
+      BUILDS: ${{ needs.plan.outputs.builds }}
+      NAMES: ${{ needs.plan.outputs.names }}
     steps:
       - uses: actions/checkout@v4
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_27.?.app | sort -V | tail -1)"; xcodebuild -version
@@ -99,29 +114,32 @@ jobs:
           pattern: app-*
           path: apps
           merge-multiple: true
+          run-id: ${{ needs.plan.outputs.apps || github.run_id }}
+          github-token: ${{ github.token }}
       - run: |
           mkdir -p "$KUDOS_SPEED_HOME" results
           for app in apps/*.tgz; do tar -xzf "$app" -C "$KUDOS_SPEED_HOME"; done
           ls "$KUDOS_SPEED_HOME/builds"
       - name: Make the library
-        run: Scripts/speed/speed.sh library "$(cat Scripts/speed/works.txt)" "$(jq -r '.[0].name' <<< '${{ needs.plan.outputs.builds }}')"
+        run: Scripts/speed/speed.sh library "$KUDOS_SPEED_WORKS" "$(jq -r '.[0].name' <<< "$BUILDS")"
       - name: Runs
-        run: |
-          export KUDOS_SPEED_WORKS="$(cat Scripts/speed/works.txt)"
-          Scripts/speed/speed.sh runs results/runs "$(cat Scripts/speed/rounds.txt)" ${{ needs.plan.outputs.names }}
+        run: Scripts/speed/speed.sh runs results/runs "$(cat Scripts/speed/rounds.txt)" $NAMES
       - name: Recording
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
-          export KUDOS_SPEED_WORKS="$(cat Scripts/speed/works.txt)"
-          for name in $(jq -r '.[].name' <<< '${{ needs.plan.outputs.builds }}'); do
+          for name in $(jq -r '.[].name' <<< "$BUILDS"); do
             Scripts/speed/speed.sh record "results/recording-$name" "$name" || true
           done
-          rm -rf results/recording-*/*.trace
+      - if: always()
+        run: |
+          mkdir -p results/trouble
+          cp -R "$KUDOS_SPEED_HOME/trouble/." results/trouble/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results
+          name: results-${{ matrix.works }}
           path: |
             results
             !results/**/*.xml
+            !results/**/*.trace/**
           retention-days: 30

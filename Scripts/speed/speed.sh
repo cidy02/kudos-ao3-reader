@@ -107,18 +107,41 @@ find_data() {
 
 quit_app() { xcrun simctl terminate "$UDID" "$BUNDLE" > /dev/null 2>&1 || true; }
 
-# launch SECONDS FILE ARGS… : starts the app and waits for it to write Documents/speed/FILE.
+# launch SECONDS FILE ARGS… : starts the app and waits for it to write Documents/speed/FILE. When it doesn't, what
+# the app was doing is left in $HOME_DIR/trouble.
 launch() {
-  local limit="$1" file="$2" waited=0; shift 2
+  local limit="$1" file="$2" waited=0 pid; shift 2
   find_data
   rm -f "${DATA:?}/Documents/speed/${file:?}"
-  xcrun simctl launch "$UDID" "$BUNDLE" "$@" > /dev/null
+  pid="$(xcrun simctl launch "$UDID" "$BUNDLE" "$@" | awk '{print $NF}')"
   while [ ! -s "$DATA/Documents/speed/$file" ]; do
     if [ -s "$DATA/Documents/speed/seed-failed.txt" ]; then die "$(cat "$DATA/Documents/speed/seed-failed.txt")"; fi
     sleep 1; waited=$((waited + 1))
-    if [ "$waited" -ge "$limit" ]; then quit_app; return 1; fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      sleep 2
+      [ -s "$DATA/Documents/speed/$file" ] && break
+      trouble "$pid" "$file" "the app quit after $waited s"; return 1
+    fi
+    if [ "$waited" -ge "$limit" ]; then trouble "$pid" "$file" "no $file after $limit s"; quit_app; return 1; fi
   done
   sleep 1
+}
+
+trouble() {
+  local pid="$1" file="$2" what="$3" to
+  to="$HOME_DIR/trouble/$(date +%H%M%S)-$file"
+  mkdir -p "$to"
+  say "  $what (details in $to)"
+  echo "$what" > "$to/what.txt"
+  if kill -0 "$pid" 2>/dev/null; then
+    sample "$pid" 10 -mayDie -file "$to/sample.txt" > /dev/null 2>&1 || true
+    xcrun simctl io "$UDID" screenshot "$to/screen.png" > /dev/null 2>&1 || true
+  else
+    sleep 15
+    find "$HOME/Library/Logs/DiagnosticReports" -name 'Kudos*' -mmin -5 -exec cp {} "$to/" \; 2>/dev/null || true
+  fi
+  xcrun simctl spawn "$UDID" log show --last 3m --style compact --predicate 'process == "Kudos"' 2>/dev/null \
+    | tail -400 > "$to/log.txt" || true
 }
 
 KEPT="$HOME_DIR/library-$WORKS"
@@ -131,10 +154,10 @@ library() {
   xcrun simctl install "$UDID" "$app"
   say "making a library of $WORKS works"
   launch 3600 seeded.txt -KudosSpeed seed -KudosSpeedWorks "$WORKS" || die "seeding took over an hour"
-  say "$(cat "$DATA/Documents/speed/seeded.txt")"
+  say "$(cat "$DATA/Documents/speed/seeded.txt"), $(du -sh "$DATA" | cut -f1)"
   # Twice: the app hashes and counts a limited number of books at each launch.
-  launch 1200 prepared.txt -KudosSpeed prepare || die "the first launch never settled"
-  launch 1200 prepared.txt -KudosSpeed prepare || die "the second launch never settled"
+  launch 600 prepared.txt -KudosSpeed prepare || die "the first launch never settled"
+  launch 600 prepared.txt -KudosSpeed prepare || die "the second launch never settled"
   find_data
   mkdir -p "$KEPT"
   rsync -a --delete "${DATA:?}/" "${KEPT:?}/"

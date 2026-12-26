@@ -3,6 +3,8 @@
 
     flame.py fold INPUT OUT.json.gz [times.json]   INPUT: xctrace's time-profile XML, or sample's text
     flame.py top  FOLDED.json.gz [STEP]            the heaviest Kudos functions on the main thread, by step
+    flame.py page FOLDED.json.gz RUNS WORDS.json OUT.html   a page to look at; RUNS is a folder of timed runs of the
+                                                   same build, WORDS.json the page's title and findings
 
 A recording run spins `kudosSpeedMarker` before each step and `kudosSpeedMarkerEnd` after it, which is how the
 samples are cut into steps. Figures are milliseconds of running time.
@@ -169,10 +171,108 @@ def top(path, only=None):
                 print(f"  {ms:8.0f}  {names[index].split('`', 1)[1][:150]}")
 
 
+# ---- the page ----------------------------------------------------------------------------------------
+
+OWNERS = [  # what a reader needs to tell apart: the app's own code, reading the library file, drawing, the rest
+    ("kudos", "Kudos", re.compile(r"^Kudos(\.debug\.dylib)?$")),
+    ("store", "Library file", re.compile(r"SwiftData|CoreData|sqlite", re.I)),
+    ("ui", "Drawing", re.compile(r"SwiftUI|UIKit|AttributeGraph|QuartzCore|CoreGraphics|CoreText|RenderBox|CoreUI|"
+                                 r"UIFoundation|Symbols|TextLayout|DesignLibrary|vImage|ImageIO", re.I)),
+    ("parts", "Reader and page parsers", re.compile(r"Readium|SwiftSoup|WebKit|JavaScriptCore|WebCore", re.I)),
+    ("system", "System", re.compile("")),
+]
+
+
+def plain(name):
+    """`closure #1 (A) -> B in LibraryView.body.getter : some` becomes `LibraryView.body`."""
+    name = re.sub(r"^(specialized|generic specialization <.*?> of|partial apply (forwarder )?for|"
+                  r"protocol witness for|merged|outlined [a-z ]+ of|reabstraction thunk helper .*? from) ", "", name)
+    while re.match(r"^(implicit )?closure #\d+ ", name) and " in " in name:
+        depth, cut = 0, None
+        for index in range(len(name)):
+            depth += (name[index] in "(<[") - (name[index] in ")]" or (name[index] == ">" and name[index - 1] != "-"))
+            if depth == 0 and name.startswith(" in ", index):
+                cut = index
+                break
+        if cut is None:
+            break
+        name = re.sub(r"^(specialized|static) ", "", name[cut + 4:])
+    name = name.replace("Kudos.", "")
+    name = re.sub(r" in conformance .*$| : some$", "", name)
+    kept, depth = "", 0
+    for index, letter in enumerate(name):
+        if letter in "(<":
+            depth += 1
+        elif letter == ")" or (letter == ">" and name[index - 1:index] != "-"):
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            kept += letter
+    kept = re.sub(r"\.(getter|modify|read|unsafeAddressor)\b.*$", "", re.sub(r" (async )?(throws )?->.*$", "", kept))
+    return kept.replace("static ", "").strip() or name[:60]
+
+
+def tree(stacks, names):
+    parts = []
+    for name in names:
+        binary, called = name.split("`", 1)
+        owner = next(index for index, (_, _, match) in enumerate(OWNERS) if match.search(binary))
+        parts.append((owner, plain(called) if owner == 0 else OWNERS[owner][1]))
+    root = [0.0, {}]
+    for key, ms in stacks:
+        root[0] += ms
+        node, last = root, None
+        for index in key:
+            part = parts[index]
+            # A run of one system framework is one block; so is a function and its closures. Start-up frames and
+            # the run loop, under everything, say nothing.
+            if part == last or (last is None and part[0] != 0) or part[1] in ("main", "MyApp.$main", "KudosApp.$main"):
+                continue
+            node = node[1].setdefault(part, [0.0, {}])
+            node[0] += ms
+            last = part
+        if last is None:  # none of the app's own code on the stack: the most telling framework names it
+            owner = min((parts[index][0] or 9 for index in key), default=4)
+            node = node[1].setdefault((min(owner, 4), OWNERS[min(owner, 4)][1]), [0.0, {}])
+            node[0] += ms
+    least = root[0] * 0.002
+
+    def pack(node):
+        found = sorted(node[1].items(), key=lambda item: -item[1][0])
+        return [[owner, name, round(child[0], 1), pack(child)] for (owner, name), child in found if child[0] >= least]
+    return [round(root[0], 1), pack(root)]
+
+
+def page(folded, runs, words, out):
+    from pathlib import Path
+    from statistics import median
+    data, words = json.load(gzip.open(folded, "rt", encoding="utf-8")), json.load(open(words))
+    timed = defaultdict(list)
+    for path in sorted(Path(runs).rglob("times.json")):
+        for step in json.load(open(path))["steps"]:
+            timed[step["name"]].append(step)
+    steps = []
+    for name, found in timed.items():
+        stacks = data["steps"].get(f"main|{name}")
+        if name not in words["steps"] or not stacks:
+            continue
+        total, blocks = tree(stacks, data["names"])
+        figure = {key: median(step[key] for step in found) for key in ("wait", "longest", "mainCPU")}
+        hitch = [step["hitch"] for step in found if step.get("hitch") is not None]
+        steps.append({"id": name, "title": words["steps"][name], **{k: round(v) for k, v in figure.items()},
+                      "hitch": round(median(hitch), 1) if hitch else None, "total": total, "blocks": blocks})
+    body = Path(__file__).with_name("flame.html").read_text(encoding="utf-8")
+    known = {"steps": steps, "owners": [[key, title] for key, title, _ in OWNERS], **{
+        key: value for key, value in words.items() if key != "steps"}}
+    data = json.dumps(known, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    Path(out).write_text(body.replace("/*DATA*/null", data), encoding="utf-8")
+
+
 if __name__ == "__main__":
     if len(sys.argv) >= 4 and sys.argv[1] == "fold":
         fold(*sys.argv[2:5])
     elif len(sys.argv) >= 3 and sys.argv[1] == "top":
         top(*sys.argv[2:4])
+    elif len(sys.argv) == 6 and sys.argv[1] == "page":
+        page(*sys.argv[2:6])
     else:
         sys.exit(__doc__)
