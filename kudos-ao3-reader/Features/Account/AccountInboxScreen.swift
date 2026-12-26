@@ -106,7 +106,7 @@ struct AccountInboxScreen: View {
                         AccountInboxStaleCacheRow(isLast: model.items.isEmpty, handoff: handoff)
                             .id("inbox-stale-\(model.items.isEmpty)")
                     }
-                    ForEach(Array(commentSegments.enumerated()), id: \.element.id) { index, segment in
+                    ForEach(commentSegments) { segment in
                         AccountInboxCommentListRow(
                             model: model,
                             item: segment.item,
@@ -118,7 +118,7 @@ struct AccountInboxScreen: View {
                             onOpenChapter: { onOpenChapter(segment.item) },
                             onReply: { onReply(segment.item) },
                             handoff: handoff,
-                            index: index + staleRows
+                            index: segment.index + staleRows
                         )
                     }
                 }

@@ -383,7 +383,7 @@ struct AO3AuthorWorksSection: View {
                             .cardRow(isSelected: selection.contains(work.id), chrome: .plain)
                     }
                 } else {
-                    ForEach(Array(workEntries.enumerated()), id: \.element.id) { index, entry in
+                    ForEach(IndexedRows(rows: workEntries), id: \.element.id) { index, entry in
                         workRow(entry, index: index)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 ownWorkSwipeActions(entry)
@@ -598,7 +598,7 @@ struct AO3AuthorSeriesSection: View {
                 if case let .failed(message) = model.contentPhase {
                     AuthorContentRefreshNotice(model: model, message: message)
                 }
-                ForEach(Array(model.series.enumerated()), id: \.element.id) { index, series in
+                ForEach(IndexedRows(rows: model.series), id: \.element.id) { index, series in
                     AO3SeriesRow(series: series, presentation: .standard)
                         .cardNavigation(to: series, accessibilityLabel: series.title)
                         .modifier(AuthorSectionFade(handoff: handoff, index: index))
@@ -734,7 +734,7 @@ struct AO3AuthorBookmarksSection: View {
                 if case let .failed(message) = model.contentPhase {
                     AuthorContentRefreshNotice(model: model, message: message)
                 }
-                ForEach(Array(model.bookmarks.enumerated()), id: \.element.id) { index, bookmark in
+                ForEach(IndexedRows(rows: model.bookmarks), id: \.element.id) { index, bookmark in
                     AO3AuthorBookmarkRow(bookmark: bookmark, expandAll: expandAll)
                         .modifier(AuthorSectionFade(handoff: handoff, index: index))
                         .cardRow()
@@ -748,6 +748,15 @@ struct AO3AuthorBookmarksSection: View {
             }
         }
     }
+}
+
+/// Each row with its place, read off the array where it is: `Array(enumerated())`
+/// copied the whole list on every body pass.
+private nonisolated struct IndexedRows<Row>: RandomAccessCollection {
+    let rows: [Row]
+    var startIndex: Int { rows.startIndex }
+    var endIndex: Int { rows.endIndex }
+    subscript(position: Int) -> (offset: Int, element: Row) { (position, rows[position]) }
 }
 
 /// The grid page's one row: the covers, or what stands in for them.

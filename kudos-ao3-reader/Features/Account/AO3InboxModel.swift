@@ -167,7 +167,8 @@ final class AO3InboxModel {
         !selectableItemIDs.isEmpty && selectableItemIDs.isSubset(of: selectedItemIDs)
     }
 
-    var canSelectItems: Bool { bulkForm != nil && !selectableItemIDs.isEmpty }
+    /// Not while another filter loads: the rows it would act on are hidden.
+    var canSelectItems: Bool { bulkForm != nil && !isChangingFilter && !selectableItemIDs.isEmpty }
     var canFilter: Bool { filterForm != nil }
 
     /// The filters of the page on screen (1l's lit pill).
@@ -335,6 +336,8 @@ final class AO3InboxModel {
         let page = requestedPage
         // The page that failed can be another filter's first.
         let loadID = filterValues == currentFilterValues ? nil : UUID()
+        // Its rows go behind the skeleton, as for a new pick.
+        if loadID != nil { endSelection() }
         filterLoadID = loadID
         launch {
             await self.load(auth: auth, expected: expected, page: page, bypassCache: true)

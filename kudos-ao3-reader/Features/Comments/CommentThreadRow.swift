@@ -568,6 +568,9 @@ struct CommentConversationRowItem: Identifiable {
     /// The comment at each level above this row, root first — what lets a
     /// reply hide the line from an ancestor that is being swiped.
     var ancestorIDs: [Int] = []
+    /// Where this row sits in the page's rows, for the loading handoff, so the
+    /// list's `ForEach` needs no `enumerated()` copy on every body pass.
+    let position: Int
     /// Set on a root that has replies: the caret's state and what it would reveal.
     /// nil everywhere else, which is also the "no caret" signal.
     let collapse: CommentCollapseState?
@@ -827,6 +830,7 @@ enum CommentConversationBuilder {
                     showsParentAttribution: depth > 0
                         && (index == 0 || depths[index - 1] != depth - 1),
                     ancestorIDs: ancestors,
+                    position: rows.count,
                     // Only a root with replies can be folded — keyed on the row's
                     // position, not its depth, because the control rows sit at depth
                     // 0 too. A reply's own caret would compete with its parent's for

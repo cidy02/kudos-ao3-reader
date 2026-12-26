@@ -17,6 +17,22 @@ struct CommentsLoadingTests {
         #expect(CommentsLoading.phase(.loaded, hasPage: false, isEmpty: true) == .loading)
     }
 
+    /// The list's handoff reads each row's place off the row, across every
+    /// conversation on the page, not off a copy made with `enumerated()`.
+    @Test func eachRowCarriesItsPlaceOnThePage() {
+        var first = AO3Comment(id: 1, author: "A", isGuest: false)
+        first.replies = [AO3Comment(id: 2, author: "B", isGuest: false)]
+        let second = AO3Comment(id: 3, author: "C", isGuest: false)
+        let rows = CommentConversationBuilder.rows(
+            roots: [first, second],
+            repliesByRoot: [first.id: CommentThreadGeometry.flattenedReplies(from: first)],
+            expandedRootIDs: [first.id],
+            visibleReplyCounts: [:]
+        )
+        #expect(rows.count >= 3)
+        #expect(rows.map(\.position) == Array(rows.indices))
+    }
+
     @Test func anEmptyPageOfSeveralKeepsItsPager() {
         #expect(CommentsLoading.showsPager(.empty, totalPages: 3))
         #expect(CommentsLoading.showsPager(.loaded, totalPages: 3))
