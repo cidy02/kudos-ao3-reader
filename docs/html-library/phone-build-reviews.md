@@ -1359,6 +1359,21 @@ end notice names one cause for every failure; a permanent cause (too long, no re
 chapters) is shown as "try again later"; a download-guard failure always says the
 download didn't look like this work.
 
+## Round 37 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile and behaviour of round 36's queue fix | 0 | 0 | 3 |
+| Parser and sanitizer against hostile download bytes | 0 | 0 | 6 |
+
+No P0 or P1. Two of the queue P2s were fixed in 06d38c6 (a Cancel while the run reads the
+hold, and cancelling the run itself). P2s kept for later: a chapter with thousands of
+images is slow to check; one odd attribute byte can refuse a whole download; a paragraph
+or `<pre>` of hundreds of thousands of characters lays out in one go; art-only chapters
+show only a heading; the region cap could be lower; a 429 on a download already running
+when Cancel is tapped puts it back in line; the hold's "Until" time isn't refreshed when
+the hold grows.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
