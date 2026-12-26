@@ -50,3 +50,19 @@ fun ReaderColorTheme.pageColors(customPaperHex: String?): ReaderPageColors {
     }
     return ReaderPageColors(backgroundColor(), textColor(), isCustom = false)
 }
+
+/**
+ * Skeleton bars on the reader's page (iOS `ReaderPageColors.skeletonFill`, T-SKEL): a preset keeps
+ * its own step; a custom paper is stepped off the paper itself, since it can be any colour, a
+ * preset's bar colour included.
+ */
+fun ReaderColorTheme.skeletonFill(customPaper: Color?, increaseContrast: Boolean): Color {
+    if (customPaper != null) return io.github.cidy02.kudos.ui.subject.SkeletonFill.onPaper(customPaper, increaseContrast)
+    val preset = when (this) {
+        ReaderColorTheme.Light -> io.github.cidy02.kudos.ui.subject.ReaderTheme.Light
+        ReaderColorTheme.Sepia -> io.github.cidy02.kudos.ui.subject.ReaderTheme.Sepia
+        ReaderColorTheme.Dark -> io.github.cidy02.kudos.ui.subject.ReaderTheme.Dark
+        ReaderColorTheme.Oled -> io.github.cidy02.kudos.ui.subject.ReaderTheme.Oled
+    }
+    return io.github.cidy02.kudos.ui.subject.SkeletonFill.color(preset, increaseContrast)
+}

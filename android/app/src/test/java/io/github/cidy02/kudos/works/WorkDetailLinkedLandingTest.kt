@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -140,6 +141,12 @@ class WorkDetailLinkedLandingTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    private fun awaitLoading(label: String) {
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     @Test fun aRestrictedLinkSignedOutOffersLogInAndCloses() {
         val metadata = FakeMetadata(AO3Error.Parse("login wall"))
         withLanding(metadata, MutableStateFlow(AO3AuthState.SignedOut)) { calls ->
@@ -168,7 +175,8 @@ class WorkDetailLinkedLandingTest {
         val metadata = FakeMetadata(AO3Error.NotFound)
         val auth = MutableStateFlow<AO3AuthState>(AO3AuthState.Restoring)
         withLanding(metadata, auth) {
-            awaitText("Opening work…")
+            // T-SKEL: the landing's spinner is Work Detail's skeleton, heard as "Loading Work".
+            awaitLoading("Loading Work")
             compose.waitForIdle()
             assertTrue(metadata.sessions.isEmpty())
             compose.runOnIdle { auth.value = AO3AuthState.SignedIn("Reader") }

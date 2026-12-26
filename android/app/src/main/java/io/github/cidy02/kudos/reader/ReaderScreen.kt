@@ -115,6 +115,7 @@ import io.github.cidy02.kudos.reader.settings.ReaderPreferences
 import io.github.cidy02.kudos.reader.settings.ReaderSettingsMapper
 import io.github.cidy02.kudos.reader.settings.backgroundColor
 import io.github.cidy02.kudos.reader.settings.pageColors
+import io.github.cidy02.kudos.reader.settings.skeletonFill
 import io.github.cidy02.kudos.reader.settings.ReaderSpeechPreferences
 import io.github.cidy02.kudos.reader.speech.ReaderSpeechController
 import io.github.cidy02.kudos.reader.speech.ReaderSpeechSeekSession
@@ -397,7 +398,11 @@ private fun ReaderReading(
         null -> ReaderPageSkeleton(
             message = "Opening “${state.work.title}”…",
             backgroundColor = state.preferences.pageBackgroundColor
-                ?: state.preferences.theme.backgroundColor()
+                ?: state.preferences.theme.backgroundColor(),
+            barColor = state.preferences.theme.skeletonFill(
+                customPaper = state.preferences.pageBackgroundColor,
+                increaseContrast = io.github.cidy02.kudos.ui.subject.systemIncreasedContrast()
+            )
         )
         is ReadiumOpenResult.Failure -> ReaderOpenFailure(
             viewModel = viewModel,

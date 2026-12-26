@@ -1,10 +1,5 @@
 package io.github.cidy02.kudos.ui.components
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,11 +13,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.SkeletonFill
+import io.github.cidy02.kudos.ui.subject.subjectSkeletonAlpha
+import io.github.cidy02.kudos.ui.subject.systemIncreasedContrast
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -40,19 +39,15 @@ import androidx.compose.ui.unit.dp
 fun ReaderPageSkeleton(
     message: String = "Opening…",
     modifier: Modifier = Modifier,
-    backgroundColor: Color = MaterialTheme.colorScheme.background
+    backgroundColor: Color = MaterialTheme.colorScheme.background,
+    /**
+     * The bars (iOS `skeletonPage`, T-SKEL): the reader passes its page's step, custom paper
+     * included, so the bars show on any paper. Elsewhere the app theme's step.
+     */
+    barColor: Color = SkeletonFill.color(LocalKudosTokens.current.theme, systemIncreasedContrast())
 ) {
-    val lineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-    val shimmerAlpha by rememberInfiniteTransition(label = "readerSkeleton")
-        .animateFloat(
-            initialValue = 0.55f,
-            targetValue = 0.95f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1100),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "readerSkeletonAlpha"
-        )
+    // iOS `.skeletonShimmer()` over the whole page: 0.5 to 0.9, a resting 0.85 with animations off.
+    val shimmerAlpha = subjectSkeletonAlpha()
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -65,13 +60,14 @@ fun ReaderPageSkeleton(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer { alpha = shimmerAlpha }
                 .padding(start = 28.dp, end = 28.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(ReaderPageSkeletonLayout.paragraphSpacing.dp)
         ) {
             SkeletonLine(
                 widthFraction = 0.62f,
                 height = (ReaderPageSkeletonLayout.headingHeight + 4).dp,
-                color = lineColor.copy(alpha = 0.18f * shimmerAlpha + 0.06f)
+                color = barColor
             )
             paragraphs.forEach { widths ->
                 Column(verticalArrangement = Arrangement.spacedBy(ReaderPageSkeletonLayout.lineSpacing.dp)) {
@@ -81,7 +77,7 @@ fun ReaderPageSkeleton(
                                 else Modifier.width(width.dp.coerceAtMost(shortLineLimit)))
                                 .height(ReaderPageSkeletonLayout.lineHeight.dp)
                                 .clip(RoundedCornerShape(percent = 50))
-                                .background(lineColor.copy(alpha = 0.16f * shimmerAlpha + 0.05f))
+                                .background(barColor)
                         )
                     }
                 }

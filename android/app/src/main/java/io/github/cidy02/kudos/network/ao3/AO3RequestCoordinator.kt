@@ -1,5 +1,6 @@
 package io.github.cidy02.kudos.network.ao3
 
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -14,7 +15,9 @@ class AO3RequestCoordinator(
     /** Where pacer notices go; a seam so plain JVM tests need no Android log. */
     private val notice: (String) -> Unit = { message ->
         runCatching { android.util.Log.i("AO3RequestCoordinator", message) }
-    }
+    },
+    /** Read-only side table for a screen's "Waiting on AO3…" line (iOS `AO3PacingWaitHub`). */
+    private val pacingWait: AO3PacingWaitHub = AO3PacingWaitHub.shared
 ) {
     private val semaphore = Semaphore(config.maxConcurrentRequests)
     private val spacingMutex = Mutex()
@@ -125,35 +128,63 @@ class AO3RequestCoordinator(
     }
 
     private suspend fun awaitSpacingTurn() {
-        spacingMutex.withLock {
-            val now = clock.nowMillis()
-            val window = config.requestBudgetWindowMillis
-            recentStarts.removeAll { it <= now - window }
-
-            val plannedStart = if (hasStartedRequest) maxOf(now, nextRequestStartMillis) else now
-            val budgetStart = budgetedStart(plannedStart, recentStarts, config.requestBudgetLimit, window).first
-            val waitMillis = budgetStart - now
-            if (budgetStart > plannedStart) {
-                // Once per window, as iOS: sustained traffic must not log every request.
-                val last = lastBudgetNoticeMillis
-                if (last == null || now - last >= window) {
-                    lastBudgetNoticeMillis = now
-                    budgetNoticeCount += 1
-                    notice(
-                        "Pacer budget: ${config.requestBudgetLimit} starts in ${window / 1000}s reached, " +
-                            "waiting ${waitMillis / 1000.0}s"
-                    )
-                }
-            } else if (waitMillis > 5_000) {
-                notice("Pacer backlog: waiting ${waitMillis / 1000.0}s")
+        // WORK-16 (iOS T-SKEL): which screen, if any, waits here. Read only; the wait is unchanged.
+        val context = currentCoroutineContext()
+        val token = context[AO3PacingWaitScope]?.token
+        val fetchKey = context[AO3PacingFetchKey]?.fetch
+        val scoped = token != null || fetchKey != null
+        // Queued behind the request that holds the spacing turn is waiting on the pacer too: iOS
+        // books each reservation at once and sleeps through all of them, so its line is lit then.
+        if (!spacingMutex.tryLock()) {
+            if (scoped) pacingWait.beginWait(token, fetchKey)
+            try {
+                spacingMutex.lock()
+            } finally {
+                if (scoped) pacingWait.endWait(token, fetchKey)
             }
-            if (waitMillis > 0) delay.delay(waitMillis)
-            // A request that waited here must not go out after another one met the maintenance page meanwhile.
-            throwIfHeldForMaintenance()
-            val actualStart = maxOf(budgetStart, clock.nowMillis())
-            recentStarts.addLast(actualStart)
-            hasStartedRequest = true
-            nextRequestStartMillis = actualStart + config.minDelayBetweenRequestsMillis
         }
+        try {
+            spacingTurnLocked(token, fetchKey, scoped)
+        } finally {
+            spacingMutex.unlock()
+        }
+    }
+
+    private suspend fun spacingTurnLocked(token: Long?, fetchKey: Any?, scoped: Boolean) {
+        val now = clock.nowMillis()
+        val window = config.requestBudgetWindowMillis
+        recentStarts.removeAll { it <= now - window }
+
+        val plannedStart = if (hasStartedRequest) maxOf(now, nextRequestStartMillis) else now
+        val budgetStart = budgetedStart(plannedStart, recentStarts, config.requestBudgetLimit, window).first
+        val waitMillis = budgetStart - now
+        if (budgetStart > plannedStart) {
+            // Once per window, as iOS: sustained traffic must not log every request.
+            val last = lastBudgetNoticeMillis
+            if (last == null || now - last >= window) {
+                lastBudgetNoticeMillis = now
+                budgetNoticeCount += 1
+                notice(
+                    "Pacer budget: ${config.requestBudgetLimit} starts in ${window / 1000}s reached, " +
+                        "waiting ${waitMillis / 1000.0}s"
+                )
+            }
+        } else if (waitMillis > 5_000) {
+            notice("Pacer backlog: waiting ${waitMillis / 1000.0}s")
+        }
+        if (waitMillis > 0) {
+            if (scoped) pacingWait.beginWait(token, fetchKey)
+            try {
+                delay.delay(waitMillis)
+            } finally {
+                if (scoped) pacingWait.endWait(token, fetchKey)
+            }
+        }
+        // A request that waited here must not go out after another one met the maintenance page meanwhile.
+        throwIfHeldForMaintenance()
+        val actualStart = maxOf(budgetStart, clock.nowMillis())
+        recentStarts.addLast(actualStart)
+        hasStartedRequest = true
+        nextRequestStartMillis = actualStart + config.minDelayBetweenRequestsMillis
     }
 }

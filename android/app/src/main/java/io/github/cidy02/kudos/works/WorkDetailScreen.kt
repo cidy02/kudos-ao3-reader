@@ -111,7 +111,11 @@ import io.github.cidy02.kudos.network.ao3.writes.AO3WriteRepository
 import io.github.cidy02.kudos.ui.components.DestructiveConfirmation
 import io.github.cidy02.kudos.ui.components.KudosRefreshBox
 import io.github.cidy02.kudos.ui.components.generatedCoverRecipe
-import io.github.cidy02.kudos.ui.components.LoadingStateCard
+import io.github.cidy02.kudos.ui.subject.LoadingHandoff
+import io.github.cidy02.kudos.ui.subject.LoadingHandoffPhase
+import io.github.cidy02.kudos.ui.subject.LocalLoadingHandoffArrival
+import io.github.cidy02.kudos.ui.subject.loadingHandoffArrival
+import io.github.cidy02.kudos.works.detail.WorkDetailSkeleton
 import io.github.cidy02.kudos.ui.components.rememberStoredBool
 import io.github.cidy02.kudos.ui.components.rememberKudosHaptics
 import io.github.cidy02.kudos.ui.components.workCardZoomDestination
@@ -182,7 +186,12 @@ fun WorkDetailScreen(
     signedInClient: io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient? = null,
     chapterIndexRepository: io.github.cidy02.kudos.network.ao3.chapters.AO3ChapterIndexRepository? = null
 ) {
-    var state by remember(source) { mutableStateOf(WorkDetailUiState()) }
+    // Loading from the first frame, so the skeleton handoff starts its clock with the screen
+    // (iOS's landing opens loading); a saved work resolves before the show delay and passes through.
+    var state by remember(source) { mutableStateOf(WorkDetailUiState(loading = true)) }
+    // iOS `LinkedWorkLandingView.pacingWait`: this page's own AO3 read, for "Waiting on AO3…".
+    val pacingWait = remember(source) { io.github.cidy02.kudos.network.ao3.AO3PacingWaitToken() }
+    var waitingOnAO3 by remember(source) { mutableStateOf(false) }
     val context = LocalContext.current
     val currentAuth = authState?.collectAsState()?.value
     val currentGeneration = authGeneration?.collectAsState()?.value
@@ -351,7 +360,8 @@ fun WorkDetailScreen(
         // waited for, so a restricted work is read in it rather than refused as signed out.
         authState?.first { LinkedWorkLanding.canFetchRemote(it) }
         val signedIn = authState?.value is io.github.cidy02.kudos.auth.AO3AuthState.SignedIn
-        when (val result = repo.fetchSignedIn(workId, signedInClient?.takeIf { signedIn })) {
+        val fetched = pacingWait.scoped { repo.fetchSignedIn(workId, signedInClient?.takeIf { signedIn }) }
+        when (val result = fetched) {
             is AO3Result.Success -> {
                 val remote = result.value.toRemoteSummary(workId)
                 // The page's own heading, byline and summary are read now. This said "Title and
@@ -1584,6 +1594,8 @@ fun WorkDetailScreen(
         },
         onRetryLanding = { reloadLanding() },
         onClose = onDismiss,
+        waitingOnAO3 = waitingOnAO3,
+        refreshWaiting = { waitingOnAO3 = pacingWait.refresh() },
         onExportEpub = { if (state.local?.hasEpub == true) exportingEpub = true }
     )
 
@@ -1678,7 +1690,10 @@ private fun WorkDetailContent(
     onSetCoverArtPreference: (CoverArtPreference) -> Unit,
     onRetryLanding: () -> Unit = {},
     onClose: () -> Unit = {},
-    onExportEpub: () -> Unit = {}
+    onExportEpub: () -> Unit = {},
+    /** True while this page's AO3 read waits its turn in the pacer (iOS `AO3PacingWaitToken`). */
+    waitingOnAO3: Boolean = false,
+    refreshWaiting: () -> Unit = {}
 ) {
     val tokens = LocalKudosTokens.current
     val context = LocalContext.current
@@ -1689,16 +1704,8 @@ private fun WorkDetailContent(
         SubjectPalette.fromHue(workHue, tokens.theme)
     }
 
-    state.landing?.let { landing ->
-        io.github.cidy02.kudos.works.detail.LinkedWorkLandingView(
-            landing = landing,
-            palette = palette,
-            onLogin = onLogin,
-            onRetry = onRetryLanding,
-            onClose = onClose
-        )
-        return
-    }
+    // The landing (iOS `LinkedWorkLandingView`'s failure) brings its own chrome with Close.
+    val landing = state.landing
 
     val busy = state.working || state.queuingSeries
     val local = state.local
@@ -1710,526 +1717,559 @@ private fun WorkDetailContent(
     var seriesExpanded by rememberStoredBool("workDetailSeriesExpanded", false)
     var myCopyExpanded by rememberStoredBool("workDetailMyCopyExpanded", false)
 
-    ProvidePushedShellChrome(
-        hasSubjectHeader = true,
-        trailingContent = {
-            ToolbarCircleButton(
-                onClick = onToggleFavorite,
-                accessibilityName = if (isFavorite) "Unfavorite" else "Favorite",
-                palette = palette
-            ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                    contentDescription = null,
-                    tint = if (isFavorite) Color(0xFFFFCC00) else tokens.secondaryInk // iOS: .yellow
-                )
-            }
-
-            Box {
+    if (landing == null) {
+        ProvidePushedShellChrome(
+            hasSubjectHeader = true,
+            trailingContent = {
                 ToolbarCircleButton(
-                    onClick = { menuExpanded = true },
-                    accessibilityName = "More actions",
+                    onClick = onToggleFavorite,
+                    accessibilityName = if (isFavorite) "Unfavorite" else "Favorite",
                     palette = palette
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.MoreVert,
+                        imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
                         contentDescription = null,
-                        tint = tokens.secondaryInk
+                        tint = if (isFavorite) Color(0xFFFFCC00) else tokens.secondaryInk // iOS: .yellow
                     )
                 }
 
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(finishedActionLabel(local?.isFinished == true)) },
-                        enabled = !busy,
-                        onClick = {
-                            menuExpanded = false
-                            onToggleFinished()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(WorkDetailPresentation.queueLabel(state.queueMemberships.size + if (state.inSavedForLater) 1 else 0)) },
-                        enabled = !busy,
-                        onClick = {
-                            menuExpanded = false
-                            onAddToQueue()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(WorkDetailPresentation.collectionLabel(state.collections.size)) },
-                        enabled = !busy,
-                        onClick = {
-                            menuExpanded = false
-                            onAddToCollection()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(if (state.inSavedForLater) "Remove from Later" else "Save for Later")
-                        },
-                        enabled = !busy,
-                        onClick = {
-                            menuExpanded = false
-                            onAddToSavedForLater()
-                        }
-                    )
-
-                    val downloadAction = local?.let {
-                        WorkDownloadSemantics.action(
-                            it.hasEpub,
-                            it.isDownloaded,
-                            it.hasAo3WorkId,
-                            it.keptOfflineBy
-                        )
-                    } ?: state.remote?.let { WorkDownloadAction.Download }
-
-                    val downloadLabel = downloadActionLabel(downloadAction, local?.isDownloaded == true)
-                    DropdownMenuItem(
-                        text = { Text(downloadLabel) },
-                        enabled = !busy && downloadAction !is WorkDownloadAction.KeptBy,
-                        onClick = {
-                            menuExpanded = false
-                            onToggleSaved()
-                        }
-                    )
-                    // iOS WorkDetailView's Library section: "Export EPUB…" for a saved work with
-                    // an EPUB, disabled while working; it opens the shared export sheet.
-                    if (local?.hasEpub == true) {
-                        DropdownMenuItem(
-                            text = { Text("Export EPUB…") },
-                            enabled = !busy,
-                            onClick = {
-                                menuExpanded = false
-                                onExportEpub()
-                            }
+                Box {
+                    ToolbarCircleButton(
+                        onClick = { menuExpanded = true },
+                        accessibilityName = "More actions",
+                        palette = palette
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = null,
+                            tint = tokens.secondaryInk
                         )
                     }
 
-                    if (state.sourceUrl.isNotBlank()) {
-                        HorizontalDivider()
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
                         DropdownMenuItem(
-                            text = { Text("Share") },
-                            onClick = {
-                                menuExpanded = false
-                                shareWork(context, state.title, state.sourceUrl)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Open on AO3") },
-                            onClick = {
-                                menuExpanded = false
-                                onOpenAo3()
-                            }
-                        )
-                    }
-
-                    if (state.ao3WorkId != null) {
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            // iOS `AO3WorkActionsMenu`: "Kudos Given" and disabled once given.
-                            text = { Text(if (kudosGiven) "Kudos Given" else "Give Kudos") },
-                            enabled = !busy && !kudosGiven,
-                            onClick = {
-                                menuExpanded = false
-                                onKudos()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Comments") },
-                            onClick = {
-                                menuExpanded = false
-                                onComments()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (isBookmarked) "Edit Bookmark on AO3" else "Bookmark on AO3") },
+                            text = { Text(finishedActionLabel(local?.isFinished == true)) },
                             enabled = !busy,
                             onClick = {
                                 menuExpanded = false
-                                onBookmark()
+                                onToggleFinished()
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Mark for Later (AO3)") },
+                            text = { Text(WorkDetailPresentation.queueLabel(state.queueMemberships.size + if (state.inSavedForLater) 1 else 0)) },
                             enabled = !busy,
                             onClick = {
                                 menuExpanded = false
-                                onMarkForLater()
+                                onAddToQueue()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(WorkDetailPresentation.collectionLabel(state.collections.size)) },
+                            enabled = !busy,
+                            onClick = {
+                                menuExpanded = false
+                                onAddToCollection()
                             }
                         )
                         DropdownMenuItem(
                             text = {
-                                Text(if (state.isSubscribed == true) "Unsubscribe" else "Subscribe")
+                                Text(if (state.inSavedForLater) "Remove from Later" else "Save for Later")
                             },
                             enabled = !busy,
                             onClick = {
                                 menuExpanded = false
-                                onSubscribe()
+                                onAddToSavedForLater()
                             }
                         )
-                    }
 
-                    if (hasEmbeddedCoverArt) {
-                        HorizontalDivider()
+                        val downloadAction = local?.let {
+                            WorkDownloadSemantics.action(
+                                it.hasEpub,
+                                it.isDownloaded,
+                                it.hasAo3WorkId,
+                                it.keptOfflineBy
+                            )
+                        } ?: state.remote?.let { WorkDownloadAction.Download }
+
+                        val downloadLabel = downloadActionLabel(downloadAction, local?.isDownloaded == true)
                         DropdownMenuItem(
-                            text = { Text("Cover") },
-                            enabled = !busy,
+                            text = { Text(downloadLabel) },
+                            enabled = !busy && downloadAction !is WorkDownloadAction.KeptBy,
                             onClick = {
                                 menuExpanded = false
-                                showingCover = true
+                                onToggleSaved()
                             }
                         )
-                    }
-
-                    if (canRebuildFromOriginal) {
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Rebuild from Original") },
-                            enabled = !busy,
-                            onClick = {
-                                menuExpanded = false
-                                onRebuildFromOriginal()
-                            }
-                        )
-                    }
-
-                    if (local != null && state.ao3WorkId != null) {
-                        DropdownMenuItem(
-                            text = { Text("Refresh Metadata") },
-                            enabled = !busy,
-                            onClick = {
-                                menuExpanded = false
-                                onRefreshMetadata()
-                            }
-                        )
-                    }
-
-                    DropdownMenuItem(
-                        text = { Text("Log in to AO3") },
-                        onClick = {
-                            menuExpanded = false
-                            onLogin()
+                        // iOS WorkDetailView's Library section: "Export EPUB…" for a saved work with
+                        // an EPUB, disabled while working; it opens the shared export sheet.
+                        if (local?.hasEpub == true) {
+                            DropdownMenuItem(
+                                text = { Text("Export EPUB…") },
+                                enabled = !busy,
+                                onClick = {
+                                    menuExpanded = false
+                                    onExportEpub()
+                                }
+                            )
                         }
-                    )
 
-                    if (local?.hasEpub == true && state.ao3WorkId != null) {
+                        if (state.sourceUrl.isNotBlank()) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Share") },
+                                onClick = {
+                                    menuExpanded = false
+                                    shareWork(context, state.title, state.sourceUrl)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Open on AO3") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenAo3()
+                                }
+                            )
+                        }
+
+                        if (state.ao3WorkId != null) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                // iOS `AO3WorkActionsMenu`: "Kudos Given" and disabled once given.
+                                text = { Text(if (kudosGiven) "Kudos Given" else "Give Kudos") },
+                                enabled = !busy && !kudosGiven,
+                                onClick = {
+                                    menuExpanded = false
+                                    onKudos()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Comments") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onComments()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isBookmarked) "Edit Bookmark on AO3" else "Bookmark on AO3") },
+                                enabled = !busy,
+                                onClick = {
+                                    menuExpanded = false
+                                    onBookmark()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Mark for Later (AO3)") },
+                                enabled = !busy,
+                                onClick = {
+                                    menuExpanded = false
+                                    onMarkForLater()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (state.isSubscribed == true) "Unsubscribe" else "Subscribe")
+                                },
+                                enabled = !busy,
+                                onClick = {
+                                    menuExpanded = false
+                                    onSubscribe()
+                                }
+                            )
+                        }
+
+                        if (hasEmbeddedCoverArt) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Cover") },
+                                enabled = !busy,
+                                onClick = {
+                                    menuExpanded = false
+                                    showingCover = true
+                                }
+                            )
+                        }
+
+                        if (canRebuildFromOriginal) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Rebuild from Original") },
+                                enabled = !busy,
+                                onClick = {
+                                    menuExpanded = false
+                                    onRebuildFromOriginal()
+                                }
+                            )
+                        }
+
+                        if (local != null && state.ao3WorkId != null) {
+                            DropdownMenuItem(
+                                text = { Text("Refresh Metadata") },
+                                enabled = !busy,
+                                onClick = {
+                                    menuExpanded = false
+                                    onRefreshMetadata()
+                                }
+                            )
+                        }
+
                         DropdownMenuItem(
-                            text = { Text("Redownload EPUB") },
-                            enabled = !busy,
+                            text = { Text("Log in to AO3") },
                             onClick = {
                                 menuExpanded = false
-                                onDownload()
+                                onLogin()
                             }
                         )
-                    }
 
-                    if (state.seriesUrl.isNotBlank()) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(if (state.queuingSeries) "Fetching series…" else "Download series")
-                            },
-                            enabled = !busy,
-                            onClick = {
-                                menuExpanded = false
-                                onDownloadSeries()
-                            }
-                        )
-                    }
+                        if (local?.hasEpub == true && state.ao3WorkId != null) {
+                            DropdownMenuItem(
+                                text = { Text("Redownload EPUB") },
+                                enabled = !busy,
+                                onClick = {
+                                    menuExpanded = false
+                                    onDownload()
+                                }
+                            )
+                        }
 
-                    // Only a copy AO3 can give back: an import's EPUB may be the only one there is,
-                    // and iOS offers no download action for it at all (`WorkDownload.action`; A62 F01).
-                    if (local?.hasEpub == true &&
-                        io.github.cidy02.kudos.works.WorkIdentityIndex.ao3WorkId(local) != null) {
-                        DropdownMenuItem(
-                            text = { Text("Delete EPUB") },
-                            enabled = !busy,
-                            onClick = {
-                                menuExpanded = false
-                                onDeleteEpub()
-                            }
-                        )
-                    }
+                        if (state.seriesUrl.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (state.queuingSeries) "Fetching series…" else "Download series")
+                                },
+                                enabled = !busy,
+                                onClick = {
+                                    menuExpanded = false
+                                    onDownloadSeries()
+                                }
+                            )
+                        }
 
-                    if (local != null) {
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Remove from Library") },
-                            enabled = !busy,
-                            onClick = {
-                                menuExpanded = false
-                                onRemoveFromLibrary()
-                            }
-                        )
+                        // Only a copy AO3 can give back: an import's EPUB may be the only one there is,
+                        // and iOS offers no download action for it at all (`WorkDownload.action`; A62 F01).
+                        if (local?.hasEpub == true &&
+                            io.github.cidy02.kudos.works.WorkIdentityIndex.ao3WorkId(local) != null) {
+                            DropdownMenuItem(
+                                text = { Text("Delete EPUB") },
+                                enabled = !busy,
+                                onClick = {
+                                    menuExpanded = false
+                                    onDeleteEpub()
+                                }
+                            )
+                        }
+
+                        if (local != null) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Remove from Library") },
+                                enabled = !busy,
+                                onClick = {
+                                    menuExpanded = false
+                                    onRemoveFromLibrary()
+                                }
+                            )
+                        }
                     }
                 }
             }
-        }
-    )
-
-    if (state.loading) {
-        LoadingStateCard(if (state.opensById) LinkedWorkLanding.LOADING_MESSAGE else "Loading work details")
-        return
+        )
     }
 
-    if (showingCover && local != null && hasEmbeddedCoverArt) {
-        ModalBottomSheet(
-            onDismissRequest = { showingCover = false },
-            containerColor = tokens.background
-        ) {
-            Column(
-                Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
-            ) {
-                WorkDetailCoverSection(
-                    selected = CoverArtPreference.fromStorage(local.coverArtPreferenceRaw),
-                    globalUseEmbeddedCoverArt = globalUseEmbeddedCoverArt,
-                    onSelect = { preference ->
-                        onSetCoverArtPreference(preference)
-                        showingCover = false
-                    },
-                    modifier = Modifier.padding(bottom = 16.dp)
+    // iOS T-SKEL / T-689: Work Detail's skeleton cross-fades into the page or the landing. A saved
+    // or already-fetched work is ready before the 150 ms show delay and is drawn directly.
+    LoadingHandoff(
+        phase = WorkDetailHandoff.phase(loading = state.loading, failed = landing != null),
+        sectionName = WorkDetailHandoff.SECTION_NAME,
+        waitingOnAO3 = waitingOnAO3,
+        refreshWaiting = refreshWaiting,
+        skeleton = { WorkDetailSkeleton() },
+        failure = {
+            if (landing != null) {
+                io.github.cidy02.kudos.works.detail.LinkedWorkLandingView(
+                    landing = landing,
+                    palette = palette,
+                    onLogin = onLogin,
+                    onRetry = onRetryLanding,
+                    onClose = onClose,
+                    modifier = Modifier.loadingHandoffArrival(LocalLoadingHandoffArrival.current)
                 )
             }
         }
-    }
+    ) {
+        if (showingCover && local != null && hasEmbeddedCoverArt) {
+            ModalBottomSheet(
+                onDismissRequest = { showingCover = false },
+                containerColor = tokens.background
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
+                ) {
+                    WorkDetailCoverSection(
+                        selected = CoverArtPreference.fromStorage(local.coverArtPreferenceRaw),
+                        globalUseEmbeddedCoverArt = globalUseEmbeddedCoverArt,
+                        onSelect = { preference ->
+                            onSetCoverArtPreference(preference)
+                            showingCover = false
+                        },
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
+                }
+            }
+        }
 
-    val epubFile = remember(context, local?.id, local?.hasEpub) {
-        local?.takeIf { it.hasEpub }?.let { File(File(context.filesDir, "works"), "${it.id}.epub") }
-    }
+        val epubFile = remember(context, local?.id, local?.hasEpub) {
+            local?.takeIf { it.hasEpub }?.let { File(File(context.filesDir, "works"), "${it.id}.epub") }
+        }
 
-    val pageLeading: @Composable () -> Unit = {
-        // 1. Identity Header: Kicker (fandom), 32sp title, tappable author byline
-        WorkDetailIdentityHeader(
-            title = state.title,
-            author = state.author,
-            authorNames = state.tappableAuthorNames,
-            fandoms = state.fandoms,
-            palette = palette,
-            isLinked = state::hasAccount,
-            onOpenAuthor = { name -> onOpenAuthor(state.accountByline(name)) }
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        // 2. Tight four-symbol strip (Rating, Category, Warnings, Complete)
-        val knownCompletion = WorkDetailPresentation.completion(local, state.remote)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = SubjectMetrics.gutter)
-        ) {
-            HomeStatusTray(
-                rating = state.rating,
-                categories = state.categories,
-                warnings = state.warnings,
-                isComplete = knownCompletion,
-                arrangement = HomeStatusArrangement.Row,
-                tileSize = 22.dp,
-                announces = true,
-                backed = false
+        val pageLeading: @Composable () -> Unit = {
+            // 1. Identity Header: Kicker (fandom), 32sp title, tappable author byline
+            WorkDetailIdentityHeader(
+                title = state.title,
+                author = state.author,
+                authorNames = state.tappableAuthorNames,
+                fandoms = state.fandoms,
+                palette = palette,
+                // Where TalkBack lands if it was on the skeleton (iOS `contentFocused`).
+                modifier = Modifier.loadingHandoffArrival(LocalLoadingHandoffArrival.current),
+                isLinked = state::hasAccount,
+                onOpenAuthor = { name -> onOpenAuthor(state.accountByline(name)) }
             )
-        }
 
-        Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(14.dp))
 
-        // 3. Version E Short Reading Card
-        val chapterLengths = rememberChapterLengths(local)
-        val startedReading = local?.hasStartedReading == true
-        val readingProgress = if (startedReading) {
-            if (local?.isFinished == true) 1.0 else (local?.readingProgress ?: 0.0)
-        } else null
-        val newChapterCount = if (local?.hasUpdate == true) {
-            maxOf(0, local.postedChapterCount - (local.knownChapterCount ?: local.postedChapterCount))
-        } else 0
-        val canUpdateDownload = local?.hasUpdate == true && epubFile?.exists() == true
-        val resumeModel = ResumeCardModel(
-            title = state.title,
-            fandoms = state.fandoms,
-            chapters = state.chapters,
-            rawProgress = readingProgress,
-            rawChapterProgress = if (startedReading) WorkReadingPosition.chapterProgress(local?.readiumLocator) else null,
-            chapterName = WorkReadingPosition.title(local?.readiumLocator),
-            newChapterCount = newChapterCount,
-            lastReadLabel = local?.lastReadDate?.let { HomeFacts.relativeNamed(it, Instant.now()) },
-            chapterPositions = chapterLengths?.positions,
-            isFinished = local?.isFinished == true
-        )
-        val fallbackActionTitle = when {
-            busy -> "Opening…"
-            startedReading && !(local?.isFinished == true) -> "Continue Reading"
-            else -> "Read"
-        }
-        val resumeCoverArt = rememberWorkEmbeddedCoverArt(
-            work = state.local,
-            globalUseEmbeddedCoverArt = globalUseEmbeddedCoverArt
-        )
-
-        val coverRecipe = remember(local, state.remote) {
-            local?.generatedCoverRecipe() ?: state.remote?.generatedCoverRecipe()
-        }
-        WorkDetailResumeCard(
-            actionTitle = fallbackActionTitle,
-            model = resumeModel,
-            chapterLengths = chapterLengths,
-            isBusy = state.working,
-            downloadFraction = downloadFraction,
-            canUpdateDownload = canUpdateDownload,
-            onPrimaryClick = onResumeClick,
-            onContentsClick = onContentsClick,
-            onReadAloudClick = onReadAloudClick,
-            onUpdateDownloadClick = if (canUpdateDownload) onDownload else null,
-            coverArt = resumeCoverArt,
-            coverRecipe = coverRecipe
-        )
-
-        // WorkDetailView.swift:328–356: progress, result and Cancel stay in Detail.
-        if (seriesRunning || seriesNotice != null) {
-            WorkDetailSeriesStatus(seriesProgress, seriesNotice, seriesRunning, onCancelSeries)
-        }
-
-        val availability = local?.takeIf { it.ao3Unavailable }?.let { it.preservationBadge ?: "Unavailable" }
-        if (state.error != null || state.ao3Message != null || availability != null) {
-            Spacer(Modifier.height(12.dp))
-            Column(
+            // 2. Tight four-symbol strip (Rating, Category, Warnings, Complete)
+            val knownCompletion = WorkDetailPresentation.completion(local, state.remote)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = SubjectMetrics.gutter)
-                    .subjectPanel()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-                state.ao3Message?.let { Text(it, color = tokens.secondaryInk, fontSize = 13.sp) }
-                availability?.let { Text(it, color = tokens.secondaryInk, fontSize = 13.sp) }
+                HomeStatusTray(
+                    rating = state.rating,
+                    categories = state.categories,
+                    warnings = state.warnings,
+                    isComplete = knownCompletion,
+                    arrangement = HomeStatusArrangement.Row,
+                    tileSize = 22.dp,
+                    announces = true,
+                    backed = false
+                )
             }
-        }
 
-        // 5. 3x3 Stats Card directly under Resume Card / Status
-        Spacer(Modifier.height(14.dp))
-        WorkDetailStatsCard(
-            cells = WorkDetailStats.cells(
-                words = WorkDetailFigures.preferred(local?.wordCount, state.remote?.wordCount),
-                chapters = state.chapters,
-                kudos = state.kudosCount,
-                kudosGiven = kudosGiven,
-                hits = state.hitsCount,
-                comments = state.commentsCount,
-                bookmarks = WorkDetailFigures.preferred(local?.bookmarks, state.remote?.bookmarks),
-                published = state.publishedDate,
-                updated = state.updatedDate,
-                language = state.language
-            )
-        )
-    }
-    val pageTrailing: @Composable (Boolean) -> Unit = { twoPanes ->
-        // 6. Summary Section
-        if (state.summary.isNotBlank()) Spacer(Modifier.height(if (twoPanes) 20.dp else 14.dp))
-        WorkDetailSummarySection(
-            summary = state.summary,
-            palette = palette,
-            ao3WorkId = state.ao3WorkId
-        )
-
-        // 7. Categorized Tags (collapsible, persisted app-wide)
-        Spacer(Modifier.height(14.dp))
-        WorkDetailTagSections(
-            warnings = state.warnings,
-            fandoms = state.fandoms,
-            relationships = state.relationships,
-            characters = state.characters,
-            freeforms = state.freeforms,
-            hasAo3WorkId = state.ao3WorkId != null,
-            flatTags = local?.workTags.orEmpty(),
-            expanded = tagsExpanded,
-            onToggleExpanded = { tagsExpanded = !tagsExpanded },
-            palette = palette
-        )
-
-        // 8. Series Section (collapsible, persisted app-wide)
-        val hasSeries = state.seriesUrl.isNotBlank() ||
-            (state.local?.seriesTitle?.isNotBlank() == true) ||
-            (state.remote?.seriesTitle?.isNotBlank() == true)
-        if (hasSeries) {
-            WorkDetailSeriesSection(
-                seriesTitle = state.local?.seriesTitle?.takeIf { it.isNotBlank() } ?: state.remote?.seriesTitle.orEmpty(),
-                seriesPosition = state.local?.seriesPosition?.takeIf { it > 0 } ?: state.remote?.seriesPosition ?: 0,
-                seriesUrl = state.seriesUrl,
-                queuingSeries = state.queuingSeries,
-                currentWorkTitle = state.title,
-                hasLocalWork = local != null,
-                expanded = seriesExpanded,
-                onToggleExpanded = { seriesExpanded = !seriesExpanded },
-                onDownloadSeries = onDownloadSeries,
-                onOpenSeries = onOpenSeries,
-                localWorks = seriesWorks, isObscured = seriesObscured,
-                onOpenLocalWork = onOpenLocalWork, onReveal = onRevealSeriesWork
-            )
-        }
-
-        // 9. My Copy (collapsible, persisted app-wide, shown only for local copies)
-        if (local != null) {
-            val fileSize = epubFile?.takeIf { it.exists() && it.length() > 0 }?.let {
-                ReadingQueueFacts.byteCountString(it.length())
-            }
-            val myCopyRows = WorkDetailPresentation.myCopyRows(
-                progress = null,
-                chapterNumber = null,
-                downloadedAt = local.downloadedAt,
-                tags = state.userTags.map { it.name }.sorted(),
-                collections = state.collections.map { it.name }.sorted(),
-                queues = (state.queueMemberships.map { it.name } +
-                    if (state.inSavedForLater) listOf("Saved for Later") else emptyList()).sorted(),
-                hasFile = epubFile?.exists() == true,
-                fileSize = fileSize
-            )
-            WorkDetailMyCopySection(
-                cells = WorkDetailPresentation.myCopyCells(myCopyRows),
-                summary = state.myCopySummary,
-                palette = palette,
-                expanded = myCopyExpanded,
-                onToggleExpanded = { myCopyExpanded = !myCopyExpanded },
-                onCellAction = { kind ->
-                    when (kind) {
-                        WorkDetailPresentation.MyCopyKind.Downloaded -> onEditDownloadedDate()
-                        WorkDetailPresentation.MyCopyKind.Tags -> onAddPageTag()
-                        WorkDetailPresentation.MyCopyKind.Collections -> onAddToCollection()
-                        WorkDetailPresentation.MyCopyKind.Queues -> onAddToQueue()
-                        WorkDetailPresentation.MyCopyKind.Progress,
-                        WorkDetailPresentation.MyCopyKind.File -> Unit
-                    }
-                },
-                onOpenSheet = onOpenMyCopy
-            )
-        }
-
-        // 10. Comments Row
-        if (state.ao3WorkId != null) {
             Spacer(Modifier.height(14.dp))
-            WorkDetailCommentsSection(
-                commentsCount = state.commentsCount,
-                onComments = onComments
+
+            // 3. Version E Short Reading Card
+            val chapterLengths = rememberChapterLengths(local)
+            val startedReading = local?.hasStartedReading == true
+            val readingProgress = if (startedReading) {
+                if (local?.isFinished == true) 1.0 else (local?.readingProgress ?: 0.0)
+            } else null
+            val newChapterCount = if (local?.hasUpdate == true) {
+                maxOf(0, local.postedChapterCount - (local.knownChapterCount ?: local.postedChapterCount))
+            } else 0
+            val canUpdateDownload = local?.hasUpdate == true && epubFile?.exists() == true
+            val resumeModel = ResumeCardModel(
+                title = state.title,
+                fandoms = state.fandoms,
+                chapters = state.chapters,
+                rawProgress = readingProgress,
+                rawChapterProgress = if (startedReading) WorkReadingPosition.chapterProgress(local?.readiumLocator) else null,
+                chapterName = WorkReadingPosition.title(local?.readiumLocator),
+                newChapterCount = newChapterCount,
+                lastReadLabel = local?.lastReadDate?.let { HomeFacts.relativeNamed(it, Instant.now()) },
+                chapterPositions = chapterLengths?.positions,
+                isFinished = local?.isFinished == true
+            )
+            val fallbackActionTitle = when {
+                busy -> "Opening…"
+                startedReading && !(local?.isFinished == true) -> "Continue Reading"
+                else -> "Read"
+            }
+            val resumeCoverArt = rememberWorkEmbeddedCoverArt(
+                work = state.local,
+                globalUseEmbeddedCoverArt = globalUseEmbeddedCoverArt
+            )
+
+            val coverRecipe = remember(local, state.remote) {
+                local?.generatedCoverRecipe() ?: state.remote?.generatedCoverRecipe()
+            }
+            WorkDetailResumeCard(
+                actionTitle = fallbackActionTitle,
+                model = resumeModel,
+                chapterLengths = chapterLengths,
+                isBusy = state.working,
+                downloadFraction = downloadFraction,
+                canUpdateDownload = canUpdateDownload,
+                onPrimaryClick = onResumeClick,
+                onContentsClick = onContentsClick,
+                onReadAloudClick = onReadAloudClick,
+                onUpdateDownloadClick = if (canUpdateDownload) onDownload else null,
+                coverArt = resumeCoverArt,
+                coverRecipe = coverRecipe
+            )
+
+            // WorkDetailView.swift:328–356: progress, result and Cancel stay in Detail.
+            if (seriesRunning || seriesNotice != null) {
+                WorkDetailSeriesStatus(seriesProgress, seriesNotice, seriesRunning, onCancelSeries)
+            }
+
+            val availability = local?.takeIf { it.ao3Unavailable }?.let { it.preservationBadge ?: "Unavailable" }
+            if (state.error != null || state.ao3Message != null || availability != null) {
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = SubjectMetrics.gutter)
+                        .subjectPanel()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                    state.ao3Message?.let { Text(it, color = tokens.secondaryInk, fontSize = 13.sp) }
+                    availability?.let { Text(it, color = tokens.secondaryInk, fontSize = 13.sp) }
+                }
+            }
+
+            // 5. 3x3 Stats Card directly under Resume Card / Status
+            Spacer(Modifier.height(14.dp))
+            WorkDetailStatsCard(
+                cells = WorkDetailStats.cells(
+                    words = WorkDetailFigures.preferred(local?.wordCount, state.remote?.wordCount),
+                    chapters = state.chapters,
+                    kudos = state.kudosCount,
+                    kudosGiven = kudosGiven,
+                    hits = state.hitsCount,
+                    comments = state.commentsCount,
+                    bookmarks = WorkDetailFigures.preferred(local?.bookmarks, state.remote?.bookmarks),
+                    published = state.publishedDate,
+                    updated = state.updatedDate,
+                    language = state.language
+                )
+            )
+        }
+        val pageTrailing: @Composable (Boolean) -> Unit = { twoPanes ->
+            // 6. Summary Section
+            if (state.summary.isNotBlank()) Spacer(Modifier.height(if (twoPanes) 20.dp else 14.dp))
+            WorkDetailSummarySection(
+                summary = state.summary,
+                palette = palette,
+                ao3WorkId = state.ao3WorkId
+            )
+
+            // 7. Categorized Tags (collapsible, persisted app-wide)
+            Spacer(Modifier.height(14.dp))
+            WorkDetailTagSections(
+                warnings = state.warnings,
+                fandoms = state.fandoms,
+                relationships = state.relationships,
+                characters = state.characters,
+                freeforms = state.freeforms,
+                hasAo3WorkId = state.ao3WorkId != null,
+                flatTags = local?.workTags.orEmpty(),
+                expanded = tagsExpanded,
+                onToggleExpanded = { tagsExpanded = !tagsExpanded },
+                palette = palette
+            )
+
+            // 8. Series Section (collapsible, persisted app-wide)
+            val hasSeries = state.seriesUrl.isNotBlank() ||
+                (state.local?.seriesTitle?.isNotBlank() == true) ||
+                (state.remote?.seriesTitle?.isNotBlank() == true)
+            if (hasSeries) {
+                WorkDetailSeriesSection(
+                    seriesTitle = state.local?.seriesTitle?.takeIf { it.isNotBlank() } ?: state.remote?.seriesTitle.orEmpty(),
+                    seriesPosition = state.local?.seriesPosition?.takeIf { it > 0 } ?: state.remote?.seriesPosition ?: 0,
+                    seriesUrl = state.seriesUrl,
+                    queuingSeries = state.queuingSeries,
+                    currentWorkTitle = state.title,
+                    hasLocalWork = local != null,
+                    expanded = seriesExpanded,
+                    onToggleExpanded = { seriesExpanded = !seriesExpanded },
+                    onDownloadSeries = onDownloadSeries,
+                    onOpenSeries = onOpenSeries,
+                    localWorks = seriesWorks, isObscured = seriesObscured,
+                    onOpenLocalWork = onOpenLocalWork, onReveal = onRevealSeriesWork
+                )
+            }
+
+            // 9. My Copy (collapsible, persisted app-wide, shown only for local copies)
+            if (local != null) {
+                val fileSize = epubFile?.takeIf { it.exists() && it.length() > 0 }?.let {
+                    ReadingQueueFacts.byteCountString(it.length())
+                }
+                val myCopyRows = WorkDetailPresentation.myCopyRows(
+                    progress = null,
+                    chapterNumber = null,
+                    downloadedAt = local.downloadedAt,
+                    tags = state.userTags.map { it.name }.sorted(),
+                    collections = state.collections.map { it.name }.sorted(),
+                    queues = (state.queueMemberships.map { it.name } +
+                        if (state.inSavedForLater) listOf("Saved for Later") else emptyList()).sorted(),
+                    hasFile = epubFile?.exists() == true,
+                    fileSize = fileSize
+                )
+                WorkDetailMyCopySection(
+                    cells = WorkDetailPresentation.myCopyCells(myCopyRows),
+                    summary = state.myCopySummary,
+                    palette = palette,
+                    expanded = myCopyExpanded,
+                    onToggleExpanded = { myCopyExpanded = !myCopyExpanded },
+                    onCellAction = { kind ->
+                        when (kind) {
+                            WorkDetailPresentation.MyCopyKind.Downloaded -> onEditDownloadedDate()
+                            WorkDetailPresentation.MyCopyKind.Tags -> onAddPageTag()
+                            WorkDetailPresentation.MyCopyKind.Collections -> onAddToCollection()
+                            WorkDetailPresentation.MyCopyKind.Queues -> onAddToQueue()
+                            WorkDetailPresentation.MyCopyKind.Progress,
+                            WorkDetailPresentation.MyCopyKind.File -> Unit
+                        }
+                    },
+                    onOpenSheet = onOpenMyCopy
+                )
+            }
+
+            // 10. Comments Row
+            if (state.ao3WorkId != null) {
+                Spacer(Modifier.height(14.dp))
+                WorkDetailCommentsSection(
+                    commentsCount = state.commentsCount,
+                    onComments = onComments
+                )
+            }
+        }
+
+        KudosRefreshBox(
+            onRefresh = {
+                if (state.ao3WorkId != null) {
+                    onRefreshMetadata()
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        ) {
+            WorkDetailPageLayout(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .subjectScreenWash(palette, washHeight = 620.dp)
+                    .let { if (state.ao3WorkId != null) it.workCardZoomDestination(state.ao3WorkId) else it },
+                leading = pageLeading,
+                trailing = pageTrailing
             )
         }
     }
+}
 
-    KudosRefreshBox(
-        onRefresh = {
-            if (state.ao3WorkId != null) {
-                onRefreshMetadata()
-            }
-        },
-        modifier = Modifier.fillMaxSize()
-    ) {
-        WorkDetailPageLayout(
-            modifier = Modifier
-                .fillMaxSize()
-                .subjectScreenWash(palette, washHeight = 620.dp)
-                .let { if (state.ao3WorkId != null) it.workCardZoomDestination(state.ao3WorkId) else it },
-            leading = pageLeading,
-            trailing = pageTrailing
-        )
+/** Work Detail's load as the phase the skeleton handoff draws (iOS `LinkedWorkLandingLoad`). */
+internal object WorkDetailHandoff {
+    const val SECTION_NAME = "Work"
+
+    /** A page that arrived wins over a late failure flag; the landing is the failure. */
+    fun phase(loading: Boolean, failed: Boolean): LoadingHandoffPhase = when {
+        loading -> LoadingHandoffPhase.Loading
+        failed -> LoadingHandoffPhase.Failed
+        else -> LoadingHandoffPhase.Loaded
     }
 }
 
