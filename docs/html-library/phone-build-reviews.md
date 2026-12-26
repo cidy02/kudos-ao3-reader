@@ -1324,6 +1324,24 @@ again; an EPUB arriving while the HTML reader is open swaps the reader; links lo
 tappable but aren't; the HTML reader can still finish a complete work whose HTML copy
 trails AO3's chapter count.
 
+## Round 35 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 34's fixes | 0 | 0 | 3 |
+| State that outlives a session (files, keys, sync, restore, sweep) | 0 | 1 | 5 |
+
+Fixed in c79502c: an older EPUB arriving by Folder Sync or a restored backup took over
+Read from a work's HTML copy, and the shelves showed its place. An HTML download for a
+work with no EPUB now marks the HTML copy as the one that opens, and both backup install
+sites keep that. Bold Text follows only the app's setting, since iOS's own already
+thickens the system font.
+
+New P2s kept for later: Privacy's Free Up Space counts HTML copies of works being read
+under Downloaded Works; Library size counts only the copy that opens; Update on an HTML
+copy that gets an EPUB keeps showing; rereading a finished work whose EPUB was freed opens
+its new HTML copy at the end; italic plain text may draw lighter under Bold Text.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
