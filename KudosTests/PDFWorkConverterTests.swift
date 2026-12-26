@@ -666,7 +666,7 @@ struct PDFWorkConverterTests {
         #expect(joined == [sceneEnd + " " + mark, sceneStart])
     }
 
-    @Test(arguments: ["xXx", "oOo", "XxX", "o0o", "-x-x-x-", "~o0o~", "xXx—", "~o0o", "o0o~"])
+    @Test(arguments: ["xXx", "oOo", "XxX", "o0o", "-x-x-x-", "~o0o~", "xXx—", "oOo~", "~o0o", "o0o~"])
     func aLetterOrnamentAfterAFullWidthSentenceIsABreak(_ ornament: String) {
         // `sceneEnd` fills the measure, so only its full stop says the paragraph has ended.
         let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, ornament, sceneStart]).filter { !$0.isEmpty }
@@ -676,6 +676,13 @@ struct PDFWorkConverterTests {
     @Test(arguments: ["Oooo", "xxx", "OOO", "Oooo—", "xxx~"])
     func aWordInOneCaseAfterAFullWidthSentenceStaysProse(_ word: String) {
         // Kisses or a gasp at the end of a letter, not an ornament: the word stays.
+        let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, word, sceneStart]).filter { !$0.isEmpty }
+        #expect(joined == [sceneEnd + " " + word, sceneStart])
+    }
+
+    @Test(arguments: ["OOOooo—", "OOo—", "Ooooo~"])
+    func aShoutWithOneSymbolAfterAFullWidthSentenceStaysProse(_ word: String) {
+        // A capital after the first letter is not enough beside one symbol: only `xXx—` alternates.
         let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, word, sceneStart]).filter { !$0.isEmpty }
         #expect(joined == [sceneEnd + " " + word, sceneStart])
     }
@@ -729,11 +736,26 @@ struct PDFWorkConverterTests {
 
     @Test(arguments: zip(["Oooo", "•", "xxx"], ["•", "•", "xxx"]))
     func twoMarksRightAfterABreakAreBothKept(_ first: String, _ second: String) {
-        // Joined, "Oooo •", "• •" and "xxx xxx" read as one break, and both marks were lost.
+        // Standing alone, "Oooo •", "• •" and "xxx xxx" read as one break; before prose, both lead it.
         let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She left.", "x x x", first, second, sceneStart])
         #expect(PDFParagraphRepair.repair([page]) == [
-            [sceneEnd + " She left. " + first, "* * *", second + " " + sceneStart]
+            [sceneEnd + " She left.", "* * *", first + " " + second + " " + sceneStart]
         ])
+    }
+
+    @Test(arguments: zip(["•", "Oooo"], ["Oooo", "•"]))
+    func twoMarksAfterABreakThatOpensThePageBothLeadTheNextParagraph(_ first: String, _ second: String) {
+        // With no paragraph before the break, the first mark stood alone and became a second break.
+        let page = PDFWorkConverter.ocrParagraphs(["x x x", first, second, sceneStart, sceneEnd])
+        #expect(PDFParagraphRepair.repair([page]) == [
+            ["* * *", first + " " + second + " " + sceneStart + " " + sceneEnd]
+        ])
+    }
+
+    @Test(arguments: ["~~~", "x x x"])
+    func aMarkAfterABreakThatOpensThePageIsCarriedPastAnotherBreak(_ label: String) {
+        let page = PDFWorkConverter.ocrParagraphs(["x x x", "•", label, sceneStart, sceneEnd])
+        #expect(PDFParagraphRepair.repair([page]) == [["* * *", "* * *", "• " + sceneStart + " " + sceneEnd]])
     }
 
     @Test(arguments: ["* * *", "❦", "⁂", "§§", "xXx", "~o0o~", "x x x", "Line Break", "o0o"])

@@ -648,8 +648,9 @@ nonisolated extension PDFWorkConverter {
         // short prose line ended, or a scene break.
         var lastParagraphEndedShort = false
         var lastParagraphWasBreak = false
-        // A lone mark or one-case word right after a break, held to start the next paragraph. It is
-        // carried past a blank line, so `current` is always empty while it is held.
+        // Lone marks or one-case words right after a break ("•", "• Oooo"), held to start the next
+        // paragraph. They are carried past a blank line, and with no paragraph before the break, past
+        // another break or a heading too, so only a prose line takes them.
         var pendingLead = ""
 
         func flush() {
@@ -661,20 +662,23 @@ nonisolated extension PDFWorkConverter {
             current = ""
         }
 
-        // A held lead that no prose line takes goes back onto the paragraph before its break: standing
-        // alone, or joined to a second mark, `PDFParagraphRepair` would make it a break and lose it. With
+        // A held lead that a break, a heading or the page end comes before goes back onto the paragraph
+        // before its break: standing alone, `PDFParagraphRepair` would make it a break and lose it. With
         // no paragraph before the break (the break opens the page, or follows another break or a
-        // heading), it still stands alone.
-        func releaseLead() {
+        // heading), it stays held for the next prose line. Only at the end of such a page, with no
+        // prose line left, does it stand alone, and the repair pass makes it one break.
+        func releaseLead(atPageEnd: Bool = false) {
             guard !pendingLead.isEmpty else { return }
             let before = result.count - 4
             if before >= 0, PDFParagraphRepair.isSeparator(result[before + 2]),
                !PDFParagraphRepair.isSeparator(result[before]),
                !PlainTextWorkConverter.isChapterHeading(result[before]) {
                 result[before] += " " + pendingLead
-            } else {
+            } else if atPageEnd {
                 result.append(pendingLead)
                 result.append("")
+            } else {
+                return
             }
             pendingLead = ""
         }
@@ -686,7 +690,12 @@ nonisolated extension PDFWorkConverter {
                 lastParagraphWasBreak = false
                 continue
             }
-            // A second mark, a break or an ornament takes no lead.
+            // A second mark joins the held one, so "• Oooo prose" keeps both. A break or an ornament
+            // takes no lead.
+            if !pendingLead.isEmpty, passesForABreakOnItsOwn(line) {
+                pendingLead += " " + line
+                continue
+            }
             let releasedLead = !pendingLead.isEmpty && PDFParagraphRepair.isSeparator(line)
             if releasedLead { releaseLead() }
             // A line of symbols is a scene break and its own paragraph. The heading rule
@@ -711,8 +720,7 @@ nonisolated extension PDFWorkConverter {
             }
             // Right after a break it would stand alone too, and glued onto the break it would make
             // the break prose, so it starts the next paragraph instead.
-            if current.isEmpty, pendingLead.isEmpty, lastParagraphWasBreak || releasedLead,
-               passesForABreakOnItsOwn(line) {
+            if current.isEmpty, pendingLead.isEmpty, lastParagraphWasBreak, passesForABreakOnItsOwn(line) {
                 pendingLead = line
                 continue
             }
@@ -729,9 +737,11 @@ nonisolated extension PDFWorkConverter {
             // neither the hyphen nor a space.
             if current.hasSuffix("-") {
                 current = String(current.dropLast()) + line
-            } else if current.isEmpty {
-                current = pendingLead.isEmpty ? line : pendingLead + " " + line
+            } else if current.isEmpty, !pendingLead.isEmpty, !releasedLead, !isHeading {
+                current = pendingLead + " " + line
                 pendingLead = ""
+            } else if current.isEmpty {
+                current = line
             } else {
                 current += " " + line
             }
@@ -744,7 +754,7 @@ nonisolated extension PDFWorkConverter {
             }
         }
         flush()
-        releaseLead()
+        releaseLead(atPageEnd: true)
         return result
     }
 
@@ -787,9 +797,10 @@ nonisolated extension PDFWorkConverter {
 
     /// Whether one OCR'd line is a letter ornament (`xXx`, `o0o`, `-x-x-x-`, `~o0o~`) that
     /// `isSeparator` accepts. Its only letters are `o` and `x`, so "line break" is not one. With no
-    /// symbols or one, it needs a digit (`o0o`, `~o0o`), or a capital after the first letter and a
-    /// small one too (`xXx`, `xXx—`): "xxx", "OOO" and "Oooo" are kisses or a gasp at the end of a
-    /// sentence, and a cut-off `Oooo—` is that word too, so they stay words.
+    /// symbols it needs a digit (`o0o`), or a capital after the first letter and a small one too
+    /// (`xXx`): "xxx", "OOO" and "Oooo" are kisses or a gasp at the end of a sentence. With one
+    /// symbol it needs a digit (`~o0o`) or letters that alternate case (`xXx—`, `oOo~`): a cut-off
+    /// `Oooo—` or a shout like `OOOooo—` is that word too, so they stay words.
     private static func isLetterOrnamentLine(_ line: String) -> Bool {
         guard PDFParagraphRepair.isSeparator(line),
               line.contains(where: { $0.isLetter }),
@@ -797,11 +808,13 @@ nonisolated extension PDFWorkConverter {
         else { return false }
         let symbols = line.filter { !$0.isWhitespace && !$0.isLetter && !$0.isNumber }
         let letters = line.filter { $0.isLetter }
-        let isOrnamentWord = line.contains(where: { $0.isNumber })
+        let hasDigit = line.contains(where: { $0.isNumber })
+        // One symbol beside a word is a cut-off "Oooo—" or "OOo—"; beside `xXx` or `o0o` it is a trim.
+        if symbols.count == 1 {
+            return hasDigit || zip(letters, letters.dropFirst()).allSatisfy { $0.isUppercase != $1.isUppercase }
+        }
+        return !symbols.isEmpty || hasDigit
             || (letters.contains(where: { $0.isLowercase }) && letters.dropFirst().contains(where: { $0.isUppercase }))
-        // One symbol beside a one-case word is a cut-off "Oooo—"; beside `xXx` or `o0o` it is a trim.
-        if symbols.count == 1 { return isOrnamentWord }
-        return !symbols.isEmpty || isOrnamentWord
     }
 
     private static let ornamentLetters: Set<Character> = Set("oOxX")
