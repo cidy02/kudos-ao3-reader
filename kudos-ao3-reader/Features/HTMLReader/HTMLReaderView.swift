@@ -51,6 +51,9 @@ struct HTMLReaderView: View {
     @AppStorage("readerMargin") private var pageMargin: Double = ReaderTextStyle.defaultMargin
     @AppStorage("readerJustify") private var justifyText = false
     @AppStorage("readerCustomize") private var customizeTheme = false
+    // Bold Text, the app's and iOS's own, as the EPUB reader applies it.
+    @AppStorage("readerBoldText") private var boldText = false
+    @Environment(\.legibilityWeight) private var legibilityWeight
     #if canImport(UIKit)
     @State private var textCache = HTMLReaderTextCache()
     #endif
@@ -167,7 +170,7 @@ struct HTMLReaderView: View {
         // As the EPUB reader: size always applies; spacing, margin and justify only
         // while Customize is on.
         let style = ReaderTextStyle(
-            customize: customizeTheme, fontSizePt: fontSizePt, lineHeight: lineHeight,
+            customize: customizeTheme, bold: boldText, fontSizePt: fontSizePt, lineHeight: lineHeight,
             margin: pageMargin, justify: justifyText
         ).resolved
         func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double {
@@ -178,7 +181,8 @@ struct HTMLReaderView: View {
             scale: fontScale,
             lineHeight: clamp(style.lineHeight, ReaderTextStyle.lineHeightRange),
             margin: clamp(style.margin, ReaderTextStyle.marginRange),
-            justify: style.justify
+            justify: style.justify,
+            heavier: style.bold || legibilityWeight == .bold
         )
     }
     #endif
@@ -647,8 +651,10 @@ enum HTMLReaderTextBuilder {
         var lineHeight: Double
         var margin: Double
         var justify: Bool
+        /// Bold Text is on (Reading settings or iOS): plain text is drawn heavier.
+        var heavier = false
 
-        var identity: String { "\(fontSize)|\(scale)|\(lineHeight)|\(margin)|\(justify)" }
+        var identity: String { "\(fontSize)|\(scale)|\(lineHeight)|\(margin)|\(justify)|\(heavier)" }
     }
 
     static func attributedText(
@@ -661,7 +667,7 @@ enum HTMLReaderTextBuilder {
         )
         let textColor = UIColor(page.text)
         let linkColor = Color(hex: page.linkHex).map { UIColor($0) } ?? textColor
-        let fonts = FontCache()
+        let fonts = FontCache(heavier: look.heavier)
         let output = NSMutableAttributedString()
         let range = blocks.clamped(to: section.blocks.indices)
         for position in range {
@@ -684,6 +690,9 @@ enum HTMLReaderTextBuilder {
             let monospace: Bool
         }
         private var fonts: [Key: UIFont] = [:]
+        private let heavier: Bool
+
+        init(heavier: Bool) { self.heavier = heavier }
 
         func font(size: CGFloat, run: HTMLReaderDocument.Run?) -> UIFont {
             let key = Key(
@@ -691,7 +700,7 @@ enum HTMLReaderTextBuilder {
             )
             if let cached = fonts[key] { return cached }
             let made = HTMLReaderTextBuilder.makeFont(
-                size: size, bold: key.bold, italic: key.italic, monospace: key.monospace
+                size: size, bold: key.bold, italic: key.italic, monospace: key.monospace, heavier: heavier
             )
             fonts[key] = made
             return made
@@ -770,11 +779,17 @@ enum HTMLReaderTextBuilder {
         return result
     }
 
-    fileprivate static func makeFont(size: CGFloat, bold: Bool, italic: Bool, monospace: Bool) -> UIFont {
+    fileprivate static func makeFont(
+        size: CGFloat, bold: Bool, italic: Bool, monospace: Bool, heavier: Bool = false
+    ) -> UIFont {
         if monospace {
-            return UIFont.monospacedSystemFont(ofSize: size * 0.92, weight: bold ? .bold : .regular)
+            return UIFont.monospacedSystemFont(
+                ofSize: size * 0.92, weight: bold ? .bold : (heavier ? .semibold : .regular)
+            )
         }
-        var descriptor = UIFont.systemFont(ofSize: size).fontDescriptor
+        // Bold Text draws plain text semibold, so bold runs still stand out.
+        var descriptor = UIFont.systemFont(ofSize: size, weight: heavier && !bold ? .semibold : .regular)
+            .fontDescriptor
         descriptor = descriptor.withDesign(.serif) ?? descriptor
         var traits: UIFontDescriptor.SymbolicTraits = []
         if bold { traits.insert(.traitBold) }

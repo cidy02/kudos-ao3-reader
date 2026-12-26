@@ -153,7 +153,8 @@ enum ReadiumReaderPersistence {
                 postedChapters: work.postedChapterCount, epubStoryChapters: epubChapters
             )
             && AO3HTMLLibraryStore.hasReadableHTML(for: work)
-        if !htmlCopyHasMore {
+        // A work in progress still learns its chapter count there.
+        if !(work.isComplete && htmlCopyHasMore) {
             ReaderEndOfWorkFacts.applyPublicationEnd(to: work, at: now)
         }
         try? modelContext.save()
