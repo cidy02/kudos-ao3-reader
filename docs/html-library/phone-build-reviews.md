@@ -1306,6 +1306,24 @@ results' bulk Download has no progress bar or Cancel and doesn't put a revived w
 on failure; Cancel during a 429 wait doesn't end the run until the wait ends; the cookie
 purge after an anonymous HTML download isn't in a `defer`.
 
+## Round 34 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile and logic of round 33's fix | 0 | 0 | 5 |
+| The HTML reader on an iPhone (VoiceOver, sizes, themes, navigation, place) | 0 | 1 | 9 |
+
+Fixed in b73550e: the HTML reader ignored Bold Text (the app's setting and iOS's); plain
+text is now semibold when either is on. Round 33's EPUB end still lets a work in progress
+learn its chapter count. The chosen Reading font stays a known gap for the parity work.
+
+New P2s kept for later: a one-chapter work has no title in the reader; the end of a part
+gives no cue; tapping the ticked chapter in Contents moves the place to its top; Larger
+Text stops changing at 64 pt without saying so; an unreadable copy offers no download
+again; an EPUB arriving while the HTML reader is open swaps the reader; links look
+tappable but aren't; the HTML reader can still finish a complete work whose HTML copy
+trails AO3's chapter count.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
