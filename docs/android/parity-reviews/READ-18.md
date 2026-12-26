@@ -362,4 +362,11 @@ folder (LESSONS.md).
 
 ### CI
 
-Code commit 1226b1b9: run ids below (filled in after the run).
+- 1226b1b9: Android run 52007572467 failed to compile (`Publication` closes through Readium's own
+  `Closeable`, not `AutoCloseable`); fixed in ea168e25.
+- **ea168e25 (final code): Android run 52008813480, both jobs passed.** The first attempt of "Build
+  and unit tests" failed only `Brief3caScreenTest.row47NonemptyAccountPageFilteredToZeroHasClearWhichOnlyChangesLocalFilters`
+  (a 30 s `waitUntil` timeout on the account page, on the flaky list, outside this package's area):
+  5,740 tests, 1 failed, 10 skipped. The rerun of the failed job passed, and the Kokoro variant
+  passed on both attempts. CI workflow run 52008813482 passed.
+- Local: `sh android/Scripts/check-invariants.sh` OK. No local Android SDK, so nothing ran here.
