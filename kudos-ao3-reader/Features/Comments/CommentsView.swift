@@ -1937,7 +1937,8 @@ struct CommentComposerSheet: View {
         }
         .disabled(!enabled)
         if enabled {
-            button.buttonStyle(.kudosPrimary)
+            // In the bar's confirmation slot: flat fill, not glass on the bar's glass.
+            button.buttonStyle(.kudosPrimary).onGlassPanel()
         } else {
             button
                 .buttonStyle(UndimmedButtonStyle())
