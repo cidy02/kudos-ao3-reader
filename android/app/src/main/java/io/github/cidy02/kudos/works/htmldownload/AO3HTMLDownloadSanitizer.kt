@@ -43,9 +43,7 @@ internal object AO3HTMLDownloadSanitizer {
 
     /** iOS `SanitizeError`, with the same cases and the same messages. */
     sealed class SanitizeError(message: String) : Exception(message) {
-        data object EmptyDocument : SanitizeError("The HTML download is empty.") {
-            private fun readResolve(): Any = EmptyDocument
-        }
+        data object EmptyDocument : SanitizeError("The HTML download is empty.")
 
         data class DocumentTooLarge(val byteCount: Int, val limit: Int) :
             SanitizeError("The HTML download exceeds the 64 MiB limit.")
@@ -58,18 +56,12 @@ internal object AO3HTMLDownloadSanitizer {
 
         data class MarkupTooDeep(val depthLimit: Int) : SanitizeError("The HTML download nests markup too deeply.")
 
-        data object InvalidUTF8 : SanitizeError("The HTML download is not valid UTF-8 text.") {
-            private fun readResolve(): Any = InvalidUTF8
-        }
+        data object InvalidUTF8 : SanitizeError("The HTML download is not valid UTF-8 text.")
 
         data object InvalidDocumentShape :
-            SanitizeError("The file does not have the structure of an AO3 HTML download.") {
-            private fun readResolve(): Any = InvalidDocumentShape
-        }
+            SanitizeError("The file does not have the structure of an AO3 HTML download.")
 
-        data object InvalidMarkup : SanitizeError("The download contains malformed or unsupported HTML markup.") {
-            private fun readResolve(): Any = InvalidMarkup
-        }
+        data object InvalidMarkup : SanitizeError("The download contains malformed or unsupported HTML markup.")
     }
 
     fun sanitize(rawHTML: String): String = sanitize(rawHTML.encodeToByteArray()).decodeToString()
