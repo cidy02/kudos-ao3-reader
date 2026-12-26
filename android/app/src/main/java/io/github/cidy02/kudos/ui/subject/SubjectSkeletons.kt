@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -35,11 +36,14 @@ fun SubjectSkeletonLoading(
     content: @Composable () -> Unit
 ) {
     val alpha = subjectSkeletonAlpha()
+    val fill = SkeletonFill.color(LocalKudosTokens.current.theme, systemIncreasedContrast())
     Box(modifier.clearAndSetSemantics {
         contentDescription = label
         liveRegion = LiveRegionMode.Polite
     }) {
-        Box(Modifier.graphicsLayer { this.alpha = alpha }) { content() }
+        CompositionLocalProvider(LocalSkeletonFill provides fill) {
+            Box(Modifier.graphicsLayer { this.alpha = alpha }) { content() }
+        }
     }
 }
 
@@ -95,9 +99,18 @@ fun SubjectSkeletonBlock(
         modifier
             .then(if (lineWidth == null) Modifier.fillMaxWidth() else Modifier.widthIn(max = lineWidth).fillMaxWidth())
             .height(lineHeight)
-            .background(LocalKudosTokens.current.primaryInk.copy(alpha = 0.12f), RoundedCornerShape(if (round) 50 else 25))
+            .background(skeletonBlockFill(), RoundedCornerShape(if (round) 50 else 25))
     )
 }
+
+/**
+ * iOS `SkeletonBlock.fill` (T-SKEL): the tone a skeleton container provides (a reader skeleton
+ * pins its page's), else the app theme's resting step. It was the ink at 12 %, which nearly
+ * vanished on OLED and on a custom reader paper.
+ */
+@Composable
+fun skeletonBlockFill(): Color =
+    LocalSkeletonFill.current ?: SkeletonFill.color(LocalKudosTokens.current.theme, increaseContrast = false)
 
 enum class SubjectSkeletonShape { Work, Fandom, Category, Inbox }
 
@@ -211,7 +224,7 @@ private fun StatusSkeleton(backed: Boolean = true) {
                         Modifier
                             .size(24.dp)
                             .background(
-                                LocalKudosTokens.current.primaryInk.copy(alpha = 0.12f),
+                                skeletonBlockFill(),
                                 RoundedCornerShape((24f * io.github.cidy02.kudos.ui.components.WorkSymbolGeometry.CornerRadiusRatio).dp)
                             )
                     )

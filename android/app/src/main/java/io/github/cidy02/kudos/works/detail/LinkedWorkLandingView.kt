@@ -29,7 +29,9 @@ internal fun LinkedWorkLandingView(
     palette: SubjectPalette?,
     onLogin: () -> Unit,
     onRetry: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    /** The handoff's arrival mark: TalkBack lands here if it was on the skeleton (T-SKEL). */
+    modifier: Modifier = Modifier
 ) {
     val tokens = LocalKudosTokens.current
     ProvidePushedShellChrome(
@@ -48,7 +50,8 @@ internal fun LinkedWorkLandingView(
                 icon = Icons.Filled.Lock,
                 actionLabel = LinkedWorkLanding.LOG_IN_ACTION,
                 onAction = onLogin,
-                palette = palette
+                palette = palette,
+                modifier = modifier
             )
             is LinkedWorkLanding.State.Failed -> ContentUnavailableView(
                 title = if (landing.isNotFound) LinkedWorkLanding.NOT_FOUND_TITLE else LinkedWorkLanding.FAILED_TITLE,
@@ -56,7 +59,8 @@ internal fun LinkedWorkLandingView(
                 icon = Icons.Filled.Warning,
                 actionLabel = LinkedWorkLanding.RETRY,
                 onAction = onRetry,
-                palette = palette
+                palette = palette,
+                modifier = modifier
             )
         }
     }
