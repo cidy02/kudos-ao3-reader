@@ -243,7 +243,11 @@ struct AO3HTMLReadingPlaceTests {
         #expect(try #require(try seeded("Afterword", 1, total: 1, known: 5, counted: 3, now: 5))
             == ("kudos-html-chapter-4.html", 0))
         // No chapter names to go by: the end of what the EPUB had, not of the new chapters.
-        #expect(try #require(try seeded("", 1, total: 1, known: 3, now: 5)) == ("kudos-html-chapter-3.html", 1))
+        #expect(try #require(try seeded("", 1, total: 1, known: 3, now: 5)) == ("kudos-html-chapter-4.html", 0))
+        // The last chapter's last page.
+        #expect(try #require(try seeded("Chapter 3", 0.96, known: 3, now: 5)) == ("kudos-html-chapter-4.html", 0))
+        #expect(try #require(try seeded("Chapter 3", 0.96, known: 3, now: 3)) == ("kudos-html-chapter-3.html", 0.96))
+        #expect(try #require(try seeded("Chapter 2", 0.96, known: 3, now: 5)) == ("kudos-html-chapter-2.html", 0.96))
     }
 
     @MainActor
@@ -267,6 +271,32 @@ struct AO3HTMLReadingPlaceTests {
         AO3HTMLLibraryStore.noteOpened(forWorkID: work.id, chapterCount: 3)
         work.readiumLocator = epubPlace("Chapter 1", 0.1)
         #expect(AO3HTMLLibraryStore.placeToOpen(for: work, chapterTitles: titles)?.chapterNumber == 3)
+    }
+
+    /// Update counts the new chapters as known once their copy is in, before it is opened.
+    @MainActor
+    @Test func countingTheNewChaptersDoesNotMoveThePlaceCarriedOver() async throws {
+        let (work, context) = try work(epubPlace("Afterword", 1, total: 1))
+        defer { withExtendedLifetime(context) {} }
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        work.knownChapterCount = 3
+        try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(5), updatedAt: 1, for: work)
+        work.knownChapterCount = 5
+        let book = try book(chapters: 5)
+        let place = AO3HTMLLibraryStore.placeToOpen(for: work, chapterTitles: book.chapterTitles)
+        #expect(try #require(try opened(book, place)) == ("kudos-html-chapter-4.html", 0))
+    }
+
+    @Test func readToTheEndThenUpdatedOpensTheFirstNewChapter() throws {
+        let read = try place(book(chapters: 3), 3, 0.97)
+        let titles = try book(chapters: 4).chapterTitles
+        let moved = read.moved(toChapters: titles)
+        #expect(moved.chaptersBefore == 3)
+        #expect(moved.displayChapter == 3)
+        #expect(moved.readAt == read.readAt)
+        #expect(moved.moved(toChapters: titles) == moved)
+        #expect(try #require(try opened(book(chapters: 4), read)) == ("kudos-html-chapter-4.html", 0))
+        #expect(try #require(try opened(book(chapters: 3), read)) == ("kudos-html-chapter-3.html", 0.97))
     }
 
     @MainActor

@@ -63,6 +63,10 @@ enum OrphanSubmissionFlow {
         }
     }
 
+    /// True while copies of several works are being saved: a run over many works is
+    /// anonymous (DESIGN.md), so `saveLocalCopy` leaves the session out then.
+    private(set) static var isCopyingSeveralWorks = false
+
     private static func copyAllWorks(
         form: AO3OrphanForm,
         resolveWorks: @MainActor () async throws -> [WorkCopyItem],
@@ -87,6 +91,8 @@ enum OrphanSubmissionFlow {
             )
         }
         guard !Task.isCancelled else { return .cancelled }
+        isCopyingSeveralWorks = items.count > 1
+        defer { isCopyingSeveralWorks = false }
         for (offset, item) in items.enumerated() {
             guard !Task.isCancelled else { return .cancelled }
             // Copies of several works keep the gap every run over many works keeps.
@@ -117,6 +123,7 @@ enum OrphanSubmissionFlow {
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil
     ) async throws {
+        let signedIn = !isCopyingSeveralWorks
         let sourceURL = AO3Client.workURL(workID: workID)
         if let existing = existingWork(forSource: sourceURL, in: context) {
             if existing.isPendingDeletion {
@@ -127,6 +134,7 @@ enum OrphanSubmissionFlow {
                     for: existing,
                     in: context,
                     downloadEPUB: downloadEPUB,
+                    signedIn: signedIn,
                     forReading: false
                 )
             }
@@ -140,7 +148,9 @@ enum OrphanSubmissionFlow {
             stub.hasEPUB = false
             context.insert(stub)
             do {
-                try await WorkReaderPreparation.restoreReadableEPUB(for: stub, in: context, forReading: false)
+                try await WorkReaderPreparation.restoreReadableEPUB(
+                    for: stub, in: context, signedIn: signedIn, forReading: false
+                )
             } catch {
                 ReadingQueueService.discardUnattachedMetadataIfNeeded(stub, in: context)
                 throw error
@@ -148,7 +158,8 @@ enum OrphanSubmissionFlow {
             WorkLifecycle.setSaved(stub, true, in: context)
             // Title, author and tags from the work's page (one work, the owner's own:
             // signed in when they are), which the copy itself doesn't fill in.
-            if let auth = AO3AuthWindows.shared.anySignedIn() {
+            // Several works: anonymous, like every run over many works.
+            if signedIn, let auth = AO3AuthWindows.shared.anySignedIn() {
                 _ = try? await WorkMetadataRefresh.refresh(stub, in: context, auth: auth)
             } else {
                 await WorkAvailability.verify(stub, in: context)

@@ -599,7 +599,7 @@ struct BackupSettingsSection: View {
         } header: {
             Text("Backup file")
         } footer: {
-            Text(Self.footerText)
+            Text(Self.footerText + SyncFolderDisplayCopy.htmlCopiesNote)
         }
     }
 }

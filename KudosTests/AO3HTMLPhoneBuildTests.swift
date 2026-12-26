@@ -501,6 +501,22 @@ struct AO3HTMLPhoneBuildTests {
         // Past the depth cap a subtree is read for its text alone, so its bold is gone.
         #expect(!runs.contains { $0.bold && $0.text.contains("bottom") })
     }
+
+    /// Unrun (no Swift toolchain where it was written).
+    @Test func aLongParagraphWithLineBreaksSplitsAtItsLineBreaks() {
+        let line = String(repeating: "word ", count: 400)
+        let text = Array(repeating: line, count: 30).joined(separator: "\u{2028}\u{2028}")
+        let section = HTMLReaderDocument.Section(title: "One", isChapter: true, blocks: [
+            .init(kind: .paragraph, indent: 0, prefix: "", runs: [.init(text: text)])
+        ])
+        let split = HTMLReaderDocument.splittingLongParagraphs(section)
+        let limit = HTMLReaderDocument.partCharacterLimit
+        #expect(split.blocks.count > 1)
+        #expect(split.blocks.allSatisfy { block in block.runs.reduce(0) { $0 + $1.text.utf16.count } <= limit })
+        let words = split.blocks.flatMap { block in block.runs.map { $0.text } }.joined()
+        let breakFree = text.replacingOccurrences(of: "\u{2028}", with: "")
+        #expect(words.replacingOccurrences(of: "\u{2028}", with: "") == breakFree)
+    }
 }
 
 /// Answers every request with 429 and `Retry-After: 120`, and counts what was sent.

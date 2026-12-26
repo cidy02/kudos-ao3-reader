@@ -1098,6 +1098,177 @@ takes no coordinator slot; seeding by percentage ignores chapter lengths; Free U
 skips HTML copies; an unreadable HTML copy's page has no way forward; a failed open from a
 search result can leave an empty record; scene breaks read as bullets.
 
+## Round 23 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 22 | 0 | 0 | 5 |
+| The reader's text view bridge | 0 | 0 | 4 |
+| Backup, restore, sync and clearing | 0 | 0 | 2 |
+| Hostile and odd input | 0 | 0 | 5 |
+
+The owner chose "Switch to HTML" for EPUB works that can't get new chapters. Built in
+f05e0ea: Update installs an HTML copy beside the EPUB and the reader opens it from then on.
+The EPUB file and its highlights stay, but nothing opens the EPUB after the switch.
+
+Also fixed in f05e0ea: a one-paragraph chapter with line breaks is split at its breaks; one
+reader notice at a time; the retry message fits signed-in and signed-out readers.
+
+Left (P2, for the parity task or later): Reading settings' font, bold and spacing aren't
+applied; macOS keeps no place; a short last chapter counts as finished on sight; HTML
+reading copies are never freed and Free Up Space doesn't count them; Folder Sync and
+reinstall don't carry HTML copies or places, and only the export says so; a `<` inside an
+attribute refuses a download; the size cap is checked after the body is in memory; run
+merging copies strings; Larger Text stays enabled at the size cap.
+
+## Round 24 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of the switch to HTML | 0 | 0 | 5 |
+| The switch to HTML end to end | 0 | 2 | 5 |
+| Home and Library with HTML copies | 0 | 1 | 4 |
+| Long runs over many works | 0 | 4 | 6 |
+
+Fixed in 4d5a088: the switch's first place counts the EPUB's chapters and moves on to the
+first new chapter; download sizes count HTML copies; chapter bars measure the copy that
+opens; the availability sweep; series runs that AO3 stopped say so; queue downloads that
+leave works behind say how many; a remote bulk Download stopped by leaving the screen says
+so; download dates for EPUBs from the menu; the long-paragraph split.
+
+Left: a restore or Folder Sync after a switch brings the old EPUB back with its new
+chapters counted as seen (P1, HTML copies don't travel in this build); library bulk
+Download has no overall progress or Cancel (P1); a switched work's EPUB can't be opened;
+an Update that returns an EPUB on an HTML work; bulk Want to Read and Keep offline stop
+silently; waiting works read as stopped during a live run; a 429 on Retry blames sign-in;
+single-work queue paths are anonymous; the Stopped Reading sheet reads the EPUB place;
+the stored chapter count can trail the copy's.
+
+## Round 25 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 24 | 0 | 1 (notice said nothing came) | 4 |
+| One work read over several days | 0 | 1 | 6 |
+| Security and privacy | 0 | 0 | 2 |
+| Settings and storage | 0 | 4 | 3 |
+
+The owner asked for a menu in Work Details to choose which copy opens when a work has both;
+built in d0b1c30 with the round's fixes: a chapter link keeps the saved place; held copies
+leave Recently Deleted's list when read; the Contents sheet's privacy boundary; queue end
+notices; a reading queue's Download shows its count; the switch's place; Settings text for
+HTML downloads.
+
+Left (P2 or parity): Free Up Space and Keep works you read don't free HTML copies (the text
+now says so); the HTML reader ignores the Reading settings' font, bold and spacing, and
+follows Dynamic Type; the work-page GET has no hop guard; comments can't open an HTML copy
+at a chapter; Insights counts each HTML sitting as one chapter; a reader open in another tab
+during Update keeps the old copy; the Stopped Reading sheet and AO3 History read the EPUB
+place.
+
+## Round 26 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 25 and the copy menu | 0 | 1 | 1 |
+| The copy menu | 0 | 1 | 6 |
+| Opening at a chapter and keeping the place | 0 | 1 | 2 |
+| Regressions for EPUB-only libraries | 0 | 1 | 9 |
+
+Fixed (see the commit after d0b1c30): the chapter-link hold never ended, so the place wasn't
+saved; Next past an unread last chapter finished the work; the copy menu over an open reader;
+the EPUB-refused memory was too broad and too long; HTML wording for EPUB-only libraries;
+the HTML copy check hit the disk for every row.
+
+Left (P2): switching copies while an Update runs; an EPUB arriving on an HTML-first work
+becomes the copy that opens; the menu doesn't say which copy has newer chapters; comments
+can't jump to a chapter when HTML is chosen; sizes count the chosen copy only; a restricted
+EPUB Update falls back to HTML; Want to Read skips the EPUB's after-download steps; a search
+card's failed Read leaves a record; bulk runs cost more requests; the rate-limit message
+says a minute for a two-minute hold.
+
+## Round 27 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 26 | 0 | 0 | 2 |
+| The five most-used paths on the phone | 0 | 1 | 2 |
+| macOS, iPad and visionOS | 0 | 2 (macOS reader) | 5 |
+| Want to Read and Keep offline | 0 | 1 | 7 |
+
+Fixed in 1ae8b4a: opening an HTML copy from Home marked its new chapters seen; waiting works
+in a live run read as stopped with Retry; runs paused for works already offline; the place
+after an Update that adds chapters; the chapter-link hold and restores; the macOS banner.
+
+Left: the macOS HTML reader keeps no place and ignores text settings (P1, macOS only, for the
+parity task); long lines on wide iPad and visionOS windows; visionOS large reader title;
+macOS VoiceOver announcements; an EPUB sent for an HTML-read work gives no notice; turning
+Keep offline off doesn't stop an add-to-queue run; queue runs don't stop after refusals in a
+row; Keep offline runs stop silently; "Needs restore" for a work never downloaded.
+
+## Round 28 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 27 | 0 | 0 | 4 |
+| Build sweep of everything since the Mac's build of 8443cf8 | 0 | 0 | 0 |
+| First day on the phone | (stopped early by a usage limit) | | |
+| How new chapters are found and fetched | 0 | 1 | 6 |
+
+The build sweep found no build error in the 29 files changed since the Mac last built.
+Fixed in the commit after 270f0e8: opening an EPUB work from Home marked new chapters seen;
+Update on an HTML copy counted chapters it didn't hold, or counted an EPUB that came instead;
+already-offline works counted as waiting.
+
+Left (P2): a copy's own chapter count isn't kept per copy, so with both copies the badge
+follows the newer one; the HTML reader has no "new chapters on AO3" line at the end; waiting
+works don't redraw when a run stops early; the switch seeds against the known count.
+## Round 29 (2026-12-25)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 28 | 0 | 0 | 3 |
+| Six first-day flows on the phone | 0 | 0 | 5 |
+
+No build error and no serious issue. Three small fixes in 463a377: an Update waiting behind a
+download, Update's chapter count, and a notice after cancelling a bulk Download.
+
+Left (P2): a failed open from an Account card leaves a record; "Update the work to get it"
+when the newer chapters are in the other copy; comments can't jump to a chapter in an HTML
+copy; the waiting list and preserve can disagree when an EPUB flag synced without its file;
+Home's EPUB check needs counted chapters. Plus the earlier P2s listed above, and the macOS
+HTML reader (P1 on macOS only).
+
+## Round 30 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 29 | 0 | 0 | 1 |
+| Adversary's first hour on the phone | 1 (rule, rare flow) | 1 | 0 |
+| The HTML reader read whole | 0 | 0 | 4 |
+
+Fixed in 3092a7a: a failed open from an Account list card left an empty record (P1); saving
+copies of several works before orphaning them ran signed in (P0 by the rule); a linked
+short last chapter finished the work on sight.
+
+Left (P2): a restore that overlaps a chapter change can jump back later; a held linked open
+doesn't stamp when it was read; the macOS reader; a cancel notice with only failures.
+
+## Round 31 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 30 | 0 | 0 | 5 |
+| Adversary's first day on the phone (Work Details, shelves, runs, opens) | 0 | 0 | 3 |
+
+No build error and no serious issue. One small fix in 91c14c6 (an open whose download stopped
+by itself). Rounds paused here for the code audit.
+
+Still open (P2): a past-due deletion date put back on a work returned to Recently Deleted;
+series copies before orphaning fail for restricted works with a plain message; an empty
+accessory bar after Cancel during a 429 wait; Retry shown for Want to Read with Keep offline
+off; plus the earlier P2 lists above and the macOS HTML reader.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).

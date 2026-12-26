@@ -64,8 +64,11 @@ struct LocalDataClearDialogs: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Removes the copies of works you've finished reading and didn't download, "
-                    + "favourite or queue. Kudos gets them again from AO3 if you open them.")
+                Text(AO3HTMLLibraryStore.mentionsHTMLCopies
+                    ? "Removes the EPUB copies of works you've finished reading and didn't download, "
+                        + "favourite or queue. If you open one again, AO3 may send it as HTML. HTML downloads stay."
+                    : "Removes the copies of works you've finished reading and didn't download, "
+                        + "favourite or queue. Kudos gets them again from AO3 if you open them.")
             }
             .confirmationDialog(
                 "Clear Reading Positions?",

@@ -284,7 +284,8 @@ struct ScopedRemovalBulkActionBar: View {
         defer { isDownloading = false }
         // Anonymous, spaced and stopping on AO3 pushback (`WorkDownload.downloadCopies`).
         await WorkDownload.downloadCopies(
-            missingCopies, in: context, queue: nil, marksSaved: false, report: toastCenter, allowsWork: allows
+            missingCopies, in: context, queue: downloadQueue, marksSaved: false, report: toastCenter,
+            allowsWork: allows
         )
     }
 

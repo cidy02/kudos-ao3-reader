@@ -98,7 +98,7 @@ struct AvailabilitySweepView: View {
                             }
                             Text(work.title)
                                 .font(.subheadline.weight(.semibold))
-                            Text(WorkReaderPreparation.hasReadableEPUB(for: work)
+                            Text(WorkReaderPreparation.hasReadableCopy(for: work)
                                  ? "Deleted or made private · your copy is safe"
                                  : "Deleted or made private")
                                 .font(.footnote)

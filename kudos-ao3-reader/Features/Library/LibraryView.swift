@@ -428,6 +428,11 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         ].joined(separator: "|")
     }
 
+    /// The copy the size counts: the EPUB, or an HTML download (phone test build).
+    static func copyURL(_ work: SavedWork) -> URL {
+        WorkDetailPresentation.localCopy(for: work)?.url ?? work.fileURL
+    }
+
     private func rebuildSectionCache() {
         let filters = privacySafeFilters
         var next: [LibrarySectionKind: [SavedWork]] = [:]
@@ -450,9 +455,9 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         libraryHeader = LibraryHeaderFacts(
             workCount: libraryWorks.count,
             downloadedCount: downloadedWorks.count,
-            downloadedBytes: downloadedWorks.reduce(0) { $0 + queueWorkFileSize($1.fileURL) }
+            downloadedBytes: downloadedWorks.reduce(0) { $0 + queueWorkFileSize(Self.copyURL($1)) }
         )
-        filteredDownloadedBytes = (next[.downloaded] ?? []).reduce(0) { $0 + queueWorkFileSize($1.fileURL) }
+        filteredDownloadedBytes = (next[.downloaded] ?? []).reduce(0) { $0 + queueWorkFileSize(Self.copyURL($1)) }
 
         // One chip per fandom family. Concealed rows don't supply named filters.
         let counts: [String: Int] = gate.worksExposingMetadata(in: libraryWorks, enabled: hideMature)

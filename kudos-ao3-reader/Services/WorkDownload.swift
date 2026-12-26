@@ -174,10 +174,23 @@ enum WorkDownload {
         }
         isRunningBulk = true
         defer { isRunningBulk = false }
-        let outcome = await runDownloadCopies(
-            works, in: context, queue: queue, marksSaved: marksSaved, allowsWork: allowsWork
-        )
-        if let stop = outcome.stoppedBy, !(stop is CancellationError) {
+        // Its own task, so the accessory's Cancel can stop it wherever it was started.
+        let run = Task {
+            await runDownloadCopies(
+                works, in: context, queue: queue, marksSaved: marksSaved, allowsWork: allowsWork,
+                onWorkDone: { queue?.noteBulkWorkDone() }
+            )
+        }
+        queue?.beginBulkRun(total: works.count, cancel: { run.cancel() })
+        let outcome = await withTaskCancellationHandler {
+            await run.value
+        } onCancel: {
+            run.cancel()
+        }
+        queue?.endBulkRun()
+        if outcome.stoppedBy is CancellationError, outcome.saved > 0 || outcome.failed > 0 {
+            report?.showNotice(stoppedNotice(saved: outcome.saved, total: works.count, reason: "Cancelled."))
+        } else if let stop = outcome.stoppedBy, !(stop is CancellationError) {
             report?.showNotice(stoppedNotice(saved: outcome.saved, reason: runStopReason(stop)))
         } else if outcome.stoppedBy == nil, outcome.failed > 0 {
             // Works skipped one by one (restricted, downloads off, a cut-off copy) are
@@ -240,7 +253,7 @@ enum WorkDownload {
     @MainActor
     private static func runDownloadCopies(
         _ works: [SavedWork], in context: ModelContext, queue: DownloadQueue?,
-        marksSaved: Bool, allowsWork: @escaping (SavedWork) -> Bool
+        marksSaved: Bool, allowsWork: @escaping (SavedWork) -> Bool, onWorkDone: () -> Void = {}
     ) async -> (saved: Int, failed: Int, signInOnly: Bool, stoppedBy: Error?) {
         var saved = 0
         var failed = 0
@@ -251,6 +264,7 @@ enum WorkDownload {
             (saved, failed, failed > 0 && signInFailures == failed, stop)
         }
         for work in works {
+            defer { onWorkDone() }
             guard allowsWork(work), work.modelContext != nil, !work.isPendingDeletion,
                   !WorkReaderPreparation.hasReadableCopy(for: work) else { continue }
             if !isFirst {

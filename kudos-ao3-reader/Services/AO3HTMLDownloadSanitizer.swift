@@ -118,7 +118,10 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         pictures: inout AO3HTMLPictures.Collector
     ) throws -> [String] {
         func clean(_ slice: AO3HTMLDownloadChildSlice) throws -> String {
-            try sanitizeFragmentSlice(bytes: bytes, range: slice.range, reservedRootID: nil, pictures: &pictures)
+            try sanitizeFragmentSlice(
+                bytes: bytes, range: slice.range, reservedRootID: nil,
+                mayBeEmpty: slice.role == .auxiliary, pictures: &pictures
+            )
         }
         var chunks: [String] = []
         chunks.reserveCapacity(regions.count * 2)
@@ -165,11 +168,13 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         bytes: [UInt8],
         range: Range<Int>,
         reservedRootID: String?,
+        mayBeEmpty: Bool = false,
         pictures: inout AO3HTMLPictures.Collector
     ) throws -> String {
         let fragment = try AO3HTMLDownloadTokenizer.fragment(bytes, range: range)
         let dirtyDocument = try SwiftSoup.parseBodyFragment(fragment)
         guard let dirtyBody = dirtyDocument.body() else { return "" }
+        try requireOneRoot(dirtyBody, mayBeEmpty: mayBeEmpty)
 
         let cleanDocument = Document.createShell("")
         guard let cleanBody = cleanDocument.body() else { return "" }
@@ -178,6 +183,19 @@ nonisolated enum AO3HTMLDownloadSanitizer {
             from: dirtyBody, into: cleanBody, reservedRootID: reservedRootID, pictures: &pictures
         )
         return serializedFragment(cleanBody).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The tokenizer cut this slice as one element. If SwiftSoup reads it as more, or as text
+    /// beside one, the two disagree about the file and content could move between regions, so
+    /// the file is refused. An element that is dropped whole leaves nothing, which only a slice
+    /// that isn't part of a chapter may be.
+    private static func requireOneRoot(_ body: Element, mayBeEmpty: Bool) throws {
+        let roots = body.children().size()
+        guard roots == 1 || (roots == 0 && mayBeEmpty) else { throw SanitizeError.invalidDocumentShape }
+        guard roots == 1 else { return }
+        for case let text as TextNode in body.getChildNodes() where !text.isBlank() {
+            throw SanitizeError.invalidDocumentShape
+        }
     }
 
     private static func assembleDocument(

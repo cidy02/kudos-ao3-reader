@@ -33,6 +33,26 @@ final class DownloadQueue {
     private(set) var isRunning = false
     /// Why the last run stopped early (pushback, offline), for one notice.
     private(set) var stopNotice: String?
+    /// A bulk Download (`WorkDownload.downloadCopies`, phone test build) shown in this
+    /// accessory too, with its count and Cancel.
+    private(set) var bulkRun: (done: Int, total: Int)?
+    @ObservationIgnored private var bulkCancel: (() -> Void)?
+
+    func beginBulkRun(total: Int, cancel: @escaping () -> Void) {
+        bulkRun = (0, total)
+        bulkCancel = cancel
+    }
+
+    func noteBulkWorkDone() {
+        if let run = bulkRun { bulkRun = (min(run.done + 1, run.total), run.total) }
+    }
+
+    func endBulkRun() {
+        bulkRun = nil
+        bulkCancel = nil
+    }
+
+    var showsAccessory: Bool { isRunning || (bulkRun.map { $0.done < $0.total } ?? false) }
     /// While the run waits out AO3's 429 hold, when the hold ends.
     private(set) var holdingUntil: Date?
     /// Transfer ticks must not invalidate observers of the queue's items or activity.
@@ -158,6 +178,18 @@ final class DownloadQueue {
     }
 
     func feedback(gate: PrivacyGate, privacyEnabled: Bool) -> Feedback? {
+        if let queued = queueFeedback(gate: gate, privacyEnabled: privacyEnabled) { return queued }
+        guard let bulkRun, bulkRun.done < bulkRun.total else { return nil }
+        return Feedback(
+            title: "Downloading \(bulkRun.done + 1) of \(bulkRun.total)",
+            subtitle: "Paced for AO3",
+            finishedCount: bulkRun.done,
+            totalCount: bulkRun.total,
+            hasVisibleTransfer: false
+        )
+    }
+
+    private func queueFeedback(gate: PrivacyGate, privacyEnabled: Bool) -> Feedback? {
         let visible = visibleItems
         let finished = visible.count { $0.status != .queued && $0.status != .downloading }
         guard finished < visible.count else { return nil }
@@ -264,6 +296,9 @@ final class DownloadQueue {
         return true
     }
 
+    /// True while this work's copy is being downloaded or updated.
+    func isDownloadingCopy(of id: UUID) -> Bool { updateDownloads[id] != nil }
+
     /// AO3's reported fraction, when the response includes a size. Ignored
     /// once the update has ended, so a late callback cannot revive it.
     func noteUpdateDownloadProgress(_ fraction: Double, for id: UUID) {
@@ -335,6 +370,7 @@ final class DownloadQueue {
     /// Cancels everything still queued. A download already in flight finishes;
     /// any spacing wait before the next queued download stops at once.
     func cancel() {
+        bulkCancel?()
         for item in items where item.status == .queued { itemPermissions[item.id] = nil }
         items.removeAll { $0.status == .queued }
         spacingTask?.cancel()
@@ -384,6 +420,9 @@ final class DownloadQueue {
         var requeuedAfterHold = Set<Int>()
         // As a bulk run: refused downloads in a row (a challenge page on every one) stop it.
         var refusalsInARow = 0
+        // For the end notice: works that failed without stopping the run.
+        var savedThisRun = 0
+        var failedThisRun = 0
         while items.contains(where: { $0.status == .queued }) {
             // A 429 holds every request for a while. Wait it out rather than fail
             // each item that is left. The list can change while waiting (a cancel),
@@ -449,6 +488,7 @@ final class DownloadQueue {
                         throw error
                     }
                     if let current = self.index(of: id) { items[current].status = .done }
+                    savedThisRun += 1
                     refusalsInARow = 0
                     continue
                 }
@@ -480,6 +520,7 @@ final class DownloadQueue {
                         }
                     }
                     if let current = self.index(of: id) { items[current].status = .done }
+                    savedThisRun += 1
                     refusalsInARow = 0
                     continue
                 }
@@ -527,6 +568,7 @@ final class DownloadQueue {
                 setFraction(1, for: token)
                 try? await Task.sleep(for: .milliseconds(300))
                 if let current = self.index(of: id) { items[current].status = .done }
+                savedThisRun += 1
                 refusalsInARow = 0
             } catch {
                 if case AO3Error.rateLimited = error, await AO3Client.shared.rateLimitHoldRemaining != nil,
@@ -540,6 +582,7 @@ final class DownloadQueue {
                 if let current = self.index(of: id) {
                     items[current].status = error is CancellationError ? .skipped : .failed
                 }
+                if !(error is CancellationError) { failedThisRun += 1 }
                 // The download-menu path stops the run when AO3 pushes back or the phone
                 // is offline, as every run over many works does (DESIGN.md).
                 if case .refused? = error as? AO3DownloadPlan.PlanError {
@@ -568,6 +611,13 @@ final class DownloadQueue {
                     )
                 }
             }
+        }
+        // A run that didn't stop still says which works didn't come (they leave no
+        // record behind, so nothing else would show it).
+        if usesDownloadMenu, stopNotice == nil, failedThisRun > 0, !Task.isCancelled {
+            stopNotice = WorkDownload.failedNotice(saved: savedThisRun, failed: failedThisRun)
+                + " Works for registered users, or with downloads off, can be downloaded one at a time "
+                + "from Work Details."
         }
         Log.library.info("Download queue finished: \(self.finishedCount) processed, \(self.failedCount) failed")
     }
@@ -676,7 +726,7 @@ struct DownloadQueueProgressView: View {
             }
         }
         #if !os(iOS)
-        .animation(.snappy(duration: 0.25), value: queue.isActive)
+        .animation(.snappy(duration: 0.25), value: queue.showsAccessory)
         #endif
     }
 

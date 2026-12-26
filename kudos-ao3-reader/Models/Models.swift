@@ -701,7 +701,8 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// from before the EPUB was freed. The file is checked only for such works.
     var usesHTMLPlace: Bool {
         AO3HTMLLibraryStore.hasCopy(forWorkID: id) && AO3HTMLLibraryStore.hasProgress(forWorkID: id)
-            && !(hasEPUB && FileManager.default.fileExists(atPath: fileURL.path))
+            && (!(hasEPUB && FileManager.default.fileExists(atPath: fileURL.path))
+                || AO3HTMLLibraryStore.opensHTML(forWorkID: id))
     }
 
     /// `lastReadDate`, or a later read in the HTML reader on this device (phone test

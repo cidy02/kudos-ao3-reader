@@ -40,6 +40,11 @@ struct HTMLReaderView: View {
         nonmutating set { place.fraction = newValue }
     }
     @State private var restoreFraction: Double?
+    /// Opened at a chapter link: the saved place stays until the reader moves, as the
+    /// EPUB reader keeps it, so a glance at a linked chapter doesn't replace it.
+    @State private var holdsSavedPlace = false
+    /// Where the linked chapter opened: moving away from it releases the hold.
+    @State private var heldFrom = 0.0
     @State private var fontScale: Double = HTMLReaderView.storedFontScale()
     // The app's Reading settings, as the EPUB reader uses them.
     @AppStorage("readerFontPt") private var fontSizePt: Double = ReaderTextStyle.defaultFontSizePt
@@ -83,7 +88,9 @@ struct HTMLReaderView: View {
             #endif
             .task(id: work.id) { await load() }
             .sheet(isPresented: $showingContents) {
-                if let sections { contentsSheet(sections) }
+                if let sections {
+                    contentsSheet(sections).workPrivacyBoundary(privacyTarget, close: { showingContents = false })
+                }
             }
             .onChange(of: scenePhase) { _, phase in
                 // The reading log counts this sitting as the EPUB reader's (DESIGN.md).
@@ -127,8 +134,13 @@ struct HTMLReaderView: View {
                 margin: look.margin,
                 currentFraction: fraction,
                 restoreFraction: restoreFraction,
-                onScroll: {
-                    fraction = $0
+                onScroll: { value, byUser in
+                    // Only the reader's own scrolling: a restore (after a rotation or a
+                    // text change too) reports the place it set.
+                    if holdsSavedPlace, byUser, abs(value - heldFrom) > 0.02 {
+                        holdsSavedPlace = false
+                    }
+                    fraction = value
                     noteReading()
                 },
                 onRestored: { restoreFraction = nil }
@@ -295,6 +307,7 @@ struct HTMLReaderView: View {
         // Contents on the current chapter goes to its top, wherever the reader is in it.
         guard let sections, sections.indices.contains(position) else { return }
         saveProgress()
+        holdsSavedPlace = false
         index = position
         part = 0
         fraction = 0
@@ -309,7 +322,9 @@ struct HTMLReaderView: View {
             showPart(part + 1, at: 0)
         } else {
             // Next from the last chapter's end (into the Afterword) is reaching the end.
-            if let sections, isOnLastPart(sections), place.endArmed || fraction >= 0.9 {
+            // Armed (not a reread) and read to near its end: a tap past an unread last
+            // chapter doesn't finish the work.
+            if let sections, isOnLastPart(sections), place.endArmed, fraction >= 0.9 {
                 noteEndIfReached(sections, movingPastEnd: true)
             }
             go(to: index + 1)
@@ -359,6 +374,9 @@ struct HTMLReaderView: View {
     /// reading there in this sitting counts, not a place restored at the end.
     private func noteEndIfReached(_ sections: [HTMLReaderDocument.Section], movingPastEnd: Bool = false) {
         guard !place.reachedEnd, work.modelContext != nil, !work.isPendingDeletion else { return }
+        // A glance at a linked chapter changes nothing, finishing included, until the
+        // reader moves.
+        guard !holdsSavedPlace || movingPastEnd else { return }
         armEndIfShort(sections)
         let atEnd = movingPastEnd || (place.endArmed && isOnLastPart(sections) && fraction >= 0.98)
         guard atEnd else { return }
@@ -379,6 +397,7 @@ struct HTMLReaderView: View {
 
     private func showPart(_ newPart: Int, at place: Double) {
         guard newPart >= 0, newPart < partCount else { return }
+        holdsSavedPlace = false
         part = newPart
         fraction = place
         restoreFraction = place
@@ -458,7 +477,7 @@ struct HTMLReaderView: View {
     /// Reading Now still lists the work, because `hasStartedReading` counts an HTML
     /// place.
     private func saveProgress() {
-        guard let sections else { return }
+        guard let sections, !holdsSavedPlace else { return }
         // A deleted work keeps no place.
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
         let chapterCount = sections.count(where: \.isChapter)
@@ -480,6 +499,9 @@ struct HTMLReaderView: View {
     /// foreground (a slow parse), so background time doesn't count.
     private func openReadingSession() {
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
+        // Reading a copy held for freeing takes it out of Recently Deleted's list, as
+        // the EPUB reader does.
+        WorkLifecycle.releaseHeldCopy(work)
         ReadingLogService.handleReaderOpen(
             for: work, isSpeechPlaying: false, isSpeechStopped: true, playbackRate: 1
         )
@@ -561,21 +583,23 @@ struct HTMLReaderView: View {
             part = place.part
             fraction = place.fraction
             restoreFraction = fraction
+            holdsSavedPlace = linked != nil
+            heldFrom = fraction
             sectionParts = loadedParts
             sections = loaded
             if opensContents { showingContents = true }
-            if startChapter != nil, linked == nil {
-                toastCenter?.showNotice("That chapter isn't in your downloaded copy yet. Update the work to get it.")
-            }
             saveProgress()
             returnToHistory()
             openReadingSession()
             // Settings' "Keep works you read", as the EPUB reader applies it.
             if let context = work.modelContext { WorkLifecycle.keepIfKeepingWorksYouRead(work, in: context) }
-            if requestedReadAloud {
+            // One notice: a second would replace the first at once.
+            if startChapter != nil, linked == nil {
+                toastCenter?.showNotice("That chapter isn't in your downloaded copy yet.")
+            } else if requestedReadAloud {
                 toastCenter?.showNotice(
-                "Read Aloud isn't available for this work yet. AO3 sent it in a format Kudos can't read aloud."
-            )
+                    "Read Aloud isn't available for this work yet. AO3 sent it in a format Kudos can't read aloud."
+                )
             }
         case let .failure(error):
             loadError = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
@@ -773,7 +797,8 @@ struct HTMLChapterTextView: UIViewRepresentable {
     /// rebuilds (after an app switch, say) does not jump to the top.
     let currentFraction: Double
     let restoreFraction: Double?
-    let onScroll: (Double) -> Void
+    /// The place, and whether the reader's own scrolling moved it (not a restore).
+    let onScroll: (Double, Bool) -> Void
     let onRestored: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -866,7 +891,7 @@ struct HTMLChapterTextView: UIViewRepresentable {
         var restorePending = false
         /// The last place read or asked for; a pending restore goes to this.
         var lastFraction: Double = 0
-        var onScroll: (Double) -> Void = { _ in }
+        var onScroll: (Double, Bool) -> Void = { _, _ in }
 
         /// Scroll range from the top inset to the bottom inset.
         static func scrollRange(_ view: UIScrollView) -> CGFloat {
@@ -904,10 +929,10 @@ struct HTMLChapterTextView: UIViewRepresentable {
                 if Self.scrollRange(view) <= 0 {
                     // The place asked for first, so a place saved at the end stays a
                     // reread and only a short last part reached now counts.
-                    onScroll(min(max(lastFraction, 0), 1))
-                    onScroll(1)
+                    onScroll(min(max(lastFraction, 0), 1), false)
+                    onScroll(1, false)
                 } else {
-                    onScroll(min(max(lastFraction, 0), 1))
+                    onScroll(min(max(lastFraction, 0), 1), false)
                 }
             }
         }
@@ -919,7 +944,7 @@ struct HTMLChapterTextView: UIViewRepresentable {
             let offset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
             let fraction = min(max(offset / range, 0), 1)
             lastFraction = fraction
-            onScroll(fraction)
+            onScroll(fraction, true)
         }
     }
 }

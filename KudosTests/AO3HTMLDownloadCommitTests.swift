@@ -174,6 +174,40 @@ struct AO3HTMLDownloadCommitTests {
         #expect(resourceValues.isExcludedFromBackup == false)
     }
 
+    /// The two copies of a work move together, whatever the EPUB's settings are: on a first
+    /// save, over an earlier copy, and when a replacement fails and the earlier copy comes back.
+    @Test func theCopyTakesOnTheEPUBsBackupChoice() throws {
+        typealias Attributes = AO3HTMLDownloadCommit.FileAttributes
+        let dir = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let destination = dir.appendingPathComponent("work.html")
+        func save(beside epub: URL?, operations: AO3HTMLDownloadCommit.FileOperations = .live) throws {
+            _ = try AO3HTMLDownloadCommit.commit(
+                rawHTMLData: try rawFixtureData("ao3_download_one_chapter"), destinationURL: destination,
+                updatedAt: 1_712_016_000, attributeSibling: epub, operations: operations
+            )
+        }
+        for isExcluded in [true, false, true] {
+            var epub = dir.appendingPathComponent("work-\(isExcluded).epub")
+            try Data("epub".utf8).write(to: epub)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = isExcluded
+            try epub.setResourceValues(values)
+            try save(beside: epub)
+            #expect(try #require(Attributes.read(destination)) == #require(Attributes.read(epub)))
+            #expect(Attributes.read(destination)?.isExcludedFromBackup == isExcluded)
+        }
+        var failing = AO3HTMLDownloadCommit.FileOperations.live
+        failing.verify = { _, _ in throw CocoaError(.fileWriteUnknown) }
+        #expect(throws: CocoaError.self) {
+            try save(beside: dir.appendingPathComponent("work-true.epub"), operations: failing)
+        }
+        #expect(Attributes.read(destination)?.isExcludedFromBackup == true)
+        // An EPUB that isn't there: what a new file in the folder gets.
+        try save(beside: dir.appendingPathComponent("freed.epub"))
+        #expect(Attributes.read(destination)?.isExcludedFromBackup == false)
+    }
+
     @Test func unsupportedWrapperDoesNotBecomeAChapterOrReplacePreviousFile() throws {
         let dir = try makeScratchDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -313,7 +347,7 @@ struct AO3HTMLDownloadCommitTests {
         for changed in [false, true] {
             let destination = dir.appendingPathComponent("\(changed).html")
             var operations = AO3HTMLDownloadCommit.FileOperations.live
-            operations.verify = { target in
+            operations.verify = { target, _ in
                 if changed { try winner.write(to: target, options: .atomic) }
                 throw Injected.verification
             }
@@ -353,7 +387,7 @@ struct AO3HTMLDownloadCommitTests {
                 try install(staged, target, replacing)
                 if point == .after { throw Injected.install }
             }
-            operations.verify = { _ in throw Injected.verification }
+            operations.verify = { _, _ in throw Injected.verification }
             let expected: Injected = point == .metadata ? .verification : .install
             #expect(throws: expected) {
                 _ = try AO3HTMLDownloadCommit.commit(
@@ -375,7 +409,7 @@ struct AO3HTMLDownloadCommitTests {
         let foreign = Data("another writer".utf8)
         try previous.write(to: destination)
         var operations = AO3HTMLDownloadCommit.FileOperations.live
-        operations.verify = { target in
+        operations.verify = { target, _ in
             try foreign.write(to: target, options: .atomic)
             throw Injected.verification
         }
@@ -403,7 +437,7 @@ struct AO3HTMLDownloadCommitTests {
         let previous = Data("previous copy".utf8)
         try previous.write(to: destination)
         var operations = AO3HTMLDownloadCommit.FileOperations.live
-        operations.verify = { _ in throw Injected.verification }
+        operations.verify = { _, _ in throw Injected.verification }
         operations.restore = { source, _, _ in
             // Even a restore that consumes its input must leave another copy.
             try FileManager.default.removeItem(at: source)
@@ -435,7 +469,7 @@ struct AO3HTMLDownloadCommitTests {
             try previous.write(to: destination)
             var operations = AO3HTMLDownloadCommit.FileOperations.live
             let restore = operations.restore
-            operations.verify = { _ in throw Injected.verification }
+            operations.verify = { _, _ in throw Injected.verification }
             operations.restore = { source, target, replacing in
                 if state == .previousFile {
                     try restore(source, target, replacing)
@@ -478,7 +512,7 @@ struct AO3HTMLDownloadCommitTests {
         defer { _ = writers.wait(timeout: .now() + 10) }
         DispatchQueue.global().async(group: writers) {
             var operations = AO3HTMLDownloadCommit.FileOperations.live
-            operations.verify = { _ in
+            operations.verify = { _, _ in
                 verifying.signal()
                 guard resume.wait(timeout: .now() + 10) == .success else { throw Injected.timeout }
             }

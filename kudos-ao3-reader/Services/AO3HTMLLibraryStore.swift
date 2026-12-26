@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import OSLog
@@ -32,6 +33,8 @@ enum AO3HTMLLibraryStore {
         /// The Readium locator at this place, for the exact line. The other fields say the
         /// same place more roughly and outlive a copy whose text changed.
         var locator: String?
+        /// For a place carried over from the EPUB: which place that was.
+        var seededFrom: String?
         /// When the place was cleared on purpose, so Read Aloud playing with the reader
         /// closed doesn't put it back.
         var clearedAt: Date?
@@ -55,20 +58,30 @@ enum AO3HTMLLibraryStore {
         case noReadableChapters
         case tooLong
         case unreadable
+        case notSaved
+        case oldCopyAtRisk
 
         var errorDescription: String? {
             switch self {
             case .noReadableChapters: "AO3's download had no chapter text this app can show, so nothing was saved."
             case .tooLong: "This work is too long to save as HTML."
             case .unreadable: "AO3's download couldn't be read, so nothing was saved."
+            case .notSaved: "This work couldn't be saved. Check that this device has free space, then try again."
+            case .oldCopyAtRisk: "The new copy couldn't be saved, and the earlier one may be gone. Try again."
             }
         }
 
-        /// The sanitiser's errors name bytes, nodes and markup; a reader is told what happened.
-        init(_ error: AO3HTMLDownloadSanitizer.SanitizeError) {
+        /// The sanitiser's errors name bytes, nodes and markup, and the file system's name paths;
+        /// a reader is told what happened.
+        init(_ error: Error) {
             self = switch error {
-            case .documentTooLarge, .regionTooLarge, .tooManyNodes: .tooLong
-            case .emptyDocument, .markupTooDeep, .invalidUTF8, .invalidDocumentShape, .invalidMarkup: .unreadable
+            case let error as AO3HTMLDownloadSanitizer.SanitizeError:
+                switch error {
+                case .documentTooLarge, .regionTooLarge, .tooManyNodes: .tooLong
+                case .emptyDocument, .markupTooDeep, .invalidUTF8, .invalidDocumentShape, .invalidMarkup: .unreadable
+                }
+            case is AO3HTMLDownloadCommit.RecoveryError: .oldCopyAtRisk
+            default: .notSaved
             }
         }
     }
@@ -82,7 +95,8 @@ enum AO3HTMLLibraryStore {
     }
 
     static func hasReadableHTML(for work: SavedWork) -> Bool {
-        AO3HTMLLibraryGate.isEnabled && FileManager.default.fileExists(atPath: htmlURL(for: work).path)
+        // The in-memory index first: most works have no copy, and lists ask for every row.
+        hasCopy(forWorkID: work.id) && FileManager.default.fileExists(atPath: htmlURL(for: work).path)
     }
 
     // MARK: Copy index
@@ -110,6 +124,9 @@ enum AO3HTMLLibraryStore {
         return indexedCopies?.isEmpty == false
     }
 
+    /// Whether text about HTML copies applies: some are here, or AO3 is sending them.
+    @MainActor static var mentionsHTMLCopies: Bool { hasAnyCopy || AO3DownloadPlan.epubLikelyRefused }
+
     nonisolated private static func setIndexed(_ id: UUID, _ present: Bool) {
         indexLock.lock()
         defer { indexLock.unlock() }
@@ -136,6 +153,7 @@ enum AO3HTMLLibraryStore {
         let workUUID = work.id
         let destination = htmlURL(for: work)
         let hadCopy = FileManager.default.fileExists(atPath: destination.path)
+        let epub = work.hasEPUB ? work.fileURL : nil
         let savesPictures = AO3HTMLPictures.isOn
         if savesPictures { await AO3HTMLPictureSaver.shared.expect(workUUID) }
         let outcome: AO3HTMLDownloadCommit.CommitOutcome
@@ -143,10 +161,12 @@ enum AO3HTMLLibraryStore {
             outcome = try await Task.detached(priority: .userInitiated) {
                 try AO3HTMLDownloadCommit.commit(
                     rawHTMLData: data, destinationURL: destination, updatedAt: updatedAt,
-                    savesPictures: savesPictures
+                    attributeSibling: epub, savesPictures: savesPictures
                 )
             }.value
-        } catch let error as AO3HTMLDownloadSanitizer.SanitizeError {
+        } catch {
+            Log.library.error("Saving an HTML copy failed: \(String(describing: error), privacy: .private)")
+            setIndexed(workUUID, FileManager.default.fileExists(atPath: destination.path))
             throw InstallError(error)
         }
         guard case let .committed(file) = outcome else { throw InstallError.noReadableChapters }
@@ -167,7 +187,9 @@ enum AO3HTMLLibraryStore {
         if !hadCopy {
             // An EPUB place (from another device, or a freed EPUB) carries over by its
             // chapter, so the first HTML open goes on from there, not chapter 1.
-            setProgress(seededPlace(from: work, chapterTitles: titles), forWorkID: workUUID)
+            var seeded = seededPlace(from: work, chapterTitles: titles)
+            seeded?.seededFrom = epubPlaceMark(of: work)
+            setProgress(seeded, forWorkID: workUUID)
         } else if let place = cachedProgress(workUUID), place.isPlace, !titles.isEmpty {
             let moved = place.moved(toChapters: titles)
             if moved != place { setProgress(moved, forWorkID: workUUID) }
@@ -195,6 +217,9 @@ enum AO3HTMLLibraryStore {
         let fraction = WorkReadingPosition.chapterProgress(from: work.readiumLocator) ?? 0
         func place(inChapter number: Int?, _ fraction: Double) -> Progress {
             let chapter = number ?? count
+            if number == hadChapters, fraction >= Progress.chapterEnd, count > hadChapters {
+                return Progress(afterChapter: hadChapters, of: count)
+            }
             return Progress(
                 inChapter: chapter, title: chapterTitles[chapter - 1], fraction: number == nil ? 1 : fraction,
                 chapterCount: count
@@ -228,11 +253,22 @@ enum AO3HTMLLibraryStore {
     /// EPUB is, which can have moved on since the copy was saved.
     static func placeToOpen(for work: SavedWork, chapterTitles: [String]) -> Progress? {
         let stored = cachedProgress(work.id)
-        guard stored?.readAt == nil, let seeded = seededPlace(from: work, chapterTitles: chapterTitles) else {
-            return stored
-        }
+        // The work's chapter count moves on once the copy is in, so a place already counted
+        // against the EPUB's own chapters stands until the EPUB's place changes.
+        let mark = epubPlaceMark(of: work)
+        guard stored?.readAt == nil, stored == nil || stored?.seededFrom != mark,
+              var seeded = seededPlace(from: work, chapterTitles: chapterTitles)
+        else { return stored }
+        seeded.seededFrom = mark
         setProgress(seeded, forWorkID: work.id)
         return seeded
+    }
+
+    /// Tells one EPUB place from another. Nil once the work is gone.
+    private static func epubPlaceMark(of work: SavedWork) -> String? {
+        guard work.modelContext != nil else { return nil }
+        let place = "\(work.lastSpineIndex)|\(work.lastScrollFraction)|\(work.readiumLocator)"
+        return SHA256.hash(data: Data(place.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: Remove
@@ -244,6 +280,7 @@ enum AO3HTMLLibraryStore {
         try? FileManager.default.removeItem(at: htmlURL(forWorkID: id))
         setIndexed(id, false)
         UserDefaults.standard.removeObject(forKey: progressKey(id))
+        UserDefaults.standard.removeObject(forKey: opensHTMLKey(id))
         cacheProgress(nil, for: id)
         Task { @MainActor in AO3HTMLLibraryActivity.shared.noteChange() }
     }
@@ -283,6 +320,22 @@ enum AO3HTMLLibraryStore {
     // MARK: Reading place
 
     nonisolated private static func progressKey(_ id: UUID) -> String { "htmlReader.progress.\(id.uuidString)" }
+    nonisolated private static func opensHTMLKey(_ id: UUID) -> String { "htmlReader.opensHTML.\(id.uuidString)" }
+
+    /// True when the reader opens this work's HTML copy though an EPUB is there too:
+    /// Update got its new chapters as HTML while AO3 refused EPUBs (owner, Dec 25).
+    /// The EPUB file stays. Off with the gate or without the copy.
+    nonisolated static func opensHTML(forWorkID id: UUID) -> Bool {
+        hasCopy(forWorkID: id) && UserDefaults.standard.bool(forKey: opensHTMLKey(id))
+    }
+
+    nonisolated static func setOpensHTML(_ opens: Bool, forWorkID id: UUID) {
+        if opens {
+            UserDefaults.standard.set(true, forKey: opensHTMLKey(id))
+        } else {
+            UserDefaults.standard.removeObject(forKey: opensHTMLKey(id))
+        }
+    }
     static let fontScaleKey = "htmlReader.fontScale"
 
     /// Places read once from `UserDefaults` and kept in step by `setProgress`, so the

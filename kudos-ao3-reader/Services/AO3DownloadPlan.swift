@@ -61,7 +61,11 @@ nonisolated enum AO3DownloadPlan {
     /// while after, a menu that also lists HTML goes straight to it: the EPUB GET would
     /// only cost AO3 two more requests to fail again.
     @MainActor static var epubRefusedAt: Date?
-    static let epubRefusalMemory: TimeInterval = 6 * 3600
+    /// The first work whose listed EPUB AO3 refused: a refusal for one work may be that
+    /// work's alone, so the memory starts only when a second work is refused too.
+    @MainActor static var epubRefusedWorkID: Int?
+    /// Short, so an EPUB is tried again soon after AO3 starts serving them again.
+    static let epubRefusalMemory: TimeInterval = 15 * 60
 
     @MainActor static var epubLikelyRefused: Bool {
         epubRefusedAt.map { Date().timeIntervalSince($0) < epubRefusalMemory } ?? false
@@ -280,11 +284,20 @@ nonisolated enum AO3DownloadPlan {
                 } else {
                     try await AO3Client.shared.downloadEPUB(workID: workID)
                 }
-                if downloadEPUB == nil { epubRefusedAt = nil }
+                if downloadEPUB == nil {
+                    epubRefusedAt = nil
+                    epubRefusedWorkID = nil
+                }
                 return .epub(temp)
             } catch {
                 // EPUB off answers /404; another refusal may be this work's alone.
-                if downloadEPUB == nil, (error as? AO3Error) == .notFound { epubRefusedAt = Date() }
+                if downloadEPUB == nil, (error as? AO3Error) == .notFound {
+                    if let first = epubRefusedWorkID, first != workID {
+                        epubRefusedAt = Date()
+                    } else {
+                        epubRefusedWorkID = workID
+                    }
+                }
                 // Update replaces an EPUB with an EPUB: no HTML GET it would throw away.
                 // An EPUB AO3 lists but won't send (EPUB off) means only HTML is offered.
                 if epubOnly {

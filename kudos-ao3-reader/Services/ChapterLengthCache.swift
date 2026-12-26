@@ -135,7 +135,7 @@ nonisolated enum ChapterLengthCache {
     /// download. Since AO3 stopped serving EPUBs (T-684), most new downloads are
     /// HTML only, and before this their bars were always one height.
     @MainActor static func measuredFile(for work: SavedWork) -> (url: URL, isHTML: Bool)? {
-        if work.hasEPUB { return (work.fileURL, false) }
+        if WorkReaderPreparation.hasReadableEPUB(for: work) { return (work.fileURL, false) }
         guard AO3HTMLLibraryStore.hasCopy(forWorkID: work.id) else { return nil }
         return (AO3HTMLLibraryStore.htmlURL(forWorkID: work.id), true)
     }

@@ -61,6 +61,7 @@ nonisolated enum AO3HTMLDownloadCommit {
     /// `destinationURL` only when accepted. Leaves `destinationURL` and
     /// `previousUpdatedAt` untouched on rejection, and discards `rawSourceToDiscard`
     /// only after a successful commit (`DESIGN.md` lines 45, 55, 83).
+    /// `attributeSibling` is the work's EPUB, whose `FileAttributes` the copy takes on.
     /// With `savesPictures` the copy names files for its pictures and asks for them;
     /// without it, it keeps the ones the copy it replaces already has.
     static func commit(
@@ -69,6 +70,7 @@ nonisolated enum AO3HTMLDownloadCommit {
         updatedAt: Int64,
         previousUpdatedAt: Int64 = 0,
         rawSourceToDiscard: URL? = nil,
+        attributeSibling: URL? = nil,
         savesPictures: Bool = false,
         operations: FileOperations = .live
     ) throws -> CommitOutcome {
@@ -90,7 +92,10 @@ nonisolated enum AO3HTMLDownloadCommit {
                 digest: SHA256.hash(data: sanitizedData).map { String(format: "%02x", $0) }.joined()
             )
             return try installLock.withLock {
-                try installDurableHTMLFile(sanitizedData, at: destinationURL, operations: operations)
+                try installDurableHTMLFile(
+                    sanitizedData, at: destinationURL,
+                    attributes: attributeSibling.flatMap(FileAttributes.read) ?? .folderDefault, operations: operations
+                )
                 if let source = rawSourceToDiscard,
                    let sourceID = try? fileID(source),
                    let installedID = try? fileID(destinationURL),
@@ -109,6 +114,35 @@ nonisolated enum AO3HTMLDownloadCommit {
     }
 
     // MARK: - Atomic durable installation
+
+    /// `DESIGN.md` "Storage": until RM-63 picks a protection class, the HTML file carries the same
+    /// `isExcludedFromBackup` and file-protection values as the EPUB beside it, read off that
+    /// EPUB. With no EPUB it gets what `ReadingQueueService.replaceEPUB` gives a new one.
+    struct FileAttributes: Equatable, Sendable {
+        var isExcludedFromBackup: Bool
+        var fileProtection: FileProtectionType?
+
+        static let folderDefault = FileAttributes(isExcludedFromBackup: false, fileProtection: nil)
+
+        static func read(_ url: URL) -> FileAttributes? {
+            guard let values = try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]) else { return nil }
+            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+            return FileAttributes(
+                isExcludedFromBackup: values.isExcludedFromBackup ?? false,
+                fileProtection: attributes?[.protectionKey] as? FileProtectionType
+            )
+        }
+
+        func apply(to url: URL) throws {
+            var url = url
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = isExcludedFromBackup
+            try url.setResourceValues(values)
+            if let fileProtection {
+                try FileManager.default.setAttributes([.protectionKey: fileProtection], ofItemAtPath: url.path)
+            }
+        }
+    }
 
     struct RecoveryError: LocalizedError {
         /// File identity observed after recovery failed, while still holding
@@ -130,12 +164,12 @@ nonisolated enum AO3HTMLDownloadCommit {
     /// Fault injection is per invocation, never shared by concurrent writers.
     struct FileOperations {
         var install: (URL, URL, Bool) throws -> Void
-        var verify: (URL) throws -> Void
+        var verify: (URL, FileAttributes) throws -> Void
         var restore: (URL, URL, Bool) throws -> Void
 
         static let live = FileOperations(
             install: atomicInstall,
-            verify: confirmIncludedInBackup,
+            verify: confirmBackupChoice,
             restore: atomicInstall
         )
     }
@@ -185,13 +219,15 @@ nonisolated enum AO3HTMLDownloadCommit {
         }
     }
 
-    private static func confirmIncludedInBackup(_ url: URL) throws {
+    private static func confirmBackupChoice(_ url: URL, _ attributes: FileAttributes) throws {
         let values = try url.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        guard values.isExcludedFromBackup == false else { throw CocoaError(.fileWriteUnknown) }
+        guard values.isExcludedFromBackup == attributes.isExcludedFromBackup else {
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 
     private static func installDurableHTMLFile(
-        _ data: Data, at destination: URL, operations: FileOperations
+        _ data: Data, at destination: URL, attributes: FileAttributes, operations: FileOperations
     ) throws {
         let manager = FileManager.default
         let parent = destination.deletingLastPathComponent()
@@ -203,10 +239,9 @@ nonisolated enum AO3HTMLDownloadCommit {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try scratch.setResourceValues(values)
-        var staged = scratch.appendingPathComponent("staged.html")
+        let staged = scratch.appendingPathComponent("staged.html")
         try data.write(to: staged, options: .withoutOverwriting)
-        values.isExcludedFromBackup = false
-        try staged.setResourceValues(values)
+        try attributes.apply(to: staged)
 
         // Keep the inode alive until recovery finishes so it cannot be reused.
         let handle = try FileHandle(forReadingFrom: staged)
@@ -228,7 +263,7 @@ nonisolated enum AO3HTMLDownloadCommit {
 
         do {
             try operations.install(staged, destination, previousID != nil)
-            try operations.verify(destination)
+            try operations.verify(destination, attributes)
             guard try fileID(destination) == stagedID else { throw CocoaError(.fileWriteUnknown) }
         } catch let installationError {
             guard let previousID else {
@@ -248,6 +283,7 @@ nonisolated enum AO3HTMLDownloadCommit {
                     // Never hand the sole recovery copy to a fallible operation.
                     let restoring = scratch.appendingPathComponent("restoring.html")
                     try manager.copyItem(at: rollback, to: restoring)
+                    try attributes.apply(to: restoring)
                     // A restore may rename its source and then throw. Keep the
                     // inode alive for the destination snapshot in either case.
                     restoringHandle = try FileHandle(forReadingFrom: restoring)

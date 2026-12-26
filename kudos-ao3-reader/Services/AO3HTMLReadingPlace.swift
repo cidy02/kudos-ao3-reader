@@ -39,6 +39,17 @@ nonisolated extension AO3HTMLLibraryStore.Progress {
         )
     }
 
+    /// The end of what was the last chapter, in a copy with more: the reader opens the first
+    /// new one, and the shelves still count this many as read.
+    init(afterChapter number: Int, of chapterCount: Int, readAt: Date? = nil) {
+        self.init(
+            chapter: number, fraction: 0, readAt: readAt, chapterCount: chapterCount, chaptersBefore: number
+        )
+    }
+
+    /// A chapter's last page starts a little short of its end.
+    static let chapterEnd = 0.95
+
     /// There is a place inside the work to go back to, not only a date it was last read.
     /// The top of the preface is one: it counts the chapters before it (none).
     var isPlace: Bool {
@@ -57,6 +68,9 @@ nonisolated extension AO3HTMLLibraryStore.Progress {
         let chapters = ReaderChapterTitles(titles)
         let now = chapters.number(for: title, was: number)
         if now == number {
+            if number == chapterCount, titles.count > number, fraction >= Self.chapterEnd {
+                return Self(afterChapter: number, of: titles.count, readAt: readAt)
+            }
             guard titles.count < chapterCount ?? 0, chapters.lacksName(in: title) else { return place }
             place.fraction = 0
             place.locator = Self(

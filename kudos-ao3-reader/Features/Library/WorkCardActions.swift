@@ -235,15 +235,43 @@ struct RemoteWorkReaderDestination: View {
             if AO3HTMLLibraryGate.isEnabled {
                 // Phone test build: make the library record from the listing, then let
                 // the reader destination read AO3's download menu and save EPUB or HTML.
-                resolved = try ReadingQueueService.ensureLocalMetadata(
+                let existing = ReadingQueueService.existingWork(for: summary, in: context)
+                let prior: (deletedAt: Date?, scheduledAt: Date?)? = existing.flatMap {
+                    $0.isPendingDeletion ? (deletedAt: $0.deletedAt, scheduledAt: $0.permanentDeletionScheduledAt) : nil
+                }
+                let work = try ReadingQueueService.ensureLocalMetadata(
                     for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
                 )
+                // A record this open made, or brought back from Recently Deleted, gets its
+                // copy here first, so a failed or abandoned download leaves no record
+                // behind (one from Recently Deleted goes back there with its own dates).
+                if existing == nil || prior != nil, !WorkReaderPreparation.hasReadableCopy(for: work) {
+                    do {
+                        try await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context)
+                    } catch {
+                        if work.modelContext != nil, !work.isPendingDeletion,
+                           !WorkReaderPreparation.hasReadableCopy(for: work) {
+                            if let prior {
+                                PreservedWorkService.softDelete(work, priorDates: prior, in: context)
+                            } else {
+                                ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context)
+                            }
+                        }
+                        throw error
+                    }
+                }
+                resolved = work
                 return
             }
             resolved = try await ReadingQueueService.resolveLocalWork(
                 for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
             )
         } catch is CancellationError {
+            // The view's own task ending is silent; a download that stopped by itself
+            // says so, or the skeleton would wait forever.
+            if !Task.isCancelled {
+                failure = "The download stopped before it finished. Try opening the work again."
+            }
             return
         } catch {
             failure = WorkCardActionError.message(for: error)
@@ -313,7 +341,14 @@ enum WorkActionLabels {
 
 enum WorkReaderPreparation {
     @MainActor
+    /// False for a work whose reader opens its HTML copy instead (its EPUB stays).
     static func hasReadableEPUB(for work: SavedWork) -> Bool {
+        hasEPUBFile(for: work) && !AO3HTMLLibraryStore.opensHTML(forWorkID: work.id)
+    }
+
+    /// The EPUB is here, whichever copy the reader opens.
+    @MainActor
+    static func hasEPUBFile(for work: SavedWork) -> Bool {
         work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)
     }
 
@@ -357,7 +392,8 @@ enum WorkReaderPreparation {
                 guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
                     throw CancellationError()
                 }
-                if hasReadableCopy(for: work) {
+                // An Update that waited goes on to fetch its newer copy.
+                if hasReadableCopy(for: work), !replacesHTMLCopy {
                     // A Read that waited behind a Download still starts the work again.
                     if forReading, work.isFinished {
                         work.isFinished = false
@@ -410,7 +446,12 @@ enum WorkReaderPreparation {
             }
             switch acquired {
             case let .epub(temp):
+                // An HTML copy read here already stays the one that opens: the EPUB
+                // (AO3 sent no HTML this time) shows in the copy menu instead.
+                let readsHTML = AO3HTMLLibraryStore.hasReadableHTML(for: work)
+                    && AO3HTMLLibraryStore.hasProgress(forWorkID: workUUID)
                 try await installRestoredEPUB(temp, for: work, in: context, forReading: forReading)
+                if readsHTML { AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID) }
             case let .html(data, updatedAt):
                 let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
                 let chapterCount = try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
@@ -477,6 +518,8 @@ enum WorkReaderPreparation {
             work.legacyReaderProgress = nil
         }
         await AO3EPUBChapterWordCounter.populate(for: work)
+        // As an EPUB import does, and as the HTML branch does: the first copy's date.
+        if AO3HTMLLibraryGate.isEnabled, work.downloadedAt == nil { work.downloadedAt = Date() }
         work.markModified()
         try context.save()
     }
@@ -488,14 +531,16 @@ enum WorkReaderPreparation {
     /// for the normal Download path. A failed download throws before
     /// `replaceEPUB`. `replaceEPUB` validates the package before it touches
     /// the installed file, and a throw from that replace removes the temp.
+    /// True when the new chapters came as an HTML copy (phone test build).
     @MainActor
+    @discardableResult
     static func updateDownloadedEPUB(
         for work: SavedWork,
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil,
         onProgress: (@Sendable (Double) -> Void)? = nil
-    ) async throws {
-        guard work.modelContext != nil, work.hasUpdate, hasReadableEPUB(for: work) else { return }
+    ) async throws -> Bool {
+        guard work.modelContext != nil, work.hasUpdate, hasReadableEPUB(for: work) else { return false }
         guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else {
             throw WorkReaderPreparationError.missingAO3ID
         }
@@ -503,12 +548,14 @@ enum WorkReaderPreparation {
         let temp: URL
         if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
             // Phone test build: the EPUB link alone answers /404, so read the menu.
-            // An HTML-only answer leaves the EPUB as it is.
-            switch try await AO3DownloadPlan.acquire(
-                workID: id, auth: AO3AuthWindows.shared.anySignedIn(), epubOnly: true
-            ) {
+            // An HTML-only answer brings the new chapters as an HTML copy, which the
+            // reader opens from then on; the EPUB and its highlights stay (owner, Dec 25).
+            switch try await AO3DownloadPlan.acquire(workID: id, auth: AO3AuthWindows.shared.anySignedIn()) {
             case let .epub(url): temp = url
-            case .html: throw WorkUpdateError.onlyHTMLOffered
+            case let .html(data, updatedAt):
+                onProgress?(1)
+                try await switchToHTMLCopy(data, updatedAt: updatedAt, for: work, ao3ID: id, in: context)
+                return true
             }
             onProgress?(1)
         } else {
@@ -520,7 +567,7 @@ enum WorkReaderPreparation {
         // through the normal Download path.
         guard work.modelContext != nil, !work.isPendingDeletion, hasReadableEPUB(for: work) else {
             try? FileManager.default.removeItem(at: temp)
-            return
+            return false
         }
         do {
             try ReadingQueueService.replaceEPUB(for: work, with: temp)
@@ -548,6 +595,40 @@ enum WorkReaderPreparation {
                 posted: posted, detectedAt: Date(), postedDate: nil, in: context.container
             )
         }
+        return false
+    }
+
+    /// Phone test build: an EPUB work's Update that AO3 answered with HTML. The copy
+    /// is installed beside the EPUB, its first place carried over from the EPUB's.
+    /// The first such copy becomes the one Read opens (owner, Dec 25); after that the
+    /// choice in Work Details stays as the reader left it.
+    @MainActor
+    private static func switchToHTMLCopy(
+        _ data: Data, updatedAt: Int64, for work: SavedWork, ao3ID id: Int, in context: ModelContext
+    ) async throws {
+        guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
+        let workUUID = work.id
+        let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
+        let chapterCount = try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
+        guard work.modelContext != nil, !work.isPendingDeletion else {
+            if !hadCopy || work.modelContext == nil { AO3HTMLLibraryStore.removeCopy(forWorkID: workUUID) }
+            throw CancellationError()
+        }
+        if !hadCopy { AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID) }
+        AO3HTMLLibraryActivity.shared.noteChange()
+        let observationWorkID = InsightsEventIdentity.ao3ID(for: work) == id ? work.id : nil
+        let previous = work.knownChapterCount
+        let posted = max(work.postedChapterCount, chapterCount)
+        work.knownChapterCount = posted
+        work.markModified()
+        context.saveBestEffort(reason: "Saving after switching to an HTML copy failed")
+        WorkAvailability.record(.present, on: work, in: context)
+        if let observationWorkID {
+            InsightsEventStore.recordChapters(
+                ao3WorkID: id, workID: observationWorkID, previous: previous,
+                posted: posted, detectedAt: Date(), postedDate: nil, in: context.container
+            )
+        }
     }
 
     /// Phone test build: Update on a work read from an HTML copy. Downloads the work
@@ -564,9 +645,13 @@ enum WorkReaderPreparation {
         let before = copyDate()
         try await restoreReadableEPUB(for: work, in: context, forReading: false, replacesHTMLCopy: true)
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
-        // Only a copy that was actually written counts the new chapters as seen.
-        guard copyDate() != before || WorkReaderPreparation.hasReadableEPUB(for: work) else { return }
-        let posted = work.postedChapterCount
+        // Only an HTML copy actually written counts its chapters as seen: an EPUB that
+        // came instead sits beside it, in the copy menu, and the copy that opens is
+        // still behind.
+        guard copyDate() != before else { return }
+        // The chapters the copy holds, which AO3's last count may trail or lead.
+        // The install already counted the copy's chapters (`knownChapterCount`).
+        let posted = max(previous, work.knownChapterCount)
         work.knownChapterCount = posted
         work.markModified()
         context.saveBestEffort(reason: "Saving an updated HTML copy failed")

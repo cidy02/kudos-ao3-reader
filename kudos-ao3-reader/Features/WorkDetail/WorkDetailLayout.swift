@@ -177,7 +177,10 @@ extension WorkDetailView {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                resumeCard
+                VStack(alignment: .leading, spacing: 10) {
+                    resumeCard
+                    copyChoiceMenu
+                }
                     .frame(width: WorkDetailPresentation.uprightHeroResumeWidth)
                     .padding(.trailing, SubjectMetrics.gutter)
             }

@@ -74,9 +74,60 @@ nonisolated enum HTMLReaderDocument {
         // Bytes that aren't UTF-8 read as replacement characters, as everywhere else
         // this file is decoded; a whole-file String copy just to check costs too much.
         guard data.count <= AO3HTMLDownloadSanitizer.maxDocumentBytes else { throw LoadError.unreadable }
-        let sections = try sections(fromBytes: Array(data))
+        let sections = try sections(fromBytes: Array(data)).map { splittingLongParagraphs($0) }
         guard sections.contains(where: { $0.blocks.contains { !$0.isBlank } }) else { throw LoadError.noText }
         return sections
+    }
+
+    /// A chapter written as one paragraph with line breaks (`<br>`) would be one block
+    /// too long for a part, laid out whole on the main thread. Such a paragraph is
+    /// split at its line breaks, preferring a blank line, into paragraphs that fit.
+    static func splittingLongParagraphs(_ section: Section, limit: Int = partCharacterLimit) -> Section {
+        func length(_ block: Block) -> Int {
+            block.prefix.utf16.count + block.runs.reduce(0) { $0 + $1.text.utf16.count }
+        }
+        guard section.blocks.contains(where: { $0.kind == .paragraph && length($0) > limit }) else { return section }
+        var section = section
+        var blocks: [Block] = []
+        for block in section.blocks {
+            guard block.kind == .paragraph, length(block) > limit else {
+                blocks.append(block)
+                continue
+            }
+            var current = block
+            current.runs = []
+            var size = block.prefix.utf16.count
+            var next = block
+            next.prefix = ""
+            next.runs = []
+            next.continuesListItem = block.continuesListItem || !block.prefix.isEmpty
+            for run in block.runs {
+                let lines = run.text.components(separatedBy: "\u{2028}")
+                for (offset, line) in lines.enumerated() {
+                    var text = line
+                    if offset > 0 {
+                        // A blank line (not just a break that ends a styled run), or the
+                        // next line would not fit.
+                        let blankLine = line.isEmpty && offset < lines.count - 1
+                        if size >= limit / 4, blankLine || size + line.utf16.count + 1 > limit {
+                            blocks.append(current)
+                            current = next
+                            size = 0
+                        } else if !current.runs.isEmpty {
+                            text = "\u{2028}" + line
+                        }
+                    }
+                    guard !text.isEmpty else { continue }
+                    var piece = run
+                    piece.text = text
+                    current.runs.append(piece)
+                    size += text.utf16.count
+                }
+            }
+            if !current.runs.isEmpty { blocks.append(current) }
+        }
+        section.blocks = blocks
+        return section
     }
 
     /// A long section is shown a part at a time, so one text view never lays out a

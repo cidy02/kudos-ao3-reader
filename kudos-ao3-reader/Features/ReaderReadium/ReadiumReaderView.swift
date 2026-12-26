@@ -95,6 +95,7 @@ struct BookReaderView: View {
 
     private var copyToOpen: ReaderCopy {
         if preferredCopy == .html, AO3HTMLLibraryStore.hasReadableHTML(for: work) { return .html }
+        if preferredCopy == .epub, WorkReaderPreparation.hasEPUBFile(for: work) { return .epub }
         return !WorkReaderPreparation.hasReadableEPUB(for: work)
             && AO3HTMLLibraryStore.hasReadableHTML(for: work) ? .html : .epub
     }

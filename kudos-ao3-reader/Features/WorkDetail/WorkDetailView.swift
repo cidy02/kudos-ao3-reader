@@ -163,6 +163,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @State private var readerInitialSpineIndex: Int?
     /// A chapter link's chapter number, for the HTML reader (phone test build).
     @State private var readerInitialHTMLChapter: Int?
+    /// Redraws the copy menu: the choice is kept outside SwiftData.
+    @State private var copyChoiceRevision = 0
     /// The speaker button's push: the reader starts Read Aloud once the book is ready.
     @State private var readerStartsReadAloud = false
     /// The HTML reader (phone test build) opens on its Contents for the Contents button.
@@ -675,7 +677,47 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     }
 
     private var resumeCardRow: some View {
-        resumeCard.pageBodyRow(top: 14)
+        VStack(alignment: .leading, spacing: 10) {
+            resumeCard
+            copyChoiceMenu
+        }
+        .pageBodyRow(top: 14)
+    }
+
+    /// Phone test build: which copy Read opens, offered only when the work has both an
+    /// EPUB and an HTML copy (owner, Dec 25). Each copy keeps its own place.
+    @ViewBuilder var copyChoiceMenu: some View {
+        let _ = copyChoiceRevision
+        // Not over an open reader: Read there goes back to the copy already open.
+        if AO3HTMLLibraryGate.isEnabled, !isWorkConcealed, !openedFromReader, let work = localWork,
+           work.hasEPUB, FileManager.default.fileExists(atPath: work.fileURL.path),
+           AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+            let opensHTML = AO3HTMLLibraryStore.opensHTML(forWorkID: work.id)
+            Menu {
+                Picker("Copy to Open", selection: Binding(
+                    get: { opensHTML },
+                    set: { chooseCopy(opensHTML: $0, for: work) }
+                )) {
+                    Text("EPUB copy").tag(false)
+                    Text("HTML copy").tag(true)
+                }
+            } label: {
+                Label("Opens: " + (opensHTML ? "HTML copy" : "EPUB copy"), systemImage: "doc.on.doc")
+                    .font(.subheadline)
+            }
+            // Not while a copy is being written: the download checks which copy opens.
+            .disabled(working || downloadQueue.isDownloadingCopy(of: work.id))
+            .accessibilityLabel("Copy to open")
+            .accessibilityValue(opensHTML ? "HTML copy" : "EPUB copy")
+            .accessibilityHint("Chooses which downloaded copy Read opens.")
+        }
+    }
+
+    private func chooseCopy(opensHTML: Bool, for work: SavedWork) {
+        guard work.modelContext != nil, !work.isPendingDeletion else { return }
+        AO3HTMLLibraryStore.setOpensHTML(opensHTML, forWorkID: work.id)
+        AO3HTMLLibraryActivity.shared.noteChange()
+        copyChoiceRevision &+= 1
     }
 
     private func openContents() {
@@ -1208,11 +1250,12 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     var preservingStatusIsBusy: Bool {
         working || preservingSeries || localWork.map(ReadingQueueService.isPreservingNow) == true
+            || localWork.map(ReadingQueueService.isWaitingInRun) == true
     }
 
     var statusFooter: String {
         guard let work = localWork else {
-            if AO3HTMLLibraryGate.isEnabled {
+            if AO3HTMLLibraryStore.mentionsHTMLCopies {
                 return "Reading keeps a copy on your device. An HTML copy stays until you delete the work; "
                     + "an EPUB copy is removed after you finish unless you download, favorite, or queue it."
             }
@@ -1712,6 +1755,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         if parts.isEmpty {
             return "Series works are already preserved for later."
         }
+        if let reason = result.stopReason {
+            return "Series preservation stopped: " + parts.joined(separator: ", ") + ". " + reason
+        }
         return "Series preservation complete: " + parts.joined(separator: ", ") + "."
     }
 
@@ -1889,7 +1935,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     try await WorkReaderPreparation.updateHTMLCopy(for: work, in: context)
                     queue.noteUpdateDownloadProgress(1, for: workID)
                 } else {
-                    try await WorkReaderPreparation.updateDownloadedEPUB(
+                    let wasHTML = AO3HTMLLibraryStore.opensHTML(forWorkID: workID)
+                    let cameAsHTML = try await WorkReaderPreparation.updateDownloadedEPUB(
                         for: work,
                         in: context,
                         onProgress: { fraction in
@@ -1898,6 +1945,17 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                             }
                         }
                     )
+                    copyChoiceRevision &+= 1
+                    if cameAsHTML, !wasHTML, AO3HTMLLibraryStore.opensHTML(forWorkID: workID) {
+                        toastCenter?.showNotice(
+                            "New chapters saved. AO3 sent them as HTML, so Read opens the HTML copy now. "
+                                + "The EPUB is still here: choose it under Opens."
+                        )
+                    } else if cameAsHTML {
+                        toastCenter?.showNotice(
+                            "New chapters saved in the HTML copy. Choose it under Opens to read them."
+                        )
+                    }
                 }
             } catch is CancellationError {
                 // Left or deleted while it downloaded: nothing to report.
