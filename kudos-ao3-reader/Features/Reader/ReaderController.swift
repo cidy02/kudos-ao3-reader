@@ -163,6 +163,9 @@ final class ReaderController: NSObject {
         onProgressFraction = nil
         recognizesSpineURL = nil
         onCrossSpineNavigation = nil
+        // The cancel below is no failure: forgetting the load first keeps that late cancel from
+        // lifting the skeleton of a reappearing reader still parsing its EPUB.
+        loadNavigation = nil
         webView.stopLoading()
     }
 }

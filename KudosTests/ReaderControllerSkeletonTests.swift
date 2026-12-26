@@ -43,6 +43,21 @@ struct ReaderControllerSkeletonTests {
         #expect(controller.hasLaidOutPage)
     }
 
+    /// The reader disappears, then reappears and resets the skeleton while its EPUB parses; the
+    /// late cancel from teardown's stopLoading must not lift it before any chapter has laid out.
+    @Test func teardownsLateCancelKeepsTheSkeletonOfAReappearingReader() throws {
+        let controller = ReaderController()
+        let (first, _, root) = try chapters()
+        controller.load(first, readAccess: root, landOnLast: false)
+        let stopped = try #require(controller.loadNavigation)
+        controller.teardown()
+        #expect(controller.loadNavigation == nil)
+        controller.hasLaidOutPage = false
+        controller.webView(controller.webView, didFailProvisionalNavigation: stopped, withError: cancelled)
+        controller.webView(controller.webView, didFail: stopped, withError: interrupted)
+        #expect(!controller.hasLaidOutPage)
+    }
+
     @Test func aRealFailureLiftsTheSkeleton() throws {
         let controller = ReaderController()
         let (first, _, root) = try chapters()
