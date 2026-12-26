@@ -210,7 +210,9 @@ enum WhatFitsPlanner {
                 continue
             }
 
-            let section: WhatFitsEntry.Section = work.hasStartedReading
+            // `hasReadingPosition`, as `minutesLeft` counts it: a cleared work keeps
+            // `lastReadDate` but its time left is the whole book, so it is a Start.
+            let section: WhatFitsEntry.Section = work.hasReadingPosition
                 ? .finishInThisSitting
                 : .startAndFinish
             let isOffline = work.hasEPUB && fileExists(work.fileURL)
