@@ -439,11 +439,17 @@ final class DownloadQueue {
             // each item that is left. The list can change while waiting (a cancel),
             // so the next item is looked up after the wait.
             if let remaining = await AO3Client.shared.rateLimitHoldRemaining {
+                // A Cancel during that await leaves nothing to wait for.
+                guard items.contains(where: { $0.status == .queued }) else { break }
                 holdingUntil = Date().addingTimeInterval(remaining)
                 let hold = Task { try await AO3Client.shared.waitOutRateLimitHold() }
                 holdTask = hold
                 do {
-                    try await hold.value
+                    try await withTaskCancellationHandler {
+                        try await hold.value
+                    } onCancel: {
+                        hold.cancel()
+                    }
                     holdingUntil = nil
                     if holdTask == hold { holdTask = nil }
                 } catch {
