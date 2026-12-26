@@ -1,0 +1,1 @@
+home,library,shelf,launch,all-works,finished,favorites,queue-100,detail,reader,search,ao3,rest

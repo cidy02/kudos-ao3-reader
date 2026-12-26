@@ -126,10 +126,14 @@ jobs:
       - name: Make the library
         run: Scripts/speed/speed.sh library "$KUDOS_SPEED_WORKS" "$(jq -r '.[0].name' <<< "$BUILDS")"
       - name: Runs
-        run: Scripts/speed/speed.sh runs results/runs "$(cat Scripts/speed/rounds.txt)" $NAMES
+        run: |
+          # Steps to time; empty for all of them.
+          export KUDOS_SPEED_ONLY="$(cat Scripts/speed/only.txt)"
+          Scripts/speed/speed.sh runs results/runs "$(cat Scripts/speed/rounds.txt)" $NAMES
       - name: Recording
         if: ${{ !cancelled() }}
         run: |
+          [ "$(cat Scripts/speed/record.txt)" = yes ] || exit 0
           for name in $(jq -r '.[].name' <<< "$BUILDS"); do
             Scripts/speed/speed.sh record "results/recording-$name" "$name" || true
           done
