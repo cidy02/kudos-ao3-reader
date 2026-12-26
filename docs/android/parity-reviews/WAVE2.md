@@ -320,3 +320,7 @@ bugs too; Android fixed them and wrote them up for iOS in the note. Then LAND. W
 skeleton handoff) LAND. HTML-1 (HTML download guard, sanitiser and parser, wired into nothing) LAND,
 with two memory limits recorded as conditions before anything calls it. P3s are rows A-F29 to A-F31.
 One clean auto-merge in `ReaderScreen.kt`.
+
+Combined run 52016975582 on 5eaf4b25: the Kokoro job passed. "Build and unit tests" attempt 1 failed
+only `SettingsA66ParityTest` (flaky list: the DataStore rename race at teardown; 5,928 tests, 1
+failed); attempt 2 passed. Lint 0 errors, release built.
