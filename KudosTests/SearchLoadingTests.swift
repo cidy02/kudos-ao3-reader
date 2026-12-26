@@ -220,6 +220,74 @@ struct SearchLoadingTests {
         #expect(requests == 3)
     }
 
+    /// Try Again on "Couldn't refresh", then a tab change before AO3 answers: the
+    /// notice comes back with its message, not just the page it failed on.
+    @Test func aTabChangeDuringTryAgainPutsBackTheRefreshNotice() async throws {
+        let gate = SearchPageGate()
+        let router = AppRouter()
+        var requests = 0
+        let (host, screen) = try await searched(router: router) { page in
+            requests += 1
+            switch requests {
+            case 1: return Self.page(page, of: 2, title: "First result")
+            case 2: throw AO3Error.notFound
+            default:
+                try await gate.wait()
+                return Self.page(page, of: 2, title: "First result")
+            }
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        await screen.refreshCurrentResults()
+        try #require(screen.refreshFailedTitle == "Couldn't refresh")
+        let message = screen.lastAppendError
+
+        screen.retryFailedPage()
+        try await becomes { requests == 3 }
+        router.selection = .home
+        try await becomes { screen.phase != .loading }
+        #expect(screen.refreshFailedTitle == "Couldn't refresh")
+        #expect(screen.lastAppendError == message)
+        #expect(screen.nextPageError == nil)
+        #expect(requests == 3)
+    }
+
+    /// A search fails after its skeleton was painted, and a pull brings results
+    /// straight in. The phase change and the settle both see that arrival; it is
+    /// heard once.
+    @Test func resultsThatReplaceAFailureAfterASkeletonAreHeardOnce() async throws {
+        let gate = SearchPageGate()
+        let heard = SearchHeard()
+        var requests = 0
+        let (host, screen) = try await searched(heard: heard) { page in
+            requests += 1
+            if requests == 2 {
+                try await gate.wait()
+                throw AO3Error.notFound
+            }
+            return Self.page(page, of: 1, title: "First result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        try await holdASearch(on: screen, underLibraryMatch: false)
+        // Past the show delay, so the skeleton is painted before the failure.
+        try await Task.sleep(for: .milliseconds(400))
+        gate.open()
+        try await becomes { screen.firstPagePhase == .failed }
+        try await Task.sleep(for: .milliseconds(400))
+        heard.texts = []
+
+        await screen.refreshCurrentResults()
+        try #require(screen.firstPagePhase == .loaded)
+        try await becomes { !heard.texts.isEmpty }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(heard.texts == ["1 result"])
+    }
+
     /// A refresh of a failed search finds results. They land before the load ends,
     /// and no "Search failed" is drawn over them meanwhile.
     @Test func aRefreshOfAFailedSearchDrawsNoFailureOverItsResults() async throws {

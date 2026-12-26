@@ -331,7 +331,11 @@ struct LoadingHandoffDriver: ViewModifier {
                 if painted { handoff.noteSkeletonPainted() }
             }
             .onChange(of: settleToken) { _, token in
-                if token != nil { arrive() }
+                guard token != nil else { return }
+                // The phase change first, whichever handler runs first: it lets results
+                // after a failure arrive, and once applied the clock's handler skips it.
+                handoff.phaseBecame(phase, waitingOnAO3: waitingOnAO3)
+                arrive()
             }
             .onChange(of: countToRemember, initial: true) { _, count in
                 if let count, let countKey { SkeletonRowCount.remember(count, key: countKey) }

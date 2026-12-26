@@ -55,6 +55,18 @@ enum SearchLoading {
     }
 }
 
+/// Which page Try Again reloads after a failed search load. With results on
+/// screen the failure was a next-page load or refresh, so the page asked for (or,
+/// failing that, the one showing) is retried; `runSearch` would drop the reader
+/// back on page 1. With nothing on screen the first load failed, and nil tells
+/// the caller to run the search again from the top.
+enum SearchRetry {
+    static func page(requested: Int?, current: Int, hasResults: Bool) -> Int? {
+        guard hasResults else { return nil }
+        return requested ?? current
+    }
+}
+
 extension SearchView {
     /// The phase on screen. A pull to refresh keeps the one it started from.
     var shownPhase: Phase {
@@ -175,6 +187,38 @@ extension SearchView {
         if let lastAppendError, let title = refreshFailedTitle {
             RefreshFailedNotice(title: title, message: lastAppendError, retry: retryFailedPage)
         }
+    }
+
+    /// The failed overlay's Try Again: the page that failed when results are on
+    /// screen, a fresh search when the first load itself failed.
+    func retryFailedLoad() {
+        // A pull to refresh keeps this message up, with its Try Again, until AO3 answers.
+        guard phase != .loading else { return }
+        if let page = SearchRetry.page(
+            requested: requestedPage,
+            current: currentPage,
+            hasResults: !results.isEmpty
+        ) {
+            load(page: page, recordingOpenOf: pendingSavedSearchID)
+        } else {
+            runSearch(recordingOpenOf: pendingSavedSearchID)
+        }
+    }
+
+    func retryFailedPage() {
+        let page = failedPage ?? (currentPage + 1)
+        guard phase != .loading, page <= totalPages else { return }
+        // Try Again after a failed refresh is still the refresh, not another page.
+        load(page: page, refreshing: refreshKept != nil)
+        // Cleared after `load` has kept it, so a cancelled Try Again puts the notice back.
+        lastAppendError = nil
+    }
+
+    func loadPage(_ page: Int) {
+        guard phase != .loading, page >= 1, page <= totalPages, page != currentPage else { return }
+        bulkSelection.selection.removeAll()
+        lastAppendError = nil
+        load(page: page)
     }
 
     /// For a search that starts, comes back or is cleared: what the last one's

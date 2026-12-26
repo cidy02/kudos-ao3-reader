@@ -1266,24 +1266,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         dockedDraftFilters = filters
     }
 
-    /// The failed overlay's Try Again: the page that failed when results are on
-    /// screen, a fresh search when the first load itself failed.
-    func retryFailedLoad() {
-        // A pull to refresh keeps this message up, with its Try Again, until AO3 answers.
-        guard phase != .loading else { return }
-        if let page = SearchRetry.page(
-            requested: requestedPage,
-            current: currentPage,
-            hasResults: !results.isEmpty
-        ) {
-            load(page: page, recordingOpenOf: pendingSavedSearchID)
-        } else {
-            runSearch(recordingOpenOf: pendingSavedSearchID)
-        }
-    }
-
     /// The pending saved search's ID while the filters on screen are still its own.
-    private var pendingSavedSearchID: UUID? {
+    var pendingSavedSearchID: UUID? {
         guard let pending = pendingSavedSearchOpen, pending.filters == filters else { return nil }
         return pending.id
     }
@@ -1519,22 +1503,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
     #endif
 
-    func retryFailedPage() {
-        let page = failedPage ?? (currentPage + 1)
-        guard phase != .loading, page <= totalPages else { return }
-        lastAppendError = nil
-        // Try Again after a failed refresh is still the refresh, not another page.
-        load(page: page, refreshing: refreshKept != nil)
-    }
-
-    func loadPage(_ page: Int) {
-        guard phase != .loading, page >= 1, page <= totalPages, page != currentPage else { return }
-        bulkSelection.selection.removeAll()
-        lastAppendError = nil
-        load(page: page)
-    }
-
-    private func load(page: Int, recordingOpenOf savedSearchID: UUID? = nil, refreshing: Bool = false) {
+    func load(page: Int, recordingOpenOf savedSearchID: UUID? = nil, refreshing: Bool = false) {
         rankTop100.cancel()
         // A next-page load, refresh or Try Again after an un-applied filter edit
         // would otherwise ask for page N of a query whose page 1 never loaded.
@@ -1544,9 +1513,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             return
         }
         // Read before `phase` changes: it is what the screen shows now. A cancel
-        // puts back its notice too, and whether that notice's Try Again refreshes.
+        // puts back its notice too (`retryFailedPage` clears it only after this),
+        // and whether that notice's Try Again refreshes.
         let before = shownPhase
-        let failedBefore = failedPage, keptBefore = refreshKept
+        let failedBefore = failedPage, keptBefore = refreshKept, errorBefore = lastAppendError
         refreshKept = refreshing ? before : nil
         phase = .loading
         failedPage = nil
@@ -1619,6 +1589,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 if failedBefore != nil {
                     failedPage = failedBefore
                     refreshKept = keptBefore
+                    lastAppendError = errorBefore
                 }
             } catch let error as AO3Error {
                 guard token == loadToken else { return }
@@ -1749,11 +1720,6 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
 }
 
-/// Which page Try Again reloads after a failed search load. With results on
-/// screen the failure was a next-page load or refresh, so the page asked for (or,
-/// failing that, the one showing) is retried; `runSearch` would drop the reader
-/// back on page 1. With nothing on screen the first load failed, and nil tells
-/// the caller to run the search again from the top.
 /// What closing the filter panel without Apply puts back: the filters of the results on
 /// screen or, during a search's first load, of the request on its way. The typed query is
 /// not the panel's, and stays. In Browse there is no search to go back to, so the panel's
@@ -1766,13 +1732,6 @@ enum SearchPanelClose {
         guard !isIdle, var restored = loaded ?? requested else { return nil }
         restored.query = live.query
         return restored
-    }
-}
-
-enum SearchRetry {
-    static func page(requested: Int?, current: Int, hasResults: Bool) -> Int? {
-        guard hasResults else { return nil }
-        return requested ?? current
     }
 }
 
