@@ -29,17 +29,15 @@ struct ChallengeSettingsView: View {
     @State private var signUpTotal: Int?
     @State private var matchedCount: Int?
     @State private var unmatchedCount: Int?
-    @State private var phase: Phase = .idle
+    @State private var board = ChallengeBoardLoad("Challenge", style: .form)
     @State private var showingCollectionSettings = false
     #if DEBUG
     @State private var debugPresented: DebugPresented?
     #endif
 
-    private enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
+    private var phase: ChallengeBoardPhase {
+        get { board.phase }
+        nonmutating set { board.phase = newValue }
     }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
@@ -68,20 +66,12 @@ struct ChallengeSettingsView: View {
                 hubHeader.pageBodyRow(top: 12, gutter: gutter)
             }
 
-            switch phase {
-            case .loading:
-                Section {
-                    loadingRow.pageBodyRow(top: 20, gutter: gutter)
-                }
-            case let .failed(message):
-                Section {
-                    failureCard(message).pageBodyRow(top: 14, gutter: gutter)
-                }
-            case .idle, .loaded:
+            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: loadSettings) {
                 contentSections
-            }
+            } failure: { failureCard($0) }
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: "", palette: palette, role: .grouped)
@@ -154,7 +144,7 @@ struct ChallengeSettingsView: View {
             signupOpen: settings.signupOpen,
             closeDateText: settings.signupsCloseAt.dateText,
             signUpTotal: isPromptMeme ? nil : signUpTotal,
-            isLoaded: phase == .loaded
+            isLoaded: board.hasContent
         )
         return VStack(alignment: .leading, spacing: 4) {
             Text(ChallengesBoardCopy.challengeKindName(settings.kind))
@@ -227,7 +217,7 @@ struct ChallengeSettingsView: View {
                     id: "signups",
                     systemImage: "person",
                     title: "Sign-ups",
-                    detail: phase == .loaded ? (signUpTotal.map { $0.formatted() } ?? "Couldn't load") : nil
+                    detail: board.hasContent ? (signUpTotal.map { $0.formatted() } ?? "Couldn't load") : nil
                 ) {
                     ChallengeSignUpsView(
                         collectionSlug: collectionSlug,
@@ -241,7 +231,7 @@ struct ChallengeSettingsView: View {
                     id: "assignments",
                     systemImage: "envelope",
                     title: "Assignments",
-                    detail: phase == .loaded ? assignmentsSummaryText : nil
+                    detail: board.hasContent ? assignmentsSummaryText : nil
                 ) {
                     assignmentsView
                 }
@@ -529,10 +519,6 @@ struct ChallengeSettingsView: View {
 // MARK: - State Cards and loading
 
 private extension ChallengeSettingsView {
-    private var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .form)
-    }
-
     private func failureCard(_ message: String) -> some View {
         VStack(spacing: 8) {
             Text("Couldn't load challenge settings")
@@ -575,6 +561,10 @@ private extension ChallengeSettingsView {
     }
 
     private func loadSettings() async {
+        await board.paced { await fetchSettings() }
+    }
+
+    private func fetchSettings() async {
         phase = .loading
         do {
             let request = try auth.authenticatedRequest(

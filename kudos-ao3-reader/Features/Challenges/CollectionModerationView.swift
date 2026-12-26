@@ -39,7 +39,7 @@ struct CollectionModerationView: View {
     @State private var membershipRequests: [AO3CollectionParticipant] = []
     @State private var maintainers: [AO3CollectionParticipant] = []
     @State private var revealScheduleText: String = ""
-    @State private var phase: Phase = .idle
+    @State private var board = ChallengeBoardLoad("Moderation", style: .list)
     @State private var itemInFlight: Int?
     @State private var participantInFlight: Int?
     @State private var actionErrorMessage: String?
@@ -57,11 +57,9 @@ struct CollectionModerationView: View {
     @State private var loadedGeneration: Int?
     @State private var loadGeneration = 0
 
-    private enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
+    private var phase: ChallengeBoardPhase {
+        get { board.phase }
+        nonmutating set { board.phase = newValue }
     }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
@@ -83,27 +81,22 @@ struct CollectionModerationView: View {
         List {
             Section {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
-                if phase == .loaded {
-                    ChallengeBoardStatStrip(cells: statCells, surface: .list)
-                        .pageBodyRow(top: 14, gutter: gutter)
+                if board.hasContent {
+                    ChallengeBoardArriving(
+                        load: board,
+                        content: ChallengeBoardStatStrip(cells: statCells, surface: .list)
+                    )
+                    .pageBodyRow(top: 14, gutter: gutter)
                 }
                 statusChipRail.pageBodyRow(top: 14, gutter: 0)
             }
 
-            switch phase {
-            case .loading:
-                Section {
-                    loadingRow.pageBodyRow(top: 20, gutter: gutter)
-                }
-            case let .failed(message):
-                Section {
-                    failureCard(message).pageBodyRow(top: 14, gutter: gutter)
-                }
-            case .idle, .loaded:
+            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: load) {
                 contentSections
-            }
+            } failure: { failureCard($0) }
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: "Moderation", palette: palette, role: .content)
@@ -118,7 +111,9 @@ struct CollectionModerationView: View {
         .navigationDestination(item: $itemsDestinationTab) { tab in
             AO3CollectionItemsView(slug: collectionSlug, title: effectiveTitle, initialTab: tab)
         }
-        .task(id: auth.sessionGeneration) { await load() }
+        .task(id: AO3AccountWorksLoadID(
+            sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
+        )) { await load() }
         .refreshable { await load() }
         // AO3 has no reason field and sends no mail on rejection (Q6), so this
         // is a plain confirmation rather than a reason sheet.
@@ -657,10 +652,6 @@ struct CollectionModerationView: View {
 
     // MARK: - State Cards
 
-    private var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .list)
-    }
-
     private func failureCard(_ message: String) -> some View {
         VStack(spacing: 8) {
             Text("Couldn't load moderation")
@@ -708,12 +699,20 @@ struct CollectionModerationView: View {
     // MARK: - Actions
 
     private func load() async {
+        await board.paced { await loadQueue() }
+    }
+
+    private func loadQueue() async {
         loadGeneration = AO3CollectionSessionReload.nextLoadGeneration(loadGeneration)
         let capturedLoadGeneration = loadGeneration
         let capturedSessionGeneration = auth.sessionGeneration
-        clearLoadedState()
+        // A refresh keeps this account's queue on screen until the new one is in.
+        if loadedGeneration != capturedSessionGeneration { clearLoadedState() }
         phase = .loading
+        // This load has just retired a page change still on its way.
+        isLoadingReviewPage = false
         actionErrorMessage = nil
+        revealErrorMessage = nil
         do {
             let request = try auth.authenticatedRequest(for: AO3CollectionURL.participants(slug: collectionSlug))
             let moderation = try await AO3Client.shared.collectionModeration(slug: collectionSlug, request: request)
@@ -893,6 +892,7 @@ struct CollectionModerationView: View {
         participantToDecline = nil
         actionErrorMessage = nil
         revealErrorMessage = nil
+        board.forget()
     }
 }
 

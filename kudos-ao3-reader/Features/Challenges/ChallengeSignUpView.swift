@@ -26,7 +26,7 @@ struct ChallengeSignUpView: View {
     @ScaledMetric(relativeTo: .caption) private var promptFootnoteSize: CGFloat = 11.5
 
     @State var form: AO3ChallengeSignUpForm?
-    @State var phase: Phase = .idle
+    @State var board = ChallengeBoardLoad("Sign-up", style: .form)
     @State var isSubmitting: Bool = false
     @State var isWithdrawing: Bool = false
     @State var confirmWithdraw: Bool = false
@@ -43,11 +43,9 @@ struct ChallengeSignUpView: View {
         var id: String { "\(kind.rawValue)\(promptID)" }
     }
 
-    enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
+    var phase: ChallengeBoardPhase {
+        get { board.phase }
+        nonmutating set { board.phase = newValue }
     }
 
     var gutter: CGFloat { SubjectMetrics.accountGutter }
@@ -97,20 +95,12 @@ struct ChallengeSignUpView: View {
                 }
             }
 
-            switch phase {
-            case .loading:
-                Section {
-                    loadingRow.pageBodyRow(top: 20, gutter: gutter)
-                }
-            case let .failed(message):
-                Section {
-                    failureCard(message).pageBodyRow(top: 14, gutter: gutter)
-                }
-            case .idle, .loaded:
+            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: loadSignUp) {
                 contentSections
-            }
+            } failure: { failureCard($0) }
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: ChallengesBoardCopy.signUpTitle, palette: palette, role: .grouped)
@@ -601,10 +591,6 @@ extension ChallengeSignUpView {
         .challengeBoardCard()
     }
 
-    var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .form)
-    }
-
     func failureCard(_ message: String) -> some View {
         VStack(spacing: 8) {
             Text("Couldn't load sign-up")
@@ -635,6 +621,10 @@ extension ChallengeSignUpView {
     }
 
     func loadSignUp() async {
+        await board.paced { await fetchSignUp() }
+    }
+
+    private func fetchSignUp() async {
         phase = .loading
         statusNotice = nil
         do {

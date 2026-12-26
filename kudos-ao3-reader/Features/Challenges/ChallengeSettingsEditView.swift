@@ -56,16 +56,14 @@ struct ChallengeSettingsEditView: View {
     @State private var tagSetLinks: [AO3CollectionTagSetLink] = []
     /// The challenge's total, not page 1's count; `nil` leaves it out.
     @State private var signUpTotal: Int?
-    @State private var phase: Phase = .idle
+    @State private var board = ChallengeBoardLoad("Challenge settings", style: .form)
     @State private var loadGeneration = 0
     @State private var isSaving: Bool = false
     @State private var saveNotice: String?
 
-    private enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
+    private var phase: ChallengeBoardPhase {
+        get { board.phase }
+        nonmutating set { board.phase = newValue }
     }
 
     var gutter: CGFloat { SubjectMetrics.accountGutter }
@@ -109,20 +107,12 @@ struct ChallengeSettingsEditView: View {
                 }
             }
 
-            switch phase {
-            case .loading:
-                Section {
-                    loadingRow.pageBodyRow(top: 20, gutter: gutter)
-                }
-            case let .failed(message):
-                Section {
-                    failureCard(message).pageBodyRow(top: 14, gutter: gutter)
-                }
-            case .idle, .loaded:
+            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: load) {
                 contentSections
-            }
+            } failure: { failureCard($0) }
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: "Challenge Settings", palette: palette, role: .grouped)
@@ -138,7 +128,9 @@ struct ChallengeSettingsEditView: View {
                 }
             }
         }
-        .task(id: auth.sessionGeneration) { await load() }
+        .task(id: AO3AccountWorksLoadID(
+            sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
+        )) { await load() }
         .refreshable { await load() }
         .alert("Reveal now?", isPresented: $confirmReveal) {
             Button("Save and Reveal", role: .destructive) {
@@ -609,10 +601,6 @@ struct ChallengeSettingsEditView: View {
 
     // MARK: - State Cards
 
-    private var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .form)
-    }
-
     private func failureCard(_ message: String) -> some View {
         VStack(spacing: 8) {
             Text("Couldn't load challenge settings")
@@ -661,6 +649,10 @@ struct ChallengeSettingsEditView: View {
     // MARK: - Loading & Saving
 
     private func load() async {
+        await board.paced { await loadForm() }
+    }
+
+    private func loadForm() async {
         loadGeneration = AO3CollectionSessionReload.nextLoadGeneration(loadGeneration)
         let capturedLoadGeneration = loadGeneration
         let capturedSessionGeneration = auth.sessionGeneration
@@ -777,6 +769,7 @@ struct ChallengeSettingsEditView: View {
         tagSetLinks = []
         signUpTotal = nil
         saveNotice = nil
+        board.forget()
     }
 
     /// The moderation switches post through the collection's own form, and only

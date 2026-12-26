@@ -54,7 +54,7 @@ struct TagSetView: View {
     @ScaledMetric(relativeTo: .footnote) private var subSize: CGFloat = 13
 
     @State private var tagSet: AO3TagSet?
-    @State private var phase: Phase = .idle
+    @State private var board = ChallengeBoardLoad("Tag set", style: .list)
     #if DEBUG
     @State private var debugTagEditor = false
     #endif
@@ -70,11 +70,9 @@ struct TagSetView: View {
     @State private var nominationInFlight: Int?
     @State private var queueErrorMessage: String?
 
-    private enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
+    private var phase: ChallengeBoardPhase {
+        get { board.phase }
+        nonmutating set { board.phase = newValue }
     }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
@@ -102,25 +100,20 @@ struct TagSetView: View {
             Section {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
                 if let tagSet {
-                    ChallengeBoardStatStrip(cells: statCells(for: tagSet), surface: .form)
-                        .pageBodyRow(top: 14, gutter: gutter)
+                    ChallengeBoardArriving(
+                        load: board,
+                        content: ChallengeBoardStatStrip(cells: statCells(for: tagSet), surface: .form)
+                    )
+                    .pageBodyRow(top: 14, gutter: gutter)
                 }
             }
 
-            switch phase {
-            case .loading:
-                Section {
-                    loadingRow.pageBodyRow(top: 20, gutter: gutter)
-                }
-            case let .failed(message):
-                Section {
-                    failureCard(message).pageBodyRow(top: 14, gutter: gutter)
-                }
-            case .idle, .loaded:
+            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: loadTagSet) {
                 contentSections
-            }
+            } failure: { failureCard($0) }
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: "Tag Set", palette: palette, role: .grouped)
@@ -597,10 +590,6 @@ struct TagSetView: View {
 
     // MARK: - State Cards
 
-    private var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .list)
-    }
-
     private func failureCard(_ message: String) -> some View {
         VStack(spacing: 8) {
             Text("Couldn't load tag set")
@@ -658,6 +647,10 @@ struct TagSetView: View {
     }
 
     private func loadTagSet() async {
+        await board.paced { await fetchTagSet() }
+    }
+
+    private func fetchTagSet() async {
         phase = .loading
         do {
             var baseRequest: URLRequest?

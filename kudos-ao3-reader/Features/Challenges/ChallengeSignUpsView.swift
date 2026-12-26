@@ -26,7 +26,7 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
 
     @State private var pages = AO3LoadMorePages<AO3ChallengeSignUp>()
     @State private var filterSelection: SignUpFilter = .all
-    @State private var phase: Phase = .idle
+    @State private var board = ChallengeBoardLoad("Sign-ups", style: .list)
     @State private var closeDateText: String = ""
     @State private var rawCloseDateText: String?
     @State private var worksDueDateText: String?

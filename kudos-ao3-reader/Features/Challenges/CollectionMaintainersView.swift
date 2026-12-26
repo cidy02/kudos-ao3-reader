@@ -22,7 +22,7 @@ struct CollectionMaintainersView: View {
     @ScaledMetric(relativeTo: .footnote) private var failureBodySize: CGFloat = 13
 
     @State private var participants: [AO3CollectionParticipant] = []
-    @State private var phase: Phase = .idle
+    @State private var board = ChallengeBoardLoad("Maintainers", style: .list)
     @State private var showingInviteSheet: Bool = false
     @State private var inviteUsername: String = ""
     @State private var inviteRole: AO3CollectionParticipantRole = .moderator
@@ -34,11 +34,9 @@ struct CollectionMaintainersView: View {
     @State private var isLeaving: Bool = false
     @State private var showLastOwnerAlert: Bool = false
 
-    private enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
+    private var phase: ChallengeBoardPhase {
+        get { board.phase }
+        nonmutating set { board.phase = newValue }
     }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
@@ -88,9 +86,12 @@ struct CollectionMaintainersView: View {
         List {
             Section {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
-                if phase == .loaded {
-                    ChallengeBoardStatStrip(cells: statCells, surface: .list)
-                        .pageBodyRow(top: 14, gutter: gutter)
+                if board.hasContent {
+                    ChallengeBoardArriving(
+                        load: board,
+                        content: ChallengeBoardStatStrip(cells: statCells, surface: .list)
+                    )
+                    .pageBodyRow(top: 14, gutter: gutter)
                 }
             }
 
@@ -111,20 +112,12 @@ struct CollectionMaintainersView: View {
                 }
             }
 
-            switch phase {
-            case .loading:
-                Section {
-                    loadingRow.pageBodyRow(top: 20, gutter: gutter)
-                }
-            case let .failed(message):
-                Section {
-                    failureCard(message).pageBodyRow(top: 14, gutter: gutter)
-                }
-            case .idle, .loaded:
+            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: loadMaintainers) {
                 contentSections
-            }
+            } failure: { failureCard($0) }
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: "Maintainers", palette: palette, role: .content)
@@ -512,10 +505,6 @@ struct CollectionMaintainersView: View {
 
     // MARK: - State Cards
 
-    private var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .list)
-    }
-
     private func failureCard(_ message: String) -> some View {
         VStack(spacing: 8) {
             Text("Couldn't load maintainers")
@@ -550,6 +539,10 @@ struct CollectionMaintainersView: View {
     }
 
     private func loadMaintainers() async {
+        await board.paced { await fetchMaintainers() }
+    }
+
+    private func fetchMaintainers() async {
         phase = .loading
         do {
             let request = try auth.authenticatedRequest(for: AO3CollectionURL.participants(slug: collectionSlug))

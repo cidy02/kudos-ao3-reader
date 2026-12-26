@@ -1423,6 +1423,7 @@ struct ChallengeBoardConfirmToolbarButton: View {
 
 /// Shared skeleton placeholders for Challenge screens while AO3 HTML loads
 /// (board `States-Loading`: no full-screen spinners; VoiceOver sees one "Loading" element).
+/// `ChallengeBoardLoadSections` shows it and takes it away.
 struct ChallengeBoardLoadingSkeleton: View {
     enum Style {
         case list
@@ -1436,35 +1437,46 @@ struct ChallengeBoardLoadingSkeleton: View {
         VStack(alignment: .leading, spacing: 18) {
             switch style {
             case .list:
-                listCard(rowWidths: [170, 210, 145, 190])
-                listCard(rowWidths: [155, 195, 130])
+                listCard(rowWidths: [170, 210, 145, 190], isFirst: true)
+                listCard(rowWidths: [155, 195, 130], isFirst: false)
             case .form:
-                formSection(titleWidth: 96, rowWidths: [(120, 72), (148, 60), (110, 88), (134, 52)])
-                formSection(titleWidth: 118, rowWidths: [(140, 64), (105, 80), (160, 56)])
+                formSection(
+                    titleWidth: 96, rowWidths: [(120, 72), (148, 60), (110, 88), (134, 52)], isFirst: true
+                )
+                formSection(titleWidth: 118, rowWidths: [(140, 64), (105, 80), (160, 56)], isFirst: false)
             case .cards:
                 ForEach(0 ..< 3, id: \.self) { index in
-                    promptCard(wideTitle: index.isMultiple(of: 2))
+                    promptCard(wideTitle: index.isMultiple(of: 2), isFirst: index == 0)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .skeletonLoadingContainer()
     }
 
-    private func listCard(rowWidths: [CGFloat]) -> some View {
+    /// The first line of the skeleton is where "Waiting on AO3…" shows. Each block
+    /// pulses by itself, because the words do not.
+    @ViewBuilder
+    private func line(height: CGFloat, width: CGFloat, holdsWaitingLine: Bool) -> some View {
+        if holdsWaitingLine {
+            SkeletonWaitingSlot { SkeletonTextLine(height: height, width: width) }
+        } else {
+            SkeletonTextLine(height: height, width: width).skeletonShimmer()
+        }
+    }
+
+    private func listCard(rowWidths: [CGFloat], isFirst: Bool) -> some View {
         VStack(spacing: 0) {
             ForEach(rowWidths.indices, id: \.self) { index in
                 HStack(spacing: 12) {
-                    SkeletonBlock(height: 36, width: 36, cornerRadius: 18)
+                    SkeletonBlock(height: 36, width: 36, cornerRadius: 18).skeletonShimmer()
                     VStack(alignment: .leading, spacing: 6) {
-                        SkeletonTextLine(height: 15, width: rowWidths[index])
-                        SkeletonTextLine(height: 12, width: rowWidths[index] * 0.65)
+                        line(height: 15, width: rowWidths[index], holdsWaitingLine: isFirst && index == 0)
+                        SkeletonTextLine(height: 12, width: rowWidths[index] * 0.65).skeletonShimmer()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .skeletonShimmer()
                 if index < rowWidths.count - 1 {
                     Divider().padding(.leading, 64)
                 }
@@ -1473,11 +1485,12 @@ struct ChallengeBoardLoadingSkeleton: View {
         .challengeBoardCard()
     }
 
-    private func formSection(titleWidth: CGFloat, rowWidths: [(CGFloat, CGFloat)]) -> some View {
+    private func formSection(
+        titleWidth: CGFloat, rowWidths: [(CGFloat, CGFloat)], isFirst: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            SkeletonTextLine(height: 12, width: titleWidth)
+            line(height: 12, width: titleWidth, holdsWaitingLine: isFirst)
                 .padding(.horizontal, 4)
-                .skeletonShimmer()
             VStack(spacing: 0) {
                 ForEach(rowWidths.indices, id: \.self) { index in
                     SkeletonListRow(width: rowWidths[index].0, trailingWidth: rowWidths[index].1)
@@ -1492,24 +1505,26 @@ struct ChallengeBoardLoadingSkeleton: View {
         }
     }
 
-    private func promptCard(wideTitle: Bool) -> some View {
+    private func promptCard(wideTitle: Bool, isFirst: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            SkeletonTextLine(height: 17, width: wideTitle ? 220 : 175)
-            HStack(spacing: 8) {
-                SkeletonBlock(height: 22, width: 84, cornerRadius: 11)
-                SkeletonBlock(height: 22, width: 108, cornerRadius: 11)
+            line(height: 17, width: wideTitle ? 220 : 175, holdsWaitingLine: isFirst)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    SkeletonBlock(height: 22, width: 84, cornerRadius: 11)
+                    SkeletonBlock(height: 22, width: 108, cornerRadius: 11)
+                }
+                SkeletonTextLine(height: 13)
+                SkeletonTextLine(height: 13, width: wideTitle ? 190 : 150)
+                HStack {
+                    Spacer()
+                    SkeletonBlock(height: 30, width: 76, cornerRadius: 15)
+                }
+                .padding(.top, 2)
             }
-            SkeletonTextLine(height: 13)
-            SkeletonTextLine(height: 13, width: wideTitle ? 190 : 150)
-            HStack {
-                Spacer()
-                SkeletonBlock(height: 30, width: 76, cornerRadius: 15)
-            }
-            .padding(.top, 2)
+            .skeletonShimmer()
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .skeletonShimmer()
         .challengeBoardCard()
     }
 }

@@ -44,12 +44,14 @@ struct PromptMemeView: View {
 
     @State private var prompts: [AO3PromptMemePrompt] = []
     @State private var currentPage: Int = 1
+    /// The page last asked for: Try Again asks for that one, not the one on screen.
+    @State private var requestedPage: Int = 1
     @State private var totalPages: Int = 1
     @State private var filterSelection: PromptFilter = .all
     @State private var closeDateText: String = ""
     /// Set once the close date has been asked for, whatever came back.
     @State private var scheduleAttempted = false
-    @State private var phase: Phase = .idle
+    @State private var board = ChallengeBoardLoad("Prompts", style: .cards)
     @State private var promptInFlight: Int?
     @State private var actionErrorMessage: String?
     @State private var showingNewPrompt = false
@@ -68,11 +70,9 @@ struct PromptMemeView: View {
         }
     }
 
-    private enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
+    private var phase: ChallengeBoardPhase {
+        get { board.phase }
+        nonmutating set { board.phase = newValue }
     }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
@@ -160,9 +160,12 @@ struct PromptMemeView: View {
         List {
             Section {
                 contextCard.pageBodyRow(top: 12, gutter: gutter).id(Self.headerRowID)
-                if phase == .loaded, !prompts.isEmpty {
-                    ChallengeBoardStatStrip(cells: statCells, surface: .list)
-                        .pageBodyRow(top: 14, gutter: gutter)
+                if board.hasContent, !prompts.isEmpty {
+                    ChallengeBoardArriving(
+                        load: board,
+                        content: ChallengeBoardStatStrip(cells: statCells, surface: .list)
+                    )
+                    .pageBodyRow(top: 14, gutter: gutter)
                 }
                 filterChipRail.pageBodyRow(top: 14, gutter: 0)
             }
@@ -175,36 +178,15 @@ struct PromptMemeView: View {
 
             // A failed page change keeps the page already shown (`currentPage`
             // moves only on success) and says so above it.
-            if case let .failed(message) = phase, !prompts.isEmpty {
-                Section {
-                    Label {
-                        Text("Couldn't load that page: \(message)")
-                            .font(.system(size: captionSize))
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.system(size: 11.5))
-                    }
-                        .foregroundStyle(Color.secondary.opacity(0.85))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
-                        .pageBodyRow(top: 8, gutter: gutter)
-                }
-            }
-
-            switch phase {
-            case .loading where prompts.isEmpty:
-                Section {
-                    loadingRow.pageBodyRow(top: 20, gutter: gutter)
-                }
-            case let .failed(message) where prompts.isEmpty:
-                Section {
-                    failureCard(message).pageBodyRow(top: 14, gutter: gutter)
-                }
-            default:
-                contentSections
-            }
+            ChallengeBoardLoadSections(
+                load: board, gutter: gutter, refreshFailedTitle: "Couldn't load that page",
+                retry: { await loadPrompts(page: requestedPage) },
+                content: { contentSections },
+                failure: { failureCard($0) }
+            )
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: "Prompts", palette: palette, role: .content)
@@ -446,10 +428,6 @@ struct PromptMemeView: View {
 // MARK: - State Cards and actions
 
 private extension PromptMemeView {
-    private var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .cards)
-    }
-
     private func failureCard(_ message: String) -> some View {
         VStack(spacing: 8) {
             Text("Couldn't load prompts")
@@ -502,6 +480,11 @@ private extension PromptMemeView {
     }
 
     private func loadPrompts(page: Int) async {
+        await board.paced { await fetchPrompts(page: page) }
+    }
+
+    private func fetchPrompts(page: Int) async {
+        requestedPage = page
         phase = .loading
 
         // Best-effort schedule read, same fields Gift Exchange calls sign-ups —

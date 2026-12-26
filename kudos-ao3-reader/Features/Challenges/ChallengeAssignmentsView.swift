@@ -42,7 +42,7 @@ struct ChallengeAssignmentsView: View {
     @State private var worksDueAt: AO3ChallengeInstant?
     /// Unmatched leads: it is the only part a moderator has to act on.
     @State private var segment: Segment = .unmatched
-    @State private var phase: Phase = .idle
+    @State private var board = ChallengeBoardLoad("Assignments", style: .list)
     @State private var itemInFlight: Int?
     @State private var actionErrorMessage: String?
     /// Which assignment list the bottom bar's picker is choosing from.
@@ -53,11 +53,9 @@ struct ChallengeAssignmentsView: View {
     @State private var loadedGeneration: Int?
     @State private var loadGeneration = 0
 
-    private enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
+    private var phase: ChallengeBoardPhase {
+        get { board.phase }
+        nonmutating set { board.phase = newValue }
     }
 
     private enum Segment: String, CaseIterable, Hashable {
@@ -86,23 +84,22 @@ struct ChallengeAssignmentsView: View {
         List {
             Section {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
-                if phase == .loaded, !statCells.isEmpty {
-                    ChallengeBoardStatStrip(cells: statCells, surface: .list)
-                        .pageBodyRow(top: 14, gutter: gutter)
+                if board.hasContent, !statCells.isEmpty {
+                    ChallengeBoardArriving(
+                        load: board,
+                        content: ChallengeBoardStatStrip(cells: statCells, surface: .list)
+                    )
+                    .pageBodyRow(top: 14, gutter: gutter)
                 }
                 segmentStrip.pageBodyRow(top: 14, gutter: gutter)
             }
 
-            switch phase {
-            case .loading:
-                Section { loadingRow.pageBodyRow(top: 20, gutter: gutter) }
-            case let .failed(message):
-                Section { failureCard(message).pageBodyRow(top: 14, gutter: gutter) }
-            case .idle, .loaded:
+            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: load) {
                 contentSections
-            }
+            } failure: { failureCard($0) }
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: "Assignments", palette: palette, role: .content)
@@ -112,7 +109,9 @@ struct ChallengeAssignmentsView: View {
                 bottomActionBar
             }
         }
-        .task(id: auth.sessionGeneration) { await load() }
+        .task(id: AO3AccountWorksLoadID(
+            sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
+        )) { await load() }
         .refreshable { await load() }
         .confirmationDialog(
             picking?.title ?? "",
@@ -483,10 +482,16 @@ struct ChallengeAssignmentsView: View {
     // MARK: - Actions
 
     private func load() async {
+        await board.paced { await loadLists() }
+    }
+
+    private func loadLists() async {
         loadGeneration = AO3CollectionSessionReload.nextLoadGeneration(loadGeneration)
         let capturedLoadGeneration = loadGeneration
         let capturedSessionGeneration = auth.sessionGeneration
-        clearLoadedState()
+        // A refresh keeps this account's lists on screen until the new ones are in.
+        if loadedGeneration != capturedSessionGeneration { clearLoadedState() }
+        actionErrorMessage = nil
         guard auth.isLoggedIn else {
             phase = .failed("Sign in to AO3 to view assignments.")
             return
@@ -497,18 +502,28 @@ struct ChallengeAssignmentsView: View {
         // plus Open (?unfulfilled). Each list fails on its own.
         let matchedResult = await allPages(of: AO3ChallengeAssignmentList.sent)
         guard shouldApply(capturedLoadGeneration, capturedSessionGeneration) else { return }
-        matched = matchedResult.rows
-        if let error = matchedResult.error { loadErrors[.matched] = error }
-
         let unmatchedResult = await allPages(of: [.defaults])
         guard shouldApply(capturedLoadGeneration, capturedSessionGeneration) else { return }
-        unmatched = unmatchedResult.rows
-        if let error = unmatchedResult.error { loadErrors[.unmatched] = error }
-
         let pinchHitResult = await allPages(of: [.pinchHits])
         guard shouldApply(capturedLoadGeneration, capturedSessionGeneration) else { return }
-        pinchHits = pinchHitResult.rows
-        if let error = pinchHitResult.error { loadErrors[.pinchHits] = error }
+
+        // A list that loaded before and can't now keeps its rows, and the refresh
+        // says it failed. A list with nothing to keep shows its own error.
+        var refreshFailure: String?
+        func apply(
+            _ result: (rows: [AO3ChallengeAssignment], error: String?), to segment: Segment,
+            store: ([AO3ChallengeAssignment]) -> Void
+        ) {
+            if let error = result.error, board.hasContent, loadErrors[segment] == nil {
+                refreshFailure = refreshFailure ?? error
+                return
+            }
+            store(result.rows)
+            loadErrors[segment] = result.error
+        }
+        apply(matchedResult, to: .matched) { matched = $0 }
+        apply(unmatchedResult, to: .unmatched) { unmatched = $0 }
+        apply(pinchHitResult, to: .pinchHits) { pinchHits = $0 }
 
         // Works-due is read off the owner-only settings form, best-effort: a
         // failure just leaves the header/rows without a due date (and no "late").
@@ -523,7 +538,7 @@ struct ChallengeAssignmentsView: View {
 
         guard shouldApply(capturedLoadGeneration, capturedSessionGeneration) else { return }
         loadedGeneration = capturedSessionGeneration
-        phase = .loaded
+        phase = refreshFailure.map { .failed($0) } ?? .loaded
     }
 
     private func allPages(
@@ -562,6 +577,7 @@ struct ChallengeAssignmentsView: View {
         actionErrorMessage = nil
         picking = nil
         pendingWrite = nil
+        board.forget()
     }
 }
 
@@ -569,10 +585,6 @@ struct ChallengeAssignmentsView: View {
 
 extension ChallengeAssignmentsView {
     // MARK: - State Cards
-
-    private var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .list)
-    }
 
     private func emptyCard(_ message: String) -> some View {
         Text(message)
