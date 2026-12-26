@@ -163,9 +163,13 @@ enum MainSavedSearchRescue {
         }
     }
 
-    /// Throws `fileWriteOutOfSpace` unless more than `copies` times the store's size is
-    /// free beside it. The free space counts what iOS would clear for it, as the plain
-    /// capacity key does not.
+    /// What `requireRoom` throws. The one failure `LibraryStoreOpener` shows as
+    /// `.outOfSpace`: any other full disk is `.notOpened`.
+    nonisolated struct NoRoom: Error {}
+
+    /// Throws `NoRoom` unless more than `copies` times the store's size is free beside
+    /// it. The free space counts what iOS would clear for it, as the plain capacity key
+    /// does not.
     static func requireRoom(_ copies: Int, for storeURL: URL, freeBytes: Int? = nil) throws {
         let manager = FileManager.default
         let size = try ["", "-wal", "-shm", "-journal"].map { storeURL.path + $0 }
@@ -174,7 +178,7 @@ enum MainSavedSearchRescue {
         let free = try freeBytes ?? Int(storeURL.deletingLastPathComponent()
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage ?? 0)
-        guard free > copies * size else { throw CocoaError(.fileWriteOutOfSpace) }
+        guard free > copies * size else { throw NoRoom() }
     }
 
     static func removeExpiredRollbackCopy(of storeURL: URL) {

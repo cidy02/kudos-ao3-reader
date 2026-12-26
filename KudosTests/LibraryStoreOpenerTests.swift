@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import SQLite3
 import SwiftData
+import SwiftUI
 import Testing
 @testable import Kudos
 
@@ -23,7 +24,8 @@ final class LibraryStoreFutureEntity {
 @MainActor
 @Suite(.serialized)
 struct LibraryStoreOpenerTests {
-    @Test func unloadableDirectoryReturnsNewerVersionAndKeepsBytes() throws {
+    /// Nothing says a newer Kudos made it, so this is not the newer-version screen.
+    @Test func unloadableDirectoryIsNotOpenedAndKeepsBytes() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         try Data("do not touch".utf8).write(to: directory.appendingPathComponent("marker.txt"))
@@ -32,10 +34,10 @@ struct LibraryStoreOpenerTests {
         let after = try digest(directory)
         #expect(before == after)
         switch outcome {
-        case .newerVersion:
+        case .notOpened:
             break
-        case .opened:
-            Issue.record("opened a directory that is not a store")
+        case .opened, .newerVersion:
+            Issue.record("opened a directory, or called it newer")
         case .outOfSpace:
             Issue.record("refused for want of space")
         }
@@ -53,11 +55,33 @@ struct LibraryStoreOpenerTests {
         switch outcome {
         case .newerVersion:
             break
-        case .opened:
+        case .opened, .notOpened:
             Issue.record("opened a store written with a newer schema")
         case .outOfSpace:
             Issue.record("refused for want of space")
         }
+    }
+
+    /// Same models, so every entity hash matches. Only the version says newer.
+    @Test func higherVersionOfTheSameModelsIsRefusedWithBytesUnchanged() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeHigherVersionStore(at: storeURL)
+        let model = try #require(NSManagedObjectModel.makeManagedObjectModel(for: LibraryStoreOpener.schema))
+        let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: NSSQLiteStoreType, at: storeURL
+        )
+        #expect(model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata))
+        try expectRefusedUnchanged(storeURL, in: directory)
+    }
+
+    private func writeHigherVersionStore(at url: URL) throws {
+        let schema = Schema(LibraryStoreOpener.modelTypes, version: Schema.Version(2, 0, 0))
+        let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        let context = try ModelContext(ModelContainer(for: schema, configurations: [configuration]))
+        context.insert(SavedWork(title: "Kept", author: "A"))
+        try context.save()
     }
 
     /// Release B adds defaulted attributes on existing entities and no new
@@ -78,7 +102,7 @@ struct LibraryStoreOpenerTests {
         switch outcome {
         case .newerVersion:
             break
-        case .opened:
+        case .opened, .notOpened:
             Issue.record("opened a store that has a column this schema lacks")
         case .outOfSpace:
             Issue.record("refused for want of space")
@@ -102,7 +126,7 @@ struct LibraryStoreOpenerTests {
         switch outcome {
         case .newerVersion:
             break
-        case .opened:
+        case .opened, .notOpened:
             Issue.record("opened a newer store that still had a WAL frame")
         case .outOfSpace:
             Issue.record("refused for want of space")
@@ -119,7 +143,7 @@ struct LibraryStoreOpenerTests {
         try writeOlderAttributeStore(at: storeURL)
         try leaveUncheckpointedFrame(at: storeURL)
         switch MyApp.openLaunchStore(storeURL: storeURL) {
-        case .newerVersion:
+        case .newerVersion, .notOpened:
             Issue.record("refused an older store because it had a WAL frame")
         case .outOfSpace:
             Issue.record("refused for want of space")
@@ -138,7 +162,7 @@ struct LibraryStoreOpenerTests {
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeCurrentStore(at: storeURL)
         switch MyApp.openLaunchStore(storeURL: storeURL) {
-        case .newerVersion:
+        case .newerVersion, .notOpened:
             Issue.record("refused a store this schema just wrote")
         case .outOfSpace:
             Issue.record("refused for want of space")
@@ -149,8 +173,9 @@ struct LibraryStoreOpenerTests {
     }
 
     /// Reviewer's case: with the library closed no background task handler was registered,
-    /// and iOS can launch the app for a request an earlier launch submitted. `MyApp` now
-    /// registers it for every outcome, with the container only when the library opened.
+    /// and iOS can launch the app for a request an earlier launch submitted. `MyApp`
+    /// registers it once for every outcome. The handler asks for the library when it runs,
+    /// so it finds one only while the launch is open, also after Try Again opened it.
     @Test func everyOutcomeRegistersTheBackgroundTask() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -158,18 +183,23 @@ struct LibraryStoreOpenerTests {
         try writeCurrentStore(at: storeURL)
         let opened = MyApp.openLaunchStore(storeURL: storeURL)
         _ = try #require(opened.container)
-        let outcomes: [LibraryStoreOpenOutcome] = [opened, .newerVersion, .outOfSpace]
+        let outcomes: [LibraryStoreOpenOutcome] = [opened, .newerVersion, .notOpened, .outOfSpace]
         for outcome in outcomes {
+            var launch = outcome
             var calls = 0
-            var given: ModelContainer?
-            MyApp.registerBackgroundTask(for: outcome) { container in
+            var library: (@MainActor () -> ModelContainer?)?
+            MyApp.registerBackgroundTask(launch: { launch }) { found in
                 calls += 1
-                given = container
+                library = found
             }
             #expect(calls == 1)
-            #expect(given === outcome.container)
+            let found = try #require(library)
+            #expect(found() === outcome.container)
+            launch = opened
+            #expect(found() === opened.container)
         }
         #expect(LibraryStoreOpenOutcome.newerVersion.container == nil)
+        #expect(LibraryStoreOpenOutcome.notOpened.container == nil)
         #expect(LibraryStoreOpenOutcome.outOfSpace.container == nil)
     }
 
@@ -180,7 +210,7 @@ struct LibraryStoreOpenerTests {
         try writeOlderAttributeStore(at: storeURL)
         try expectIncompatible(storeURL)
         switch MyApp.openLaunchStore(storeURL: storeURL) {
-        case .newerVersion:
+        case .newerVersion, .notOpened:
             Issue.record("refused a store whose ReadingSession lacks a later attribute")
         case .outOfSpace:
             Issue.record("refused for want of space")
@@ -200,7 +230,7 @@ struct LibraryStoreOpenerTests {
         try writeStoreMissingSeries(at: storeURL)
         try expectIncompatible(storeURL)
         switch MyApp.openLaunchStore(storeURL: storeURL) {
-        case .newerVersion:
+        case .newerVersion, .notOpened:
             Issue.record("refused a store that only lacks an entity this schema adds")
         case .outOfSpace:
             Issue.record("refused for want of space")
@@ -234,8 +264,10 @@ struct LibraryStoreOpenerTests {
 
     /// Production `ReadingSession` with one later attribute removed. The entity
     /// name matches, so the version hashes do not.
-    private func writeOlderAttributeStore(at url: URL) throws {
-        let types: [any PersistentModel.Type] = LibraryStoreOpener.modelTypes.map { type in
+    private func writeOlderAttributeStore(at url: URL, without missing: (any PersistentModel.Type)? = nil) throws {
+        let types: [any PersistentModel.Type] = LibraryStoreOpener.modelTypes.filter { type in
+            missing.map { ObjectIdentifier($0) != ObjectIdentifier(type) } ?? true
+        }.map { type in
             if ObjectIdentifier(type) == ObjectIdentifier(ReadingSession.self) {
                 return PreT625ReadingSessionSchema.ReadingSession.self
             }
@@ -354,9 +386,10 @@ struct LibraryStoreOpenerTests {
     /// Closing the connection checkpoints, so the uncheckpointed `-wal` is the
     /// copy taken while that connection was still open. With `checkpoint`, a passive
     /// checkpoint copies the change into the main file first, and the `-wal` keeps its
-    /// frames and its size, as a killed app leaves it.
+    /// frames and its size, as a killed app leaves it. `extra` runs after `sql`.
     private func leaveUncheckpointedFrame(
-        at url: URL, sql: String = "UPDATE ZSAVEDWORK SET ZTITLE = 'WALFRAME';", checkpoint: Bool = false
+        at url: URL, sql: String = "UPDATE ZSAVEDWORK SET ZTITLE = 'WALFRAME';", checkpoint: Bool = false,
+        extra: String = ""
     ) throws {
         var db: OpaquePointer?
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
@@ -381,6 +414,7 @@ struct LibraryStoreOpenerTests {
         guard sqlite3_changes(db) > 0 else {
             throw StoreFixtureError("update matched no row")
         }
+        try exec(extra)
         if checkpoint { try exec("PRAGMA wal_checkpoint(PASSIVE);") }
         let side = FileManager.default.temporaryDirectory
             .appendingPathComponent("kudos-wal-frame-\(UUID().uuidString)", isDirectory: true)
@@ -484,9 +518,7 @@ struct LibraryStoreOpenerTests {
         return url
     }
 
-    /// `skippingShm` leaves out `-shm`, SQLite's index of the `-wal`, which a read-only
-    /// read of the live store may rebuild.
-    private func digest(_ directory: URL, skippingShm: Bool = false) throws -> String {
+    private func digest(_ directory: URL) throws -> String {
         let keys: Set<URLResourceKey> = [.isRegularFileKey]
         guard let enumerator = FileManager.default.enumerator(
             at: directory,
@@ -497,7 +529,6 @@ struct LibraryStoreOpenerTests {
         }
         var files: [URL] = []
         for case let url as URL in enumerator {
-            if skippingShm, url.lastPathComponent.hasSuffix("-shm") { continue }
             if try url.resourceValues(forKeys: keys).isRegularFile == true {
                 files.append(url)
             }
@@ -595,7 +626,7 @@ extension LibraryStoreOpenerTests {
             filters.query = "slow burn"
             $0.insert(LanguageTitleOnlyStoreSchema.SavedSearch(name: "Mine", filters: filters))
         }
-        try expectRefusedUnchanged(titleURL, in: directory)
+        try expectNotOpenedUnchanged(titleURL, in: directory)
     }
 
     /// `true` is 67850e414, whose encoder left the language title NULL.
@@ -649,6 +680,377 @@ extension LibraryStoreOpenerTests {
         try expectRefusedUnchanged(storeURL, in: directory)
     }
 
+    /// Two entities this schema has, joined by a relationship it lacks. No column
+    /// is added anywhere. The names repeat the ones `SavedWork` and `Tag` use, so a
+    /// check that only drops the number from `Z_<n>TAGS` misses it.
+    @Test func addedManyToManyStoreIsRefusedWithBytesUnchanged() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let model = try #require(
+            NSManagedObjectModel.makeManagedObjectModel(for: LibraryStoreOpener.schema)?
+                .copy() as? NSManagedObjectModel
+        )
+        let bookmark = try #require(model.entitiesByName["Bookmark"])
+        let font = try #require(model.entitiesByName["CustomFont"])
+        let (tags, works) = (NSRelationshipDescription(), NSRelationshipDescription())
+        tags.name = "tags"
+        tags.destinationEntity = font
+        tags.inverseRelationship = works
+        works.name = "works"
+        works.destinationEntity = bookmark
+        works.inverseRelationship = tags
+        for relationship in [tags, works] {
+            relationship.minCount = 0
+            relationship.maxCount = 0
+            relationship.isOptional = true
+            relationship.deleteRule = .nullifyDeleteRule
+        }
+        bookmark.properties.append(tags)
+        font.properties.append(works)
+        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        try coordinator.addPersistentStore(
+            ofType: NSSQLiteStoreType, configurationName: nil, at: storeURL, options: nil
+        )
+        let context = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
+        context.persistentStoreCoordinator = coordinator
+        let link = NSManagedObject(entity: bookmark, insertInto: context)
+        link.setValue(Set([NSManagedObject(entity: font, insertInto: context)]), forKey: "tags")
+        try context.save()
+
+        try expectIncompatible(storeURL)
+        try expectRefusedUnchanged(storeURL, in: directory)
+    }
+
+    /// The July library, already migrated once by a later Kudos that is still older
+    /// than this one. Its entity numbers moved, and its join tables with them.
+    @Test func storeMigratedOnceBeforeOpensAndKeepsItsLinks() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeFixture(types: [
+            IsDeletedStoreSchema.SavedWork.self, IsDeletedStoreSchema.Tag.self,
+            IsDeletedStoreSchema.WorkCollection.self, IsDeletedStoreSchema.ReadingQueue.self,
+            IsDeletedStoreSchema.ReadingQueueMembership.self
+        ], at: storeURL) { context in
+            let work = IsDeletedStoreSchema.SavedWork(title: "Old", author: "A")
+            let tag = IsDeletedStoreSchema.Tag(name: "T")
+            context.insert(work)
+            context.insert(tag)
+            work.tags = [tag]
+        }
+        let before = try joinTableNames(at: storeURL)
+        // `Bookmark` sorts before `SavedWork`, so without it every later number is lower.
+        try writeOlderAttributeStore(at: storeURL, without: Bookmark.self)
+        let currentURL = directory.appendingPathComponent("Current.store")
+        try writeCurrentStore(at: currentURL)
+        let migrated = try joinTableNames(at: storeURL)
+        #expect(migrated != before)
+        #expect(try migrated != joinTableNames(at: currentURL))
+        try expectIncompatible(storeURL)
+        let context = try ModelContext(openedContainer(storeURL))
+        let works = try context.fetch(FetchDescriptor<SavedWork>())
+        #expect(works.first { $0.title == "Old" }?.tags.map(\.name) == ["T"])
+    }
+
+    private func joinTableNames(at url: URL) throws -> Set<String> {
+        let db = try openSQLite(url)
+        defer { sqlite3_close(db) }
+        return Set(try sqliteTextColumn(db, "SELECT name FROM sqlite_master WHERE name GLOB 'Z_[0-9]*'"))
+    }
+
+    /// Any copy of the library throws here, so an open proves none was made. The
+    /// second case is how the app is usually stopped: its last save still in the WAL.
+    @Test(arguments: [false, true])
+    func currentLibraryOpensWithoutACopy(saveIsInTheWAL: Bool) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        if saveIsInTheWAL { try leaveUncheckpointedFrame(at: storeURL) }
+        guard case .opened(let container) = LibraryStoreOpener.open(storeURL: storeURL, copyStore: fullDisk) else {
+            Issue.record("a current library needed a copy")
+            return
+        }
+        let titles = try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).map(\.title)
+        #expect(titles == [saveIsInTheWAL ? "WALFRAME" : "Kept"])
+    }
+
+    /// The store file alone looks current. Only the WAL says a newer Kudos wrote it.
+    @Test func newerVersionInTheWALIsRefusedWithBytesUnchanged() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let newerURL = directory.appendingPathComponent("Newer.store")
+        try writeHigherVersionStore(at: newerURL)
+        let db = try openSQLite(newerURL)
+        let plist = try sqliteTextColumn(db, "SELECT hex(Z_PLIST) FROM Z_METADATA")
+        sqlite3_close(db)
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        try leaveUncheckpointedFrame(
+            at: storeURL, extra: "UPDATE Z_METADATA SET Z_PLIST = X'\(try #require(plist.first))';"
+        )
+        try expectRefusedUnchanged(storeURL, in: directory)
+    }
+
+    /// An older library is only migrated after the check on a copy. With no room for
+    /// the copy it stays closed and unchanged, and opens once there is room.
+    @Test func olderLibraryWithNoRoomToCheckIsNotOpenedUntilThereIs() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeOlderAttributeStore(at: storeURL)
+        try expectNotOpenedUnchanged(storeURL, in: directory, copyStore: fullDisk)
+        let context = try ModelContext(openedContainer(storeURL))
+        #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["Kept"])
+        #expect(try context.fetch(FetchDescriptor<ReadingSession>()).map(\.durationSeconds) == [600])
+    }
+
+    @Test func fileThatIsNotAStoreIsNotOpenedAndKeepsBytes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try Data(repeating: 7, count: 8192).write(to: storeURL)
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    /// No library exists and none can be made: the folder's path is a file.
+    @Test func firstLaunchThatCannotMakeALibraryIsNotOpened() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("file")
+        try Data("x".utf8).write(to: file)
+        try expectNotOpenedUnchanged(file.appendingPathComponent("Library.store"), in: directory)
+    }
+
+    /// What a first launch that ran out of space can leave: an empty file, or a
+    /// database whose tables were never made. Trying again must work.
+    @Test(arguments: [false, true])
+    func leftoverOfAFailedFirstLaunchOpens(hasHeader: Bool) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try Data().write(to: storeURL)
+        if hasHeader { try execute("PRAGMA journal_mode=WAL; PRAGMA user_version=1", at: storeURL) }
+        #expect(try Data(contentsOf: storeURL).isEmpty == !hasHeader)
+        try writeCurrentStore(at: storeURL)
+        let works = try ModelContext(openedContainer(storeURL)).fetch(FetchDescriptor<SavedWork>())
+        #expect(works.map(\.title) == ["Kept"])
+    }
+
+    /// Opening an empty store file makes SQLite delete the WAL beside it.
+    @Test func emptyFileWithAWALIsNotOpenedAndKeepsBytes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        try leaveUncheckpointedFrame(at: storeURL)
+        try Data().write(to: storeURL)
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    enum StoppedFirstLaunch: CaseIterable {
+        case makingTheHeaderPage, makingTheTables, tablesPartlyWritten
+    }
+
+    /// Core Data makes a store in two transactions, both under a rollback journal:
+    /// the header page, then the tables. The files are copied while the transaction is
+    /// open, which is what a killed app leaves. None may block Try Again.
+    @Test(arguments: StoppedFirstLaunch.allCases)
+    func firstLaunchStoppedHalfwayOpens(at stage: StoppedFirstLaunch) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let liveURL = directory.appendingPathComponent("Library.store")
+        try Data().write(to: liveURL)
+        if stage != .makingTheHeaderPage { try execute("PRAGMA user_version=1", at: liveURL) }
+        let db = try openSQLite(liveURL)
+        defer { sqlite3_close(db) }
+        let sql = "BEGIN;" + (0 ..< 20).map { "CREATE TABLE T\($0)(A);" }.joined()
+        #expect(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        let left = directory.appendingPathComponent("left", isDirectory: true)
+        try copyFixtureStore(from: liveURL, to: left)
+        let url = left.appendingPathComponent("Library.store")
+        if stage == .tablesPartlyWritten {
+            // The commit first marks the journal as synced, with one saved page, and
+            // then writes the store's pages in order. This stops it after ten.
+            let journalURL = URL(fileURLWithPath: url.path + "-journal")
+            var journal = try Data(contentsOf: journalURL)
+            #expect(journal.count == 4616)
+            journal.replaceSubrange(0 ..< 12, with: [0xD9, 0xD5, 0x05, 0xF9, 0x20, 0xA1, 0x63, 0xD7, 0, 0, 0, 1])
+            try journal.write(to: journalURL)
+            #expect(sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK)
+            try Data(contentsOf: liveURL).prefix(10 * 4096).write(to: url)
+        }
+        let size = try Data(contentsOf: url).count
+        switch stage {
+        case .makingTheHeaderPage: #expect(size == 0)
+        case .makingTheTables: #expect(size == 4096)
+        case .tablesPartlyWritten: #expect(size > 4096)
+        }
+        #expect(try !Data(contentsOf: URL(fileURLWithPath: url.path + "-journal")).isEmpty)
+        try writeCurrentStore(at: url)
+    }
+
+    /// The tables are in neither file as SQLite reads them, but the WAL holds saves.
+    @Test(arguments: [false, true])
+    func headerOnlyStoreWithAnotherWALIsNotOpenedAndKeepsBytes(walHeaderIsDamaged: Bool) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        try leaveUncheckpointedFrame(at: storeURL)
+        try writeHeaderOnlyStore(at: storeURL)
+        if walHeaderIsDamaged {
+            let walURL = URL(fileURLWithPath: storeURL.path + "-wal")
+            var wal = try Data(contentsOf: walURL)
+            wal[0] = 0
+            try wal.write(to: walURL)
+        }
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    enum LibraryJournal: CaseIterable {
+        case damaged, fivePagesBefore, morePagesThanItSays
+    }
+
+    @Test(arguments: LibraryJournal.allCases)
+    func emptyStoreWithAJournalIsNotOpenedAndKeepsBytes(kind: LibraryJournal) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try Data().write(to: storeURL)
+        // Magic number, saved pages, nonce, pages before, sector size, page size.
+        var journal = Data([0xD9, 0xD5, 0x05, 0xF9, 0x20, 0xA1, 0x63, 0xD7, 0, 0, 0, 0, 0, 0, 0, 0])
+        journal += Data([0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 16, 0]) + Data(count: 484)
+        switch kind {
+        case .damaged: journal[0] = 7
+        case .fivePagesBefore: journal[19] = 5
+        case .morePagesThanItSays: journal += Data(repeating: 7, count: 4104)
+        }
+        try journal.write(to: URL(fileURLWithPath: storeURL.path + "-journal"))
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    /// Making a new store file would delete the WAL.
+    @Test func missingStoreWithAWALIsNotOpenedAndKeepsBytes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        try leaveUncheckpointedFrame(at: storeURL)
+        try FileManager.default.removeItem(at: storeURL)
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    /// A library whose first page was replaced by an empty one still has its rows.
+    @Test func largeStoreWithNoTablesIsNotOpenedAndKeepsBytes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeHeaderOnlyStore(at: storeURL)
+        try (Data(contentsOf: storeURL) + Data(repeating: 7, count: 8192)).write(to: storeURL)
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    /// A name that cannot be read or queried says nothing about a newer Kudos, and
+    /// must not be skipped. 0xFF is never UTF-8.
+    @Test(arguments: [
+        Array("ALTER TABLE ZBOOKMARK ADD COLUMN ZBAD".utf8) + [0xFF],
+        Array("ALTER TABLE ZBOOKMARK ADD COLUMN ZBAD T".utf8) + [0xFF],
+        Array("CREATE TABLE \"Z BAD\" (A)".utf8)
+    ])
+    func unreadableNameIsNotOpenedAndKeepsBytes(sql: [UInt8]) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeLanguageTitleStore(at: storeURL)
+        let db = try openSQLite(storeURL)
+        let result = sqlite3_exec(db, sql.map { CChar(bitPattern: $0) } + [0], nil, nil, nil)
+        sqlite3_close(db)
+        #expect(result == SQLITE_OK)
+        try expectNotOpenedUnchanged(storeURL, in: directory)
+    }
+
+    private func writeHeaderOnlyStore(at url: URL) throws {
+        let side = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kudos-header-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: side) }
+        try FileManager.default.createDirectory(at: side, withIntermediateDirectories: true)
+        let header = side.appendingPathComponent("Header.store")
+        try Data().write(to: header)
+        try execute("PRAGMA journal_mode=WAL; PRAGMA user_version=1", at: header)
+        let page = try Data(contentsOf: header)
+        #expect(page.count == 4096)
+        try page.write(to: url)
+    }
+
+    #if os(iOS)
+    /// Folder Sync's background task is registered before a retry can happen, so it
+    /// asks for the library when it runs.
+    @Test func backgroundSyncFindsTheLibraryOnlyOnceARetryOpensIt() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeOlderAttributeStore(at: storeURL)
+        var launch = LibraryStoreOpener.open(storeURL: storeURL, copyStore: fullDisk)
+        var scheduled = 0
+        func run() -> ModelContext? {
+            FolderSyncBackgroundTask.begin(library: { launch.container }, scheduleNext: { scheduled += 1 })
+        }
+        let closed = try digest(directory)
+        #expect(run() == nil)
+        #expect(scheduled == 0)
+        #expect(try digest(directory) == closed)
+
+        launch = launch.retried { MyApp.openLaunchStore(storeURL: storeURL) }
+        let context = try #require(run())
+        #expect(scheduled == 1)
+        #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["Kept"])
+
+        let again = launch.retried {
+            Issue.record("opened an open library again")
+            return .notOpened
+        }
+        #expect(again.container === launch.container)
+        #expect(LibraryStoreOpenOutcome.newerVersion.container == nil)
+    }
+
+    /// The window `MyApp` shows for each closed outcome, and a press on Try Again. The
+    /// out-of-space screen offers it too; the newer-version screen does not.
+    @Test func onlyTheScreensThatCanBeRetriedOfferToTryAgain() async throws {
+        var retries = 0
+        let failed = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.notOpened) { retries += 1 }))
+        do {
+            defer { failed.close() }
+            let screen = try await failed.read(until: LibraryNotOpenedScreen.title, attempts: 20)
+            #expect(screen.contains(LibraryNotOpenedScreen.title))
+            #expect(screen.contains(
+                "Nothing you saved in Kudos was changed. If storage is almost full, free up some space, then try again."
+            ))
+            #expect(!screen.contains(LibraryNewerVersionScreen.title))
+            #expect(try await failed.activate(LibraryNotOpenedScreen.retryTitle))
+            #expect(retries == 1)
+        }
+        let full = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.outOfSpace) { retries += 1 }))
+        do {
+            defer { full.close() }
+            let screen = try await full.read(until: LibraryOutOfSpaceScreen.title, attempts: 20)
+            #expect(!screen.contains(LibraryNewerVersionScreen.title))
+            #expect(try await full.activate(LibraryNotOpenedScreen.retryTitle))
+            #expect(retries == 2)
+        }
+        let newer = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.newerVersion)))
+        defer { newer.close() }
+        let screen = try await newer.read(until: LibraryNewerVersionScreen.title, attempts: 20)
+        #expect(screen.contains(LibraryNewerVersionScreen.title))
+        #expect(!screen.contains(LibraryNotOpenedScreen.retryTitle))
+    }
+    #endif
+
+    private func fullDisk(_: URL, _: URL) throws {
+        throw CocoaError(.fileWriteOutOfSpace)
+    }
+
     /// The T-536 lane's event table never landed. Its `postedDate` was text, which
     /// Core Data cannot turn into today's date, so its columns are not `retiredColumns`.
     @Test func unlandedChapterEventStoreIsRefusedWithBytesUnchanged() throws {
@@ -659,6 +1061,43 @@ extension LibraryStoreOpenerTests {
             $0.insert(UnlandedChapterEventStoreSchema.ChapterUpdateEvent(postedDate: "2026-11-21"))
         }
         try expectRefusedUnchanged(storeURL, in: directory)
+    }
+
+    /// A failure means a stored property reuses a retired column. Rename the
+    /// property: an earlier build would open the store and drop its data.
+    @Test func currentSchemaUsesNoRetiredColumn() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        _ = try openedContainer(storeURL)
+        let db = try openSQLite(storeURL)
+        defer { sqlite3_close(db) }
+        let columns = Set(try sqliteTextColumn(db, """
+        SELECT m.name || ' ' || c.name || ' ' || upper(c.type)
+        FROM sqlite_master m JOIN pragma_table_info(m.name) c
+        WHERE m.type = 'table' AND m.name GLOB 'Z[A-Z]*'
+        """))
+        // The query reads the names in the form compared below.
+        #expect(columns.contains("ZSAVEDSEARCH ZID VARCHAR"))
+        #expect(columns.intersection(retiredColumnNames) == [])
+    }
+
+    /// Add a line here with each new row. Never remove or change one.
+    @Test func retiredColumnsOnlyGrow() {
+        #expect(retiredColumnNames == [
+            "ZSAVEDWORK ZISDELETED INTEGER",
+            "ZWORKCOLLECTION ZISDELETED INTEGER",
+            "ZREADINGQUEUE ZISDELETED INTEGER",
+            "ZREADINGQUEUEMEMBERSHIP ZISDELETED INTEGER",
+            "ZSAVEDSEARCH ZLANGUAGE VARCHAR",
+            "ZSAVEDSEARCH ZID BLOB",
+            "ZSAVEDSEARCH ZTITLE1 VARCHAR",
+            "ZSAVEDSEARCH ZFANDOMUNION BLOB"
+        ])
+    }
+
+    private var retiredColumnNames: Set<String> {
+        Set(LibraryStoreOpener.retiredColumns.map { "\($0.table) \($0.name) \($0.type)" })
     }
 
     private func writeLanguageTitleStore(at url: URL) throws {
@@ -697,8 +1136,22 @@ extension LibraryStoreOpenerTests {
         let outcome = MyApp.openLaunchStore(storeURL: url)
         let after = try digest(directory)
         #expect(before == after)
-        if case .opened = outcome {
-            Issue.record("opened \(url.lastPathComponent)")
+        guard case .newerVersion = outcome else {
+            Issue.record("\(url.lastPathComponent) was not refused as newer")
+            return
+        }
+    }
+
+    private func expectNotOpenedUnchanged(
+        _ url: URL, in directory: URL, copyStore: ((URL, URL) throws -> Void)? = nil
+    ) throws {
+        let before = try digest(directory)
+        let outcome = LibraryStoreOpener.open(storeURL: url, copyStore: copyStore)
+        let after = try digest(directory)
+        #expect(before == after)
+        guard case .notOpened = outcome else {
+            Issue.record("\(url.lastPathComponent) was opened, or called newer")
+            return
         }
     }
 
@@ -816,7 +1269,9 @@ extension LibraryStoreOpenerTests {
         #expect(found.values.map(\.name) == ["WALFRAME"])
     }
 
-    /// The trigger makes the row deletion fail, on the copy as it would on the library.
+    /// The trigger makes the row deletion fail, on the copy as it would on the library. A
+    /// failed rehearsal says nothing about who wrote the library, so it is not the
+    /// newer-version screen either.
     @Test func failedRehearsalOrNoRoomForTheCopyKeepsBytes() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -829,15 +1284,15 @@ extension LibraryStoreOpenerTests {
             break
         case .opened:
             Issue.record("opened with no room for the rollback copy")
-        case .newerVersion:
-            Issue.record("told the reader a newer version wrote the library")
+        case .newerVersion, .notOpened:
+            Issue.record("did not say that the rescue's copies do not fit")
         }
         #expect(try digest(directory) == before)
         try execute(
             "CREATE TRIGGER KEEP BEFORE DELETE ON ZSAVEDSEARCH BEGIN SELECT RAISE(ABORT, 'kept'); END",
             at: storeURL
         )
-        try expectRefusedUnchanged(storeURL, in: directory)
+        try expectNotOpenedUnchanged(storeURL, in: directory)
     }
 
     /// Reviewer's case: room for the rollback copy alone. The rehearsal's copies did not fit,
@@ -851,44 +1306,36 @@ extension LibraryStoreOpenerTests {
             .filter(FileManager.default.fileExists)
             .reduce(0) { try $0 + (FileManager.default.attributesOfItem(atPath: $1)[.size] as? Int ?? 0) }
         let before = try digest(directory)
-        switch LibraryStoreOpener.open(storeURL: storeURL, freeBytes: 2 * size) {
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL, freeBytes: 2 * size)
+        switch outcome {
         case .outOfSpace:
             break
         case .opened:
             Issue.record("opened without room for the rehearsal")
-        case .newerVersion:
-            Issue.record("told the reader a newer version wrote the library")
+        case .newerVersion, .notOpened:
+            Issue.record("did not say that the rescue's copies do not fit")
         }
         #expect(try digest(directory) == before)
+        // Try Again, with the room there now.
+        let retried = outcome.retried { MyApp.openLaunchStore(storeURL: storeURL) }
+        let container = try #require(retried.container)
+        #expect(try savedSearches(in: container).count == 2)
     }
 
-    /// Reviewer's case: the probe copies every library before anything else, so on a full
-    /// disk its copy fails first. Thrown in place of that copy, as a full disk throws it.
+    /// The probe's copy failed: on a full disk, or for any other reason. That says nothing
+    /// about who wrote the library, so it is neither the newer-version screen nor the
+    /// out-of-space one, which is only for the rescue's own room check (T-677A's rule).
     @Test(arguments: [false, true])
-    func aProbeCopyThatDoesNotFitSaysSoAndKeepsBytes(asPOSIX: Bool) throws {
+    func aProbeCopyThatFailsIsNotOpenedAndKeepsBytes(asPOSIX: Bool) throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeMainStore(at: storeURL, searches: 1)
-        // Without the copy the live store is read read-only, which may rebuild `-shm`.
-        let before = try digest(directory, skippingShm: true)
         let error: any Error = asPOSIX ? POSIXError(.ENOSPC) : CocoaError(.fileWriteOutOfSpace)
-        switch LibraryStoreOpener.open(storeURL: storeURL, probeCopyError: error) {
-        case .outOfSpace:
-            break
-        case .opened:
-            Issue.record("opened without the probe's copy")
-        case .newerVersion:
-            Issue.record("told the reader a newer version wrote the library")
-        }
-        #expect(try digest(directory, skippingShm: true) == before)
-        // Any other failure of that copy is still the newer-version screen.
-        guard case .newerVersion = LibraryStoreOpener.open(
-            storeURL: storeURL, probeCopyError: CocoaError(.fileReadNoPermission)
-        ) else {
-            Issue.record("a copy that failed for another reason did not refuse")
-            return
-        }
+        try expectNotOpenedUnchanged(storeURL, in: directory, copyStore: { _, _ in throw error })
+        try expectNotOpenedUnchanged(
+            storeURL, in: directory, copyStore: { _, _ in throw CocoaError(.fileReadNoPermission) }
+        )
     }
 
     /// Reviewer's case: the base opened a library that needs no rescue with no copy at all,
@@ -902,38 +1349,28 @@ extension LibraryStoreOpenerTests {
         try writeCurrentStore(at: storeURL)
         try execute("PRAGMA wal_checkpoint(TRUNCATE)", at: storeURL)
         if withWalFrame { try leaveUncheckpointedFrame(at: storeURL) }
-        switch LibraryStoreOpener.open(storeURL: storeURL, probeCopyError: POSIXError(.ENOSPC)) {
+        switch LibraryStoreOpener.open(storeURL: storeURL, copyStore: { _, _ in throw POSIXError(.ENOSPC) }) {
         case .opened(let container):
             let titles = try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).map(\.title)
             #expect(titles == [withWalFrame ? "WALFRAME" : "Kept"])
-        case .outOfSpace:
+        case .outOfSpace, .notOpened:
             Issue.record("a library that needs no copy stayed closed for want of space")
         case .newerVersion:
             Issue.record("told the reader a newer version wrote the library")
         }
     }
 
-    /// Reviewer's case: an older library that needs only a lightweight migration got the
-    /// out-of-space screen when the probe's copy did not fit; the base migrated it in place.
-    /// Its tables, read from the live file, decide. One with a column this schema lacks
-    /// still stays closed and unchanged.
-    @Test func anOlderLibraryOpensInPlaceWhenTheProbeCopyDoesNotFit() throws {
+    /// T-677A's rule replaces T-691's in-place migration: an older library is never
+    /// migrated without the check on a copy, so with no room for that copy it stays closed
+    /// and unchanged, as one with a column this schema lacks does. Try Again can open it.
+    @Test func anOlderLibraryStaysClosedWhenTheProbeCopyDoesNotFit() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeOlderAttributeStore(at: storeURL)
         try execute("PRAGMA wal_checkpoint(TRUNCATE)", at: storeURL)
         try expectIncompatible(storeURL)
-        switch LibraryStoreOpener.open(storeURL: storeURL, probeCopyError: POSIXError(.ENOSPC)) {
-        case .opened(let container):
-            let context = ModelContext(container)
-            #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["Kept"])
-            #expect(try context.fetch(FetchDescriptor<ReadingSession>()).map(\.durationSeconds) == [600])
-        case .outOfSpace:
-            Issue.record("an older library that needs no copy stayed closed for want of space")
-        case .newerVersion:
-            Issue.record("told the reader a newer version wrote the library")
-        }
+        try expectNotOpenedUnchanged(storeURL, in: directory, copyStore: fullDisk)
 
         let newerDirectory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: newerDirectory) }
@@ -941,20 +1378,14 @@ extension LibraryStoreOpenerTests {
         try writeStoreWithExtraSavedWorkColumn(at: newerURL)
         try execute("PRAGMA wal_checkpoint(TRUNCATE)", at: newerURL)
         try expectSavedWorkColumn(at: newerURL)
-        let before = try digest(newerDirectory, skippingShm: true)
-        if case .opened = LibraryStoreOpener.open(storeURL: newerURL, probeCopyError: POSIXError(.ENOSPC)) {
-            Issue.record("opened a library with a column this schema lacks")
-        }
-        #expect(try digest(newerDirectory, skippingShm: true) == before)
+        try expectNotOpenedUnchanged(newerURL, in: newerDirectory, copyStore: fullDisk)
         #expect(try savedWorkHasColumn(named: addedSavedWorkColumn, at: newerURL))
     }
 
-    /// Reviewer's case: a killed app leaves a `-wal` of full size, checkpointed or not, and
-    /// the live tables were read only when it was empty, so an older library that needs
-    /// only a migration almost never opened in place on a nearly full phone. The live
-    /// store is now read through its `-wal`. A newer one still stays closed.
+    /// A killed app leaves a `-wal` of full size, checkpointed or not. An older library
+    /// with one still stays closed and unchanged when the probe's copy does not fit.
     @Test(arguments: [false, true])
-    func anOlderLibraryWithAFullWalOpensInPlaceWhenTheProbeCopyDoesNotFit(isCheckpointed: Bool) throws {
+    func anOlderLibraryWithAFullWalStaysClosedWhenTheProbeCopyDoesNotFit(isCheckpointed: Bool) throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
@@ -963,28 +1394,10 @@ extension LibraryStoreOpenerTests {
         try leaveUncheckpointedFrame(at: storeURL, checkpoint: isCheckpointed)
         let walSize = try FileManager.default.attributesOfItem(atPath: storeURL.path + "-wal")[.size] as? Int
         #expect((walSize ?? 0) > 32)
-        switch LibraryStoreOpener.open(storeURL: storeURL, probeCopyError: POSIXError(.ENOSPC)) {
-        case .opened(let container):
-            let context = ModelContext(container)
-            #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["WALFRAME"])
-            #expect(try context.fetch(FetchDescriptor<ReadingSession>()).map(\.durationSeconds) == [600])
-        case .outOfSpace:
-            Issue.record("an older library with a full -wal stayed closed for want of space")
-        case .newerVersion:
-            Issue.record("told the reader a newer version wrote the library")
-        }
-
-        let newerDirectory = try makeDirectory()
-        defer { try? FileManager.default.removeItem(at: newerDirectory) }
-        let newerURL = newerDirectory.appendingPathComponent("Library.store")
-        try writeStoreWithExtraSavedWorkColumn(at: newerURL)
-        try leaveUncheckpointedFrame(at: newerURL, checkpoint: isCheckpointed)
-        let before = try digest(newerDirectory, skippingShm: true)
-        if case .opened = LibraryStoreOpener.open(storeURL: newerURL, probeCopyError: POSIXError(.ENOSPC)) {
-            Issue.record("opened a library with a column this schema lacks")
-        }
-        #expect(try digest(newerDirectory, skippingShm: true) == before)
-        #expect(try savedWorkHasColumn(named: addedSavedWorkColumn, at: newerURL))
+        try expectNotOpenedUnchanged(storeURL, in: directory, copyStore: fullDisk)
+        let context = try ModelContext(openedContainer(storeURL))
+        #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["WALFRAME"])
+        #expect(try context.fetch(FetchDescriptor<ReadingSession>()).map(\.durationSeconds) == [600])
     }
 
     /// Reviewer's case: the probe's copy just fit, and then the empty store it is compared
@@ -1033,9 +1446,9 @@ extension LibraryStoreOpenerTests {
         #expect(FileManager.default.fileExists(atPath: running.path))
     }
 
-    /// Reviewer's case: SQLite's own full-disk error in the rescue was reported as a damaged
-    /// file, which shows the newer-version screen.
-    @Test func aFullDatabaseInTheRescueIsReportedAsOutOfSpace() throws {
+    /// SQLite's own full-disk error is told from a damaged file, as `FileManager`'s is. It
+    /// decides whether a probe whose copy failed may read the live store instead.
+    @Test func sqlitesFullDiskErrorCountsAsOutOfSpace() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("Full.sqlite")
@@ -1256,21 +1669,36 @@ extension LibraryStoreOpenerTests {
         #expect(try savedSearches(in: container) == expected)
     }
 
-    /// Reviewer's case: the first probe ran outside the lock, so it could copy a store that
-    /// another process was halfway through moving. A library with a lock file now waits for
-    /// the lock before its first probe. The wait is cut short here.
-    @Test func aLibraryWithALockFileWaitsForTheLockBeforeItsProbe() throws {
+    /// Reviewer's cases: the first probe ran outside the lock, so it could copy a store that
+    /// another process was halfway through moving, and after the wait for the lock ran out
+    /// the probe still ran. A library with a lock file waits for the lock before its first
+    /// probe, and without it runs none: it stays closed and unchanged, and Try Again opens
+    /// it once the lock is free. The wait is cut short here.
+    @Test func aLibraryWithALockFileRunsNoProbeWithoutTheLock() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeCurrentStore(at: storeURL)
         let descriptor = try holdRescueLock(beside: storeURL)
-        defer { close(descriptor) }
+        var isHeld = true
+        func release() {
+            if isHeld { close(descriptor) }
+            isHeld = false
+        }
+        defer { release() }
+        let before = try digest(directory)
         let wait: TimeInterval = 0.5
         let start = Date()
         let outcome = LibraryStoreOpener.open(storeURL: storeURL, lockWait: wait)
         #expect(Date().timeIntervalSince(start) >= wait)
-        guard case .opened = outcome else { throw StoreFixtureError("refused a current library") }
+        #expect(try digest(directory) == before)
+        guard case .notOpened = outcome else {
+            Issue.record("a library whose lock was held elsewhere was probed")
+            return
+        }
+        release()
+        let retried = outcome.retried { LibraryStoreOpener.open(storeURL: storeURL, lockWait: wait) }
+        guard case .opened = retried else { throw StoreFixtureError("Try Again refused a current library") }
     }
 
     /// Reviewer's cases: `flock` waited on the main thread with no limit, and then, given up
@@ -1295,7 +1723,12 @@ extension LibraryStoreOpenerTests {
             Issue.record("moved the searches without the lock: \(step)")
         }
         #expect(Date().timeIntervalSince(start) >= 0.3)
-        if case .opened = outcome { Issue.record("opened a main library without moving its searches") }
+        switch outcome {
+        case .notOpened:
+            break
+        case .opened, .newerVersion, .outOfSpace:
+            Issue.record("not the Try Again screen without the lock")
+        }
         #expect(try digest(directory) == before)
         release()
         #expect(try savedSearches(in: openedContainer(storeURL)) == expected)
@@ -1303,8 +1736,8 @@ extension LibraryStoreOpenerTests {
     }
 
     /// The other process has set the searches aside and holds the lock until it puts them
-    /// back. This one opens the library without them and leaves their file alone, so they
-    /// are not inserted twice.
+    /// back. Without the lock this one runs no probe: the library stays closed and their
+    /// file is left alone, so they are not inserted twice. Try Again opens it with them.
     @Test func aSearchesFileIsLeftAloneWithoutTheLock() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1320,16 +1753,22 @@ extension LibraryStoreOpenerTests {
             isHeld = false
         }
         defer { release() }
+        let before = try digest(directory)
         let outcome = LibraryStoreOpener.open(storeURL: storeURL, lockWait: 0.3) { step in
             Issue.record("moved the searches without the lock: \(step)")
         }
-        guard case .opened(let container) = outcome else {
-            throw StoreFixtureError("refused a library whose searches were set aside")
+        switch outcome {
+        case .notOpened:
+            break
+        case .opened, .newerVersion, .outOfSpace:
+            Issue.record("not the Try Again screen without the lock")
         }
-        #expect(try savedSearches(in: container).isEmpty)
         #expect(try Data(contentsOf: file) == written)
+        #expect(try digest(directory) == before)
         release()
-        #expect(try savedSearches(in: openedContainer(storeURL)) == expected)
+        let retried = outcome.retried { MyApp.openLaunchStore(storeURL: storeURL) }
+        let container = try #require(retried.container)
+        #expect(try savedSearches(in: container) == expected)
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
