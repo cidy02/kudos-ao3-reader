@@ -1342,6 +1342,23 @@ under Downloaded Works; Library size counts only the copy that opens; Update on 
 copy that gets an EPUB keeps showing; rereading a finished work whose EPUB was freed opens
 its new HTML copy at the end; italic plain text may draw lighter under Bold Text.
 
+## Round 36 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile and behaviour of round 35's fixes | 0 | 0 | 3 |
+| Errors and what the reader is told | 0 | 1 | 12 |
+
+Fixed: Cancel during AO3's 429 wait couldn't reach the wait, so the run and an empty bottom
+bar stayed up until the hold ended. The wait is now a task Cancel stops.
+
+New P2s kept for later: an EPUB the reader imports for a work read as HTML shows under
+Opens instead of opening; a newer EPUB from sync can sit behind an older HTML copy with no
+Update shown; Keep offline and many-work Add to Queue stop quietly on a 429; the queue's
+end notice names one cause for every failure; a permanent cause (too long, no readable
+chapters) is shown as "try again later"; a download-guard failure always says the
+download didn't look like this work.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
