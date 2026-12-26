@@ -1,0 +1,76 @@
+<!-- Work page whose trusted meta has no rating and hides warnings, plus
+     chapter-authored copies of those elements. Chrome omitted.
+     otwarchive 212662125:
+     app/views/works/_meta.html.erb:6-27. A blank tag group is omitted (:10).
+     Hidden warnings use show_hidden_tag_link_list_item (:21-22), which is
+     an <a> without class "tag" (app/helpers/tags_helper.rb:119-122, :233-240).
+     The href is the collection route GET /tags/show_hidden (config/routes.rb:122-130).
+     Query order is not the contract. The link text is "Show warnings".
+     The inner dl.work.meta.group and the dd.rating.tags / dd.warning.tags
+     inside #chapters are not emitted by the work template. Chapter HTML may
+     keep those elements and classes (sanitizer_config.rb:6-11, :33-38, :45-52,
+     user_class_sanitizer.rb:30-38). They are the decoy.
+     The actions list is the guest shape with EPUB and HTML only, so the
+     page still has a trusted li.download. It is not the five-format menu.
+     show_hidden_tags_link passes remote: true (tags_helper.rb:119). This
+     file omits data-remote. The contract is no class "tag", the text
+     "Show warnings", and a href whose path is /tags/show_hidden.
+     Words and chapters stay in the trusted stats
+     so parseWorkMetadata's guard (AO3Client.swift:2174-2178) can succeed
+     while the rating is unresolved. -->
+<div class="work">
+  <h3 class="landmark heading">Actions</h3>
+  <ul class="work navigation actions">
+    <li class="comments" id="show_comments_link_top"><a href="#comments">Comments</a></li>
+    <li class="share hidden"><a class=" modal" title="Share Work" href="/works/900000001/share">Share</a></li>
+    <li class="download"><noscript><h4 class="heading">Download</h4></noscript><button class="hidden">Download</button>
+      <ul class="expandable secondary">
+        <li><a href="/downloads/900000001/Sodium_Lamp.epub?updated_at=1712016000">EPUB</a></li>
+        <li><a href="/downloads/900000001/Sodium_Lamp.html?updated_at=1712016000">HTML</a></li>
+      </ul>
+    </li>
+  </ul>
+
+  <h3 class="landmark heading">Work Header</h3>
+  <div class="wrapper">
+    <dl class="work meta group">
+      <dt class="warning tags">Archive Warning:</dt>
+      <dd class="warning tags"><ul class="commas"><li id="work_900000001_category_warnings"><strong><a href="/tags/show_hidden?creation_type=Work&amp;creation_id=900000001&amp;tag_type=warnings">Show warnings</a></strong></li></ul></dd>
+      <dt class="fandom tags">Fandom:</dt>
+      <dd class="fandom tags"><ul class="commas"><li><a class="tag" href="/tags/Original%20Work/works">Original Work</a></li></ul></dd>
+      <dt class="language">Language:</dt>
+      <dd class="language" lang="en">English</dd>
+      <dt class="stats">Stats:</dt>
+      <dd class="stats">
+        <dl class="stats">
+          <dt class="published">Published:</dt><dd class="published">2024-03-01</dd>
+          <dt class="words">Words:</dt><dd class="words">26</dd>
+          <dt class="chapters">Chapters:</dt><dd class="chapters">1/1</dd>
+        </dl>
+      </dd>
+    </dl>
+  </div>
+
+  <div id="work-skin" class="wrapper">
+    <div id="workskin">
+      <dl class="work meta group">
+        <dt class="rating tags">Rating:</dt>
+        <dd class="rating tags"><ul class="commas"><li><a class="tag" href="/tags/General%20Audiences/works">General Audiences</a></li></ul></dd>
+        <dt class="warning tags">Archive Warning:</dt>
+        <dd class="warning tags"><ul class="commas"><li><a class="tag" href="/tags/No%20Archive%20Warnings%20Apply/works">No Archive Warnings Apply</a></li></ul></dd>
+      </dl>
+      <div class="preface group">
+        <h2 class="title heading">Sodium Lamp</h2>
+        <h3 class="byline heading"><a rel="author" href="/users/riley/pseuds/Riley">Riley (riley)</a></h3>
+      </div>
+      <div id="chapters" role="article">
+        <h3 class="landmark heading" id="work">Work Text:</h3>
+        <div class="userstuff">
+          <dd class="rating tags"><ul class="commas"><li><a class="tag" href="/tags/General%20Audiences/works">General Audiences</a></li></ul></dd>
+          <dd class="warning tags"><ul class="commas"><li><a class="tag" href="/tags/No%20Archive%20Warnings%20Apply/works">No Archive Warnings Apply</a></li></ul></dd>
+          <p>The lamp at the end of the pier stayed lit after the town went dark. Riley counted twelve boats and wrote the number in the margin.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
