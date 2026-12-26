@@ -690,7 +690,8 @@ struct PDFWorkConverterTests {
     private let shortLine = "Things to pack:"
 
     @Test(arguments: [
-        "*", "§", "❖", "◆", "★", "✦", "~", "#", "•", "·", "--", "Oooo", "xxx", "OOO", "Oooo—", "Ooo-ooo"
+        "*", "§", "❖", "◆", "★", "✦", "~", "#", "•", "·", "--", "Oooo", "xxx", "OOO", "Oooo—", "Ooo-ooo",
+        "OOOooo—", "OOo—"
     ])
     func aMarkOrAWordInOneCaseAfterAShortLineStaysProse(_ line: String) {
         // The short line has already ended its paragraph, so the mark would stand alone and
@@ -700,8 +701,8 @@ struct PDFWorkConverterTests {
     }
 
     @Test(arguments: zip(
-        ["x x x", "Line Break", "xXx", "x x x", "~~~"],
-        ["Oooo", "•", "•", "Oooo—", "§"]
+        ["x x x", "Line Break", "xXx", "x x x", "~~~", "x x x", "~~~", "xXx—"],
+        ["Oooo", "•", "•", "Oooo—", "§", "OOOooo—", "OOo—", "OOOooo—"]
     ))
     func aMarkOrAWordInOneCaseRightAfterABreakStartsTheNextParagraph(_ label: String, _ line: String) {
         // "She left." is short, so the break stands alone. The mark after it was glued onto the break,
@@ -726,6 +727,25 @@ struct PDFWorkConverterTests {
     @Test func aMarkRightAfterABreakGoesBackBeforeAHeading() {
         let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She left.", "x x x", "•", "Chapter 2", sceneStart])
         #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She left. •", "* * *", "Chapter 2", sceneStart]])
+    }
+
+    @Test(arguments: ["OOOooo—", "OOo—"])
+    func aShoutWithOneSymbolAfterAShortSentenceStaysProse(_ word: String) {
+        // Its letters alone ("OOOooo") read as an ornament, so the shout stood alone and became a break.
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She screamed.", word, sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She screamed. " + word, sceneStart]])
+    }
+
+    @Test func aMarkAfterABreakThatOpensThePageStaysBeforeAHeadingAtThePageEnd() {
+        // Carried past the heading, the mark stood alone after it, and chapter 2 opened on a false break.
+        let page = PDFWorkConverter.ocrParagraphs(["* * *", "•", "Chapter 2"])
+        #expect(PDFParagraphRepair.repair([page]) == [["* * *", "* * *", "Chapter 2"]])
+    }
+
+    @Test func aMarkAfterABreakThatOpensThePageDoesNotLeadTheNextChapter() {
+        // Carried past the heading, a chapter-1 mark started chapter 2's text ("• The second scene…").
+        let page = PDFWorkConverter.ocrParagraphs(["* * *", "•", "Chapter 2", sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [["* * *", "* * *", "Chapter 2", sceneStart]])
     }
 
     @Test(arguments: ["~~~", "xXx", "x x x"])
@@ -758,7 +778,7 @@ struct PDFWorkConverterTests {
         #expect(PDFParagraphRepair.repair([page]) == [["* * *", "* * *", "• " + sceneStart + " " + sceneEnd]])
     }
 
-    @Test(arguments: ["* * *", "❦", "⁂", "§§", "xXx", "~o0o~", "x x x", "Line Break", "o0o"])
+    @Test(arguments: ["* * *", "❦", "⁂", "§§", "xXx", "~o0o~", "x x x", "Line Break", "o0o", "xXx—"])
     func aBreakAfterAShortLineIsStillABreak(_ line: String) {
         let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "", shortLine, line, sceneStart])
         #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd, shortLine, "* * *", sceneStart]])

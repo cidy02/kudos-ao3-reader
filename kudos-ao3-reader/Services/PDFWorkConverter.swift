@@ -650,7 +650,7 @@ nonisolated extension PDFWorkConverter {
         var lastParagraphWasBreak = false
         // Lone marks or one-case words right after a break ("•", "• Oooo"), held to start the next
         // paragraph. They are carried past a blank line, and with no paragraph before the break, past
-        // another break or a heading too, so only a prose line takes them.
+        // another break too, so only a prose line takes them. Never past a heading.
         var pendingLead = ""
 
         func flush() {
@@ -665,8 +665,8 @@ nonisolated extension PDFWorkConverter {
         // A held lead that a break, a heading or the page end comes before goes back onto the paragraph
         // before its break: standing alone, `PDFParagraphRepair` would make it a break and lose it. With
         // no paragraph before the break (the break opens the page, or follows another break or a
-        // heading), it stays held for the next prose line. Only at the end of such a page, with no
-        // prose line left, does it stand alone, and the repair pass makes it one break.
+        // heading), it stays held for the next prose line. Only at a heading or the end of such a page
+        // does it stand alone, and the repair pass makes it one break.
         func releaseLead(atPageEnd: Bool = false) {
             guard !pendingLead.isEmpty else { return }
             let before = result.count - 4
@@ -727,10 +727,11 @@ nonisolated extension PDFWorkConverter {
             // A heading always stands alone. Without this, "Chapter 2" followed
             // immediately by prose merges into one block and the chapter split later
             // mistakes the whole first sentence for the chapter's title.
+            // A held lead stays with the chapter before it, like at the page end.
             let isHeading = PlainTextWorkConverter.isChapterHeading(line)
             if isHeading {
                 flush()
-                releaseLead()
+                releaseLead(atPageEnd: true)
             }
 
             // A trailing hyphen means a word was split across lines: rejoin it with
@@ -778,14 +779,15 @@ nonisolated extension PDFWorkConverter {
 
     /// Whether `isSeparator` accepts a line that the rules above do not make a break: symbols that
     /// `isSeparatorLine` refuses (a lone `•`, `*` or `§`), or one word that `isLetterOrnamentLine`
-    /// refuses ("xxx", "Oooo", "OOO", a cut-off "Oooo—", "Ooo-ooo"). Its letters alone must not be
-    /// an ornament either, so `xXx—` stays a break. "x x x", "Line Break" and `o0o` are not one
-    /// word, so standing alone they are still breaks.
+    /// refuses ("xxx", "Oooo", "OOO", a cut-off "Oooo—" or "OOOooo—", "Ooo-ooo"). With one symbol,
+    /// only `isLetterOrnamentLine`'s one-symbol rule decides, so `xXx—` stays a break and a shout
+    /// does not. "x x x", "Line Break" and `o0o` are not one word, so standing alone they are still
+    /// breaks.
     private static func passesForABreakOnItsOwn(_ line: String) -> Bool {
         guard PDFParagraphRepair.isSeparator(line) else { return false }
         if !line.contains(where: { $0.isLetter || $0.isNumber }) { return !isSeparatorLine(line) }
         guard !line.contains(where: { $0.isWhitespace || $0.isNumber }) else { return false }
-        return !isLetterOrnamentLine(line) && !isLetterOrnamentLine(line.filter { $0.isLetter })
+        return !isLetterOrnamentLine(line)
     }
 
     /// Marks that are never a bullet or a footnote mark, so one alone on a line is a break.
