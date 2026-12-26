@@ -316,8 +316,7 @@ enum MainSavedSearchRescue {
     /// Opening the frozen shape drops every other table, so it only ever sees a
     /// throwaway copy. `raw` is the same rows as SQLite stores them.
     private static func oldRows(at storeURL: URL) throws -> (rows: [Row], raw: [[Data]]) {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kudos-main-searches-\(UUID().uuidString)", isDirectory: true)
+        let directory = LibraryStoreOpener.scratchDirectory("kudos-main-searches-")
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let copyURL = directory.appendingPathComponent(storeURL.lastPathComponent)

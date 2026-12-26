@@ -352,9 +352,11 @@ struct LibraryStoreOpenerTests {
 
     /// Commits one SavedWork title change, then puts the pre-close files back.
     /// Closing the connection checkpoints, so the uncheckpointed `-wal` is the
-    /// copy taken while that connection was still open.
+    /// copy taken while that connection was still open. With `checkpoint`, a passive
+    /// checkpoint copies the change into the main file first, and the `-wal` keeps its
+    /// frames and its size, as a killed app leaves it.
     private func leaveUncheckpointedFrame(
-        at url: URL, sql: String = "UPDATE ZSAVEDWORK SET ZTITLE = 'WALFRAME';"
+        at url: URL, sql: String = "UPDATE ZSAVEDWORK SET ZTITLE = 'WALFRAME';", checkpoint: Bool = false
     ) throws {
         var db: OpaquePointer?
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
@@ -379,6 +381,7 @@ struct LibraryStoreOpenerTests {
         guard sqlite3_changes(db) > 0 else {
             throw StoreFixtureError("update matched no row")
         }
+        if checkpoint { try exec("PRAGMA wal_checkpoint(PASSIVE);") }
         let side = FileManager.default.temporaryDirectory
             .appendingPathComponent("kudos-wal-frame-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: side) }
@@ -481,7 +484,9 @@ struct LibraryStoreOpenerTests {
         return url
     }
 
-    private func digest(_ directory: URL) throws -> String {
+    /// `skippingShm` leaves out `-shm`, SQLite's index of the `-wal`, which a read-only
+    /// read of the live store may rebuild.
+    private func digest(_ directory: URL, skippingShm: Bool = false) throws -> String {
         let keys: Set<URLResourceKey> = [.isRegularFileKey]
         guard let enumerator = FileManager.default.enumerator(
             at: directory,
@@ -492,6 +497,7 @@ struct LibraryStoreOpenerTests {
         }
         var files: [URL] = []
         for case let url as URL in enumerator {
+            if skippingShm, url.lastPathComponent.hasSuffix("-shm") { continue }
             if try url.resourceValues(forKeys: keys).isRegularFile == true {
                 files.append(url)
             }
@@ -864,7 +870,8 @@ extension LibraryStoreOpenerTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeMainStore(at: storeURL, searches: 1)
-        let before = try digest(directory)
+        // Without the copy the live store is read read-only, which may rebuild `-shm`.
+        let before = try digest(directory, skippingShm: true)
         let error: any Error = asPOSIX ? POSIXError(.ENOSPC) : CocoaError(.fileWriteOutOfSpace)
         switch LibraryStoreOpener.open(storeURL: storeURL, probeCopyError: error) {
         case .outOfSpace:
@@ -874,7 +881,7 @@ extension LibraryStoreOpenerTests {
         case .newerVersion:
             Issue.record("told the reader a newer version wrote the library")
         }
-        #expect(try digest(directory) == before)
+        #expect(try digest(directory, skippingShm: true) == before)
         // Any other failure of that copy is still the newer-version screen.
         guard case .newerVersion = LibraryStoreOpener.open(
             storeURL: storeURL, probeCopyError: CocoaError(.fileReadNoPermission)
@@ -934,12 +941,96 @@ extension LibraryStoreOpenerTests {
         try writeStoreWithExtraSavedWorkColumn(at: newerURL)
         try execute("PRAGMA wal_checkpoint(TRUNCATE)", at: newerURL)
         try expectSavedWorkColumn(at: newerURL)
-        let before = try digest(newerDirectory)
+        let before = try digest(newerDirectory, skippingShm: true)
         if case .opened = LibraryStoreOpener.open(storeURL: newerURL, probeCopyError: POSIXError(.ENOSPC)) {
             Issue.record("opened a library with a column this schema lacks")
         }
-        #expect(try digest(newerDirectory) == before)
+        #expect(try digest(newerDirectory, skippingShm: true) == before)
         #expect(try savedWorkHasColumn(named: addedSavedWorkColumn, at: newerURL))
+    }
+
+    /// Reviewer's case: a killed app leaves a `-wal` of full size, checkpointed or not, and
+    /// the live tables were read only when it was empty, so an older library that needs
+    /// only a migration almost never opened in place on a nearly full phone. The live
+    /// store is now read through its `-wal`. A newer one still stays closed.
+    @Test(arguments: [false, true])
+    func anOlderLibraryWithAFullWalOpensInPlaceWhenTheProbeCopyDoesNotFit(isCheckpointed: Bool) throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeOlderAttributeStore(at: storeURL)
+        try expectIncompatible(storeURL)
+        try leaveUncheckpointedFrame(at: storeURL, checkpoint: isCheckpointed)
+        let walSize = try FileManager.default.attributesOfItem(atPath: storeURL.path + "-wal")[.size] as? Int
+        #expect((walSize ?? 0) > 32)
+        switch LibraryStoreOpener.open(storeURL: storeURL, probeCopyError: POSIXError(.ENOSPC)) {
+        case .opened(let container):
+            let context = ModelContext(container)
+            #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["WALFRAME"])
+            #expect(try context.fetch(FetchDescriptor<ReadingSession>()).map(\.durationSeconds) == [600])
+        case .outOfSpace:
+            Issue.record("an older library with a full -wal stayed closed for want of space")
+        case .newerVersion:
+            Issue.record("told the reader a newer version wrote the library")
+        }
+
+        let newerDirectory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: newerDirectory) }
+        let newerURL = newerDirectory.appendingPathComponent("Library.store")
+        try writeStoreWithExtraSavedWorkColumn(at: newerURL)
+        try leaveUncheckpointedFrame(at: newerURL, checkpoint: isCheckpointed)
+        let before = try digest(newerDirectory, skippingShm: true)
+        if case .opened = LibraryStoreOpener.open(storeURL: newerURL, probeCopyError: POSIXError(.ENOSPC)) {
+            Issue.record("opened a library with a column this schema lacks")
+        }
+        #expect(try digest(newerDirectory, skippingShm: true) == before)
+        #expect(try savedWorkHasColumn(named: addedSavedWorkColumn, at: newerURL))
+    }
+
+    /// Reviewer's case: the probe's copy just fit, and then the empty store it is compared
+    /// with did not. That failure was taken for a column this schema lacks, which shows
+    /// the newer-version screen. It is thrown now, so the probe can tell a full disk.
+    @Test func anEmptyStoreThatCannotBeWrittenIsAnError() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // A file where the folder should be: nothing can be written inside it.
+        let blocked = directory.appendingPathComponent("Blocked")
+        try Data("file".utf8).write(to: blocked)
+        #expect(throws: (any Error).self) {
+            _ = try LibraryStoreOpener.columnsAddStructure([:], in: blocked)
+        }
+    }
+
+    /// Reviewer's case: every launch that was killed left a whole copy of the store in tmp,
+    /// and nothing removed it. The next open removes those of processes that are gone, and
+    /// an older build's; a running process's folder stays.
+    @Test func copiesThatKilledLaunchesLeftAreRemoved() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeCurrentStore(at: storeURL)
+        let temporary = FileManager.default.temporaryDirectory
+        // No process has the id 99999999.
+        let stale = [
+            "kudos-store-probe-99999999-\(UUID().uuidString)",
+            "kudos-main-searches-99999999-\(UUID().uuidString)",
+            "kudos-store-probe-ABCDEF00-\(UUID().uuidString)"
+        ].map { temporary.appendingPathComponent($0, isDirectory: true) }
+        let running = temporary.appendingPathComponent(
+            "kudos-store-probe-\(getpid())-\(UUID().uuidString)", isDirectory: true
+        )
+        defer {
+            for folder in stale + [running] { try? FileManager.default.removeItem(at: folder) }
+        }
+        for folder in stale + [running] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("copy".utf8).write(to: folder.appendingPathComponent("Library.store"))
+        }
+        _ = try openedContainer(storeURL)
+        for folder in stale {
+            #expect(!FileManager.default.fileExists(atPath: folder.path), "\(folder.lastPathComponent)")
+        }
+        #expect(FileManager.default.fileExists(atPath: running.path))
     }
 
     /// Reviewer's case: SQLite's own full-disk error in the rescue was reported as a damaged

@@ -56,21 +56,19 @@ enum LibraryStoreOpener {
         beforeLock: () -> Void = {}
     ) -> LibraryStoreOpenOutcome {
         let configuration = configuration(storeURL: storeURL, inMemory: inMemory)
-        var rescuesSearches = false
-        var lacksSpace = false
+        let onDisk = !configuration.isStoredInMemoryOnly
+        if onDisk { removeStaleScratchDirectories() }
+        var probe = Probe()
         func refuses() -> Bool {
-            rescuesSearches = false
-            lacksSpace = false
+            probe = Probe()
             return refusesExistingStore(
-                configuration, freeBytes: freeBytes, probeCopyError: probeCopyError,
-                rescuesSearches: &rescuesSearches, lacksSpace: &lacksSpace
+                configuration, freeBytes: freeBytes, probeCopyError: probeCopyError, probe: &probe
             )
         }
         // On macOS a second process can open the library at the same time. Both would set
         // the searches aside, or put them back twice, and a probe that copies the store while
         // the other one moves them reads a store halfway through. The lock is only taken when
         // there is something to move, or was, so a library that needs nothing gets no lock file.
-        let onDisk = !configuration.isStoredInMemoryOnly
         let lockPath = configuration.url.path + ".rescue.lock"
         let searchesPath = MainSavedSearchRescue.fileURL(for: configuration.url).path
         var lock: RescueLock?
@@ -91,16 +89,17 @@ enum LibraryStoreOpener {
             isRefused = refuses()
         }
         if isRefused {
-            return lacksSpace ? outOfSpace() : refused()
+            return probe.lacksSpace ? outOfSpace() : refused()
         }
-        if onDisk, !isLockTried, rescuesSearches || FileManager.default.fileExists(atPath: searchesPath) {
+        if onDisk, !isLockTried, probe.rescuesSearches || FileManager.default.fileExists(atPath: searchesPath) {
             beforeLock()
             takeLock()
             // The other process may have moved the searches while this one waited.
             if refuses() {
-                return lacksSpace ? outOfSpace() : refused()
+                return probe.lacksSpace ? outOfSpace() : refused()
             }
         }
+        let rescuesSearches = probe.rescuesSearches
         // Without the lock another process may be moving the searches, so this one moves
         // nothing: no rollback copy, no `setAside`, no `putBack`. A library that needs the
         // move stays closed and unchanged until a launch that gets the lock moves them.
@@ -117,7 +116,7 @@ enum LibraryStoreOpener {
             }
             let container = try ModelContainer(for: schema, configurations: [configuration])
             if rescuesSearches { step(.storeMigrated) }
-            if !configuration.isStoredInMemoryOnly {
+            if onDisk {
                 // A searches file left without the lock is put back by a later launch.
                 if holdsLock {
                     try MainSavedSearchRescue.putBack(into: container, storeURL: configuration.url, step: step)
@@ -129,6 +128,14 @@ enum LibraryStoreOpener {
         } catch {
             return isOutOfSpace(error) ? outOfSpace() : refused()
         }
+    }
+
+    /// What a probe found besides its answer.
+    private struct Probe {
+        /// A `main` library with saved searches, rehearsed on the copy.
+        var rescuesSearches = false
+        /// The refusal is a full disk, not the store.
+        var lacksSpace = false
     }
 
     /// A full disk, as `FileManager`, POSIX or SQLite reports it, here or underneath.
@@ -220,12 +227,11 @@ enum LibraryStoreOpener {
 
     /// True when a file is already at the store URL and this schema must not
     /// open it. A missing file is a first launch, not a refusal. An older
-    /// store is not a refusal: SwiftData lightweight-migrates it. `rescuesSearches`
-    /// becomes true for a `main` library with saved searches, rehearsed on the copy.
-    /// `lacksSpace` becomes true when a refusal is a full disk, not the store.
+    /// store is not a refusal: SwiftData lightweight-migrates it. `probe` gets what else
+    /// was found.
     private static func refusesExistingStore(
         _ configuration: ModelConfiguration, freeBytes: Int?, probeCopyError: (any Error)?,
-        rescuesSearches: inout Bool, lacksSpace: inout Bool
+        probe: inout Probe
     ) -> Bool {
         guard !configuration.isStoredInMemoryOnly else { return false }
         let url = configuration.url
@@ -241,8 +247,7 @@ enum LibraryStoreOpener {
         // Opening the live sqlite rewrites its `-shm` when a WAL frame is still
         // uncheckpointed, including a read-only metadata read. Inspect a copy.
         // `open` is what touches the live file, and only after this returns false.
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kudos-store-probe-\(UUID().uuidString)", isDirectory: true)
+        let directory = scratchDirectory("kudos-store-probe-")
         defer { try? FileManager.default.removeItem(at: directory) }
         let copyURL = directory.appendingPathComponent(url.lastPathComponent)
         do {
@@ -252,9 +257,9 @@ enum LibraryStoreOpener {
         } catch {
             guard isOutOfSpace(error) else { return true }
             // No room for the copy. A library this schema opens as it is needs neither the
-            // copy nor a rescue, so its metadata is read from the live file instead. Only a
-            // library that needs the copy stays closed for want of space.
-            if let metadata = liveMetadata(at: url, model: model) {
+            // copy nor a rescue, so the live file decides, read without the copy
+            // (`liveURI`). Only a library that needs the copy stays closed for want of space.
+            if let metadata = liveMetadata(at: url) {
                 if let refuses = refusesByMetadata(metadata, model: model) {
                     return refuses
                 }
@@ -264,7 +269,7 @@ enum LibraryStoreOpener {
                     return false
                 }
             }
-            lacksSpace = true
+            probe.lacksSpace = true
             return true
         }
         let metadata: [String: Any]
@@ -283,10 +288,7 @@ enum LibraryStoreOpener {
         // lightweight migration drops it. Compare a copy with this schema, and
         // migrate that copy only when every table and column is already here or
         // is one an older Kudos is known to have written.
-        return !copyKeepsRows(
-            copyURL, in: directory, storeURL: url, freeBytes: freeBytes,
-            rescuesSearches: &rescuesSearches, lacksSpace: &lacksSpace
-        )
+        return !copyKeepsRows(copyURL, in: directory, storeURL: url, freeBytes: freeBytes, probe: &probe)
     }
 
     /// What the metadata alone decides: true to refuse, false to open. Nil when the
@@ -317,24 +319,11 @@ enum LibraryStoreOpener {
         return nil
     }
 
-    /// The live store's metadata, read without the probe's copy, or nil to leave the
-    /// decision to that copy. The main file is read `immutable`, which writes nothing, not
-    /// even `-wal` or `-shm`. With frames in the `-wal` that read can be out of date, so a
-    /// main file that says this schema can open it is read again by Core Data, read-only and
-    /// through the `-wal`. That read never writes the rows or the `-wal`; SQLite may rebuild
-    /// `-shm`, its index of the `-wal`, and only for a library the main file says is current.
-    private static func liveMetadata(at url: URL, model: NSManagedObjectModel) -> [String: Any]? {
-        func size(_ suffix: String) -> Int { sideFileSize(of: url, suffix) }
-        // A rollback journal left behind is not in the main file yet.
-        guard size("-journal") == 0, let main = immutableMetadata(at: url) else { return nil }
-        // 32 bytes is the `-wal` header alone.
-        guard size("-wal") > 32 else { return main }
-        guard refusesByMetadata(main, model: model) == false,
-              let live = try? NSPersistentStoreCoordinator.metadataForPersistentStore(
-                  ofType: NSSQLiteStoreType, at: url, options: [NSReadOnlyPersistentStoreOption: true]
-              ),
-              refusesByMetadata(live, model: model) == false else { return nil }
-        return live
+    /// The live store's metadata, read without the probe's copy (`liveURI`). Nil when it
+    /// cannot be read, or a rollback journal holds what the store does not have yet.
+    private static func liveMetadata(at url: URL) -> [String: Any]? {
+        guard sideFileSize(of: url, "-journal") == 0, let uri = liveURI(for: url) else { return nil }
+        return storeMetadata(atURI: uri)
     }
 
     /// Bytes in `<store><suffix>`, 0 when there is no such file.
@@ -343,32 +332,183 @@ enum LibraryStoreOpener {
         return attributes?[.size] as? Int ?? 0
     }
 
-    /// An older live store with no table or column this schema lacks (`storeAddsStructure`
-    /// on the live file) and no `main` saved searches table, which the rescue and its
-    /// copies would need. Read `immutable`, so only with nothing outside the main file: no
-    /// rollback journal and no frames in the `-wal`. Anything else stays closed.
+    /// An older live store with no table or column this schema lacks (`columnsAddStructure`)
+    /// and no `main` saved searches table, which the rescue and its copies would need. Read
+    /// as `liveMetadata` reads it. Anything else stays closed.
     private static func liveStoreOnlyNeedsMigration(at url: URL, in directory: URL) -> Bool {
-        guard sideFileSize(of: url, "-journal") == 0, sideFileSize(of: url, "-wal") <= 32,
-              let columns = sqliteColumns(at: url, immutable: true) else { return false }
+        guard sideFileSize(of: url, "-journal") == 0,
+              let columns = sqliteColumns(at: url, live: true) else { return false }
         if columns["ZSAVEDSEARCH"]?.contains(where: { $0.name == "ZLANGUAGE" }) == true {
             return false
         }
-        return !columnsAddStructure(columns, in: directory)
+        return (try? columnsAddStructure(columns, in: directory)) == false
     }
 
-    /// The SQLite URI that opens `url` read-only and `immutable`: nothing is written, not
-    /// even `-wal` or `-shm`, and the `-wal` is not read.
-    private static func immutableURI(for url: URL) -> String? {
+    private static func storeOnlyLacksEntities(
+        _ storeHashes: [String: Any],
+        modelHashes: [String: Data]
+    ) -> Bool {
+        guard modelHashes.count > storeHashes.count, !storeHashes.isEmpty else { return false }
+        for (name, value) in storeHashes {
+            guard let storeHash = value as? Data, let modelHash = modelHashes[name],
+                  storeHash == modelHash else { return false }
+        }
+        return true
+    }
+
+    /// `copyURL` is the copy `refusesExistingStore` already made. This never
+    /// opens the live store.
+    private static func copyKeepsRows(
+        _ copyURL: URL, in directory: URL, storeURL: URL, freeBytes: Int?, probe: inout Probe
+    ) -> Bool {
+        do {
+            // A table or column this schema lacks would be dropped by the migration
+            // below. Refuse before that, unless an older Kudos is what wrote it.
+            if try storeAddsStructure(copyURL, in: directory) {
+                return false
+            }
+            guard let before = sqliteEntityRowCount(at: copyURL) else { return false }
+            probe.rescuesSearches = try MainSavedSearchRescue.isNeeded(at: copyURL, in: directory)
+            if probe.rescuesSearches {
+                // Besides this copy: the rehearsal's copy, then the rollback copy and the
+                // copy the rows are read from. Without the room one of those copies fails
+                // first, and the reader would be told a newer version wrote the library.
+                try MainSavedSearchRescue.requireRoom(2, for: storeURL, freeBytes: freeBytes)
+                try MainSavedSearchRescue.rehearse(at: copyURL)
+            } else {
+                try withExtendedLifetime(currentContainer(at: copyURL)) {}
+            }
+            guard let after = sqliteEntityRowCount(at: copyURL), after >= before else { return false }
+            return true
+        } catch {
+            // The empty store `storeAddsStructure` writes can be what did not fit.
+            probe.lacksSpace = isOutOfSpace(error)
+            return false
+        }
+    }
+
+    nonisolated private struct RetiredColumn: Hashable {
+        var table: String
+        var name: String
+        var type: String
+    }
+
+    /// Every column an older Kudos wrote that this schema lacks or types
+    /// differently. The names are Core Data's own, read from stores written with
+    /// the old shapes (`RetiredStoreSchemas.swift` in KudosTests). Match all three
+    /// fields: anything else unknown was written by a newer Kudos. Add a row
+    /// whenever a stored property is removed, renamed or retyped.
+    private static let retiredColumns: Set<RetiredColumn> = [
+        // `isDeleted`, 56adb3a38 to d808a5e38. Now `isPendingDeletion`.
+        RetiredColumn(table: "ZSAVEDWORK", name: "ZISDELETED", type: "INTEGER"),
+        RetiredColumn(table: "ZWORKCOLLECTION", name: "ZISDELETED", type: "INTEGER"),
+        RetiredColumn(table: "ZREADINGQUEUE", name: "ZISDELETED", type: "INTEGER"),
+        RetiredColumn(table: "ZREADINGQUEUEMEMBERSHIP", name: "ZISDELETED", type: "INTEGER"),
+        // `filters.language` as a raw String enum, bfd6b3d67 to 0c71a7307. With no
+        // `Language.id` column, ZID was the search's own UUID. Today that is ZID1,
+        // and ZID is the language code.
+        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZLANGUAGE", type: "VARCHAR"),
+        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZID", type: "BLOB"),
+        // `filters.language.title`, 5f0717763 to c3f1b5667.
+        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZTITLE1", type: "VARCHAR"),
+        // `filters.fandomUnion`, ad4685c4e to dc9374309.
+        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZFANDOMUNION", type: "BLOB")
+    ]
+
+    /// True when `copyURL` has an entity table or column that an empty store of
+    /// this schema does not, or a shared column whose declared type differs,
+    /// unless it is one of `retiredColumns`.
+    /// Unreadable sqlite is treated as newer so the live file stays closed.
+    private static func storeAddsStructure(_ copyURL: URL, in directory: URL) throws -> Bool {
+        guard let store = sqliteColumns(at: copyURL) else { return true }
+        return try columnsAddStructure(store, in: directory)
+    }
+
+    /// `storeAddsStructure` for columns already read. The empty store it compares with is
+    /// written in `directory`. When that write fails its error is thrown, so a full disk is
+    /// not taken for a newer library. Internal for tests.
+    static func columnsAddStructure(_ store: [String: [SQLiteColumn]], in directory: URL) throws -> Bool {
+        let referenceURL = directory.appendingPathComponent("Reference.store")
+        try withExtendedLifetime(currentContainer(at: referenceURL)) {}
+        guard let reference = sqliteColumns(at: referenceURL) else {
+            return true
+        }
+        for (table, columns) in store {
+            guard let referenceColumns = reference[table] else { return true }
+            var referenceTypes: [String: String] = [:]
+            for column in referenceColumns {
+                referenceTypes[column.name] = column.type
+            }
+            for column in columns where referenceTypes[column.name] != column.type {
+                let found = RetiredColumn(table: table, name: column.name, type: column.type)
+                if !retiredColumns.contains(found) { return true }
+            }
+        }
+        return false
+    }
+
+    /// The replacement for `fatalError` in `MyApp`. Returns; it does not trap,
+    /// delete, or migrate.
+    private static func refused() -> LibraryStoreOpenOutcome {
+        Log.library.error("Library store did not open. Leaving it unchanged.")
+        return .newerVersion
+    }
+
+    /// Not "a newer version": that sends the reader looking for an update that does not
+    /// exist.
+    private static func outOfSpace() -> LibraryStoreOpenOutcome {
+        Log.library.error("No room to open the library. Leaving it unchanged.")
+        return .outOfSpace
+    }
+}
+
+/// The probe's scratch folders and its SQLite reads.
+extension LibraryStoreOpener {
+    /// A folder in tmp for one copy of the store, named with this process so that a later
+    /// launch can tell a killed launch's folder from a running one's.
+    static func scratchDirectory(_ prefix: String) -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(prefix)\(getpid())-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    /// Removes the probe's and the export's folders of processes that no longer run. Each
+    /// holds a whole copy of the store, and every launch that was killed leaves its own. A
+    /// name with no process id is an older build's, left behind the same way.
+    static func removeStaleScratchDirectories() {
+        let manager = FileManager.default
+        let temporary = manager.temporaryDirectory
+        guard let names = try? manager.contentsOfDirectory(atPath: temporary.path) else { return }
+        for name in names {
+            guard let prefix = scratchPrefixes.first(where: { name.hasPrefix($0) }) else { continue }
+            let owner = name.dropFirst(prefix.count).prefix { $0 != "-" }
+            // `kill` with no signal only asks whether the process is there.
+            if let pid = pid_t(owner), pid == getpid() || kill(pid, 0) == 0 || errno != ESRCH {
+                continue
+            }
+            try? manager.removeItem(at: temporary.appendingPathComponent(name))
+        }
+    }
+
+    private static let scratchPrefixes = ["kudos-store-probe-", "kudos-main-searches-"]
+
+    /// The SQLite URI that reads the live store read-only with the commits in its `-wal`,
+    /// as the app would see them: a killed app leaves a `-wal` of full size, often with
+    /// frames that are not in the main file yet. That read writes neither the store nor
+    /// its `-wal`; SQLite may rebuild `-shm`, its index of the `-wal`. With no `-wal` the
+    /// main file is the whole store, and it is read `immutable`, which writes nothing: a
+    /// read-only open could create a `-wal` and a `-shm` beside it.
+    private static func liveURI(for url: URL) -> String? {
         var components = URLComponents()
         components.scheme = "file"
         components.path = url.path
-        components.query = "immutable=1"
+        if !FileManager.default.fileExists(atPath: url.path + "-wal") {
+            components.query = "immutable=1"
+        }
         return components.string
     }
 
     /// `Z_METADATA`, where Core Data keeps the store's metadata as a property list.
-    private static func immutableMetadata(at url: URL) -> [String: Any]? {
-        guard let uri = immutableURI(for: url) else { return nil }
+    private static func storeMetadata(atURI uri: String) -> [String: Any]? {
         var db: OpaquePointer?
         guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK, let db else {
             if db != nil { sqlite3_close(db) }
@@ -425,127 +565,17 @@ enum LibraryStoreOpener {
         return Schema.Version(numbers[0], numbers[1], numbers[2])
     }
 
-    private static func storeOnlyLacksEntities(
-        _ storeHashes: [String: Any],
-        modelHashes: [String: Data]
-    ) -> Bool {
-        guard modelHashes.count > storeHashes.count, !storeHashes.isEmpty else { return false }
-        for (name, value) in storeHashes {
-            guard let storeHash = value as? Data, let modelHash = modelHashes[name],
-                  storeHash == modelHash else { return false }
-        }
-        return true
-    }
-
-    /// `copyURL` is the copy `refusesExistingStore` already made. This never
-    /// opens the live store.
-    private static func copyKeepsRows(
-        _ copyURL: URL, in directory: URL, storeURL: URL, freeBytes: Int?,
-        rescuesSearches: inout Bool, lacksSpace: inout Bool
-    ) -> Bool {
-        // A table or column this schema lacks would be dropped by the migration
-        // below. Refuse before that, unless an older Kudos is what wrote it.
-        if storeAddsStructure(copyURL, in: directory) {
-            return false
-        }
-        guard let before = sqliteEntityRowCount(at: copyURL) else { return false }
-        do {
-            rescuesSearches = try MainSavedSearchRescue.isNeeded(at: copyURL, in: directory)
-            if rescuesSearches {
-                // Besides this copy: the rehearsal's copy, then the rollback copy and the
-                // copy the rows are read from. Without the room one of those copies fails
-                // first, and the reader would be told a newer version wrote the library.
-                try MainSavedSearchRescue.requireRoom(2, for: storeURL, freeBytes: freeBytes)
-                try MainSavedSearchRescue.rehearse(at: copyURL)
-            } else {
-                try withExtendedLifetime(currentContainer(at: copyURL)) {}
-            }
-        } catch {
-            lacksSpace = isOutOfSpace(error)
-            return false
-        }
-        guard let after = sqliteEntityRowCount(at: copyURL), after >= before else { return false }
-        return true
-    }
-
-    nonisolated private struct RetiredColumn: Hashable {
-        var table: String
-        var name: String
-        var type: String
-    }
-
-    /// Every column an older Kudos wrote that this schema lacks or types
-    /// differently. The names are Core Data's own, read from stores written with
-    /// the old shapes (`RetiredStoreSchemas.swift` in KudosTests). Match all three
-    /// fields: anything else unknown was written by a newer Kudos. Add a row
-    /// whenever a stored property is removed, renamed or retyped.
-    private static let retiredColumns: Set<RetiredColumn> = [
-        // `isDeleted`, 56adb3a38 to d808a5e38. Now `isPendingDeletion`.
-        RetiredColumn(table: "ZSAVEDWORK", name: "ZISDELETED", type: "INTEGER"),
-        RetiredColumn(table: "ZWORKCOLLECTION", name: "ZISDELETED", type: "INTEGER"),
-        RetiredColumn(table: "ZREADINGQUEUE", name: "ZISDELETED", type: "INTEGER"),
-        RetiredColumn(table: "ZREADINGQUEUEMEMBERSHIP", name: "ZISDELETED", type: "INTEGER"),
-        // `filters.language` as a raw String enum, bfd6b3d67 to 0c71a7307. With no
-        // `Language.id` column, ZID was the search's own UUID. Today that is ZID1,
-        // and ZID is the language code.
-        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZLANGUAGE", type: "VARCHAR"),
-        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZID", type: "BLOB"),
-        // `filters.language.title`, 5f0717763 to c3f1b5667.
-        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZTITLE1", type: "VARCHAR"),
-        // `filters.fandomUnion`, ad4685c4e to dc9374309.
-        RetiredColumn(table: "ZSAVEDSEARCH", name: "ZFANDOMUNION", type: "BLOB")
-    ]
-
-    /// True when `copyURL` has an entity table or column that an empty store of
-    /// this schema does not, or a shared column whose declared type differs,
-    /// unless it is one of `retiredColumns`.
-    /// Unreadable sqlite is treated as newer so the live file stays closed.
-    private static func storeAddsStructure(_ copyURL: URL, in directory: URL) -> Bool {
-        guard let store = sqliteColumns(at: copyURL) else { return true }
-        return columnsAddStructure(store, in: directory)
-    }
-
-    /// `storeAddsStructure` for columns already read. The empty store it compares with is
-    /// written in `directory`; when that fails, this is true.
-    private static func columnsAddStructure(_ store: [String: [SQLiteColumn]], in directory: URL) -> Bool {
-        let referenceURL = directory.appendingPathComponent("Reference.store")
-        do {
-            try writeEmptyReference(at: referenceURL)
-        } catch {
-            return true
-        }
-        guard let reference = sqliteColumns(at: referenceURL) else {
-            return true
-        }
-        for (table, columns) in store {
-            guard let referenceColumns = reference[table] else { return true }
-            var referenceTypes: [String: String] = [:]
-            for column in referenceColumns {
-                referenceTypes[column.name] = column.type
-            }
-            for column in columns where referenceTypes[column.name] != column.type {
-                let found = RetiredColumn(table: table, name: column.name, type: column.type)
-                if !retiredColumns.contains(found) { return true }
-            }
-        }
-        return false
-    }
-
-    private static func writeEmptyReference(at url: URL) throws {
-        try withExtendedLifetime(currentContainer(at: url)) {}
-    }
-
     struct SQLiteColumn: Hashable {
         var name: String
         var type: String
     }
 
-    /// `immutable` reads a live store without writing to it (`immutableURI`).
-    static func sqliteColumns(at url: URL, immutable: Bool = false) -> [String: [SQLiteColumn]]? {
+    /// `live` reads a live store without writing it (`liveURI`).
+    static func sqliteColumns(at url: URL, live: Bool = false) -> [String: [SQLiteColumn]]? {
         var path = url.path
         var flags = SQLITE_OPEN_READWRITE
-        if immutable {
-            guard let uri = immutableURI(for: url) else { return nil }
+        if live {
+            guard let uri = liveURI(for: url) else { return nil }
             path = uri
             flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI
         }
@@ -653,20 +683,6 @@ enum LibraryStoreOpener {
 
     private static func sqliteIdentifier(_ name: String) -> Bool {
         !name.isEmpty && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
-    }
-
-    /// The replacement for `fatalError` in `MyApp`. Returns; it does not trap,
-    /// delete, or migrate.
-    private static func refused() -> LibraryStoreOpenOutcome {
-        Log.library.error("Library store did not open. Leaving it unchanged.")
-        return .newerVersion
-    }
-
-    /// Not "a newer version": that sends the reader looking for an update that does not
-    /// exist.
-    private static func outOfSpace() -> LibraryStoreOpenOutcome {
-        Log.library.error("No room to open the library. Leaving it unchanged.")
-        return .outOfSpace
     }
 }
 
