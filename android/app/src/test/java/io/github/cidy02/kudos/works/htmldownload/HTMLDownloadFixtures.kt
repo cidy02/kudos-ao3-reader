@@ -23,7 +23,7 @@ internal object HTMLDownloadFixtures {
     fun string(name: String): String = bytes(name).decodeToString()
 
     val repositoryRoot: File by lazy {
-        var candidate: File? = File(System.getProperty("user.dir")).absoluteFile
+        var candidate: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         while (candidate != null) {
             if (File(candidate, "editor-core/test/golden/sanitize.golden.json").isFile &&
                 File(candidate, "KudosTests/Fixtures/ao3_maintenance.html").isFile

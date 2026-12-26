@@ -147,4 +147,8 @@ them; copied files verified with `cmp`). `ao3_maintenance.html` is read in place
 
 ## CI
 
-See the final section added after the last push.
+- Run 51995345565 (06bf320e, code and tests): the Kokoro v1.0 job (build and all unit tests) passed;
+  the main job ran 5,856 tests with one failure, `CoverArtBackupTest`
+  (`aCoverEditLeavesTheWorkClockAloneMarksSyncDirtyAndHealsAFarFutureStamp`, "Sync was not marked
+  dirty within 5 s"), which is on the flaky list in `docs/android/LESSONS.md` and is outside this
+  package. Lint: 0 errors. One Kotlin warning in the new test helper, fixed in the next push.
