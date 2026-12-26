@@ -1055,7 +1055,8 @@ extension LibraryStoreOpenerTests {
             let screen = try await failed.read(until: LibraryNotOpenedScreen.title, attempts: 20)
             #expect(screen.contains(LibraryNotOpenedScreen.title))
             #expect(screen.contains(
-                "Nothing you saved was lost. If storage is almost full, free up some space, then try again."
+                "Kudos hasn’t deleted anything you saved. "
+                    + "If storage is almost full, free up some space, then try again."
             ))
             #expect(!screen.contains(LibraryNewerVersionScreen.title))
             #expect(try await failed.activate(LibraryNotOpenedScreen.retryTitle))

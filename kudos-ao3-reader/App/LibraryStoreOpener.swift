@@ -818,13 +818,15 @@ struct LibraryNewerVersionScreen: View {
 }
 
 /// The library could not be checked or opened, which says nothing about its
-/// version. `retry` runs the whole launch check again. The text must hold on a
-/// first launch too: there is no library yet, and the failed attempt may leave an
-/// empty file, so it does not say that nothing on the device changed.
+/// version. `retry` runs the whole launch check again. The text says only what Kudos
+/// did, which holds on every path here: a damaged library (Kudos cannot know what it
+/// held), a first launch (the attempt may leave an empty file), and a failure after
+/// `setAside`, the migration or `putBack` (the searches wait in their file, beside a
+/// rollback copy). So not "nothing was lost" and not "nothing was changed".
 struct LibraryNotOpenedScreen: View {
     static let title = "Kudos couldn’t open your library"
     static let explanation = """
-    Nothing you saved was lost. If storage is almost full, \
+    Kudos hasn’t deleted anything you saved. If storage is almost full, \
     free up some space, then try again.
     """
     static let retryTitle = "Try Again"
