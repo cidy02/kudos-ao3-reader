@@ -13,8 +13,8 @@ on:
       - 'claude/rd-speed-harness'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: speed-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   plan:

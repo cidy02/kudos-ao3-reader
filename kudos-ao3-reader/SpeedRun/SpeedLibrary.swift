@@ -8,8 +8,8 @@ import SwiftData
 /// Every value comes from a fixed seed. The runs of an old and a new build start from a copy of one seeded
 /// library, so neither side can be given the easier data.
 ///
-/// The derived fields (search text, pinned cover) are written by the app's own functions, because a row
-/// without them would be too light, and the app would spend each run filling them in.
+/// The derived fields (search text, pinned cover) are written by the app's own functions, and sync states are
+/// what the app's one-time upgrade leaves behind. Otherwise the app would spend each run filling them in.
 @MainActor
 enum SpeedLibrary {
     nonisolated static let smallestLibrary = 1_000
@@ -127,7 +127,9 @@ enum SpeedLibrary {
         work.dateAdded = base.addingTimeInterval(-Double(daysAgo) * 86_400 - Double(ordinal % 80_000))
         work.createdAt = work.dateAdded
         work.lastModifiedAt = work.dateAdded
-        work.lastUpdateCheck = base
+        // Ahead of every run, so that no run asks for updates and another doesn't.
+        work.lastUpdateCheck = base.addingTimeInterval(3 * 86_400)
+        work.syncStatus = .pending
 
         let fandoms = Array(Set((0..<(random.chance(18) ? 2 : 1)).map { _ in SpeedWords.fandom(random.skewed(420)) }))
             .sorted()
@@ -168,7 +170,8 @@ enum SpeedLibrary {
 
         work.isFinished = isFinished
         work.isFavorite = random.chance(6)
-        work.isSaved = isReading || random.chance(55)
+        // A person keeps, reads or favorites what is in their library; the rest is saved without a file.
+        work.isSaved = isReading || random.chance(55) || !(isFinished || isAbandoned || work.isFavorite)
         work.hasEPUB = isReading || work.isSaved && random.chance(85) || random.chance(10)
         if work.hasEPUB {
             let file = Storage.worksDirectory.appendingPathComponent(work.effectiveAssetIdentifier)
@@ -176,8 +179,8 @@ enum SpeedLibrary {
             try FileManager.default.copyItem(at: book.file, to: file)
             work.epubDigest = book.digest
             work.downloadedAt = work.dateAdded
-            // The app counts words 50 books to a launch. Leave some, as after a big import.
-            if ordinal >= 200 || ordinal == readingOrdinal { work.chapterWordCounts = book.chapterWords }
+            // The app counts these at launch, 50 books at a time, until none is left.
+            work.chapterWordCounts = book.chapterWords
         }
         if isReading || isFinished || isAbandoned {
             read(work, ordinal: ordinal, base: base, chapters: posted, finished: isFinished, device: device,
@@ -268,10 +271,12 @@ enum SpeedLibrary {
             collection.id = id(for: 30_000_000 + index)
             collection.dateAdded = base.addingTimeInterval(-Double(index) * 86_400 * 9)
             collection.showsOnHome = index < 2
+            collection.syncStatus = .pending
             context.insert(collection)
             collection.works = pick(index == 0 ? 400 : 10 + random.below(90))
         }
         let saved = ReadingQueueService.ensureSavedForLaterQueue(in: context)
+        saved.syncStatus = .pending
         fill(saved, with: pick(total * 22 / 100), number: 0, base: base, in: context)
         for index in 1..<25 {
             let queue = ReadingQueue(
@@ -279,6 +284,7 @@ enum SpeedLibrary {
                 dateCreated: base.addingTimeInterval(-Double(index) * 86_400 * 11), dateUpdated: base
             )
             queue.keepsWorksOffline = index.isMultiple(of: 3)
+            queue.syncStatus = .pending
             context.insert(queue)
             fill(queue, with: pick(index == 1 ? 1_000 : 8 + random.below(70)), number: index, base: base, in: context)
         }
@@ -299,6 +305,7 @@ enum SpeedLibrary {
                 id: id(for: 32_000_000 + number * 20_000 + order), queue: nil, work: work,
                 queuedAt: base.addingTimeInterval(-Double(order) * 3_600), sortOrderInQueue: order
             )
+            membership.syncStatus = .pending
             context.insert(membership)
             work.isQueuedForLater = true
             if work.hasEPUB {

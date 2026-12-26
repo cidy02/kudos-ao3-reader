@@ -52,9 +52,28 @@ enum SpeedRun {
         }
     }
 
-    static func finish(writing data: Data, named name: String) -> Never {
+    static func write(_ data: Data, named name: String) {
         try? data.write(to: folder.appendingPathComponent(name), options: .atomic)
+    }
+
+    static func finish(writing data: Data, named name: String) -> Never {
+        write(data, named: name)
         exit(0)
+    }
+
+    /// What the app still has to catch up on. A timed run that finds anything here times the catching up, and
+    /// compare.py leaves it out.
+    static func upkeep(in context: ModelContext) -> String {
+        let state = PersistenceStatusStore.snapshot().migrationState
+        let unhashed = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.hasEPUB && $0.epubDigest == "" })
+        let uncovered = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.coverRecipeJSON == nil })
+        let hashing = (try? context.fetchCount(unhashed)) ?? -1
+        let covers = (try? context.fetchCount(uncovered)) ?? -1
+        let operation = PersistenceOperationGate.active?.title
+        guard state == .completed, hashing == 0, covers == 0, operation == nil else {
+            return "\(state.rawValue), \(hashing) unhashed, \(covers) without a cover, \(operation ?? "idle")"
+        }
+        return "done"
     }
 }
 
@@ -79,10 +98,14 @@ struct SpeedRoot<Content: View>: View {
             let container = MyApp.sharedModelContainer
             let present = try container.mainContext.fetchCount(FetchDescriptor<SavedWork>())
             guard present == 0 else {
-                SpeedRun.finish(writing: Data("The store already holds \(present) works\n".utf8), named: "seed-failed.txt")
+                SpeedRun.finish(
+                    writing: Data("The store already holds \(present) works\n".utf8), named: "seed-failed.txt"
+                )
             }
             let started = SpeedMonitor.now()
             try await SpeedLibrary.seed(works: SpeedRun.works, in: container) { progress = $0 }
+            // The rows are written as the app's one-time upgrade leaves them (see SpeedLibrary), so it is done.
+            PersistenceStatusStore.setState(.completed)
             let seconds = Int((SpeedMonitor.now() - started) / 1_000)
             SpeedRun.finish(writing: Data("\(SpeedRun.works) works in \(seconds) s\n".utf8), named: "seeded.txt")
         } catch {
@@ -91,7 +114,7 @@ struct SpeedRoot<Content: View>: View {
     }
 
     private func check() {
-        let text = (try? SpeedCheck.fingerprint(of: MyApp.sharedModelContainer)) ?? "The store could not be read\n"
+        let text = (try? SpeedCheck.fingerprint(of: MyApp.sharedModelContainer)) ?? "unreadable\n"
         SpeedRun.finish(writing: Data(text.utf8), named: "check.txt")
     }
 }
@@ -137,13 +160,28 @@ private enum SpeedCheck {
         }
         lines.append("collections \(shelves.count) \(hash(shelves))")
         let marks = try context.fetch(FetchDescriptor<ReadingAnnotation>(sortBy: [SortDescriptor(\.id)])).map {
-            "\($0.id) \($0.selectedText) \($0.note)"
+            "\($0.id) \($0.work?.id.uuidString ?? "no work") \($0.selectedText) \($0.note) \($0.locatorString)"
         }
         lines.append("highlights \(marks.count) \(hash(marks))")
         let tags = try context.fetchCount(FetchDescriptor<Tag>())
         let searches = try context.fetchCount(FetchDescriptor<SavedSearch>())
         let removals = try context.fetchCount(FetchDescriptor<SyncTombstone>())
         lines.append("tags \(tags), searches \(searches), removals \(removals)")
+        let others = try [
+            context.fetchCount(FetchDescriptor<Bookmark>()), context.fetchCount(FetchDescriptor<FollowedTag>()),
+            context.fetchCount(FetchDescriptor<TagAlias>()), context.fetchCount(FetchDescriptor<SavedSeries>()),
+            context.fetchCount(FetchDescriptor<ReadingFavorite>()),
+            context.fetchCount(FetchDescriptor<QueueSavedSearchLink>()),
+            context.fetchCount(FetchDescriptor<FandomReadWatermark>()),
+            context.fetchCount(FetchDescriptor<ChapterUpdateEvent>()),
+            context.fetchCount(FetchDescriptor<OwnAO3ActionEvent>())
+        ]
+        lines.append("other tables \(others.map(String.init).joined(separator: " "))")
+        let files = try FileManager.default.contentsOfDirectory(
+            at: Storage.worksDirectory, includingPropertiesForKeys: [.fileSizeKey]
+        )
+        let bytes = files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        lines.append("files \(files.count), \(bytes) bytes")
         return lines.joined(separator: "\n") + "\n"
     }
 

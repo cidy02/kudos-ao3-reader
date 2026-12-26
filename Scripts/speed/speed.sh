@@ -155,9 +155,9 @@ library() {
   say "making a library of $WORKS works"
   launch 3600 seeded.txt -KudosSpeed seed -KudosSpeedWorks "$WORKS" || die "seeding took over an hour"
   say "$(cat "$DATA/Documents/speed/seeded.txt"), $(du -sh "$DATA" | cut -f1)"
-  # Twice: the app hashes and counts a limited number of books at each launch.
-  launch 600 prepared.txt -KudosSpeed prepare || die "the first launch never settled"
-  launch 600 prepared.txt -KudosSpeed prepare || die "the second launch never settled"
+  # Twice, so that whatever the first launch left for the next one is over too.
+  launch 900 prepared.txt -KudosSpeed prepare || die "the first launch never settled"
+  launch 900 prepared.txt -KudosSpeed prepare || die "the second launch never settled"
   find_data
   mkdir -p "$KEPT"
   rsync -a --delete "${DATA:?}/" "${KEPT:?}/"
@@ -185,9 +185,12 @@ one_run() {
   before="$(load)"
   if ! launch 900 times.json -KudosSpeed tour -KudosSpeedLabel "$name" -KudosSpeedPictures YES \
       ${KUDOS_SPEED_ONLY:+-KudosSpeedOnly "$KUDOS_SPEED_ONLY"}; then
-    say "  $name round $round: no result in 15 minutes (crash or hang)"; return 0
+    say "  $name round $round: no result (crash or hang)"; return 0
   fi
   cp "$DATA/Documents/speed/"* "$dir/"
+  # Leave the app the way a person does. What it saves then is its own doing, and the next lines check it.
+  xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null 2>&1 || true
+  sleep 6; quit_app
   printf '%s %s\n' "$before" "$(load)" > "$dir/load.txt"
   if launch 300 check.txt -KudosSpeed check; then cp "$DATA/Documents/speed/check.txt" "$dir/"; fi
 }
@@ -208,7 +211,8 @@ runs() {
     done
   done
   for name in "${names[@]}"; do cp "$HOME_DIR/builds/${name%-again}/commit.txt" "$out/$name/" 2>/dev/null || true; done
-  python3 "$HARNESS/Scripts/speed/compare.py" "$out" "${names[@]}" | tee "$out/summary.txt"
+  echo "$rounds" > "$out/rounds.txt"
+  python3 "$HARNESS/Scripts/speed/compare.py" "$out" "${names[@]}" | tee "$out/summary.txt" || say "  not every build could be judged; see above"
 }
 
 # ---- recording ---------------------------------------------------------------------------------------

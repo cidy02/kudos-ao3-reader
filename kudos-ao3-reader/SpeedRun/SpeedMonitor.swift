@@ -74,21 +74,27 @@ nonisolated final class SpeedMonitor: @unchecked Sendable {
         }
     }
 
-    /// Waits until no stretch of `stall` ms or more has run for `quiet` ms, at least `window` ms after
-    /// `start`. Polls away from the main thread, so waiting adds no main-thread work. Returns the time it
-    /// stopped at, and false if `cap` ran out first.
+    /// Waits until, for `quiet` ms, no stretch of `stall` ms or more has run and the whole process has used less
+    /// than a quarter of one core, at least `window` ms after `start`. The second half matters: a step whose work
+    /// moved to the background isn't over until that work has landed on screen. Polls away from the main thread,
+    /// so waiting adds no main-thread work. Returns the time it stopped at, and false if `cap` ran out first.
     @concurrent
     func settled(
         since start: Double, window: Double, stall: Double = 50, quiet: Double = 700, cap: Double = 90_000
     ) async -> (end: Double, quiet: Bool) {
+        var used: [(time: Double, cpu: Double)] = []
         while true {
             try? await Task.sleep(for: .milliseconds(20))
             let time = Self.now()
+            used.append((time, Self.processCPU()))
+            while used.count > 2, time - used[1].time >= quiet { used.removeFirst() }
+            let isBusyElsewhere = time - start < 20_000
+                && (time - used[0].time < quiet || used[used.count - 1].cpu - used[0].cpu > quiet / 4)
             let lastStall = state.withLock { state -> Double in
                 if let since = state.busySince, time - since >= stall { return time }
                 return state.busy.last { $0.end > start && $0.length >= stall }?.end ?? start
             }
-            if time - start >= window, time - lastStall >= quiet { return (time, true) }
+            if time - start >= window, time - lastStall >= quiet, !isBusyElsewhere { return (time, true) }
             if time - start >= cap { return (time, false) }
         }
     }

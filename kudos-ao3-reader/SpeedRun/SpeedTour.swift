@@ -19,6 +19,9 @@ final class SpeedTour {
         /// How long until the app could answer again: the end of the last main-thread stall of 50 ms or more
         /// that followed the action. 0 when nothing stalled.
         var wait = 0.0
+        /// How long until the last stretch of 8 ms or more, a frame's worth, had run. Work cut into small slices,
+        /// or landing late from the background behind a placeholder, still counts here.
+        var done = 0.0
         /// The longest single stretch in which the main thread could not answer.
         var longest = 0.0
         /// Main-thread time beyond 50 ms per stretch, added up.
@@ -50,6 +53,7 @@ final class SpeedTour {
         let heat: Int
         let refreshRate: Int
         let started: Date
+        let upkeep: String
         let homeAppeared: Double
         let peakMemory: Double
         let steps: [Step]
@@ -63,6 +67,8 @@ final class SpeedTour {
     private var homeAppeared = 0.0
     private var hasStarted = false
     private var pictures = 0
+    /// What taking the pictures cost, to leave it out of the totals.
+    private var pictureCPU = (main: 0.0, all: 0.0)
 
     /// Called by every tab's root when it appears.
     func attach(tab: AppTab, path: Binding<NavigationPath>, router: AppRouter, context: ModelContext) {
@@ -89,9 +95,15 @@ final class SpeedTour {
             router?.selection = tab
             await pause(tab == .browse ? 25 : 6)
         }
-        for _ in 0..<240 where PersistenceOperationGate.active != nil { await pause(1) }
-        await pause(5)
-        try? context?.save()
+        // Nothing left to catch up on, five seconds in a row.
+        guard let context else { return }
+        var calm = 0
+        while calm < 5 {
+            await pause(1)
+            calm = SpeedRun.upkeep(in: context) == "done" ? calm + 1 : 0
+            SpeedRun.write(Data("\(SpeedRun.upkeep(in: context))\n".utf8), named: "preparing.txt")
+        }
+        try? context.save()
         await pause(2)
         SpeedRun.finish(writing: Data("prepared\n".utf8), named: "prepared.txt")
     }
@@ -144,7 +156,8 @@ final class SpeedTour {
         guard wants("detail"), let work = work(SpeedLibrary.detailOrdinal) else { return }
         await go(.library)
         await step("detail-open", window: 1_800) { self.push(LocalWorkDestination.detail(work), on: .library) }
-        // What the card menu's Favorite does (WorkCardActions.toggleFavorite).
+        // A copy of what the card menu's Favorite does (WorkCardActions.toggleFavorite is private). It times what
+        // follows a save: a change to that function itself doesn't show here.
         await step("favorite-tap") {
             work.isFavorite.toggle()
             work.markModified()
@@ -177,7 +190,9 @@ final class SpeedTour {
     private func search() async {
         guard wants("search") else { return }
         await step("search-open", window: 1_800) { self.router?.selection = .search }
-        await type("search-type", "slow burn")
+        // A quick thumb leaves no time to search between letters; a slow one searches after each.
+        await type("search-type", "slow burn", every: 90)
+        await type("search-type-slowly", "found family", every: 320)
         await step("ao3-results", window: 5_000) { self.router?.searchAO3(.freeform, SpeedWords.trope(0)) }
         await scroll("ao3-scroll")
         let page = try? await AO3Client.shared.search(filters: AO3SearchFilters(), page: 3)
@@ -233,6 +248,7 @@ final class SpeedTour {
         let stalls = spans.filter { $0.length >= 50 }
         var step = Step(name: name)
         step.wait = (stalls.last?.end ?? start) - start
+        step.done = (spans.last { $0.length >= 8 }?.end ?? start) - start
         step.longest = spans.map(\.length).max() ?? 0
         step.blocked = stalls.reduce(0) { $0 + $1.length - 50 }
         step.mainCPU = monitor.mainThreadCPU() - cpu.main
@@ -251,7 +267,8 @@ final class SpeedTour {
     }
 
     /// Moves the screen's largest scroll view at a steady 2,400 points a second for 2.5 seconds: down, and
-    /// back up from the end. The position follows the clock, so a slow build is given no less to draw.
+    /// back up from the end. The position follows the clock, so a slow build is given no less to draw. It ends
+    /// at the same place each time, so that pictures can be compared.
     private func scroll(_ name: String, sideways: Bool = false) async {
         guard wants(name) else { return }
         guard let view = Self.scrollView(sideways: sideways) else {
@@ -261,6 +278,7 @@ final class SpeedTour {
         let seconds = 2.5
         var gaps: [Double] = []
         var expected = 1_000.0 / 60
+        var elapsed = seconds
         await step(name) {
             let clock = SpeedFrameClock()
             let origin = sideways ? view.contentOffset.x : view.contentOffset.y
@@ -272,21 +290,23 @@ final class SpeedTour {
                     expected = (link.targetTimestamp - link.timestamp) * 1_000
                     gaps.append((now - last) * 1_000)
                     last = now
-                    guard now - start < seconds else {
-                        clock.stop()
-                        return continuation.resume()
-                    }
                     let length = sideways
                         ? view.contentSize.width - view.bounds.width : view.contentSize.height - view.bounds.height
-                    let travelled = (now - start) * speed
                     let room = max(length - origin, 1)
-                    let lap = travelled.truncatingRemainder(dividingBy: room * 2)
+                    let isOver = now - start >= seconds
+                    let lap = isOver ? min(speed / 4, room)
+                        : ((now - start) * speed).truncatingRemainder(dividingBy: room * 2)
                     let offset = origin + (lap <= room ? lap : room * 2 - lap)
                     view.setContentOffset(
                         sideways ? CGPoint(x: offset, y: view.contentOffset.y)
                             : CGPoint(x: view.contentOffset.x, y: offset),
                         animated: false
                     )
+                    if isOver {
+                        elapsed = now - start
+                        clock.stop()
+                        continuation.resume()
+                    }
                 }
             }
         }
@@ -295,21 +315,22 @@ final class SpeedTour {
         steps[steps.count - 1].frames = real.count
         let late = real.filter { $0 > expected * 1.5 }
         steps[steps.count - 1].lateFrames = late.count
-        steps[steps.count - 1].hitch = late.reduce(0) { $0 + $1 - expected } / seconds
+        steps[steps.count - 1].hitch = late.reduce(0) { $0 + $1 - expected } / elapsed
         steps[steps.count - 1].worstFrame = real.max()
     }
 
-    /// Types a letter every 160 ms, a quick thumb, into the screen's text field. A letter that is still waiting
-    /// for the one before it is late, as it would be for a person.
-    private func type(_ name: String, _ text: String) async {
+    /// Types into the screen's text field, a letter every `gap` ms. A letter that is still waiting for the one
+    /// before it is late, as it would be for a person.
+    private func type(_ name: String, _ text: String, every gap: Double) async {
         guard let field = Self.textField() else { return note(name, "No text field on screen") }
         field.becomeFirstResponder()
+        for _ in field.text ?? "" { field.deleteBackward() }
         await pause(1.2)
         var letters: [Double] = []
         await step(name, window: 2_500) {
             let start = SpeedMonitor.now()
             for (index, letter) in text.enumerated() {
-                let due = start + Double(index) * 160
+                let due = start + Double(index) * gap
                 await self.wait(until: due)
                 field.insertText(String(letter))
                 await SpeedFrameClock.nextFrame()
@@ -410,6 +431,7 @@ final class SpeedTour {
     /// What the screen showed after the step, so an old and a new build can be compared by eye and by pixel.
     private func picture(_ name: String) async {
         guard SpeedRun.takesPictures, let window = Self.window else { return }
+        let before = (monitor.mainThreadCPU(), SpeedMonitor.processCPU())
         await pause(0.4)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -420,10 +442,23 @@ final class SpeedTour {
         pictures += 1
         let number = pictures < 10 ? "0\(pictures)" : "\(pictures)"
         try? image.pngData()?.write(to: SpeedRun.folder.appendingPathComponent("\(number)-\(name).png"))
+        pictureCPU.main += monitor.mainThreadCPU() - before.0
+        pictureCPU.all += SpeedMonitor.processCPU() - before.1
         _ = await monitor.settled(since: SpeedMonitor.now(), window: 300)
     }
 
+    /// The whole launch, so work can't hide between the steps.
+    private func addTotals() {
+        var total = Step(name: "everything")
+        total.mainCPU = monitor.mainThreadCPU() - pictureCPU.main
+        total.allCPU = SpeedMonitor.processCPU() - pictureCPU.all
+        total.memory = SpeedMonitor.memory().peak
+        total.watched = SpeedMonitor.now() - monitor.processStart
+        steps.append(total)
+    }
+
     private func write() async {
+        addTotals()
         let screen = Self.window?.screen
         let report = Report(
             label: SpeedRun.label, works: (try? context?.fetchCount(FetchDescriptor<SavedWork>())) ?? 0,
@@ -431,14 +466,16 @@ final class SpeedTour {
                 ?? UIDevice.current.model,
             system: UIDevice.current.systemVersion, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
             heat: ProcessInfo.processInfo.thermalState.rawValue, refreshRate: screen?.maximumFramesPerSecond ?? 0,
-            started: .now, homeAppeared: homeAppeared, peakMemory: SpeedMonitor.memory().peak, steps: steps
+            started: .now, upkeep: context.map { SpeedRun.upkeep(in: $0) } ?? "unknown",
+            homeAppeared: homeAppeared, peakMemory: SpeedMonitor.memory().peak, steps: steps
         )
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? context?.save()
-        await pause(1)
-        SpeedRun.finish(writing: (try? encoder.encode(report)) ?? Data(), named: "times.json")
+        // The app stays open: speed.sh then leaves it as a person does, by opening another app, and what got saved
+        // is up to Kudos. A recording ends with the app.
+        SpeedRun.write((try? encoder.encode(report)) ?? Data(), named: "times.json")
+        if SpeedRun.marksSteps { exit(0) }
     }
 }
 

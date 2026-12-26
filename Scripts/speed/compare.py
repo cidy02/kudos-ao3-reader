@@ -4,11 +4,14 @@
     compare.py OUT NAME [NAME ...]        reads OUT/NAME/ROUND/times.json, check.txt and the pictures
 
 How a difference earns the words "faster" or "slower":
-  1. The rounds separate: a Mann-Whitney rank test puts the odds of chance under 1 in 100.
-  2. It is bigger than the machine's own wobble. When one commit is built or run under two names, the largest
-     difference between those two is the wobble for that step. Without such a pair the floor is 10% and 15 ms.
-Everything else is printed as "no clear change". Runs whose saved data or pictures differ are listed, because a
-build that does less work also looks quick.
+  1. The rounds separate: a Mann-Whitney rank test puts the odds of chance under 1 in 100. That takes 5 rounds.
+  2. It is at least 10%, and at least what a person or the battery could notice (FIGURES has the smallest step).
+  3. It is half as big again as the machine's own wobble: the difference between two runs of one build under two
+     names, when there is such a pair.
+Everything else is printed as "no clear change".
+
+No figure is judged for a build that lost a round, was still catching up on upkeep, saved something else, or did
+something else in a step than the baseline: a build that does less work also looks quick. The exit code is 2 then.
 """
 import json
 import math
@@ -20,15 +23,16 @@ from itertools import combinations
 from pathlib import Path
 
 FIGURES = [
-    ("wait", "answers again after", "ms"),
-    ("longest", "longest freeze", "ms"),
-    ("mainCPU", "main thread work", "ms"),
-    ("allCPU", "all threads' work", "ms"),
-    ("hitch", "late frames", "ms/s"),
-    ("letterWorst", "slowest letter", "ms"),
-    ("memory", "memory", "MB"),
+    ("done", "finished after", "ms", 15),
+    ("wait", "answers again after", "ms", 15),
+    ("longest", "longest freeze", "ms", 15),
+    ("mainCPU", "main thread work", "ms", 15),
+    ("allCPU", "all threads' work", "ms", 15),
+    ("hitch", "late frames", "ms/s", 3),
+    ("letterWorst", "slowest letter", "ms", 15),
+    ("memory", "memory", "MB", 10),
 ]
-FLOOR_SHARE, FLOOR_MS = 0.10, 15.0
+FLOOR_SHARE, ENOUGH_ROUNDS = 0.10, 5
 
 
 def load(out, name):
@@ -131,6 +135,37 @@ def picture_change(one, two):
     return 100 * changed / (width * height)
 
 
+def saved(run):
+    file = run["folder"] / "check.txt"
+    text = file.read_text() if file.is_file() else ""
+    return None if not text or text.startswith("unreadable") else text
+
+
+def check(builds, name, base, planned):
+    """Why this build's figures can't be judged; empty when they can."""
+    runs, found = builds[name], []
+    if len(runs) < planned:
+        found.append(f"{planned - len(runs)} of {planned} rounds gave no result")
+    behind = {run.get("upkeep") for run in runs} - {"done"}
+    if behind:
+        found.append(f"runs were still catching up ({', '.join(map(str, behind))})")
+    texts = [saved(run) for run in runs]
+    if None in texts:
+        found.append(f"what was saved is unknown after {texts.count(None)} rounds")
+    known = [text for run in builds[base] if (text := saved(run))]
+    usual = max(known, key=known.count) if known else ""
+    for text in {text for text in texts if text and text != usual}:
+        odd = [f"{a!r}, usually {b!r}" for a, b in zip(text.splitlines(), usual.splitlines()) if a != b]
+        found.append(f"saved something else in {texts.count(text)} rounds: {(odd or ['(length)'])[0]}")
+    notes = {step["name"]: step.get("note") for step in builds[base][0]["steps"]}
+    other = {f"{step['name']} ({step.get('note')})" for run in runs for step in run["steps"]
+             if step.get("note") != notes.get(step["name"], "new step")}
+    other |= {f"{name} is missing" for name in notes for run in runs if name not in run["byStep"]}
+    if other:
+        found.append("steps went differently: " + ", ".join(sorted(other)))
+    return found
+
+
 def main():
     out, names = Path(sys.argv[1]), sys.argv[2:]
     builds = {name: load(out, name) for name in names}
@@ -146,11 +181,14 @@ def main():
         print(f"  {name}: {commits[name][:9]}, {len(builds[name])} finished runs")
     steps = [step["name"] for step in first["steps"]]
 
+    planned = int((out / "rounds.txt").read_text()) if (out / "rounds.txt").is_file() else max(map(len, builds.values()))
+    faults = {name: check(builds, name, base, planned) for name in names}
+
     twins = [(a, b) for a, b in combinations(names, 2) if commits[a] == commits[b]]
     wobble = {}
     for a, b in twins:
         for step in steps:
-            for key, _, _ in FIGURES:
+            for key, _, _, _ in FIGURES:
                 x, y = values(builds[a], step, key), values(builds[b], step, key)
                 if x and y:
                     gap = abs(statistics.median(x) - statistics.median(y))
@@ -159,14 +197,16 @@ def main():
     rows = []
     for name in names[1:]:
         for step in steps:
-            for key, title, unit in FIGURES:
+            for key, title, unit, least in FIGURES:
                 old, new = values(builds[base], step, key), values(builds[name], step, key)
                 if not old or not new:
                     continue
                 before, after = statistics.median(old), statistics.median(new)
                 gap, odds = after - before, rank_odds(old, new)
-                floor = max(wobble[step, key] * 1.5, FLOOR_MS / 3) if (step, key) in wobble \
-                    else max(FLOOR_MS, before * FLOOR_SHARE)
+                floor = max(least, before * FLOOR_SHARE)
+                is_twin = commits[name] == commits[base]
+                if (step, key) in wobble and not is_twin:
+                    floor = max(floor, wobble[step, key] * 1.5)
                 real = odds < 0.01 and abs(gap) > floor
                 rows.append(dict(
                     build=name, step=step, figure=key, unit=unit, title=title, before=round(before, 1),
@@ -176,54 +216,51 @@ def main():
     (out / "comparison.json").write_text(json.dumps(rows, indent=1))
 
     print("\nBaseline, median of its runs (lowest-highest)")
-    print(f"{'step':<20}{'answers again':>22}{'longest freeze':>22}{'main work':>22}{'late frames/s':>18}")
+    print(f"{'step':<20}{'finished':>22}{'answers again':>22}{'longest freeze':>22}{'main work':>22}{'late frames/s':>18}")
     for step in steps:
         cells = []
-        for key, width in (("wait", 22), ("longest", 22), ("mainCPU", 22), ("hitch", 18)):
+        for key, width in (("done", 22), ("wait", 22), ("longest", 22), ("mainCPU", 22), ("hitch", 18)):
             got = values(builds[base], step, key)
             text = f"{statistics.median(got):.0f} ({min(got):.0f}-{max(got):.0f})" if got else "-"
             cells.append(text.rjust(width))
         print(f"{step:<20}{''.join(cells)}")
 
+    if planned < ENOUGH_ROUNDS:
+        print(f"\n{planned} rounds are too few to tell a change from chance; it takes {ENOUGH_ROUNDS}.")
     for name in names[1:]:
-        print(f"\n{name} against {base}")
+        print(f"\n{name} against {base}" + (", the same commit: any difference here is chance"
+                                           if commits[name] == commits[base] else ""))
+        if faults[name] or faults[base]:
+            print("  NOT JUDGED: " + "; ".join(faults[name] + [f"{base}: {fault}" for fault in faults[base]]))
         shown = [row for row in rows if row["build"] == name and row["verdict"] != "no clear change"]
         for row in shown:
             share = 100 * (row["after"] / row["before"] - 1) if row["before"] else float("inf")
-            print(f"  {row['verdict']:<7}{row['step']:<20}{row['title']:<22}"
+            word = "(" + row["verdict"] + ")" if faults[name] or faults[base] else row["verdict"]
+            print(f"  {word:<9}{row['step']:<20}{row['title']:<22}"
                   f"{row['before']:>9.0f} -> {row['after']:.0f} {row['unit']} ({share:+.0f}%)")
         total = sum(row["build"] == name for row in rows)
         print(f"  {total - len(shown)} of {total} figures: no clear change")
 
     print("\nThe work itself")
-    lines = {}
-    for name in names:
-        for run in builds[name]:
-            file = run["folder"] / "check.txt"
-            text = file.read_text() if file.is_file() else "missing\n"
-            lines.setdefault(text, []).append(f"{name}/{run['folder'].name}")
-    if len(lines) == 1:
-        print("  saved data: identical after every run")
-    else:
-        common = max(lines, key=lambda text: len(lines[text]))
-        print(f"  saved data: {len(lines)} different results")
-        for text, who in lines.items():
-            if text != common:
-                odd = [a for a, b in zip(text.splitlines(), common.splitlines()) if a != b] or ["(length)"]
-                print(f"    {', '.join(who[:6])}: {odd[0]}")
+    if not any(faults.values()):
+        print("  saved data: identical after every run; every step did the same")
     skipped = {(name, step["name"], step["note"]) for name in names for run in builds[name]
                for step in run["steps"] if not step["settled"]}
     for name, step, note in sorted(skipped, key=str):
         print(f"  not measured: {name} {step}: {note or 'still busy after 90 s'}")
     for name in names[1:]:
         changes = []
-        if builds[name]:
+        if not builds[name] or not any(first["folder"].glob("*.png")):
+            changes.append("(none taken)")
+        else:
             for picture in sorted(first["folder"].glob("*.png")):
                 other = builds[name][0]["folder"] / picture.name
                 share = picture_change(picture, other) if other.is_file() else 100.0
                 if share > 0.5:
                     changes.append(f"{picture.stem} {share:.1f}%")
         print(f"  pictures, {name}: " + ("all the same" if not changes else "differ in " + ", ".join(changes)))
+    if any(faults.values()):
+        sys.exit(2)
 
 
 if __name__ == "__main__":

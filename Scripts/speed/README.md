@@ -10,13 +10,15 @@ it reads the main run loop, so any stretch in which the app could not answer a t
 
 | Figure | Meaning |
 |---|---|
+| finished after | From the action to the end of the last frame's worth of work (8 ms), late arrivals included |
 | answers again after | From the action to the end of the last freeze of 50 ms or more |
 | longest freeze | The longest single stretch without an answer |
 | main thread work | CPU time of the main thread. The steadiest figure on a computer that does other things too |
 | all threads' work | CPU time of every thread, so work moved to the background still shows |
 | late frames | While scrolling, milliseconds late per second. Apple calls over 10 critical |
 
-Not measured: the system's own render process, the delay before a touch reaches the app, and AO3's answer times.
+Not measured: the system's own render process, the web view's process that draws book pages, the delay before a touch
+reaches the app, AO3's answer times, and the app's check for updated works (seeded works aren't due for one).
 
 ## Rules that keep it honest
 
@@ -24,7 +26,10 @@ Not measured: the system's own render process, the delay before a touch reaches 
 - Every run starts a new process on a byte-for-byte copy of one kept library. The files are in the disk cache.
 - Builds take turns, and the order changes each round. `NAME-again` runs one build under a second name: a difference
   smaller than the one between those two is chance, and `compare.py` says "no clear change".
-- `compare.py` also compares what was saved and what the screens showed. A build that skips work is quick too.
+- `compare.py` also compares what was saved, what each step did and what the screens showed, and judges no build that
+  differs. A build that skips work is quick too. The app is left as a person leaves it, so saving is its own doing.
+- A change needs 5 rounds or more, and has to be at least 10%.
+- The library starts with nothing to catch up on, and a run that finds upkeep to do isn't used.
 - A gain counts once its function shrinks in the recording, and once taking the change out brings the slowness back.
 - A simulator runs at the Mac's speed. It ranks the work; how it feels on a phone needs a phone.
 
