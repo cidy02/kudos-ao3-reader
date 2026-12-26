@@ -311,3 +311,12 @@ FIX; the reviewer's two-line reorder applied. P3s are rows A-F26 to A-F28.
 
 Combined run 51834421972 on 43b48ac8: **both jobs passed with no test failures**, lint 0 errors,
 release built.
+
+## Thirteenth batch: READ-18, WORK-16, HTML-1 (iOS work since the audit)
+
+READ-18 (iOS's native end card) FIX: going forward from the card could skip a chapter's unlisted
+files, and changing whether end notes are hidden reopened the book at the wrong page. Both are iOS
+bugs too; Android fixed them and wrote them up for iOS in the note. Then LAND. WORK-16 (Work Detail
+skeleton handoff) LAND. HTML-1 (HTML download guard, sanitiser and parser, wired into nothing) LAND,
+with two memory limits recorded as conditions before anything calls it. P3s are rows A-F29 to A-F31.
+One clean auto-merge in `ReaderScreen.kt`.

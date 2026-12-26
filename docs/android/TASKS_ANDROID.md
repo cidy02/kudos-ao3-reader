@@ -91,9 +91,9 @@ note and merge hunks (before 2026-12-20); **adv** means an independent adversari
 | A-060 | TEST-FLAKES-3 AO3ResultsParityComposeTest closed database | `claude/android-parity-test-flakes-3` | green (51697793108) | adv r1 FIX (P2) → reviewer's fix applied | 2 | ✅ |
 | A-061 | PRES-1 Disabled EPUB download is not a deleted work (iOS T-684, live bug) | `claude/android-parity-pres-1` | main job green (51828565654) | adv r1 FIX (P2) → r2 LAND | 3 | ✅ |
 | A-062 | DATA-16 Folder Sync keeps files it doesn't know (iOS T-685) | `claude/android-parity-data-16` | green (51821502247) | adv r1 LAND + P2 fixed → r2 LAND | 3 | ✅ |
-| A-063 | READ-18 One native end card after an extra swipe (iOS T-END1, T-END3, T-687, T-688) | — | — | — | 3 | ⏳ |
-| A-064 | WORK-16 Skeleton handoff on Work Detail (iOS T-SKEL, T-689) | — | — | — | 3 | ⏳ |
-| A-065 | HTML-1 HTML library guard, sanitiser and parser (iOS T-673, T-675, T-676) | — | — | — | 3 | ⏳ |
+| A-063 | READ-18 One native end card after an extra swipe (iOS T-END1, T-END3, T-687, T-688) | `claude/android-parity-read-18` | green (52008813480) | adv r1 FIX (2 P2) → r2 LAND | 3 | ✅ |
+| A-064 | WORK-16 Skeleton handoff on Work Detail (iOS T-SKEL, T-689) | `claude/android-parity-work-16` | green but flaky-list (51998606128) | adv r1 LAND (5 P3) | 3 | ✅ |
+| A-065 | HTML-1 HTML library guard, sanitiser and parser (iOS T-673, T-675, T-676) | `claude/android-parity-html-1` | green (51999593976) | adv r1 LAND (3 P2 as conditions, 4 P3) | 3 | ✅ |
 
 Kokoro (KOKORO-G2P, KOKORO-ENGINE, KOKORO-JOIN) lives on `claude/android-parity-kokoro`, outside
 the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
@@ -135,6 +135,9 @@ the waves; its voice pack release is held (owner, 2026-12-20: "Not yet").
 | A-F26 | TEST-FLAKES-3 | `FandomWorksScreen.kt` and `AuthorWorksScreen.kt` call `observeSavedWorks()` without `remember`, so every recomposition re-runs the whole-library query (the production cause behind the flake). |
 | A-F27 | PRES-1 | Backup and sync merge OR `ao3Unavailable` on both platforms, so a stale device re-flags a healed work (iOS too); sign-in redirect stays inconclusive (owner's call); AO3_NETWORKING_POLICY 404 row now only true for work pages (shared doc); a signed-in read queued just before a sign-out can still go out (older, A17-3 pattern). |
 | A-F28 | DATA-16 | Once iOS writes a v9 manifest, this build refuses every sync: plan Android v9 reading next to iOS T-681; DATA_AND_PERSISTENCE_INVARIANTS line 62 describes iOS's two-run chain only (shared doc); iOS has the same recovery prune chain. |
+| A-F29 | READ-18 r2 | Turning the hide on while an end note is on screen reopens at the chapter's start (use the text position only when the hide turns off); a revealed mature work shows its end note twice (page and card, owner call); Android's chapter-end rule differs from iOS's after unlisted files until iOS adopts the fix; selection counter can stick; saved positions from the other layout restore by progression; the tab is gone after a background under Hide Mature; links into a hidden note go nowhere; regular position bar's new layout waits on a T-627 port. |
+| A-F30 | WORK-16 | Work Detail handoff test closes Room without draining its executor (flake risk); a no-waiting-line check can't fail; skeleton fill ignores Increase Contrast without a provider; stale Opening-work text; TalkBack node built every frame; an older hang when the session changes mid-read now shows as the skeleton. |
+| A-F31 | HTML-1 | Conditions before the first caller: a long href or rel attribute can run the heap out of memory (walk segments without a list, or cap lengths); sanitise plus prepare needs about six times the file size (stream, or an Android cap refused as TooLarge); chapter text may differ from iOS for del, ins, s, br and carriage returns (ask iOS to pin one chapter). Also: guard comment search is quadratic (iOS too); EPUB check writes a second copy; unused code ships in release; the maintenance fixture is otwarchive's own file (GPL-2.0-or-later) with no notice line (iOS too). |
 | A-F08 | Docs | `docs/KUDOSBACKUP_FORMAT.md` and `docs/SYNC_OPERATION_MATRIX.md` rows 37, 42–46 are out of date (shared docs). |
 
 ## Owner questions open

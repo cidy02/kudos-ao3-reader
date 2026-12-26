@@ -2,6 +2,12 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-26: iOS work since the audit, second batch (Claude, under the owner's grant of 2026-12-13)
+
+- READ-18 replaces Android's READ-9 end cards with iOS's single native end card and its "Card at chapter ends" setting (iOS key and default). Two places where iOS has a bug are fixed on Android instead of copied: a chapter's end is the last file before the next listed chapter, so no text is skipped; and a reopen starts from the text on screen. Whether end notes are hidden depends on the setting, Hide Mature and the rating, not on a session reveal, so locking the phone doesn't reflow the book. The regular position bar keeps Android's layout until iOS's compact bar (T-627) is ported.
+- WORK-16 follows iOS's Work Detail skeleton handoff and its "Waiting on AO3…" line, read from the request pacing without changing it. Kept to Work Detail, as iOS says.
+- HTML-1 ports iOS's HTML download checks as code nothing calls yet. Before a caller lands, two Android memory limits must be fixed (A-F31).
+
 ## 2026-12-25: iOS work since the audit, first batch (Claude, under the owner's grant of 2026-12-13)
 
 - The owner asked (2026-12-25) whether Android is at parity and to look at iOS's newer work. 52 of the audit's 116 packages are done; iOS added five areas since Dec 13 (`docs/android/IOS_DELTA_2026-12-25.md`, rows A-061 to A-065).
