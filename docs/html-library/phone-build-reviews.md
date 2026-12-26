@@ -1254,6 +1254,21 @@ short last chapter finished the work on sight.
 Left (P2): a restore that overlaps a chapter change can jump back later; a held linked open
 doesn't stamp when it was read; the macOS reader; a cancel notice with only failures.
 
+## Round 31 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 30 | 0 | 0 | 5 |
+| Adversary's first day on the phone (Work Details, shelves, runs, opens) | 0 | 0 | 3 |
+
+No build error and no serious issue. One small fix in 91c14c6 (an open whose download stopped
+by itself). Rounds paused here for the code audit.
+
+Still open (P2): a past-due deletion date put back on a work returned to Recently Deleted;
+series copies before orphaning fail for restricted works with a plain message; an empty
+accessory bar after Cancel during a 429 wait; Retry shown for Want to Read with Keep offline
+off; plus the earlier P2 lists above and the macOS HTML reader.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
