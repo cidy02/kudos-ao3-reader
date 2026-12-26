@@ -1269,6 +1269,26 @@ series copies before orphaning fail for restricted works with a plain message; a
 accessory bar after Cancel during a 429 wait; Retry shown for Want to Read with Keep offline
 off; plus the earlier P2 lists above and the macOS HTML reader.
 
+## Round 32 (2026-12-26)
+
+Started from the Mac's notes on merging every branch for the code audit.
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| The audit merge's notes | 1 (wait to Int) | 1 (file path shown) | 1 (gate) |
+| Compile check of the fixes | 0 | 0 | 2 |
+| Crashes and traps across the branch | 1 (sweep force unwrap) | 0 | 0 |
+
+Fixed in c0c14d7 and eead463: a huge, infinite or non-numeric Retry-After trapped converting to
+Int in the rate-limit message and the queue line (test added); a failed HTML write showed
+the system's text with file paths; the availability sweep crashed on a work deleted for
+good mid-run. `docs/html-library/before-landing.md` says what has to be true before the
+gate lands as true.
+
+The merge dropped `install`'s `seedingFromChapters`: a first HTML copy from an Update then
+opens at the end of the EPUB's last chapter instead of the top of the first new one. No
+place is lost; it costs one Next tap.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
