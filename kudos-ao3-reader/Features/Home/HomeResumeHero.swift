@@ -353,6 +353,11 @@ struct HomeResumeHero: View {
         }
     }
 
+    /// Home's top card and Up next both say Start once Clear Reading Positions leaves no place.
+    static func primaryLabel(for work: SavedWork) -> String {
+        QueueUpNextAction.title(for: work)
+    }
+
     @ViewBuilder
     private var readerLinkedCard: some View {
         if variant == .home {
@@ -370,7 +375,7 @@ struct HomeResumeHero: View {
             model: ResumeCardModel(work: work),
             localWork: work,
             variant: variant,
-            primaryLabel: variant == .next ? QueueUpNextAction.title(for: work) : "Resume",
+            primaryLabel: Self.primaryLabel(for: work),
             isBusy: false,
             isInteractive: interactive,
             showsContent: showsContent,

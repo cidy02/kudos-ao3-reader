@@ -1907,9 +1907,7 @@ struct HomeQueueRow: View {
             emptyUpNextLabel: emptyLabel,
             leftCount: visibleWorks.count { !$0.isFinished },
             queueProgress: ReadingQueueFacts.progress(of: visibleWorks.map(\.readingState)),
-            queueFills: visibleWorks.map {
-                ReadingQueueFacts.segmentFill(state: $0.readingState, progress: $0.readingProgress)
-            }
+            queueFills: visibleWorks.map { ReadingQueueFacts.segmentFill(for: $0) }
         )
     }
 

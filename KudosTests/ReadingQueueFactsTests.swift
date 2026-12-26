@@ -139,6 +139,32 @@ struct ReadingQueueFactsTests {
         #expect(ReadingQueueFacts.segmentFill(state: .freedHistory, progress: nil) == 0)
     }
 
+    /// Clear Reading Positions keeps `lastReadDate`, so a cleared 2/3 work is still `.inProgress`.
+    /// Its queue-bar segment filled 33% and its minutes left counted a third as read.
+    @Test func clearedWorkFillsNoSegmentAndCountsAllItsTimeLeft() throws {
+        let context = try makeContext()
+        let cleared = work(in: context, title: "Cleared")
+        cleared.hasEPUB = true
+        cleared.chapters = "2/3"
+        cleared.wordCount = 6_000 // 30 min at 200 wpm
+        cleared.lastReadDate = Date()
+        #expect(cleared.readingState == .inProgress)
+        #expect(cleared.readingProgress != nil)
+        #expect(ReadingQueueFacts.segmentFill(for: cleared) == 0)
+        #expect(ReadingQueueFacts.unreadShare(for: cleared) == 1)
+        #expect(ReadingQueueFacts.minutesLeft(for: cleared) == 30)
+
+        // A real saved place keeps its fill and its share read.
+        cleared.readiumLocator = #"{"href":"c1.xhtml","locations":{"totalProgression":0.5}}"#
+        #expect(ReadingQueueFacts.segmentFill(for: cleared) == 0.5)
+        #expect(ReadingQueueFacts.unreadShare(for: cleared) == 0.5)
+        #expect(ReadingQueueFacts.minutesLeft(for: cleared) == 15)
+        // A place with no measurable progress keeps the old 45% cue.
+        cleared.chapters = ""
+        cleared.readiumLocator = #"{"href":"c1.xhtml"}"#
+        #expect(ReadingQueueFacts.segmentFill(for: cleared) == 0.45)
+    }
+
     @Test func stripBucketsSumToTheQueueWithFreedCopiesAsUnread() {
         let progress = ReadingQueueFacts.progress(of: [.finished, .finished, .inProgress, .unread, .freedHistory])
         #expect(progress == ReadingQueueFacts.Progress(finished: 2, inProgress: 1, unread: 2))

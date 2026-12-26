@@ -566,6 +566,7 @@ struct ChapterBarsTests {
         #expect(WorkDetailPresentation.continuesReading(work))
         #expect(WorkDetailPresentation.resumeProgress(work) != nil)
         #expect(QueueUpNextAction.title(for: work) == "Resume")
+        #expect(HomeResumeHero.primaryLabel(for: work) == "Resume")
 
         // What Clear Reading Positions leaves: the last-opened date alone.
         work.readiumLocator = ""
@@ -581,6 +582,8 @@ struct ChapterBarsTests {
         ).title == "Read")
         #expect(WorkDetailPresentation.resumeProgress(work) == nil)
         #expect(QueueUpNextAction.title(for: work) == "Start")
+        // Home's top card hardcoded "Resume" for the `.home` variant.
+        #expect(HomeResumeHero.primaryLabel(for: work) == "Start")
 
         // A finished work never says Continue Reading.
         work.lastSpineIndex = 1

@@ -51,7 +51,7 @@ enum ReadingQueueFacts {
             uncovered.isEmpty ? nil : ReadingQueueFacts.progressLegend(progress)
         }
         var segmentFills: [Double] {
-            uncovered.map { ReadingQueueFacts.segmentFill(state: $0.readingState, progress: $0.readingProgress) }
+            uncovered.map { ReadingQueueFacts.segmentFill(for: $0) }
         }
 
         init(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode) {
@@ -146,12 +146,12 @@ enum ReadingQueueFacts {
         return Double(wordCount) / wordsPerMinute
     }
 
-    /// Unread share of a work (`0` when finished, `1` before reading starts,
-    /// `1 - clampedProgress` once reading has started).
+    /// Unread share of a work (`0` when finished, `1` while no reader holds a place,
+    /// as after Clear Reading Positions, `1 - clampedProgress` otherwise).
     static func unreadShare(for work: SavedWork) -> Double {
         if work.isFinished { return 0 }
-        guard work.hasStartedReading else { return 1 }
-        let progress = min(max(work.readingProgress ?? 0, 0), 1)
+        guard work.hasReadingPosition else { return 1 }
+        let progress = min(max(work.startedReadingProgress ?? 0, 0), 1)
         return max(0, 1 - progress)
     }
 
@@ -217,6 +217,11 @@ enum ReadingQueueFacts {
         case .inProgress: min(max(progress ?? 0.45, 0), 1)
         case .unread, .freedHistory: 0
         }
+    }
+
+    /// A cleared work is still `.inProgress` but holds no place (`hasReadingPosition`), so it fills nothing.
+    static func segmentFill(for work: SavedWork) -> Double {
+        segmentFill(state: work.readingState, progress: work.hasReadingPosition ? work.readingProgress : 0)
     }
 
     /// Spec 1b's "next up 3": the 1-based place of the first work not yet
