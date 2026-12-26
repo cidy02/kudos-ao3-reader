@@ -14,12 +14,12 @@ enum SearchLoading {
     /// list that owns the pull stays through it: building the skeleton in its
     /// place would end the pull, and cancel the refresh with it.
     static func firstPage(
-        _ phase: SearchView.Phase, hasResults: Bool, refreshKept: LoadingHandoffPhase? = nil
+        _ phase: SearchView.Phase, hasResults: Bool, refreshKept: SearchView.Phase? = nil
     ) -> LoadingHandoffPhase {
         if hasResults { return .loaded }
         switch phase {
         case .idle: return .loading
-        case .loading: return refreshKept ?? .loading
+        case .loading: return refreshKept.map { firstPage($0, hasResults: false) } ?? .loading
         case .loaded: return .empty
         case .failed: return .failed
         }
@@ -35,6 +35,16 @@ enum SearchLoading {
         return hasError ? .failed : .loaded
     }
 
+    /// What a load cancelled with no newer one behind it puts back. Nil for a
+    /// first load: nothing was on screen before it.
+    static func afterCancel(_ before: SearchView.Phase, hasResults: Bool) -> SearchView.Phase? {
+        if hasResults { return .loaded }
+        switch before {
+        case .loaded, .failed: return before
+        case .idle, .loading: return nil
+        }
+    }
+
     /// The title of the notice above kept results. Nil when the page that failed
     /// comes after them: that one is reported at the end of the list, where the
     /// reader asked for it.
@@ -46,6 +56,11 @@ enum SearchLoading {
 }
 
 extension SearchView {
+    /// The phase on screen. A pull to refresh keeps the one it started from.
+    var shownPhase: Phase {
+        phase == .loading ? refreshKept ?? phase : phase
+    }
+
     var firstPagePhase: LoadingHandoffPhase {
         // Under library matches the list stays anyway: the screen's handoff is loaded.
         SearchLoading.firstPage(

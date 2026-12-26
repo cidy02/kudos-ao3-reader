@@ -84,6 +84,16 @@ struct SkeletonHandoffRowsTests {
         #expect(focused.contentFocused)
     }
 
+    /// A pull to refresh keeps the empty page up, so results land without a loading
+    /// frame between. They are still heard.
+    @Test func resultsStraightAfterTheEmptyPageAreAnnounced() {
+        let model = LoadingHandoffModel(phase: .loading)
+        model.phaseBecame(.empty, waitingOnAO3: false)
+        _ = model.arrive(phase: .empty, sectionName: "Search", resultCount: 0)
+        model.phaseBecame(.loaded, waitingOnAO3: false)
+        #expect(model.arrive(phase: .loaded, sectionName: "Search", resultCount: 3) != nil)
+    }
+
     // MARK: One pulse
 
     @Test func loadsThatOverlapPulseFromOneInstant() {

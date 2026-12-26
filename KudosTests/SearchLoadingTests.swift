@@ -39,9 +39,9 @@ struct SearchLoadingTests {
 
     /// A pull to refresh keeps what was on screen: the list that owns the pull stays.
     @Test func aRefreshKeepsTheFirstPagePhaseAndCountsAsNoOtherPage() {
-        #expect(SearchLoading.firstPage(.loading, hasResults: false, refreshKept: .empty) == .empty)
-        #expect(SearchLoading.firstPage(.loading, hasResults: false, refreshKept: .failed) == .failed)
-        #expect(SearchLoading.firstPage(.idle, hasResults: false, refreshKept: .empty) == .loading)
+        #expect(SearchLoading.firstPage(.loading, hasResults: false, refreshKept: .loaded) == .empty)
+        #expect(SearchLoading.firstPage(.loading, hasResults: false, refreshKept: .failed("No")) == .failed)
+        #expect(SearchLoading.firstPage(.idle, hasResults: false, refreshKept: .loaded) == .loading)
         #expect(SearchLoading.nextPage(
             .loading, hasResults: true, requested: 1, current: 2, hasError: false, refreshing: true
         ) == .loaded)
@@ -73,6 +73,8 @@ struct SearchLoadingTests {
         try await becomes { requests == 3 }
         #expect(screen.phase == .loading)
         #expect(screen.firstPagePhase == .empty)
+        // The "No results" message draws from it, so it stays up too.
+        #expect(screen.shownPhase == .loaded)
         gate.open()
         await refresh.value
         #expect(screen.phase == .loaded)
@@ -109,6 +111,80 @@ struct SearchLoadingTests {
         #expect(screen.results.first?.title == "Second result")
         #expect(screen.refreshFailedTitle == "Couldn't refresh")
         #expect(screen.nextPageError == nil)
+    }
+
+    /// A load cancelled with nothing newer behind it puts back what was on screen.
+    @Test func aCancelledLoadPutsBackThePageBeforeIt() {
+        #expect(SearchLoading.afterCancel(.loading, hasResults: true) == .loaded)
+        #expect(SearchLoading.afterCancel(.loaded, hasResults: false) == .loaded)
+        #expect(SearchLoading.afterCancel(.failed("No"), hasResults: false) == .failed("No"))
+        // A first load had nothing before it.
+        #expect(SearchLoading.afterCancel(.loading, hasResults: false) == nil)
+        #expect(SearchLoading.afterCancel(.idle, hasResults: false) == nil)
+    }
+
+    /// Pulling on a failed search keeps its message, with Try Again, while AO3
+    /// answers. Leaving the tab cancels the refresh and puts the failure back,
+    /// not a blank page.
+    @Test func aTabChangeDuringARefreshOfAFailedSearchPutsTheFailureBack() async throws {
+        let gate = SearchPageGate()
+        let router = AppRouter()
+        var requests = 0
+        let (host, screen) = try await searched(router: router) { _ in
+            requests += 1
+            switch requests {
+            case 1: return Self.page(1, of: 1, title: "First result")
+            case 2: return Self.noResults
+            case 3: throw AO3Error.notFound
+            default:
+                try await gate.wait()
+                return Self.noResults
+            }
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        await screen.refreshCurrentResults()
+        await screen.refreshCurrentResults()
+        try #require(screen.firstPagePhase == .failed)
+        let failure = screen.phase
+
+        Task { await screen.refreshCurrentResults() }
+        try await becomes { requests == 4 }
+        #expect(screen.phase == .loading)
+        #expect(screen.shownPhase == failure)
+
+        router.selection = .home
+        try await becomes { screen.phase != .loading }
+        #expect(screen.phase == failure)
+        #expect(screen.refreshKept == nil)
+        #expect(screen.requestedPage == nil)
+    }
+
+    /// Leaving the tab while page 2 is on its way: its skeleton rows go, and the
+    /// page bar, which waits for no load, works again.
+    @Test func aTabChangeDuringANextPagePutsBackTheResults() async throws {
+        let gate = SearchPageGate()
+        let router = AppRouter()
+        let (host, screen) = try await searched(router: router) { page in
+            if page == 2 { try await gate.wait() }
+            return Self.page(page, of: 2, title: page == 1 ? "First result" : "Second result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        screen.loadPage(2)
+        try #require(screen.nextPagePhase == .loading)
+
+        router.selection = .home
+        try await becomes { screen.phase != .loading }
+        #expect(screen.phase == .loaded)
+        #expect(screen.nextPagePhase == .loaded)
+        #expect(screen.requestedPage == nil)
+        #expect(screen.currentPage == 1)
+        #expect(screen.results.first?.title == "First result")
     }
 
     /// The skeleton is as tall as the row that replaces it, so the row under it stays put.
@@ -334,6 +410,10 @@ struct SearchLoadingTests {
             works: [work],
             currentPage: page, totalPages: total, summary: .init(total: total, scope: nil, range: nil)
         )
+    }
+
+    private static var noResults: AO3SearchPage {
+        AO3SearchPage(works: [], currentPage: 1, totalPages: 1, summary: .init(total: 0, scope: nil, range: nil))
     }
 
     /// Search with its first page on screen, answered by `fetch` (given the page number).

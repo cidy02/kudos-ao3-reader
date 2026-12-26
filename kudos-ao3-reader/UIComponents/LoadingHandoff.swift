@@ -181,6 +181,9 @@ final class LoadingHandoffModel {
             }
             return
         }
+        // Straight from the empty or failed page to results, as a pull to refresh
+        // that kept that page does: that is an arrival too.
+        if phase == .loaded, old == .empty || old == .failed { didArrive = false }
         guard old == .loading || old == nil else { return }
         noteResolution(phase: phase, at: instant)
         now = instant

@@ -59,9 +59,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// failed next-page request retries that page instead of `runSearch`'s page 1.
     @State var requestedPage: Int?
     @State private(set) var failedPage: Int?
-    /// The first page's handoff phase when the latest load started as a pull to
-    /// refresh; nil after any other load. See `SearchLoading.firstPage`.
-    @State var refreshKept: LoadingHandoffPhase?
+    /// The phase on screen when the latest load started as a pull to refresh; nil
+    /// after any other load. See `SearchLoading.firstPage` and `shownPhase`.
+    @State var refreshKept: Phase?
     /// The filters the results on screen were loaded with; nil while a new
     /// search has none yet. The panel edits the live `filters` before Apply, so
     /// they can differ from what is showing.
@@ -1157,7 +1157,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     var statusOverlay: some View {
         // First-load (loading + empty) is handled upstream by the skeleton list, so it
         // never reaches this overlay; only the empty/failed result states do.
-        switch phase {
+        // During a pull to refresh, the empty or failed page it kept stays up.
+        switch shownPhase {
         case .loaded where results.isEmpty && !hasLibrarySections:
             ContentUnavailableView.search(text: filters.query)
         case let .failed(message) where !hasLibrarySections:
@@ -1541,7 +1542,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             return
         }
         // Read before `phase` changes: it is what the screen shows now.
-        refreshKept = refreshing ? firstPagePhase : nil
+        let before = shownPhase
+        refreshKept = refreshing ? before : nil
         phase = .loading
         failedPage = nil
         requestedPage = page
@@ -1598,8 +1600,17 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 }
                 #endif
             } catch is CancellationError {
-                // Superseded on purpose — the newer load owns the UI now.
-                return
+                // Superseded on purpose — the newer load owns the UI now. With no
+                // newer load (a tab change), put back what was on screen: left
+                // `.loading`, the page is blank, or its skeleton rows stay up.
+                guard token == loadToken,
+                      let restored = SearchLoading.afterCancel(before, hasResults: !results.isEmpty)
+                else { return }
+                phase = restored
+                requestedPage = nil
+                // Also clears `refreshKept`. Fresh handoffs drop the rows that were
+                // loading without announcing an arrival that did not happen.
+                startFreshHandoffs()
             } catch let error as AO3Error {
                 guard token == loadToken else { return }
                 if results.isEmpty {
