@@ -682,12 +682,25 @@ struct PDFWorkConverterTests {
 
     private let shortLine = "Things to pack:"
 
-    @Test(arguments: ["*", "§", "❖", "◆", "★", "✦", "~", "#", "•", "·", "--", "Oooo", "xxx", "OOO"])
+    @Test(arguments: [
+        "*", "§", "❖", "◆", "★", "✦", "~", "#", "•", "·", "--", "Oooo", "xxx", "OOO", "Oooo—", "Ooo-ooo"
+    ])
     func aMarkOrAWordInOneCaseAfterAShortLineStaysProse(_ line: String) {
         // The short line has already ended its paragraph, so the mark would stand alone and
         // the repair pass would replace it with a break.
         let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "", shortLine, line, sceneStart])
         #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd, shortLine + " " + line, sceneStart]])
+    }
+
+    @Test(arguments: zip(
+        ["x x x", "Line Break", "xXx", "x x x", "~~~"],
+        ["Oooo", "•", "•", "Oooo—", "§"]
+    ))
+    func aMarkOrAWordInOneCaseRightAfterABreakStartsTheNextParagraph(_ label: String, _ line: String) {
+        // "She left." is short, so the break stands alone. The mark after it was glued onto the break,
+        // which then read as prose (`x x x Oooo`), or swallowed by it (`xXx •` is still a break).
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She left.", label, line, sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She left.", "* * *", line + " " + sceneStart]])
     }
 
     @Test(arguments: ["* * *", "❦", "⁂", "§§", "xXx", "~o0o~", "x x x", "Line Break", "o0o"])
