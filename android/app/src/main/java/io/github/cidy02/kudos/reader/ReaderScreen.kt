@@ -6,6 +6,8 @@ import io.github.cidy02.kudos.ui.theme.parseAccentColor
 import io.github.cidy02.kudos.ui.subject.LocalSettingsFormGround
 import io.github.cidy02.kudos.app.DebugShotEffect
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.outlined.Tune
@@ -282,12 +284,11 @@ private fun ReaderReading(
     // `openEPUB(at:hideTrailingEndNotes:)`). A test's opener has no such mode.
     val openEpub: suspend (java.io.File, Boolean) -> ReadiumOpenResult = remember(context, openPublication) {
         val injected = openPublication
-        if (injected != null) {
-            { file, _ -> injected(file) }
-        } else {
-            val opener = ReadiumPublicationOpener(context)
-            { file, hide -> opener.open(file, hide) }
+        val opener = if (injected == null) ReadiumPublicationOpener(context) else null
+        val open: suspend (java.io.File, Boolean) -> ReadiumOpenResult = { file: java.io.File, hide: Boolean ->
+            if (injected != null) injected(file) else opener!!.open(file, hide)
         }
+        open
     }
     // READ-18 (iOS `allowsEndCard`, read live, T-END3): the card, its tab and the page's hidden
     // note follow Hide Mature and this session's reveals as they change.
@@ -728,7 +729,6 @@ private fun ReaderReading(
             }
             LaunchedEffect(endCardState, allowsEndCard) { endCardState.applyAllowsCard(allowsEndCard) }
             val hasPresentedFirstPage = state.liveProgress != null
-            val rightToLeftBook = navigatorController.isRightToLeft
             fun hideControlsAfterEndTurn() {
                 if (turnHidesControls()) {
                     scope.launch {
@@ -910,14 +910,14 @@ private fun ReaderReading(
                                 .fillMaxSize()
                                 .clearAndSetSemantics { }
                                 .pointerInput(endCardState) {
-                                    androidx.compose.foundation.gestures.detectTapGestures(onTap = {
+                                    detectTapGestures(onTap = {
                                         if (fanMenuOpen) fanMenuOpen = false else chromeVisible = !chromeVisible
                                     })
                                 }
                                 .pointerInput(endCardState, scrollingBook) {
                                     var dx = 0f
                                     var dy = 0f
-                                    androidx.compose.foundation.gestures.detectDragGestures(
+                                    detectDragGestures(
                                         onDragStart = { dx = 0f; dy = 0f },
                                         onDragEnd = {
                                             val action = with(backdropDensity) {

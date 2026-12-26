@@ -243,3 +243,21 @@ class ReaderEndStateTest {
         assertNull(state.presented)
     }
 }
+
+/** READ-18: the merged controls' line (iOS `compactPositionLine` with `.merged`). */
+class ReaderMergedPositionLineTest {
+    private val chapter = ReaderEndState.Kind.Chapter(ReaderChapterEndFacts.ChapterEnd(1, 1, 3, 2))
+
+    @Test fun aChapterKeepsItsPageAndTheEndSaysLastPage() {
+        assertEquals("Page 4 of 4 · End of Chapter 1", ReaderProgressDisplay.mergedLine(4, 4, chapter))
+        assertEquals("Page … · End of Chapter 1", ReaderProgressDisplay.mergedLine(0, 0, chapter))
+        assertEquals("Last page · The End", ReaderProgressDisplay.mergedLine(9, 9, ReaderEndState.Kind.Complete))
+        assertEquals(
+            "Last page · You're caught up",
+            ReaderProgressDisplay.mergedLine(9, 9, ReaderEndState.Kind.CaughtUp(copyBehind = false))
+        )
+        // A scrub that shows another page brings the usual line back.
+        assertEquals("Page 2 of 4 · 3 min left", ReaderProgressDisplay.mergedLine(2, 4, chapter, 3, emphasized = true))
+        assertEquals("Page 2 of 4", ReaderProgressDisplay.mergedLine(2, 4, chapter, null, emphasized = true))
+    }
+}
