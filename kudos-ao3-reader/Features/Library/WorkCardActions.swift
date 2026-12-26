@@ -238,9 +238,32 @@ struct RemoteWorkReaderDestination: View {
             if AO3HTMLLibraryGate.isEnabled {
                 // Phone test build: make the library record from the listing, then let
                 // the reader destination read AO3's download menu and save EPUB or HTML.
-                resolved = try ReadingQueueService.ensureLocalMetadata(
+                let existing = ReadingQueueService.existingWork(for: summary, in: context)
+                let prior: (deletedAt: Date?, scheduledAt: Date?)? = existing.flatMap {
+                    $0.isPendingDeletion ? ($0.deletedAt, $0.permanentDeletionScheduledAt) : nil
+                }
+                let work = try ReadingQueueService.ensureLocalMetadata(
                     for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
                 )
+                // A record this open made, or brought back from Recently Deleted, gets its
+                // copy here first, so a failed or abandoned download leaves no record
+                // behind (one from Recently Deleted goes back there with its own dates).
+                if existing == nil || prior != nil, !WorkReaderPreparation.hasReadableCopy(for: work) {
+                    do {
+                        try await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context)
+                    } catch {
+                        if work.modelContext != nil, !work.isPendingDeletion,
+                           !WorkReaderPreparation.hasReadableCopy(for: work) {
+                            if let prior {
+                                PreservedWorkService.softDelete(work, priorDates: prior, in: context)
+                            } else {
+                                ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context)
+                            }
+                        }
+                        throw error
+                    }
+                }
+                resolved = work
                 return
             }
             resolved = try await ReadingQueueService.resolveLocalWork(

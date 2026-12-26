@@ -373,6 +373,9 @@ struct HTMLReaderView: View {
     /// reading there in this sitting counts, not a place restored at the end.
     private func noteEndIfReached(_ sections: [HTMLReaderDocument.Section], movingPastEnd: Bool = false) {
         guard !place.reachedEnd, work.modelContext != nil, !work.isPendingDeletion else { return }
+        // A glance at a linked chapter changes nothing, finishing included, until the
+        // reader moves.
+        guard !holdsSavedPlace || movingPastEnd else { return }
         armEndIfShort(sections)
         let atEnd = movingPastEnd || (place.endArmed && isOnLastPart(sections) && fraction >= 0.98)
         guard atEnd else { return }
