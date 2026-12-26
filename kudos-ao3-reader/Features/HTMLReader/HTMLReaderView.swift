@@ -1,29 +1,21 @@
+#if os(macOS)
 import SwiftData
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#endif
 
 /// The Mac's reader for a saved HTML download; iPhone and iPad open one in the reader
-/// EPUBs use (`BookReaderView`). (T-678, PHONE TEST BUILD.) The text is drawn by
-/// a read-only `UITextView` from `HTMLReaderDocument` blocks: no web view, no
-/// script, no network, and links are only coloured, never tappable. One chapter at a
-/// time, with Contents, previous and next, and text size. The reading place is
-/// kept on this device (`AO3HTMLLibraryStore`).
+/// EPUBs use (`BookReaderView`). (T-678, PHONE TEST BUILD.) Plain text from
+/// `HTMLReaderDocument` blocks: no web view, no script, no network. One chapter at a
+/// time, with Contents, previous and next, and text size. The reading place, to the
+/// part of a chapter, is kept on this Mac (`AO3HTMLLibraryStore`).
 struct HTMLReaderView: View {
     let work: SavedWork
     var remote: AO3WorkSummary?
-    /// Read Aloud was asked for (Home's speaker, Work Details). This reader has none
-    /// yet, so it says so instead of opening silently.
-    var requestedReadAloud = false
     /// Work Details' Contents button: open on the chapter list.
     var opensContents = false
 
     @Environment(ThemeManager.self) private var theme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
-    /// Part of the text's cache key, so a system text size change applies at once.
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var sections: [HTMLReaderDocument.Section]?
     /// Each section's parts (`HTMLReaderDocument.parts(of:)`), made with the sections.
     @State private var sectionParts: [HTMLReaderDocument.Parts] = []
@@ -39,34 +31,22 @@ struct HTMLReaderView: View {
         get { place.fraction }
         nonmutating set { place.fraction = newValue }
     }
-    @State private var restoreFraction: Double?
     /// Opened at a chapter link: the saved place stays until the reader moves, as the
     /// EPUB reader keeps it, so a glance at a linked chapter doesn't replace it.
     @State private var holdsSavedPlace = false
     /// Where the linked chapter opened: moving away from it releases the hold.
     @State private var heldFrom = 0.0
     @State private var fontScale: Double = HTMLReaderView.storedFontScale()
-    // The app's Reading settings, as the EPUB reader uses them.
+    // The app's Reading setting, as the EPUB reader uses it.
     @AppStorage("readerFontPt") private var fontSizePt: Double = ReaderTextStyle.defaultFontSizePt
-    @AppStorage("readerLineHeight") private var lineHeight: Double = ReaderTextStyle.defaultLineHeight
-    @AppStorage("readerMargin") private var pageMargin: Double = ReaderTextStyle.defaultMargin
-    @AppStorage("readerJustify") private var justifyText = false
-    @AppStorage("readerCustomize") private var customizeTheme = false
-    #if canImport(UIKit)
-    @State private var textCache = HTMLReaderTextCache()
-    #endif
     private var privacy = WorkPresentationPrivacy()
 
     /// A chapter link's chapter (its number on AO3), opened at its top instead of the saved place.
     let startChapter: Int?
 
-    init(
-        work: SavedWork, remote: AO3WorkSummary? = nil, requestedReadAloud: Bool = false, opensContents: Bool = false,
-        startChapter: Int? = nil
-    ) {
+    init(work: SavedWork, remote: AO3WorkSummary? = nil, opensContents: Bool = false, startChapter: Int? = nil) {
         self.work = work
         self.remote = remote
-        self.requestedReadAloud = requestedReadAloud
         self.opensContents = opensContents
         self.startChapter = startChapter
     }
@@ -78,14 +58,7 @@ struct HTMLReaderView: View {
         content
             .background(theme.readerPage.background.ignoresSafeArea())
             .navigationTitle(navigationTitle)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar { if isRevealed, let sections { toolbarItems(sections) } }
-            #if os(iOS)
-            // Same as the EPUB reader: the tab bar would take a third of a small screen.
-            .toolbar(.hidden, for: .tabBar)
-            #endif
             .task(id: work.id) { await load() }
             .sheet(isPresented: $showingContents) {
                 if let sections {
@@ -121,37 +94,12 @@ struct HTMLReaderView: View {
 
     @ViewBuilder private var content: some View {
         if let sections, sections.indices.contains(index) {
-            #if canImport(UIKit)
-            let page = theme.readerPage
-            let look = textLook
-            let blocks = blockRange(in: sections)
-            let identity = "\(index)|\(part)|\(look.identity)|\(dynamicTypeSize)|\(page.backgroundHex)|\(page.textHex)"
-            HTMLChapterTextView(
-                text: textCache.text(for: identity) {
-                    HTMLReaderTextBuilder.attributedText(for: sections[index], blocks: blocks, look: look, page: page)
-                },
-                identity: identity,
-                margin: look.margin,
-                currentFraction: fraction,
-                restoreFraction: restoreFraction,
-                onScroll: { value, byUser in
-                    // Only the reader's own scrolling: a restore (after a rotation or a
-                    // text change too) reports the place it set.
-                    if holdsSavedPlace, byUser, abs(value - heldFrom) > 0.02 {
-                        holdsSavedPlace = false
-                    }
-                    fraction = value
-                    noteReading()
-                },
-                onRestored: { restoreFraction = nil }
-            )
-            #else
             ScrollView {
                 Text(sections[index].blocks[blockRange(in: sections)]
                     .map { $0.prefix + $0.runs.map(\.text).joined() }.joined(separator: "\n\n"))
+                    .font(.system(size: fontSizePt * fontScale))
                     .padding()
             }
-            #endif
         } else if let loadError {
             ContentUnavailableView {
                 Label("Couldn't Open Reader", systemImage: "exclamationmark.triangle")
@@ -162,27 +110,6 @@ struct HTMLReaderView: View {
             ReaderOpeningSkeleton(accessibilityLabel: "Opening")
         }
     }
-
-    #if canImport(UIKit)
-    private var textLook: HTMLReaderTextBuilder.Look {
-        // As the EPUB reader: size always applies; spacing, margin and justify only
-        // while Customize is on.
-        let style = ReaderTextStyle(
-            customize: customizeTheme, fontSizePt: fontSizePt, lineHeight: lineHeight,
-            margin: pageMargin, justify: justifyText
-        ).resolved
-        func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double {
-            min(max(value, range.lowerBound), range.upperBound)
-        }
-        return HTMLReaderTextBuilder.Look(
-            fontSize: clamp(style.fontSizePt, ReaderTextStyle.fontSizeRange),
-            scale: fontScale,
-            lineHeight: clamp(style.lineHeight, ReaderTextStyle.lineHeightRange),
-            margin: clamp(style.margin, ReaderTextStyle.marginRange),
-            justify: style.justify
-        )
-    }
-    #endif
 
     private var partCount: Int {
         sectionParts.indices.contains(index) ? sectionParts[index].ranges.count : 1
@@ -250,7 +177,7 @@ struct HTMLReaderView: View {
             }
             .accessibilityValue("\(Int((fontScale * 100).rounded())) percent")
         }
-        ToolbarItemGroup(placement: Self.chapterButtonsPlacement) {
+        ToolbarItemGroup(placement: .automatic) {
             Button(stepLabel(forward: false, in: sections), systemImage: "chevron.backward") {
                 goBack()
             }
@@ -289,9 +216,6 @@ struct HTMLReaderView: View {
                 .onAppear { proxy.scrollTo(index, anchor: .center) }
             }
             .navigationTitle("Contents")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { showingContents = false }
@@ -311,10 +235,8 @@ struct HTMLReaderView: View {
         index = position
         part = 0
         fraction = 0
-        restoreFraction = 0
         saveProgress()
         noteReading(force: true)
-        announcePlace()
     }
 
     private func goForward() {
@@ -400,28 +322,9 @@ struct HTMLReaderView: View {
         holdsSavedPlace = false
         part = newPart
         fraction = place
-        restoreFraction = place
         saveProgress()
         noteReading(force: true)
-        announcePlace()
     }
-
-    /// VoiceOver hears where a chapter or part button went.
-    private func announcePlace() {
-        #if canImport(UIKit)
-        guard isRevealed, let sections, sections.indices.contains(index) else { return }
-        let title = sections[index].title
-        let parts = partCount > 1 ? ", section \(part + 1) of \(partCount)" : ""
-        // An announcement, not a screen change: VoiceOver's focus stays on the button.
-        UIAccessibility.post(notification: .announcement, argument: title + parts)
-        #endif
-    }
-
-    #if os(macOS)
-    private static let chapterButtonsPlacement = ToolbarItemPlacement.automatic
-    #else
-    private static let chapterButtonsPlacement = ToolbarItemPlacement.bottomBar
-    #endif
 
     private static let minScale = 0.8
     private static let maxScale = 2.0
@@ -433,8 +336,6 @@ struct HTMLReaderView: View {
 
     private func setScale(_ value: Double) {
         let clamped = (min(max(value, Self.minScale), Self.maxScale) * 10).rounded() / 10
-        // The new text keeps the coordinator's place (its identity changes); asking for
-        // the reported one would send a short chapter to its end.
         fontScale = clamped
         UserDefaults.standard.set(clamped, forKey: AO3HTMLLibraryStore.fontScaleKey)
     }
@@ -582,7 +483,6 @@ struct HTMLReaderView: View {
             }
             part = place.part
             fraction = place.fraction
-            restoreFraction = fraction
             holdsSavedPlace = linked != nil
             heldFrom = fraction
             sectionParts = loadedParts
@@ -593,13 +493,8 @@ struct HTMLReaderView: View {
             openReadingSession()
             // Settings' "Keep works you read", as the EPUB reader applies it.
             if let context = work.modelContext { WorkLifecycle.keepIfKeepingWorksYouRead(work, in: context) }
-            // One notice: a second would replace the first at once.
             if startChapter != nil, linked == nil {
                 toastCenter?.showNotice("That chapter isn't in your downloaded copy yet.")
-            } else if requestedReadAloud {
-                toastCenter?.showNotice(
-                    "Read Aloud isn't available for this work yet. AO3 sent it in a format Kudos can't read aloud."
-                )
             }
         case let .failure(error):
             loadError = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
@@ -618,334 +513,5 @@ final class HTMLReadingPlace {
     /// The reader was on the last part short of its end in this sitting, so reaching
     /// the end now counts.
     var endArmed = false
-}
-
-#if canImport(UIKit)
-/// Keeps the last chapter's attributed text so a redraw that changes nothing (a
-/// restored scroll, a privacy check) does not rebuild a long chapter.
-final class HTMLReaderTextCache {
-    private var identity: String?
-    private var cached: NSAttributedString?
-
-    func text(for identity: String, build: () -> NSAttributedString) -> NSAttributedString {
-        if identity == self.identity, let cached { return cached }
-        let built = build()
-        self.identity = identity
-        cached = built
-        return built
-    }
-}
-
-/// Builds the attributed text for one section on the main actor, from blocks that
-/// were made off it. Only fonts, colours and paragraph styles: no `.link`, no
-/// attachments, so nothing in the text can be tapped or loaded.
-enum HTMLReaderTextBuilder {
-    /// The app's Reading settings (size, line height, margin, justify) and this
-    /// reader's own Larger/Smaller Text step.
-    struct Look: Equatable {
-        var fontSize: Double
-        var scale: Double
-        var lineHeight: Double
-        var margin: Double
-        var justify: Bool
-
-        var identity: String { "\(fontSize)|\(scale)|\(lineHeight)|\(margin)|\(justify)" }
-    }
-
-    static func attributedText(
-        for section: HTMLReaderDocument.Section, blocks: Range<Int>, look: Look, page: ReaderPageColors
-    ) -> NSAttributedString {
-        // The Reading setting's size, following Dynamic Type as body text does.
-        // Capped, since this multiplies the reader's own scale too.
-        let baseSize = min(
-            UIFontMetrics(forTextStyle: .body).scaledValue(for: CGFloat(look.fontSize)) * look.scale, 64
-        )
-        let textColor = UIColor(page.text)
-        let linkColor = Color(hex: page.linkHex).map { UIColor($0) } ?? textColor
-        let fonts = FontCache()
-        let output = NSMutableAttributedString()
-        let range = blocks.clamped(to: section.blocks.indices)
-        for position in range {
-            if position > range.lowerBound { output.append(NSAttributedString(string: "\n")) }
-            output.append(attributedBlock(
-                section.blocks[position], baseSize: baseSize, look: look,
-                textColor: textColor, linkColor: linkColor, fonts: fonts
-            ))
-        }
-        return output
-    }
-
-    /// One font per size and style for the whole chapter, not one per run: a long
-    /// chapter has tens of thousands of runs and only a handful of distinct fonts.
-    private final class FontCache {
-        private struct Key: Hashable {
-            let size: CGFloat
-            let bold: Bool
-            let italic: Bool
-            let monospace: Bool
-        }
-        private var fonts: [Key: UIFont] = [:]
-
-        func font(size: CGFloat, run: HTMLReaderDocument.Run?) -> UIFont {
-            let key = Key(
-                size: size, bold: run?.bold == true, italic: run?.italic == true, monospace: run?.monospace == true
-            )
-            if let cached = fonts[key] { return cached }
-            let made = HTMLReaderTextBuilder.makeFont(
-                size: size, bold: key.bold, italic: key.italic, monospace: key.monospace
-            )
-            fonts[key] = made
-            return made
-        }
-    }
-
-    private static func attributedBlock(
-        _ block: HTMLReaderDocument.Block, baseSize: CGFloat, look: Look, textColor: UIColor, linkColor: UIColor,
-        fonts: FontCache
-    ) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        // A capped step and depth: at the largest text sizes a nested quote or list
-        // still leaves most of the line for text.
-        let step = min(baseSize * 1.2, 22)
-        let indent = CGFloat(min(block.indent, 3)) * step
-        let hangs = !block.prefix.isEmpty || block.continuesListItem
-        paragraph.firstLineHeadIndent = indent + (block.continuesListItem ? step : 0)
-        paragraph.headIndent = indent + (hangs ? step : 0)
-        // The font's own line is about 1.2 times its size; the setting adds the rest.
-        paragraph.lineSpacing = baseSize * max(CGFloat(look.lineHeight) - 1.2, 0.1)
-        paragraph.paragraphSpacing = baseSize * 0.7
-        paragraph.baseWritingDirection = switch block.rightToLeft {
-        case true?: .rightToLeft
-        case false?: .leftToRight
-        case nil: .natural
-        }
-        paragraph.alignment = switch block.alignment {
-        case .natural: look.justify && block.kind == .paragraph ? .justified : .natural
-        case .left: .left
-        case .center: .center
-        case .right: .right
-        case .justified: .justified
-        }
-
-        var size = baseSize
-        var headingLevel: Int?
-        switch block.kind {
-        case let .heading(level):
-            size = baseSize * (level <= 1 ? 1.5 : level == 2 ? 1.3 : 1.12)
-            paragraph.paragraphSpacingBefore = baseSize * 0.6
-            headingLevel = level
-        case .rule:
-            paragraph.alignment = .center
-            return NSAttributedString(string: "\u{2022} \u{2022} \u{2022}", attributes: [
-                .font: fonts.font(size: baseSize, run: nil), .foregroundColor: textColor, .paragraphStyle: paragraph
-            ])
-        case .preformatted, .paragraph:
-            break
-        }
-
-        let result = NSMutableAttributedString()
-        if !block.prefix.isEmpty {
-            result.append(NSAttributedString(string: block.prefix, attributes: [
-                .font: fonts.font(size: size, run: nil), .foregroundColor: textColor, .paragraphStyle: paragraph
-            ]))
-        }
-
-        for run in block.runs {
-            var attributes: [NSAttributedString.Key: Any] = [
-                .font: fonts.font(size: run.superscript || run.subscriptText ? size * 0.75 : size, run: run),
-                .foregroundColor: run.link ? linkColor : textColor,
-                .paragraphStyle: paragraph
-            ]
-            if run.underline || run.link { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-            if run.strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-            if run.superscript { attributes[.baselineOffset] = size * 0.35 }
-            if run.subscriptText { attributes[.baselineOffset] = -size * 0.15 }
-            result.append(NSAttributedString(string: run.text, attributes: attributes))
-        }
-        // VoiceOver's Headings rotor moves between chapter and note headings.
-        if let headingLevel, result.length > 0 {
-            result.addAttribute(
-                .accessibilityTextHeadingLevel, value: headingLevel, range: NSRange(location: 0, length: result.length)
-            )
-        }
-        return result
-    }
-
-    fileprivate static func makeFont(size: CGFloat, bold: Bool, italic: Bool, monospace: Bool) -> UIFont {
-        if monospace {
-            return UIFont.monospacedSystemFont(ofSize: size * 0.92, weight: bold ? .bold : .regular)
-        }
-        var descriptor = UIFont.systemFont(ofSize: size).fontDescriptor
-        descriptor = descriptor.withDesign(.serif) ?? descriptor
-        var traits: UIFontDescriptor.SymbolicTraits = []
-        if bold { traits.insert(.traitBold) }
-        if italic { traits.insert(.traitItalic) }
-        if !traits.isEmpty { descriptor = descriptor.withSymbolicTraits(traits) ?? descriptor }
-        return UIFont(descriptor: descriptor, size: size)
-    }
-}
-
-/// Read-only text. Selectable for copying; not editable; no data detectors, so a
-/// phone number or address in a story is not turned into a link.
-struct HTMLChapterTextView: UIViewRepresentable {
-    let text: NSAttributedString
-    /// Changes when the chapter, text size or page colour changes.
-    let identity: String
-    /// The Reading setting's page margin, left and right.
-    let margin: Double
-    /// The place the reader is at now. Seeds a new coordinator, so a view SwiftUI
-    /// rebuilds (after an app switch, say) does not jump to the top.
-    let currentFraction: Double
-    let restoreFraction: Double?
-    /// The place, and whether the reader's own scrolling moved it (not a restore).
-    let onScroll: (Double, Bool) -> Void
-    let onRestored: @MainActor () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        let coordinator = Coordinator()
-        coordinator.lastFraction = currentFraction
-        return coordinator
-    }
-
-    func makeUIView(context: Context) -> UITextView {
-        // TextKit 1, so `ensureLayout` gives the whole chapter's height before a
-        // restore; TextKit 2 estimates it and a long chapter lands in the wrong place.
-        let view = HTMLReaderTextView(usingTextLayoutManager: false)
-        let coordinator = context.coordinator
-        // Rotation or a resized window lays the text out again at the same offset,
-        // which is another passage. Hold the place across the change and go back to it.
-        view.onWidthWillChange = { [weak coordinator] in coordinator?.isRestoring = true }
-        view.onWidthDidChange = { [weak coordinator] view in
-            guard let coordinator, !coordinator.restorePending else { return }
-            coordinator.restore(view, then: {})
-        }
-        view.isEditable = false
-        view.isSelectable = true
-        view.dataDetectorTypes = []
-        #if !os(visionOS)
-        view.writingToolsBehavior = .none
-        #endif
-        view.backgroundColor = .clear
-        view.textContainerInset = UIEdgeInsets(top: 20, left: margin, bottom: 40, right: margin)
-        view.alwaysBounceVertical = true
-        view.delegate = context.coordinator
-        return view
-    }
-
-    func updateUIView(_ view: UITextView, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.onScroll = onScroll
-        let isNewText = coordinator.identity != identity
-        if view.textContainerInset.left != margin {
-            view.textContainerInset = UIEdgeInsets(top: 20, left: margin, bottom: 40, right: margin)
-        }
-        if isNewText {
-            coordinator.identity = identity
-            coordinator.isRestoring = true
-            view.attributedText = text
-        }
-        if let restoreFraction {
-            coordinator.lastFraction = restoreFraction
-            if !coordinator.restorePending {
-                coordinator.restore(view, then: onRestored)
-            }
-        } else if isNewText, !coordinator.restorePending {
-            // New text with no place asked for (a page colour change): keep the
-            // place the reader was at, and stop ignoring scrolls once it is set.
-            coordinator.restore(view, then: {})
-        }
-    }
-
-    /// Tells the coordinator when the text's width is about to change and once the
-    /// new layout is done.
-    final class HTMLReaderTextView: UITextView {
-        var onWidthWillChange: () -> Void = {}
-        var onWidthDidChange: (UITextView) -> Void = { _ in }
-        private var widthChangePending = false
-
-        override var frame: CGRect {
-            willSet { noteWidth(from: frame.width, to: newValue.width) }
-        }
-
-        override var bounds: CGRect {
-            willSet { noteWidth(from: bounds.width, to: newValue.width) }
-        }
-
-        private func noteWidth(from old: CGFloat, to new: CGFloat) {
-            guard old > 0, new > 0, abs(old - new) > 0.5, !widthChangePending else { return }
-            widthChangePending = true
-            onWidthWillChange()
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard widthChangePending else { return }
-            widthChangePending = false
-            onWidthDidChange(self)
-        }
-    }
-
-    final class Coordinator: NSObject, UITextViewDelegate {
-        var identity = ""
-        var isRestoring = false
-        var restorePending = false
-        /// The last place read or asked for; a pending restore goes to this.
-        var lastFraction: Double = 0
-        var onScroll: (Double, Bool) -> Void = { _, _ in }
-
-        /// Scroll range from the top inset to the bottom inset.
-        static func scrollRange(_ view: UIScrollView) -> CGFloat {
-            let inset = view.adjustedContentInset
-            return view.contentSize.height + inset.top + inset.bottom - view.bounds.height
-        }
-
-        /// Waits for a first layout (bounds are zero until the view is on screen),
-        /// then scrolls to the fraction, clamped to the content.
-        func restore(_ view: UITextView, then done: @escaping @MainActor () -> Void) {
-            isRestoring = true
-            restorePending = true
-            Task { @MainActor [weak self, weak view] in
-                var attemptsLeft = 10
-                while let view, view.bounds.height == 0, attemptsLeft > 0 {
-                    attemptsLeft -= 1
-                    try? await Task.sleep(for: .milliseconds(30))
-                }
-                guard let self else { return }
-                defer {
-                    isRestoring = false
-                    restorePending = false
-                    done()
-                }
-                guard let view else { return }
-                view.layoutManager.ensureLayout(for: view.textContainer)
-                view.layoutIfNeeded()
-                let range = max(Self.scrollRange(view), 0)
-                let target = -view.adjustedContentInset.top + range * min(max(lastFraction, 0), 1)
-                view.setContentOffset(CGPoint(x: 0, y: target), animated: false)
-                // The place is where the restore put it, even if a scroll from the old
-                // text (momentum, say) reported another one in between. Text that fits
-                // on the screen is all in view: its top, then its end, so a last part
-                // that short still counts as read to the end.
-                if Self.scrollRange(view) <= 0 {
-                    // The place asked for first, so a place saved at the end stays a
-                    // reread and only a short last part reached now counts.
-                    onScroll(min(max(lastFraction, 0), 1), false)
-                    onScroll(1, false)
-                } else {
-                    onScroll(min(max(lastFraction, 0), 1), false)
-                }
-            }
-        }
-
-        func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            guard !isRestoring else { return }
-            let range = Self.scrollRange(scrollView)
-            guard range > 0 else { return }
-            let offset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-            let fraction = min(max(offset / range, 0), 1)
-            lastFraction = fraction
-            onScroll(fraction, true)
-        }
-    }
 }
 #endif
