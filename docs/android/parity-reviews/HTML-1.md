@@ -152,3 +152,7 @@ them; copied files verified with `cmp`). `ao3_maintenance.html` is read in place
   (`aCoverEditLeavesTheWorkClockAloneMarksSyncDirtyAndHealsAFarFutureStamp`, "Sync was not marked
   dirty within 5 s"), which is on the flaky list in `docs/android/LESSONS.md` and is outside this
   package. Lint: 0 errors. One Kotlin warning in the new test helper, fixed in the next push.
+- **Final run 51999593976 (b559e5c3): pass.** Both jobs green ("Build and unit tests", BUILD
+  SUCCESSFUL, every unit test passing; Kokoro v1.0 variant green). Lint 0 errors, no warning in the
+  new files. The repository "CI" workflow's Lint & format job (iOS) was cancelled before any step
+  on the docs-only push ab50ffe1; this branch changes no iOS file.
