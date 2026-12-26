@@ -857,6 +857,8 @@ private struct InboxPlainRow: ViewModifier {
 struct AccountInboxPanelSegment: Identifiable {
     let id: String
     let item: AO3InboxItem
+    /// The message's place on the page, without the stale banner.
+    let index: Int
     let isFirst: Bool
     let isLast: Bool
 
@@ -872,6 +874,7 @@ struct AccountInboxPanelSegment: Identifiable {
             return AccountInboxPanelSegment(
                 id: "\(item.id)|\(isFirst)|\(isLast)",
                 item: item,
+                index: index,
                 isFirst: isFirst,
                 isLast: isLast
             )

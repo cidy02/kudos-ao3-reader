@@ -19,6 +19,22 @@ struct InboxLoadingTests {
         #expect(Handoff.phase(failedTurn, isEmpty: false, isChangingFilter: false) == .loaded)
     }
 
+    /// A message's place is its place among the messages; the stale banner's
+    /// row is added where the list uses it, as before.
+    @Test func eachSegmentCarriesItsPlaceAmongTheMessages() {
+        let items = (1 ... 3).map { id in
+            AO3InboxItem(
+                id: id, commenterName: "reader\(id)", isGuest: false, subjectTitle: "A Work",
+                excerpt: "Lovely.", postedAgo: "1 day ago", isUnread: false, isReplied: false, canReply: true
+            )
+        }
+        for banner in [false, true] {
+            let segments = AccountInboxPanelSegment.rows(items: items, hasStaleBanner: banner)
+            #expect(segments.map(\.index) == [0, 1, 2])
+            #expect(segments.map(\.item.id) == [1, 2, 3])
+        }
+    }
+
     @Test func onlyAFailedPageTurnIsSaidAtTheBottom() {
         #expect(!AccountInboxHandoff.failsAboveRows(requestedPage: 2, currentPage: 1, sameFilter: true))
         #expect(AccountInboxHandoff.failsAboveRows(requestedPage: 1, currentPage: 1, sameFilter: true))
@@ -206,6 +222,66 @@ struct InboxLoadingTests {
         for _ in 0..<150 where model.items.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         #expect(model.currentPage == 1)
         #expect(pages == [1, 2, 2, 1, 1])
+    }
+
+    /// While another filter loads its old rows are hidden, so Select, Select All
+    /// and the bulk actions cannot reach them; a retry of a failed filter hides
+    /// them again and ends a selection made over them.
+    @Test func selectionWaitsForANewFilterToLand() async throws {
+        struct Offline: Error {}
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "alice", password: "password")
+        let fixture = try #require(
+            Bundle(for: BundleAnchor.self).url(forResource: "ao3_inbox_manage", withExtension: "html")
+        )
+        let full = try String(contentsOf: fixture, encoding: .utf8)
+        var isHeld = false
+        var isOffline = false
+        let model = AO3InboxModel(pageLoader: { _, _, _, _, _ in
+            while isHeld { try await Task.sleep(for: .milliseconds(10)) }
+            if isOffline { throw Offline() }
+            return AO3AuthorProfileFetcher.Page(html: full, isStale: false)
+        })
+        model.syncAuthenticationContext(auth: auth)
+        await model.refresh(auth: auth)
+        #expect(model.canSelectItems)
+
+        isHeld = true
+        model.applyFilters(AO3InboxPill.replied.values, auth: auth)
+        #expect(model.isChangingFilter)
+        #expect(!model.canSelectItems)
+        model.beginSelection()
+        #expect(!model.isSelecting)
+        isHeld = false
+        for _ in 0..<150 where model.isChangingFilter { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.canSelectItems)
+
+        // A failed pick leaves the old rows in view, where selecting is fine.
+        isOffline = true
+        model.applyFilters(AO3InboxPill.awaitingReply.values, auth: auth)
+        for _ in 0..<150 where model.isChangingFilter { try await Task.sleep(for: .milliseconds(20)) }
+        guard case .paginationFailed = model.phase else {
+            Issue.record("Expected a failed filter change, got \(model.phase)")
+            return
+        }
+        model.beginSelection()
+        #expect(model.isSelecting)
+
+        isOffline = false
+        isHeld = true
+        model.retry(auth: auth)
+        #expect(model.isChangingFilter)
+        #expect(!model.isSelecting)
+        #expect(!model.canSelectItems)
+        isHeld = false
+        for _ in 0..<150 where model.isChangingFilter { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.canSelectItems)
     }
 
     private final class BundleAnchor {}
