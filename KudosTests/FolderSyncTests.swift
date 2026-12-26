@@ -406,6 +406,47 @@ struct FolderSyncTests {
         #expect(try Data(contentsOf: font) == fontBytes)
     }
 
+    /// The live manifest lists a font whose file in the folder is a link. A reader refuses the
+    /// link and leaves the view stale, so the sync-up after it must not carry the record on:
+    /// every device would find the same link at every sync, and its view would never be current.
+    @Test func aListedFontWhoseFileIsALinkLosesItsRecordAndThenTheLink() async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let outside = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let directory = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
+        let (bytes, ext) = try validFontData()
+        let fileName = "linked-\(UUID().uuidString).\(ext)"
+        let link = directory.appendingPathComponent(FolderSyncService.fontsSubdirectoryName)
+            .appendingPathComponent(fileName)
+        let target = outside.appendingPathComponent("font.\(ext)")
+        try bytes.write(to: target)
+        defer { try? FileManager.default.removeItem(at: Storage.fontsDirectory.appendingPathComponent(fileName)) }
+        func listed() throws -> [String] {
+            try KudosBackupContents.decodeManifest(
+                Data(contentsOf: directory.appendingPathComponent(FolderSyncService.manifestFileName))
+            ).fonts.map(\.fileName)
+        }
+        try writeRemoteFonts(
+            manifest: fontManifest(fileName: fileName, readerFontID: "system"), fontFiles: [:], to: folder
+        )
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let device = try container()
+        let defaults = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaults) }
+        try FolderSyncService.connect(to: folder, defaults: defaults)
+
+        _ = try await FolderSyncService.syncUp(in: device.mainContext, defaults: defaults)
+        #expect(try listed().isEmpty, "The stale sync-up carries no record for a link.")
+        #expect(FolderSyncService.isSymbolicLink(at: link), "A stale view prunes nothing.")
+
+        _ = try await FolderSyncService.syncUp(in: device.mainContext, defaults: defaults)
+        #expect(try listed().isEmpty)
+        #expect(!FolderSyncService.isSymbolicLink(at: link), "The current one drops the link.")
+        #expect(try Data(contentsOf: target) == bytes)
+        #expect(try device.mainContext.fetch(FetchDescriptor<CustomFont>()).isEmpty)
+    }
+
     /// Three devices, one folder: A adds a font, B can't read it (its font system refuses the
     /// bytes, or iCloud has not brought them down) and syncs, C can. C must get it, not prune
     /// it. Then C's reader removes it, and it goes for good, B's next sync included.
@@ -627,10 +668,11 @@ struct FolderSyncTests {
         #expect(fonts.map(\.fileName) == (readable ? [fileName] : []))
     }
 
-    /// A font removed here stays removed, but another device can later put a newer font of the
-    /// same file name in the folder. One this device cannot install is then another device's font,
-    /// kept with its record, and not pruned as the one the reader removed here.
-    @Test func aNewerFontFromAnotherDeviceWithARemovedFontsNameIsKept() async throws {
+    /// A font removed here stays removed, but another device can later put another font of the
+    /// same file name in the folder, added later or earlier. One this device cannot install is then
+    /// another device's font, kept with its record, and not pruned as the one the reader removed here.
+    @Test(arguments: [5.0, -5.0])
+    func aFontFromAnotherDeviceWithARemovedFontsNameIsKept(addedSecondsAfter: TimeInterval) async throws {
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let directory = folder.appendingPathComponent(FolderSyncService.syncDirectoryName)
@@ -666,10 +708,11 @@ struct FolderSyncTests {
         #expect(try listed().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: remote.path))
 
-        // Another device's font, added now, under the same name, in bytes this one can't read.
+        // Another device's font, under the same name, in bytes this one can't read.
         let otherBytes = Data([0x00, 0x01, 0x00, 0x00]) + Data("not a font".utf8)
+        let otherAdded = Date(timeIntervalSince1970: 1_700_000_000 + addedSecondsAfter)
         try writeRemoteFont(
-            manifest: fontManifest(fileName: fileName, readerFontID: "system"),
+            manifest: fontManifest(fileName: fileName, readerFontID: "system", dateAdded: otherAdded),
             fileName: fileName, data: otherBytes, to: folder
         )
         _ = try await FolderSyncService.syncUp(in: context, defaults: defaults)
@@ -2087,10 +2130,13 @@ struct FolderSyncTests {
         throw KudosBackupError.invalidPackage
     }
 
-    private func fontManifest(fileName: String, readerFontID: String) throws -> KudosBackupManifest {
+    private func fontManifest(
+        fileName: String, readerFontID: String, dateAdded: Date? = nil
+    ) throws -> KudosBackupManifest {
         let sourceContainer = try container()
         let sourceContext = sourceContainer.mainContext
         let font = CustomFont(name: "Remote", fileName: fileName)
+        if let dateAdded { font.dateAdded = dateAdded }
         sourceContext.insert(font)
         try sourceContext.save()
         let defaults = try testDefaults()

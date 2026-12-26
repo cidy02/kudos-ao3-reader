@@ -199,7 +199,7 @@ enum FolderSyncService {
     nonisolated static let maxConflictFontWaits = 10
     /// Every custom font file name this device has had installed while the folder was connected,
     /// in lower case, with the date that font was added. One it lists no longer is a font the
-    /// reader removed here, until a sync-down reads a newer font of that name from another device.
+    /// reader removed here, until a sync-down reads another font of that name, of another date.
     private static let fontsInstalledHereKey = "folderSyncFontsInstalledHere"
 
     static func snapshot(defaults: UserDefaults = .standard) -> FolderSyncSnapshot {
@@ -288,8 +288,8 @@ enum FolderSyncService {
     }
 
     /// Notes the fonts installed here now. `readRecords` are the font records a sync-down has just
-    /// read: one added more than a second after the font this device had under that file name is
-    /// another font, put there by another device since, and not one the reader removed here. Its
+    /// read: one added over a second before or after the font this device had under that file name
+    /// is another font, put there by another device, and not one the reader removed here. Its
     /// name is forgotten unless that font is installed now, so the folder's copy is not pruned.
     private static func noteFontsInstalledHere(
         _ installed: [(fileName: String, dateAdded: Date)],
@@ -300,7 +300,7 @@ enum FolderSyncService {
         var all = known
         for record in readRecords {
             let name = record.fileName.lowercased()
-            if let had = all[name], record.dateAdded.timeIntervalSince(had) > 1 { all[name] = nil }
+            if let had = all[name], abs(record.dateAdded.timeIntervalSince(had)) > 1 { all[name] = nil }
         }
         for font in installed { all[font.fileName.lowercased()] = font.dateAdded }
         guard all != known else { return }
@@ -1298,7 +1298,7 @@ nonisolated private func writeSyncDirectoryContents(
     published.manifest.fonts += fontRecords(in: directoryURL, for: keptFonts, orFrom: conflictFonts)
     // A conflict copy's record waits for its file, unless it is this device's own font, one
     // removed here, or one whose file is in the folder: that one was just written on (a link
-    // in its place was pruned).
+    // in its place is no font, and carries no record).
     let folderFonts = Set(
         ((try? fileManager.contentsOfDirectory(atPath: fontsDirectory.path)) ?? [])
             .compactMap { remoteAssetName($0)?.lowercased() }
@@ -1354,8 +1354,8 @@ nonisolated private func writeSyncDirectoryContents(
 /// aren't on this device yet counts too: nothing can be said about it, so nothing is deleted.
 /// A font it could install and does not have is one the reader removed, unless a merged conflict
 /// copy lists it (`conflictFonts`): another device has it, and this one has not installed it yet.
-/// When it doesn't prune, every file stays. `ownFonts` also holds the fonts the reader removed
-/// here, which are never kept.
+/// When it doesn't prune, every file stays but a link. `ownFonts` also holds the fonts the reader
+/// removed here, which are never kept.
 nonisolated private func fontsToKeep(
     in directory: URL, notIn ownFonts: Set<String>, listedBy conflictFonts: Set<String>, pruning: Bool
 ) -> Set<String> {
@@ -1364,8 +1364,8 @@ nonisolated private func fontsToKeep(
         guard let realName = remoteAssetName(name), !ownFonts.contains(realName.lowercased())
         else { return nil }
         let url = directory.appendingPathComponent(name)
-        // Never read through a link (M12). It is no font, so pruning drops the link itself.
-        if FolderSyncService.isSymbolicLink(at: url) { return pruning ? nil : realName.lowercased() }
+        // Never read through a link (M12). It is no font: no record goes on, and pruning drops it.
+        if FolderSyncService.isSymbolicLink(at: url) { return nil }
         if conflictFonts.contains(realName.lowercased()) { return realName.lowercased() }
         let status = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
             .ubiquitousItemDownloadingStatus
