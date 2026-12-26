@@ -2,6 +2,7 @@ package io.github.cidy02.kudos.ui.subject
 
 import android.app.UiModeManager
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -48,19 +49,26 @@ val LocalSkeletonFill = compositionLocalOf<Color?> { null }
  * medium or high. Follows the setting live; false where the platform has none.
  */
 @Composable
-fun systemIncreasedContrast(): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+fun systemIncreasedContrast(): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) systemContrastLevelIncreased() else false
+
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+@Composable
+private fun systemContrastLevelIncreased(): Boolean {
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(UiModeManager::class.java) }
-    fun read(): Boolean = runCatching { (manager?.contrast ?: 0f) >= 0.5f }.getOrDefault(false)
-    var increased by remember(manager) { mutableStateOf(read()) }
+    var increased by remember(manager) { mutableStateOf(contrastIsIncreased(manager)) }
     DisposableEffect(manager) {
         val listener = UiModeManager.ContrastChangeListener { level -> increased = level >= 0.5f }
         val added = runCatching {
             manager?.addContrastChangeListener(ContextCompat.getMainExecutor(context), listener)
         }.isSuccess
-        increased = read()
+        increased = contrastIsIncreased(manager)
         onDispose { if (added) runCatching { manager?.removeContrastChangeListener(listener) } }
     }
     return increased
 }
+
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+private fun contrastIsIncreased(manager: UiModeManager?): Boolean =
+    runCatching { (manager?.contrast ?: 0f) >= 0.5f }.getOrDefault(false)

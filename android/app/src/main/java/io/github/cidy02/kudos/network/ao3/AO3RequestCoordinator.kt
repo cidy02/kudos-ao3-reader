@@ -131,7 +131,7 @@ class AO3RequestCoordinator(
         // WORK-16 (iOS T-SKEL): which screen, if any, waits here. Read only; the wait is unchanged.
         val context = currentCoroutineContext()
         val token = context[AO3PacingWaitScope]?.token
-        val fetchKey = context[AO3PacingFetchKey]?.key
+        val fetchKey = context[AO3PacingFetchKey]?.fetch
         val scoped = token != null || fetchKey != null
         // Queued behind the request that holds the spacing turn is waiting on the pacer too: iOS
         // books each reservation at once and sleeps through all of them, so its line is lit then.

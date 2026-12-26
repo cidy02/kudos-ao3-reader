@@ -22,7 +22,7 @@ class AO3PacingWaitScope(val token: Long) : AbstractCoroutineContextElement(Key)
  * the shared fetch, which runs in the coalescer's own scope: no caller's token reaches it, so
  * every scoped caller watches this key instead, the first one included.
  */
-class AO3PacingFetchKey(val key: Any) : AbstractCoroutineContextElement(Key) {
+class AO3PacingFetchKey(val fetch: Any) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<AO3PacingFetchKey>
 }
 
@@ -44,31 +44,41 @@ class AO3PacingWaitHub {
     fun allocate(): Long = nextId.incrementAndGet()
 
     /** One pacer wait begins for [token] (null: unscoped) inside the fetch [key] (null: none). */
-    fun beginWait(token: Long?, key: Any?) = synchronized(lock) {
-        if (token != null) tokenWaits[token] = (tokenWaits[token] ?: 0) + 1
-        if (key != null) keyWaits[key] = (keyWaits[key] ?: 0) + 1
+    fun beginWait(token: Long?, key: Any?) {
+        synchronized(lock) {
+            if (token != null) tokenWaits[token] = (tokenWaits[token] ?: 0) + 1
+            if (key != null) keyWaits[key] = (keyWaits[key] ?: 0) + 1
+        }
     }
 
-    fun endWait(token: Long?, key: Any?) = synchronized(lock) {
-        if (token != null) decrement(tokenWaits, token)
-        if (key != null) decrement(keyWaits, key)
+    fun endWait(token: Long?, key: Any?) {
+        synchronized(lock) {
+            if (token != null) decrement(tokenWaits, token)
+            if (key != null) decrement(keyWaits, key)
+        }
     }
 
     /** [token] is waiting on the fetch [key], which it started or joined. */
-    fun watch(key: Any, token: Long) = synchronized(lock) {
-        val tokens = watchers.getOrPut(key) { mutableMapOf() }
-        tokens[token] = (tokens[token] ?: 0) + 1
+    fun watch(key: Any, token: Long) {
+        synchronized(lock) {
+            val tokens = watchers.getOrPut(key) { mutableMapOf() }
+            tokens[token] = (tokens[token] ?: 0) + 1
+        }
     }
 
-    fun unwatch(key: Any, token: Long) = synchronized(lock) {
-        val tokens = watchers[key] ?: return@synchronized
-        decrement(tokens, token)
-        if (tokens.isEmpty()) watchers.remove(key)
+    fun unwatch(key: Any, token: Long) {
+        synchronized(lock) {
+            val tokens = watchers[key] ?: return
+            decrement(tokens, token)
+            if (tokens.isEmpty()) watchers.remove(key)
+        }
     }
 
-    fun isWaiting(token: Long): Boolean = synchronized(lock) {
-        if ((tokenWaits[token] ?: 0) > 0) return@synchronized true
-        watchers.any { (key, tokens) -> token in tokens && (keyWaits[key] ?: 0) > 0 }
+    fun isWaiting(token: Long): Boolean {
+        synchronized(lock) {
+            if ((tokenWaits[token] ?: 0) > 0) return true
+            return watchers.any { (key, tokens) -> token in tokens && (keyWaits[key] ?: 0) > 0 }
+        }
     }
 
     private fun <K> decrement(map: MutableMap<K, Int>, key: K) {
