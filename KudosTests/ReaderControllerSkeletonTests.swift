@@ -58,6 +58,19 @@ struct ReaderControllerSkeletonTests {
         #expect(!controller.hasLaidOutPage)
     }
 
+    /// Between teardown and the reappearing reader's next load, WebKit may report the cancel with
+    /// a nil navigation; with no latest load, that is still no failure.
+    @Test func aNilNavigationCancelAfterTeardownKeepsTheSkeleton() throws {
+        let controller = ReaderController()
+        let (first, _, root) = try chapters()
+        controller.load(first, readAccess: root, landOnLast: false)
+        controller.teardown()
+        controller.hasLaidOutPage = false
+        controller.webView(controller.webView, didFailProvisionalNavigation: nil, withError: cancelled)
+        controller.webView(controller.webView, didFail: nil, withError: interrupted)
+        #expect(!controller.hasLaidOutPage)
+    }
+
     @Test func aRealFailureLiftsTheSkeleton() throws {
         let controller = ReaderController()
         let (first, _, root) = try chapters()

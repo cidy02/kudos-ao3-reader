@@ -198,8 +198,10 @@ extension ReaderController: WKNavigationDelegate {
         if !isReplacedLoad(navigation, error) { hasLaidOutPage = true }
     }
 
+    /// With no latest load (teardown forgot it), any cancel, even one with a nil navigation, is
+    /// a stopped load and no failure.
     private func isReplacedLoad(_ navigation: WKNavigation?, _ error: Error) -> Bool {
-        Self.isInterruptedLoad(error) && navigation !== loadNavigation
+        Self.isInterruptedLoad(error) && (loadNavigation == nil || navigation !== loadNavigation)
     }
 
     /// NSURLErrorCancelled, or WebKit's 102 "frame load interrupted".
