@@ -1642,7 +1642,7 @@ enum ReadingQueueService {
         #if os(iOS)
         NotificationCenter.default.post(
             name: .kudosWorkEPUBWillChange, object: work.id,
-            userInfo: [Notification.Name.onlyEPUBChangesKey: true]
+            userInfo: [Notification.Name.changedCopyKey: ReaderCopy.epub]
         )
         #endif
         if FileManager.default.fileExists(atPath: destination.path) {

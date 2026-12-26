@@ -7,7 +7,7 @@ import OSLog
 ///
 /// What is left to get is written beside the copy, so a work saved just before the app
 /// closed gets the rest the next time it is open. A picture its site refuses is given up
-/// at once, and one whose site doesn't answer after a few tries.
+/// at once, and all of a work's pictures on a site that doesn't answer after a few tries.
 actor AO3HTMLPictureSaver {
     static let shared = AO3HTMLPictureSaver()
 
@@ -36,6 +36,9 @@ actor AO3HTMLPictureSaver {
     private let copy: @Sendable (UUID) -> URL
     private var queue: [UUID] = []
     private var run: Task<Void, Never>?
+    /// Asked to go on while a run was already ending: the app came back, say, while the
+    /// request it had when it left was failing.
+    private var goesOn = false
     private var waiters: [UUID: [UUID: CheckedContinuation<Void, Never>]] = [:]
 
     init(
@@ -65,6 +68,7 @@ actor AO3HTMLPictureSaver {
     /// Goes on with copies that aren't finished. Asks nobody when there are none.
     func resume() {
         guard isOn() else { return }
+        goesOn = run != nil
         queue += unfinished.subtracting(queue).sorted { $0.uuidString < $1.uuidString }
         if !queue.isEmpty { start() }
     }
@@ -113,15 +117,21 @@ actor AO3HTMLPictureSaver {
             let stopped = await fetchNext(for: id, resting: &resting, asked: &asked)
             if stopped { break }
         }
+        let wasStopped = !queue.isEmpty
         for id in queue { releaseAll(of: id) }
         queue = []
         run = nil
+        if wasStopped, goesOn { resume() }
+        goesOn = false
     }
 
     /// One picture of `id`, or the end of its turn. True when nobody can be asked now.
     private func fetchNext(for id: UUID, resting: inout Set<String>, asked: inout Int) async -> Bool {
         let copy = copy(id)
-        guard isOn() else { return true }
+        guard isOn() else {
+            goesOn = false
+            return true
+        }
         // Read again for every picture: the copy can be updated or removed meanwhile.
         let wanted = AO3HTMLPictures.wanted(besideCopy: copy)
         guard let next = wanted.first(where: { !resting.contains($0.url.host ?? "") }) else {
@@ -136,45 +146,46 @@ actor AO3HTMLPictureSaver {
         } catch {
             return true
         }
+        // The copy as it is now: updated or removed meanwhile, it may not want this one.
+        var left = AO3HTMLPictures.wanted(besideCopy: copy)
+        guard let index = left.firstIndex(where: { $0.name == next.name }) else { return false }
+        var stops = false
         switch answer {
-        case let .picture(data):
-            let fits = data.count <= AO3HTMLPictures.maxBytes
-                && AO3HTMLPictures.savedBytes(besideCopy: copy) + data.count <= AO3HTMLPictures.maxBytesPerWork
-            guard fits, AO3HTMLPictures.mediaType(of: data) != nil else {
-                setTries(nil, for: next, besideCopy: copy)
-                return false
-            }
-            do {
-                try AO3HTMLPictures.save(data, as: next.name, besideCopy: copy)
-            } catch {
-                // The copy is gone, which the next look at it shows, or the disk is full.
-                Log.library.error("Saving a picture failed: \(error.localizedDescription, privacy: .public)")
-                countTry(of: next, besideCopy: copy)
-                return !AO3HTMLPictures.wanted(besideCopy: copy).isEmpty
-            }
-            setTries(nil, for: next, besideCopy: copy)
-        case .refused:
-            setTries(nil, for: next, besideCopy: copy)
-        case .noAnswer:
-            resting.insert(next.url.host ?? "")
-            countTry(of: next, besideCopy: copy)
         case .notNow:
             return true
+        case .refused:
+            left.remove(at: index)
+        case .noAnswer:
+            let site = next.url.host ?? ""
+            resting.insert(site)
+            Self.countTry(in: &left) { $0.url.host == site }
+        case let .picture(data):
+            if data.count > AO3HTMLPictures.maxBytes || AO3HTMLPictures.mediaType(of: data) == nil {
+                left.remove(at: index)
+            } else if AO3HTMLPictures.savedBytes(besideCopy: copy) + data.count > AO3HTMLPictures.maxBytesPerWork {
+                // This work has had its share. The rest would only be fetched to be thrown away.
+                left = []
+            } else {
+                do {
+                    try AO3HTMLPictures.save(data, as: next.name, besideCopy: copy)
+                    left.remove(at: index)
+                } catch {
+                    // The disk is full, most likely.
+                    Log.library.error("Saving a picture failed: \(error.localizedDescription, privacy: .public)")
+                    Self.countTry(in: &left) { $0.name == next.name }
+                    stops = true
+                }
+            }
         }
-        return false
+        try? AO3HTMLPictures.setWanted(left, besideCopy: copy)
+        return stops
     }
 
-    private func countTry(of picture: AO3HTMLPictures.Picture, besideCopy copy: URL) {
-        let tries = picture.tries + 1
-        setTries(tries < Self.maxTries ? tries : nil, for: picture, besideCopy: copy)
-    }
-
-    /// Notes how often a picture was tried; nil takes it off the list.
-    private func setTries(_ tries: Int?, for picture: AO3HTMLPictures.Picture, besideCopy copy: URL) {
-        var wanted = AO3HTMLPictures.wanted(besideCopy: copy)
-        guard let index = wanted.firstIndex(where: { $0.name == picture.name }) else { return }
-        if let tries { wanted[index].tries = tries } else { wanted.remove(at: index) }
-        try? AO3HTMLPictures.setWanted(wanted, besideCopy: copy)
+    private static func countTry(
+        in pictures: inout [AO3HTMLPictures.Picture], where counts: (AO3HTMLPictures.Picture) -> Bool
+    ) {
+        for index in pictures.indices where counts(pictures[index]) { pictures[index].tries += 1 }
+        pictures.removeAll { $0.tries >= maxTries }
     }
 
     private func finish(_ id: UUID, isDone: Bool) {

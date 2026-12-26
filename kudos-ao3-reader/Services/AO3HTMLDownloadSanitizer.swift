@@ -522,6 +522,9 @@ nonisolated extension AO3HTMLDownloadSanitizer {
             return sanitizeRelTokens(rawValue)
         case "lang":
             return sanitizeLanguageTag(rawValue)
+        case "alt":
+            // One line, as the description reads when it stands in the text.
+            return stripControlCharacters(rawValue.split(whereSeparator: \.isWhitespace).joined(separator: " "))
         default:
             return stripControlCharacters(rawValue)
         }

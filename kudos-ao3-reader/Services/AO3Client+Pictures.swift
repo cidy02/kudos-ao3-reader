@@ -75,8 +75,7 @@ extension AO3Client {
 
     nonisolated static func pictureAnswer(failure code: URLError.Code) -> AO3HTMLPictureSaver.Answer {
         switch code {
-        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
-             .callIsActive: .notNow
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive: .notNow
         case .appTransportSecurityRequiresSecureConnection, .unsupportedURL, .badURL, .httpTooManyRedirects,
              .redirectToNonExistentLocation, .userAuthenticationRequired: .refused
         default: .noAnswer

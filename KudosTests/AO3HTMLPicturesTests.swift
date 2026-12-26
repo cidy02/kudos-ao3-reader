@@ -47,7 +47,8 @@ struct AO3HTMLPicturesTests {
         ("http://a.example.com:80/x.png", "https://a.example.com/x.png"),
         ("//a.example.com/x.png", "https://a.example.com/x.png"),
         ("/images/skin.png", "https://archiveofourown.org/images/skin.png"),
-        (" https://a.example.com/x.png ", "https://a.example.com/x.png")
+        (" https://a.example.com/x.png ", "https://a.example.com/x.png"),
+        ("https://b\u{FC}cher.example.com/x.png", "https://xn--bcher-kva.example.com/x.png")
     ])
     func aPictureOnAPublicSiteIsAskedForOverHTTPS(source: String, address: String) {
         #expect(AO3HTMLPictures.address(for: source)?.absoluteString == address)
@@ -58,7 +59,11 @@ struct AO3HTMLPicturesTests {
         "javascript:alert(1)", "https://localhost/x.png", "https://router/x.png", "https://printer.local/x.png",
         "https://192.168.1.1/x.png", "https://127.1/x.png", "https://0x7f.0.0.1/x.png", "https://[::1]/x.png",
         "https://user:pass@a.example.com/x.png", "https://a.example.com:8443/x.png", "https://a.example.com./x.png",
-        "https://archiveofourown.org/works/1", "https://archiveofourown.org/users/logout", "/works/1"
+        "https://archiveofourown.org/works/1", "https://archiveofourown.org/users/logout", "/works/1",
+        "/images/../works/1", "/images/%2e%2e/works/1", "/images/..%2Fworks/1",
+        // Full-width letters and digits spelled with percent signs: 192.168.1.1, printer.local, AO3.
+        "https://%EF%BC%91%EF%BC%99%EF%BC%92.168.1.%EF%BC%91/x.png", "https://printer.%EF%BD%8Cocal/x.png",
+        "https://%EF%BD%81rchiveofourown.org/works/1", "https://\u{FF11}92.168.1.\u{FF11}/x.png"
     ])
     func nothingElseIsAskedFor(source: String) {
         #expect(AO3HTMLPictures.address(for: source) == nil)
@@ -71,6 +76,7 @@ struct AO3HTMLPicturesTests {
         }
         #expect(try follow("https://192.168.1.1/x.png") == nil)
         #expect(try follow("https://archiveofourown.org/works/1") == nil)
+        #expect(try follow("https://%EF%BC%91%EF%BC%99%EF%BC%92.168.1.%EF%BC%91/x.png") == nil)
         #expect(hops.hops == 0)
         #expect(try follow("http://b.example.com/x.png")?.absoluteString == "https://b.example.com/x.png")
         #expect(try follow("https://b.example.com/2.png") != nil)
@@ -141,13 +147,15 @@ struct AO3HTMLPicturesTests {
     }
 
     @Test func aPictureDoesNotChangeTheChaptersTextOrDescriptions() throws {
-        let body = "<p>Text <img src=\"\(Self.site)/1.png\" alt=\"One\" /> more <img src=\"data:x\" alt=\"Two\" /></p>"
+        let body = """
+        <p>Text <img src="\(Self.site)/1.png" alt="One&#10;line" /> <img src="data:x" alt="Two" /></p>
+        """
         var asks = AO3HTMLPictures.Collector(asks: true)
         let with = try AO3HTMLDownloadParser.chapters(in: AO3HTMLDownloadSanitizer.sanitize(raw(body), pictures: &asks))
         let without = try AO3HTMLDownloadParser.chapters(in: AO3HTMLDownloadSanitizer.sanitize(raw(body)))
         #expect(with.map(\.indexEntry) == without.map(\.indexEntry))
-        #expect(with.map(\.missingImageAltTexts) == [["One", "Two"]])
-        #expect(without.map(\.missingImageAltTexts) == [["One", "Two"]])
+        #expect(with.map(\.missingImageAltTexts) == [["One line", "Two"]])
+        #expect(without.map(\.missingImageAltTexts) == [["One line", "Two"]])
     }
 
     @Test func aPageShowsAPictureOnceItsFileIsThere() throws {
@@ -186,19 +194,32 @@ struct AO3HTMLPictureSaverTests {
 
     /// The sites: what each picture answers, and what was asked.
     private final class Sites: Sendable {
-        private let state = Mutex<(answers: [String: AO3HTMLPictureSaver.Answer], asked: [String])>(([:], []))
+        private struct State {
+            var answers: [String: AO3HTMLPictureSaver.Answer] = [:]
+            var meanwhile: [String: @Sendable () -> Void] = [:]
+            var asked: [String] = []
+        }
+
+        private let state = Mutex(State())
         var asked: [String] { state.withLock { $0.asked } }
         func set(_ path: String, _ answer: AO3HTMLPictureSaver.Answer) { state.withLock { $0.answers[path] = answer } }
+        /// What else happens while this picture is on its way.
+        func onAsking(_ path: String, _ action: @escaping @Sendable () -> Void) {
+            state.withLock { $0.meanwhile[path] = action }
+        }
+
         func ask(_ url: URL) -> AO3HTMLPictureSaver.Answer {
-            state.withLock {
-                let key = (url.host ?? "") + url.path
+            let key = (url.host ?? "") + url.path
+            let (answer, meanwhile) = state.withLock {
                 $0.asked.append(key)
-                return $0.answers[key] ?? .picture(AO3HTMLPictureSaverTests.png)
+                return ($0.answers[key] ?? .picture(AO3HTMLPictureSaverTests.png), $0.meanwhile[key])
             }
+            meanwhile?()
+            return answer
         }
     }
 
-    private struct Setup {
+    private struct Setup: @unchecked Sendable {
         let folder: URL
         let defaults: UserDefaults
         let sites = Sites()
@@ -274,16 +295,58 @@ struct AO3HTMLPictureSaverTests {
         await saver.save(forWorkID: id)
         await saver.wait(forWorkID: id, atMost: Self.longEnough)
         #expect(test.sites.asked == ["down.example.com/1", "a.example.com/3"])
-        #expect(test.left(id) == [1, 0] && test.unfinished == [id.uuidString])
-        for _ in 0 ..< 2 {
+        #expect(test.left(id) == [1, 1] && test.unfinished == [id.uuidString])
+        for _ in 0 ..< 4 {
             await saver.resume()
             await saver.wait(forWorkID: id, atMost: Self.longEnough)
         }
-        #expect(test.sites.asked.filter { $0 == "down.example.com/1" }.count == 3)
-        #expect(test.left(id) == [0])
-        await saver.resume()
+        #expect(test.sites.asked.filter { $0.hasPrefix("down.") }.count == 3)
+        #expect(test.saved(id) == 1 && test.left(id).isEmpty && test.unfinished.isEmpty)
+    }
+
+    @Test func aWorkPastItsShareIsAskedForNoMore() async throws {
+        let test = try setup(), id = UUID(), saver = test.saver()
+        try test.want((1 ... 4).map { "a.example.com/\($0)" }, for: id)
+        let folder = AO3HTMLPictures.folder(besideCopy: test.copy(id))
+        let earlier = folder.appendingPathComponent("\(AO3HTMLPictures.namePrefix)\(String(repeating: "0", count: 32))")
+        try Data(count: AO3HTMLPictures.maxBytesPerWork).write(to: earlier)
+        defer { try? FileManager.default.removeItem(at: test.folder) }
+        await saver.save(forWorkID: id)
         await saver.wait(forWorkID: id, atMost: Self.longEnough)
+        #expect(test.sites.asked == ["a.example.com/1"])
+        #expect(test.saved(id) == 1 && test.left(id).isEmpty && test.unfinished.isEmpty)
+    }
+
+    @Test func aPictureThatAnUpdateDroppedIsNotKept() async throws {
+        let test = try setup(), id = UUID(), saver = test.saver()
+        try test.want(["a.example.com/1", "a.example.com/2"], for: id)
+        test.sites.onAsking("a.example.com/1") { try? test.want(["a.example.com/2", "a.example.com/3"], for: id) }
+        await saver.save(forWorkID: id)
+        await saver.wait(forWorkID: id, atMost: Self.longEnough)
+        #expect(test.sites.asked == ["a.example.com/1", "a.example.com/2", "a.example.com/3"])
         #expect(test.saved(id) == 2 && test.unfinished.isEmpty)
+    }
+
+    @Test func comingBackWhileARunIsEndingStartsAnother() async throws {
+        let test = try setup(), id = UUID(), folder = test.folder, sites = test.sites
+        let mayFail = AsyncStream<Void>.makeStream()
+        try test.want(["a.example.com/1"], for: id)
+        let saver = AO3HTMLPictureSaver(
+            pause: .zero, defaults: test.defaults, isOn: { true },
+            copy: { folder.appendingPathComponent("\($0.uuidString).html") },
+            fetch: { url in
+                let answer = sites.ask(url)
+                guard sites.asked.count == 1 else { return answer }
+                for await _ in mayFail.stream { break }
+                return .notNow
+            }
+        )
+        await saver.save(forWorkID: id)
+        while sites.asked.isEmpty { await Task.yield() }
+        await saver.resume()
+        mayFail.continuation.yield()
+        while !test.unfinished.isEmpty, sites.asked.count < 3 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(sites.asked.count == 2 && test.saved(id) == 1)
     }
 
     @Test func withNobodyToAskItStopsAndCountsNoTry() async throws {

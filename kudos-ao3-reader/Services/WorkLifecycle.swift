@@ -6,7 +6,7 @@ import SwiftData
 extension Notification.Name {
     static let kudosWorkEPUBWillChange = Notification.Name("kudosWorkEPUBWillChange")
     /// Set when the file is replaced and the work stays; a delete posts the same name.
-    nonisolated static let onlyEPUBChangesKey = "onlyEPUBChanges"
+    nonisolated static let changedCopyKey = "changedCopy"
 }
 #endif
 

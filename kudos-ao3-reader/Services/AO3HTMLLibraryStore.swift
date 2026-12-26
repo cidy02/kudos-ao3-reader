@@ -150,6 +150,16 @@ enum AO3HTMLLibraryStore {
         }
         guard case let .committed(file) = outcome else { throw InstallError.noReadableChapters }
         setIndexed(workUUID, true)
+        #if os(iOS)
+        if hadCopy {
+            // Read Aloud going from the old copy ends, as it does when an EPUB is replaced:
+            // the reader's next open is on pages the session doesn't have.
+            NotificationCenter.default.post(
+                name: .kudosWorkEPUBWillChange, object: workUUID,
+                userInfo: [Notification.Name.changedCopyKey: ReaderCopy.html]
+            )
+        }
+        #endif
         // A fresh copy starts at the beginning. Replacing an earlier copy keeps its place,
         // in the chapters the new one has, so the shelves' progress is right.
         let titles = file.chapterIndex.map(\.title)

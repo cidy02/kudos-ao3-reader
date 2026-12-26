@@ -66,13 +66,15 @@ nonisolated enum AO3HTMLPictures {
               let scheme = parts.scheme?.lowercased(), scheme == "https" || scheme == "http",
               parts.user == nil, parts.password == nil,
               parts.port == nil || parts.port == (scheme == "http" ? 80 : 443),
-              let host = parts.host?.lowercased(), isPublicName(host)
+              // Encoded, as it goes out: other letters are punycode by now, and a name spelled
+              // with percent signs, which the system would turn into another one, is refused.
+              let host = parts.encodedHost?.lowercased(), isPublicName(host)
         else { return nil }
         parts.scheme = "https"
         parts.port = nil
         parts.fragment = nil
         if host == AO3DownloadPlan.archiveHost || host.hasSuffix(".\(AO3DownloadPlan.archiveHost)") {
-            guard parts.path.hasPrefix("/images/") else { return nil }
+            guard parts.path.hasPrefix("/images/"), !parts.path.contains("..") else { return nil }
         }
         return parts.url
     }
@@ -83,8 +85,11 @@ nonisolated enum AO3HTMLPictures {
 
     private static func isPublicName(_ host: String) -> Bool {
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count >= 2, !host.contains(":"), let last = labels.last, let first = last.utf8.first,
-              labels.allSatisfy({ !$0.isEmpty })
+        guard labels.count >= 2, let last = labels.last, let first = last.utf8.first,
+              labels.allSatisfy({ !$0.isEmpty }), host.utf8.allSatisfy({ byte in
+                  (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x30 && byte <= 0x39)
+                      || byte == 0x2D || byte == 0x2E || byte == 0x5F
+              })
         else { return false }
         // A last part that starts with a digit is a numeric address, however it is written.
         return !(first >= 0x30 && first <= 0x39) && !localEndings.contains(String(last))

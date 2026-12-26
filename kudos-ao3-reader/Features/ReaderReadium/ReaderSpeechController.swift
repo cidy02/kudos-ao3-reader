@@ -1622,13 +1622,14 @@ final class ReaderSpeechController {
         ) { [weak self] notification in
             // The UUID, not the non-Sendable notification, goes into the main-actor block.
             let changedWorkID = notification.object as? UUID
-            let onlyEPUBChanges = notification.userInfo?[Notification.Name.onlyEPUBChangesKey] as? Bool == true
+            let changedCopy = notification.userInfo?[Notification.Name.changedCopyKey] as? ReaderCopy
             MainActor.assumeIsolated {
                 guard let self,
                       let workID = changedWorkID,
                       workID == self.sessionWorkID,
-                      // A new EPUB says nothing about the HTML copy being read aloud.
-                      !(onlyEPUBChanges && self.sessionCopy == .html)
+                      // A new EPUB says nothing about the HTML copy being read aloud, nor a
+                      // new HTML copy about the EPUB. Without a copy named, both are going.
+                      changedCopy == nil || self.sessionCopy == nil || changedCopy == self.sessionCopy
                 else { return }
                 self.detachedWritesSuspended = true
                 self.tearDown()
