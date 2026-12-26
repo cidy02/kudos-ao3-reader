@@ -104,7 +104,16 @@ fun ReadiumNavigatorHost(
     /** READ-10: turn attribution for the chrome's auto-hide (iOS `ReadiumBook`). */
     turnAutoHide: ReaderTurnAutoHide? = null,
     /** READ-10: false where Readium could not move (the publication's first or last page). */
-    canTurn: (forward: Boolean) -> Boolean = { true }
+    canTurn: (forward: Boolean) -> Boolean = { true },
+    /**
+     * READ-18 (iOS `ReadiumBook.consumeForwardPageTurn`): asked at each forward edge tap or key;
+     * true when the end card took it.
+     */
+    consumeForwardTurn: () -> Boolean = { false },
+    /** READ-18 (iOS `onEndSwipe`): non-null only where one more forward swipe opens the end card. */
+    endSwipe: (() -> Unit)? = null,
+    /** READ-18: the page is behind the open end card, so TalkBack leaves it (iOS `accessibilityHidden`). */
+    accessibilityHidden: Boolean = false
 ) {
     val activity = LocalContext.current.findFragmentActivity() ?: return
     val containerId = remember { View.generateViewId() }
@@ -127,6 +136,7 @@ fun ReadiumNavigatorHost(
     )
     val currentTurnAutoHide by rememberUpdatedState(turnAutoHide)
     val currentCanTurn by rememberUpdatedState(canTurn)
+    val currentConsumeForwardTurn by rememberUpdatedState(consumeForwardTurn)
     val pageHolder = remember { arrayOfNulls<ReaderPageFade>(1) }
 
     val listener = remember(publication) {
@@ -172,7 +182,8 @@ fun ReadiumNavigatorHost(
         }
         EpubNavigatorFactory(publication).createFragmentFactory(
             // New imported fonts need new declarations, without returning to the opening page.
-            initialLocator = controller?.currentLocator ?: initialLocator,
+            // A reopen of the same book (READ-18) starts at the text that was on screen.
+            initialLocator = controller?.takeReopenLocator() ?: controller?.currentLocator ?: initialLocator,
             initialPreferences = preferences,
             listener = listener,
             paginationListener = paginationListener,
@@ -197,6 +208,17 @@ fun ReadiumNavigatorHost(
                     )
                 )
                 pageHolder[0] = ReaderPageFade(this)
+            }
+        },
+        update = { container ->
+            val nav = activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG) as? EpubNavigatorFragment
+            container.endSwipeRightToLeft = nav?.settings?.value?.readingProgression == ReadingProgression.RTL
+            container.endSwipeScrolling = preferences.scroll ?: false
+            container.endSwipe = endSwipe
+            container.importantForAccessibility = if (accessibilityHidden) {
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            } else {
+                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
             }
         }
     )
@@ -257,7 +279,8 @@ fun ReadiumNavigatorHost(
             turns = currentTurnAutoHide ?: ReaderTurnAutoHide(),
             transition = { currentTransition },
             canTurn = { forward -> currentCanTurn(forward) },
-            fade = { move -> fadeTurn(navigator, pageHolder[0], containerId, scope, move) }
+            fade = { move -> fadeTurn(navigator, pageHolder[0], containerId, scope, move) },
+            consumeForward = { currentConsumeForwardTurn() }
         )
         navigator.addInputListener(pageTurns.listener)
         navigator.addInputListener(tapListener)

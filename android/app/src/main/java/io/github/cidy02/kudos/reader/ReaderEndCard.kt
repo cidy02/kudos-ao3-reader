@@ -1,43 +1,43 @@
 package io.github.cidy02.kudos.reader
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -49,35 +49,33 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.core.model.SavedWork
-import io.github.cidy02.kudos.ui.components.KudosButton
 import io.github.cidy02.kudos.ui.components.KudosButtonDefaults
-import io.github.cidy02.kudos.ui.components.KudosButtonSize
-import io.github.cidy02.kudos.ui.components.KudosButtonVariant
 import io.github.cidy02.kudos.ui.subject.HomeStatusTray
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
-import io.github.cidy02.kudos.ui.subject.SubjectMetrics
+import io.github.cidy02.kudos.ui.subject.SubjectPalette
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import io.github.cidy02.kudos.ui.subject.subjectControlShape
 import io.github.cidy02.kudos.ui.theme.KudosType
 import io.github.cidy02.kudos.ui.theme.weight
 
 /**
- * The end of a work (iOS `ReaderEndCard`, board 34, T-496). It sits in the reader's bottom
- * chrome in place of the position card and shows and hides with the chrome, so it never moves
- * the page or the saved position.
+ * READ-18 (iOS `ReaderEndCard`, iOS body, T-END1): one native card for all three stops: the end
+ * of a chapter, The End, and caught up. The reader's end panel ([ReaderEndPanel]) supplies the
+ * glass, the drag handle and the merged controls around it.
  *
- * Complete: "The End", the title, "Read in 1 h 20 min over 3 evenings · moved to Finished",
- * Give Kudos, Comment, Bookmark, then "Up next in <queue>" with Start.
- * WIP: "You're caught up" (or "End of this copy"), the title, the latest-chapter line, Subscribe
- * (or Give Kudos once subscribed), Kudos / Subscribed, Comment, Bookmark.
+ * Top to bottom: the work's title (not at a chapter's end), the heading, one facts line (the
+ * chapter footer, the latest-chapter line, or the reading log's subtitle), the chapter's author
+ * note, the reactions (Kudos, Comment, Bookmark) and one filled button that goes on: the next
+ * chapter, Subscribe, or the next work in a queue.
  */
 @Composable
 fun ReaderEndCard(
     title: String,
-    isComplete: Boolean,
     log: ReaderEndOfWorkFacts.ReadingLog,
     modifier: Modifier = Modifier,
+    isComplete: Boolean = true,
     isFinished: Boolean = false,
+    /** Kudos and Comment exist only for a work that has an AO3 page. */
     showsAO3Actions: Boolean = true,
     kudosGiven: Boolean = false,
     kudosEnabled: Boolean = true,
@@ -86,7 +84,6 @@ fun ReaderEndCard(
     upNext: ReaderEndOfWorkFacts.UpNext? = null,
     latestChapterLine: String? = null,
     copyBehind: Boolean = false,
-    maxHeight: Dp? = null,
     offersSubscribe: Boolean = false,
     isSubscribed: Boolean = false,
     subscribeEnabled: Boolean = true,
@@ -94,267 +91,259 @@ fun ReaderEndCard(
     onKudos: () -> Unit = {},
     onComment: () -> Unit = {},
     onBookmark: (() -> Unit)? = null,
-    onStartNextWork: ((SavedWork) -> Unit)? = null
+    onStartNextWork: ((SavedWork) -> Unit)? = null,
+    chapter: ReaderEndCardChapter? = null,
+    onNextChapter: (Int) -> Unit = {}
 ) {
-    val heading = ReaderEndOfWorkFacts.heading(isComplete, copyBehind)
-    ReaderEndCardSurface(
-        label = heading,
-        maxHeight = maxHeight,
-        horizontalPadding = 18.dp,
-        modifier = modifier
-    ) {
-        EndHeader(
-            heading = heading,
-            title = title,
-            latestChapterLine = latestChapterLine,
-            subtitle = ReaderEndOfWorkFacts.subtitle(log.durationSeconds, isFinished, log.readingDays)
-        )
-        val showsSubscribeButton = offersSubscribe && showsAO3Actions && !isSubscribed
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (showsSubscribeButton) {
-                KudosButton(
-                    onClick = onSubscribe,
-                    enabled = subscribeEnabled,
-                    size = KudosButtonSize.Confirm,
-                    accessibilityLabel = "Subscribe",
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.Notifications, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(8.dp))
-                    Text("Subscribe")
-                }
-            } else if (showsAO3Actions) {
-                KudosButton(
-                    onClick = onKudos,
-                    enabled = kudosEnabled && !kudosGiven,
-                    size = KudosButtonSize.Confirm,
-                    accessibilityLabel = ReaderEndCopy.kudosButtonTitle(kudosGiven),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        if (kudosGiven) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = null, modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.size(8.dp))
-                    Text(ReaderEndCopy.kudosButtonTitle(kudosGiven))
-                }
-            }
-            if (showsAO3Actions || onBookmark != null) {
-                // Three across (Kudos, Comment, Bookmark / Subscribed, Comment, Bookmark) is tighter.
-                val threeAcross = offersSubscribe && showsAO3Actions
-                ReaderEndActionRow(spacing = if (threeAcross) 8.dp else 10.dp) {
-                    if (showsSubscribeButton) {
-                        ReaderEndSecondaryButton(
-                            title = "Kudos",
-                            icon = if (kudosGiven) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            label = ReaderEndCopy.kudosButtonTitle(kudosGiven),
-                            compact = threeAcross,
-                            enabled = kudosEnabled && !kudosGiven,
-                            selected = kudosGiven,
-                            onClick = onKudos,
-                            modifier = it
-                        )
-                    } else if (offersSubscribe && showsAO3Actions && isSubscribed) {
-                        ReaderEndSecondaryButton(
-                            title = "Subscribed",
-                            icon = Icons.Filled.Notifications,
-                            label = "Subscribed. Double tap to unsubscribe",
-                            compact = threeAcross,
-                            enabled = subscribeEnabled,
-                            selected = true,
-                            onClick = onSubscribe,
-                            modifier = it
-                        )
-                    }
-                    if (showsAO3Actions) {
-                        ReaderEndSecondaryButton(
-                            title = "Comment",
-                            icon = Icons.Outlined.ChatBubbleOutline,
-                            label = "Comment",
-                            compact = threeAcross,
-                            onClick = onComment,
-                            modifier = it
-                        )
-                    }
-                    if (onBookmark != null) {
-                        ReaderEndSecondaryButton(
-                            title = ReaderEndCopy.bookmarkButtonTitle(showsAO3Actions, isBookmarked),
-                            icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            label = ReaderEndCopy.bookmarkAccessibilityLabel(showsAO3Actions, isBookmarked),
-                            compact = threeAcross,
-                            enabled = bookmarkEnabled,
-                            selected = isBookmarked,
-                            onClick = onBookmark,
-                            modifier = it
-                        )
-                    }
-                }
-            }
-            if (showsSubscribeButton) {
-                Text(
-                    ReaderEndCopy.SUBSCRIBE_NOTE,
-                    style = KudosType.footnote,
-                    color = LocalKudosTokens.current.secondaryInk,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-        if (upNext != null) {
-            HorizontalDivider(color = LocalKudosTokens.current.separator, modifier = Modifier.padding(vertical = 2.dp))
-            UpNextBlock(upNext, onStartNextWork)
-        }
-    }
-}
-
-@Composable
-private fun EndHeader(heading: String, title: String, latestChapterLine: String?, subtitle: String?) {
     val tokens = LocalKudosTokens.current
     val large = isAccessibilityFontScale()
+    val boundary = chapter?.let { ReaderEndState.Boundary.Chapter(it.end) } ?: ReaderEndState.Boundary.Publication
+    val kind = boundary.kind(isComplete, copyBehind)
+    val facts = chapter?.facts ?: latestChapterLine
+        ?: ReaderEndOfWorkFacts.subtitle(log.durationSeconds, isFinished, log.readingDays)
     Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            heading,
-            // iOS: 30pt semibold serif, scaled relative to Title.
-            style = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 30.sp, lineHeight = 36.sp),
-            color = tokens.primaryInk,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.semantics { heading() }
-        )
-        Text(
-            title,
-            style = KudosType.subheadline.weight(FontWeight.SemiBold),
-            color = tokens.primaryInk,
-            textAlign = TextAlign.Center,
-            maxLines = if (large) Int.MAX_VALUE else 3,
-            overflow = TextOverflow.Ellipsis
-        )
-        latestChapterLine?.let {
-            Text(it, style = KudosType.footnote, color = tokens.secondaryInk, textAlign = TextAlign.Center)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            if (chapter == null) {
+                Text(
+                    title,
+                    style = KudosType.subheadline.weight(FontWeight.SemiBold),
+                    color = tokens.secondaryInk,
+                    textAlign = TextAlign.Center,
+                    maxLines = if (large) Int.MAX_VALUE else 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                kind.heading,
+                // iOS: 30pt semibold serif, scaled relative to Title.
+                style = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 30.sp, lineHeight = 36.sp),
+                color = tokens.primaryInk,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() }
+            )
+            facts?.let {
+                Text(it, style = KudosType.footnote, color = tokens.secondaryInk, textAlign = TextAlign.Center)
+            }
         }
-        subtitle?.let {
-            Text(it, style = KudosType.footnote, color = tokens.secondaryInk, textAlign = TextAlign.Center)
+        chapter?.note?.let { ReaderChapterEndNote(it) }
+        if (showsAO3Actions || onBookmark != null) {
+            ReaderEndActionRow(spacing = 8.dp) { cell ->
+                if (showsAO3Actions) {
+                    ReaderEndSecondaryButton(
+                        title = if (kudosGiven) ReaderEndCopy.kudosButtonTitle(true) else "Kudos",
+                        icon = if (kudosGiven) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        label = ReaderEndCopy.kudosButtonTitle(kudosGiven),
+                        enabled = kudosEnabled && !kudosGiven,
+                        selected = kudosGiven,
+                        onClick = onKudos,
+                        modifier = cell
+                    )
+                    ReaderEndSecondaryButton(
+                        title = "Comment",
+                        icon = Icons.Outlined.ChatBubbleOutline,
+                        label = chapter?.let { "Comment on chapter ${it.end.storyChapter}" } ?: "Comment",
+                        onClick = onComment,
+                        modifier = cell
+                    )
+                }
+                if (onBookmark != null) {
+                    ReaderEndSecondaryButton(
+                        title = ReaderEndCopy.bookmarkButtonTitle(showsAO3Actions, isBookmarked),
+                        icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        label = ReaderEndCopy.bookmarkAccessibilityLabel(showsAO3Actions, isBookmarked),
+                        enabled = bookmarkEnabled,
+                        selected = isBookmarked,
+                        onClick = onBookmark,
+                        modifier = cell
+                    )
+                }
+            }
+        }
+        when (val target = kind.target(
+            hasQueue = upNext != null,
+            canSubscribe = offersSubscribe && showsAO3Actions,
+            subscribed = isSubscribed
+        )) {
+            is ReaderEndState.Kind.Target.NextChapter -> if (chapter != null) {
+                ReaderEndGoOn(
+                    title = chapter.nextTitle,
+                    detail = chapter.nextTime ?: "Next chapter",
+                    actionLabel = "Goes to the next chapter",
+                    onClick = { onNextChapter(target.spineIndex) }
+                )
+            }
+            ReaderEndState.Kind.Target.Subscribe -> ReaderEndGoOn(
+                title = "Subscribe",
+                detail = "New chapters appear on Home.",
+                enabled = subscribeEnabled,
+                onClick = onSubscribe
+            )
+            ReaderEndState.Kind.Target.Queue -> if (upNext != null && onStartNextWork != null) {
+                val next = upNext.nextWork
+                ReaderEndGoOn(
+                    title = next.title,
+                    detail = ReaderEndOfWorkFacts.nextWorkMeta(next.author, next.wordCount),
+                    queue = upNext.queueName,
+                    work = next,
+                    actionLabel = "Starts the next work",
+                    onClick = { onStartNextWork(next) }
+                )
+            }
+            null -> Unit
         }
     }
 }
 
+/** iOS `ReaderEndCard.Chapter`: what only a chapter's end shows. */
+data class ReaderEndCardChapter(
+    val end: ReaderChapterEndFacts.ChapterEnd,
+    /** "Chapter 7 of 20 · 12 posted". */
+    val facts: String,
+    val nextTitle: String,
+    val nextTime: String?,
+    val note: String?
+)
+
+/** iOS `goOn`: the card's one filled button. */
 @Composable
-private fun UpNextBlock(upNext: ReaderEndOfWorkFacts.UpNext, onStart: ((SavedWork) -> Unit)?) {
+private fun ReaderEndGoOn(
+    title: String,
+    detail: String,
+    onClick: () -> Unit,
+    queue: String? = null,
+    work: SavedWork? = null,
+    enabled: Boolean = true,
+    actionLabel: String? = null
+) {
     val tokens = LocalKudosTokens.current
-    val next = upNext.nextWork
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        Text(
-            "Up next in ${upNext.queueName}",
-            style = KudosType.caption1.weight(FontWeight.SemiBold),
-            color = tokens.secondaryInk
-        )
-        // One row at every size so the card stays compact at large text sizes.
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            HomeStatusTray(
-                rating = next.rating,
-                categories = next.workCategories,
-                warnings = next.workWarnings,
-                isComplete = next.knownCompletion,
-                tileSize = 17.dp,
-                announces = true,
-                backed = true
-            )
+    val label = SubjectPalette.label(tokens.accent)
+    val large = isAccessibilityFontScale()
+    val spoken = listOfNotNull(queue?.let { "Up next in $it" }, title, detail.ifEmpty { null }).joinToString(", ")
+    val go = onClick
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = subjectControlShape(),
+        color = tokens.accent,
+        contentColor = label,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .alpha(if (enabled) 1f else KudosButtonDefaults.disabledAlpha(tokens.theme))
+            .semantics {
+                contentDescription = spoken
+                if (actionLabel != null) onClick(label = actionLabel) { go(); true }
+            }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).clearAndSetSemantics { }
+        ) {
+            if (work != null) {
+                HomeStatusTray(
+                    rating = work.rating,
+                    categories = work.workCategories,
+                    warnings = work.workWarnings,
+                    isComplete = work.knownCompletion,
+                    tileSize = 17.dp,
+                    announces = false,
+                    backed = true
+                )
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                queue?.let { Text("Up next in $it", style = KudosType.caption1.weight(FontWeight.SemiBold), color = label) }
                 Text(
-                    next.title,
-                    style = KudosType.subheadline.weight(FontWeight.SemiBold),
-                    color = tokens.primaryInk,
-                    maxLines = 1,
+                    title,
+                    style = KudosType.headline,
+                    color = label,
+                    maxLines = if (large) Int.MAX_VALUE else 3,
                     overflow = TextOverflow.Ellipsis
                 )
-                val meta = ReaderEndOfWorkFacts.nextWorkMeta(next.author, next.wordCount)
-                if (meta.isNotEmpty()) {
-                    Text(meta, style = KudosType.caption1, color = tokens.secondaryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                if (detail.isNotEmpty()) Text(detail, style = KudosType.footnote, color = label)
             }
-            if (onStart != null) {
-                Surface(
-                    onClick = { onStart(next) },
-                    shape = subjectControlShape(),
-                    color = KudosButtonDefaults.neutralFill(tokens.theme),
-                    contentColor = tokens.accentInk,
-                    modifier = Modifier
-                        .heightIn(min = 44.dp)
-                        .semantics { contentDescription = "Start reading ${next.title}" }
-                ) {
-                    Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 14.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Text("Start", style = KudosType.subheadline.weight(FontWeight.SemiBold), color = tokens.accentInk,
-                            modifier = Modifier.clearAndSetSemantics { })
-                    }
-                }
-            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = label, modifier = Modifier.size(20.dp))
         }
     }
 }
 
 /**
- * The card both end cards share: the T-484 card corner on the reader's glass, a 480dp reading
- * width, and a height cap past which the content scrolls inside the card so no action is ever
- * off-screen at a large text size (iOS `ReaderContentCappedScroll`).
+ * iOS `ReaderChapterEndNote`: the author's end note, three lines with More / Less. It expands inside
+ * the panel's own scroll.
  */
 @Composable
-internal fun ReaderEndCardSurface(
-    label: String,
-    maxHeight: Dp?,
-    horizontalPadding: Dp,
-    modifier: Modifier = Modifier,
-    topPadding: Dp = 20.dp,
-    bottomPadding: Dp = 16.dp,
-    content: @Composable ColumnScope.() -> Unit
-) {
+internal fun ReaderChapterEndNote(note: String) {
     val tokens = LocalKudosTokens.current
-    val shape = SubjectMetrics.cardShape
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 480.dp)
-                .fillMaxWidth()
-                .clip(shape)
-                .background(tokens.cardFill.copy(alpha = 0.94f), shape)
-                .background(tokens.glassFill(), shape)
-                .border(0.5.dp, tokens.glassStroke(), shape)
-                // iOS `.accessibilityElement(children: .contain)` + the heading as its label: a
-                // group that names itself as it appears, not one more stop that repeats the heading.
-                .semantics {
-                    isTraversalGroup = true
-                    paneTitle = label
-                }
-                .let { base ->
-                    if (maxHeight != null) base.heightIn(max = maxHeight).verticalScroll(rememberScrollState()) else base
-                }
-                .padding(start = horizontalPadding, end = horizontalPadding, top = topPadding, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            content = content
+    var expanded by remember(note) { mutableStateOf(false) }
+    var truncated by remember(note) { mutableStateOf(false) }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(tokens.primaryInk.copy(alpha = 0.05f), RoundedCornerShape(16.dp))
+            .padding(14.dp)
+            .animateContentSize()
+    ) {
+        Text(ReaderEndCopy.AUTHOR_NOTE_HEADING, style = KudosType.footnote.weight(FontWeight.SemiBold), color = tokens.secondaryInk)
+        Text(
+            note,
+            style = KudosType.subheadline,
+            color = tokens.primaryInk,
+            maxLines = if (expanded) Int.MAX_VALUE else 3,
+            overflow = TextOverflow.Ellipsis,
+            // Judged only while collapsed; once expanded the button stays so Less is reachable.
+            onTextLayout = { layout -> if (!expanded) truncated = layout.hasVisualOverflow },
+            modifier = Modifier.fillMaxWidth()
         )
+        if (truncated) {
+            val action = if (expanded) "Show less of the author's note" else "Show all of the author's note"
+            Surface(
+                onClick = { expanded = !expanded },
+                color = Color.Transparent,
+                contentColor = tokens.accentInk,
+                modifier = Modifier.heightIn(min = 44.dp).semantics { contentDescription = action }
+            ) {
+                Box(Modifier.heightIn(min = 28.dp), contentAlignment = Alignment.CenterStart) {
+                    Text(
+                        if (expanded) "Less" else "More",
+                        style = KudosType.subheadline.weight(FontWeight.SemiBold),
+                        color = tokens.accentInk,
+                        modifier = Modifier.clearAndSetSemantics { }
+                    )
+                }
+            }
+        }
     }
 }
 
-/** Side by side at ordinary sizes; stacked at accessibility text sizes (iOS `AnyLayout`). */
+/** Equal tiles side by side at ordinary sizes; stacked at accessibility text sizes (iOS `AnyLayout`). */
 @Composable
 internal fun ReaderEndActionRow(spacing: Dp, content: @Composable (Modifier) -> Unit) {
     if (isAccessibilityFontScale()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             content(Modifier.fillMaxWidth())
         }
     } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(spacing), modifier = Modifier.fillMaxWidth()) {
-            content(Modifier.weight(1f))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+        ) {
+            content(Modifier.weight(1f).fillMaxHeight())
         }
     }
 }
 
 /**
- * The neutral pill under an end card's filled button (iOS `ReaderEndSecondaryButton`): Comment,
- * Bookmark, Subscribed, Kudos. Shared by both end cards so the two cannot drift.
+ * iOS `ReaderEndSecondaryButton` (iPhone body): equal reaction tiles, the icon over the title in
+ * the accent ink on a faint fill; at accessibility sizes a full-width row with the icon beside it.
  */
 @Composable
 internal fun ReaderEndSecondaryButton(
@@ -363,19 +352,17 @@ internal fun ReaderEndSecondaryButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false,
     enabled: Boolean = true,
     selected: Boolean = false
 ) {
     val tokens = LocalKudosTokens.current
     val large = isAccessibilityFontScale()
-    val ink = if (selected) tokens.accentInk else tokens.primaryInk
-    val style = if (compact) KudosType.footnote.weight(FontWeight.SemiBold) else KudosType.callout.weight(FontWeight.SemiBold)
+    val ink = tokens.accentInk
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = subjectControlShape(),
-        color = KudosButtonDefaults.neutralFill(tokens.theme),
+        shape = RoundedCornerShape(16.dp),
+        color = tokens.primaryInk.copy(alpha = 0.07f),
         contentColor = ink,
         modifier = modifier
             .heightIn(min = 44.dp)
@@ -385,19 +372,24 @@ internal fun ReaderEndSecondaryButton(
                 this.selected = selected
             }
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp).clearAndSetSemantics { }
-        ) {
-            Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(if (compact) 17.dp else 18.dp))
-            Text(
-                title,
-                style = style,
-                color = ink,
-                maxLines = if (large) Int.MAX_VALUE else 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        if (large) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 3.dp, vertical = 10.dp).clearAndSetSemantics { }
+            ) {
+                Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
+                Text(title, style = KudosType.footnote.weight(FontWeight.SemiBold), color = ink, textAlign = TextAlign.Center)
+            }
+        } else {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 3.dp, vertical = 10.dp).clearAndSetSemantics { }
+            ) {
+                Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
+                Text(title, style = KudosType.footnote.weight(FontWeight.SemiBold), color = ink, textAlign = TextAlign.Center)
+            }
         }
     }
 }

@@ -61,6 +61,25 @@ object ReaderProgressDisplay {
         if (pageCount <= 0 || positionCount <= 0) 0 else
             ((pageCount - page.coerceIn(1, pageCount)).toDouble() / pageCount * positionCount).roundToInt()
 
+    /**
+     * READ-18 (iOS `compactPositionLine` with `.merged`): the line under the merged controls'
+     * slider. A chapter's end keeps its page; The End and caught-up say "Last page". While a scrub
+     * shows another page the usual page and time line comes back.
+     */
+    fun mergedLine(
+        page: Int,
+        pageCount: Int,
+        kind: ReaderEndState.Kind,
+        chapterRemainingMinutes: Int? = null,
+        emphasized: Boolean = false
+    ): String {
+        val pageText = if (page >= 1 && pageCount >= 1) "Page $page of $pageCount" else "Page …"
+        if (!emphasized) {
+            return if (kind is ReaderEndState.Kind.Chapter) "$pageText · ${kind.heading}" else "Last page · ${kind.heading}"
+        }
+        return chapterRemainingMinutes?.let { "$pageText · ${durationLabel(it)} left" } ?: pageText
+    }
+
     fun pageLabel(page: Int, pageCount: Int): String =
         if (page < 1 || pageCount < 1) "Measuring pages" else "Page $page of $pageCount"
 

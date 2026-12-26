@@ -35,15 +35,85 @@ class ReaderChapterEndFactsTest {
         assertNull(ReaderChapterEndFacts.chapterEnd(-1, sections))
     }
 
-    // iOS `chapterEndSkipsNonChapterSectionsBetweenChapters`
+    // Fix round 1 (review P2-1), replacing iOS `chapterEndSkipsNonChapterSectionsBetweenChapters`:
+    // an unlisted item between two chapters is the first chapter's text, so its end is after that
+    // item and going on lands on the very next item. iOS jumps from item 0 to item 2.
     @Test
-    fun chapterEndSkipsNonChapterSectionsBetweenChapters() {
+    fun anUnlistedItemBetweenChaptersIsTheFirstChaptersTextAndIsNeverSkipped() {
         val spine = listOf(
             section(0, ReaderSectionKind.CHAPTER, story = 1),
             section(1, ReaderSectionKind.OTHER),
             section(2, ReaderSectionKind.CHAPTER, story = 2)
         )
-        assertEquals(2, ReaderChapterEndFacts.chapterEnd(0, spine)?.nextSpineIndex)
+        assertNull(ReaderChapterEndFacts.chapterEnd(0, spine))
+        assertEquals(
+            ReaderChapterEndFacts.ChapterEnd(spineIndex = 1, storyChapter = 1, nextSpineIndex = 2, nextStoryChapter = 2),
+            ReaderChapterEndFacts.chapterEnd(1, spine)
+        )
+        // The second forward from the card goes to the next spine item, never past one.
+        val state = ReaderEndState()
+        state.arrive(ReaderEndState.Boundary.resolve(false, 1, spine))
+        assertNull(state.handle(ReaderEndState.Input.FORWARD, chapterCards = true))
+        assertEquals(2, state.handle(ReaderEndState.Input.FORWARD, chapterCards = true))
+    }
+
+    /** An invented AO3-shaped EPUB run through the real TOC reconciliation, as the reader builds it. */
+    private fun built(toc: List<Pair<String, Int>>, files: List<String>) =
+        ReaderSectionBuilder.build(toc.map { ReaderSectionBuilder.RawTOCEntry(it.first, it.second) }, files)
+
+    // Fix round 1: a chapter Calibre split across files ends after its last part, not mid-chapter.
+    @Test
+    fun aSplitChapterEndsOnlyAfterItsLastPart() {
+        val files = listOf(
+            "preface.xhtml", "summary.xhtml",
+            "ch1_split_000.xhtml", "ch1_split_001.xhtml", "ch1_split_002.xhtml",
+            "ch2_split_000.xhtml", "ch2_split_001.xhtml",
+            "afterword.xhtml"
+        )
+        val sections = built(listOf("Preface" to 0, "Chapter 1" to 2, "Chapter 2" to 5, "Afterword" to 7), files)
+        val ends = files.indices.mapNotNull { ReaderChapterEndFacts.chapterEnd(it, sections) }
+        assertEquals(listOf(ReaderChapterEndFacts.ChapterEnd(4, 1, 5, 2)), ends)
+        // Every chapter end goes on to the item right after it.
+        ends.forEach { assertEquals(it.spineIndex + 1, it.nextSpineIndex) }
+        // The last chapter's own parts and the back matter never get the chapter card.
+        assertNull(ReaderChapterEndFacts.chapterEnd(6, sections))
+        assertNull(ReaderChapterEndFacts.chapterEnd(1, sections))
+    }
+
+    // Fix round 1: a TOC that lists only some files, with an interlude and an unlisted map.
+    @Test
+    fun aTocListingOnlySomeFilesEndsEachChapterBeforeTheNextListedOne() {
+        val files = listOf("c1.xhtml", "interlude.xhtml", "c2.xhtml", "c2b.xhtml", "map.xhtml", "c3.xhtml", "c3b.xhtml")
+        val sections = built(listOf("One" to 0, "Two" to 2, "Three" to 5), files)
+        assertEquals(
+            listOf(
+                ReaderChapterEndFacts.ChapterEnd(1, 1, 2, 2),
+                ReaderChapterEndFacts.ChapterEnd(4, 2, 5, 3)
+            ),
+            files.indices.mapNotNull { ReaderChapterEndFacts.chapterEnd(it, sections) }
+        )
+        // The last chapter runs to the publication's end, which is the end-of-work card's.
+        assertNull(ReaderChapterEndFacts.chapterEnd(5, sections))
+        assertNull(ReaderChapterEndFacts.chapterEnd(6, sections))
+        assertEquals(
+            ReaderEndState.Boundary.Publication,
+            ReaderEndState.Boundary.of(ReaderViewport(spineIndex = 6, page = 3, pageCount = 3), files.size, sections)
+        )
+    }
+
+    // Fix round 1: listed back matter between chapters is not a story chapter, so no card skips it.
+    @Test
+    fun listedBackMatterBetweenChaptersTakesTheOrdinaryTurn() {
+        val spine = listOf(
+            section(0, ReaderSectionKind.CHAPTER, story = 1),
+            section(1, ReaderSectionKind.AFTERWORD),
+            section(2, ReaderSectionKind.OTHER),
+            section(3, ReaderSectionKind.CHAPTER, story = 2)
+        )
+        assertNull(ReaderChapterEndFacts.chapterEnd(0, spine))
+        assertNull(ReaderChapterEndFacts.chapterEnd(1, spine))
+        // The unlisted item after the afterword belongs to it, not to chapter one.
+        assertNull(ReaderChapterEndFacts.chapterEnd(2, spine))
     }
 
     // iOS `nextChapterTitleKeepsAnExistingChapterPrefix`
@@ -75,10 +145,11 @@ class ReaderChapterEndFactsTest {
     // iOS `footerShowsPostedOnlyForAWorkInProgress`
     @Test
     fun footerShowsPostedOnlyForAWorkInProgress() {
-        assertEquals("Chapter 7 of 20 · 12 posted · or keep swiping to read on",
-            ReaderChapterEndFacts.footer(7, 20, 12))
-        assertEquals("Chapter 7 of 12 · or keep swiping to read on", ReaderChapterEndFacts.footer(7, 12, 12))
-        assertEquals("Chapter 7 · or keep swiping to read on", ReaderChapterEndFacts.footer(7, null, 0))
+        // T-END1: the swipe hint is gone, and an unknown total still shows the posted count.
+        assertEquals("Chapter 7 of 20 · 12 posted", ReaderChapterEndFacts.footer(7, 20, 12))
+        assertEquals("Chapter 7 of 12", ReaderChapterEndFacts.footer(7, 12, 12))
+        assertEquals("Chapter 7", ReaderChapterEndFacts.footer(7, null, 0))
+        assertEquals("Chapter 7 · 12 posted", ReaderChapterEndFacts.footer(7, null, 12))
     }
 
     // iOS `latestChapterLineNeverInventsATime`
@@ -188,14 +259,14 @@ class ReaderChapterEndFactsTest {
     @Test
     fun theEndOfTheWorkWinsOverItsLastChapterAndSkipsChapterCards() {
         val last = ReaderViewport(spineIndex = 3, page = 2, pageCount = 2)
-        assertEquals(ReaderEndChrome.WorkEnd, readerEndChrome(last, spineCount = 4, sections = sections))
+        assertEquals(ReaderEndState.Boundary.Publication, ReaderEndState.Boundary.of(last, spineCount = 4, sections = sections))
         val firstChapterEnd = ReaderViewport(spineIndex = 1, page = 5, pageCount = 5)
         assertEquals(
-            ReaderEndChrome.ChapterEnd(ReaderChapterEndFacts.ChapterEnd(1, 1, 2, 2)),
-            readerEndChrome(firstChapterEnd, spineCount = 4, sections = sections)
+            ReaderEndState.Boundary.Chapter(ReaderChapterEndFacts.ChapterEnd(1, 1, 2, 2)),
+            ReaderEndState.Boundary.of(firstChapterEnd, spineCount = 4, sections = sections)
         )
         // The last story chapter's end with back matter after it: no card at all.
-        assertNull(readerEndChrome(ReaderViewport(spineIndex = 2, page = 5, pageCount = 5), 4, sections))
-        assertNull(readerEndChrome(ReaderViewport(spineIndex = 1, page = 4, pageCount = 5), 4, sections))
+        assertNull(ReaderEndState.Boundary.of(ReaderViewport(spineIndex = 2, page = 5, pageCount = 5), 4, sections))
+        assertNull(ReaderEndState.Boundary.of(ReaderViewport(spineIndex = 1, page = 4, pageCount = 5), 4, sections))
     }
 }

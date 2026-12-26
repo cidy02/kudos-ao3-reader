@@ -1527,7 +1527,8 @@ fun AppNavHost(
                     customFontRepository = container.customFontRepository,
                     onOpenLink = linkOpener::openAO3Link,
                     // iOS end card's Start: `nextWorkDestination = .reader(next)`, pushed over this reader.
-                    onOpenWork = { nextWorkId -> navController.navigate(Routes.reader(nextWorkId)) }
+                    onOpenWork = { nextWorkId -> navController.navigate(Routes.reader(nextWorkId)) },
+                    privacyReveals = container.privacyGate.state
                 )
             }
         }

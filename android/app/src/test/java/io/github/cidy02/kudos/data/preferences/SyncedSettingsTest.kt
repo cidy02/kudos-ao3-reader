@@ -329,7 +329,8 @@ class SyncedSettingsTest {
     // iOS theKeysWrittenByNameAreTheKeysTheirOwnersUse: the extras this build holds are iOS's own.
     @Test fun ownedExtrasAreIosExtraKeysWithIosKinds() {
         val ios = mapOf(
-            "keepScreenAwake" to SyncedSettings.Kind.BOOL, "showsZeroStats" to SyncedSettings.Kind.BOOL,
+            "keepScreenAwake" to SyncedSettings.Kind.BOOL, "readerCardAtChapterEnds" to SyncedSettings.Kind.BOOL,
+            "showsZeroStats" to SyncedSettings.Kind.BOOL,
             "downloadOnSubscribe" to SyncedSettings.Kind.BOOL, "keepsWorksYouRead" to SyncedSettings.Kind.BOOL,
             "browse.fandoms.groupsVariants" to SyncedSettings.Kind.BOOL,
             "readerSpeechRate" to SyncedSettings.Kind.NUMBER, "readerSpeechPitch" to SyncedSettings.Kind.NUMBER,

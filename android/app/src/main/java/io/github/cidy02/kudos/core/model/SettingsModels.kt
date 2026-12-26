@@ -84,6 +84,11 @@ data class ReaderSettings(
     /** iOS "keepScreenAwake" (KeepScreenAwake.swift): device-local, not in backups. */
     val keepScreenAwake: Boolean = false,
     /**
+     * READ-18: iOS "Card at chapter ends" (`ReaderEndState.preferenceKey`,
+     * `readerCardAtChapterEnds`), default on. Backed up and synced as an iOS extra.
+     */
+    val cardAtChapterEnds: Boolean = true,
+    /**
      * iOS `readerPageTurn` (`ReaderPageTurnStyle.storageKey`), the raw stored string: null when
      * never chosen, so a backup omits it, and an unknown string is kept for the round trip.
      * Read the style through [pageTurnStyle].
