@@ -1239,6 +1239,21 @@ copy; the waiting list and preserve can disagree when an EPUB flag synced withou
 Home's EPUB check needs counted chapters. Plus the earlier P2s listed above, and the macOS
 HTML reader (P1 on macOS only).
 
+## Round 30 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 29 | 0 | 0 | 1 |
+| Adversary's first hour on the phone | 1 (rule, rare flow) | 1 | 0 |
+| The HTML reader read whole | 0 | 0 | 4 |
+
+Fixed in 3092a7a: a failed open from an Account list card left an empty record (P1); saving
+copies of several works before orphaning them ran signed in (P0 by the rule); a linked
+short last chapter finished the work on sight.
+
+Left (P2): a restore that overlaps a chapter change can jump back later; a held linked open
+doesn't stamp when it was read; the macOS reader; a cancel notice with only failures.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
