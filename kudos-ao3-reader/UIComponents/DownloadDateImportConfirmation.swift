@@ -106,6 +106,7 @@ struct DownloadDateImportConfirmation: View {
                         onImport(selected)
                     }
                     .buttonStyle(.kudosPrimaryConfirm)
+                    .onGlassPanel()
                 }
             }
         }
