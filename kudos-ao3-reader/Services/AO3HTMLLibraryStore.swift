@@ -58,7 +58,7 @@ enum AO3HTMLLibraryStore {
         case noReadableChapters
         case tooLong
         case unreadable
-        case notSaved
+        case couldNotSave
         case oldCopyAtRisk
 
         var errorDescription: String? {
@@ -66,7 +66,8 @@ enum AO3HTMLLibraryStore {
             case .noReadableChapters: "AO3's download had no chapter text this app can show, so nothing was saved."
             case .tooLong: "This work is too long to save as HTML."
             case .unreadable: "AO3's download couldn't be read, so nothing was saved."
-            case .notSaved: "This work couldn't be saved. Check that this device has free space, then try again."
+            case .couldNotSave:
+                "The copy couldn't be saved on this device. Check that there's free space, then try again."
             case .oldCopyAtRisk: "The new copy couldn't be saved, and the earlier one may be gone. Try again."
             }
         }
@@ -81,7 +82,7 @@ enum AO3HTMLLibraryStore {
                 case .emptyDocument, .markupTooDeep, .invalidUTF8, .invalidDocumentShape, .invalidMarkup: .unreadable
                 }
             case is AO3HTMLDownloadCommit.RecoveryError: .oldCopyAtRisk
-            default: .notSaved
+            default: .couldNotSave
             }
         }
     }
