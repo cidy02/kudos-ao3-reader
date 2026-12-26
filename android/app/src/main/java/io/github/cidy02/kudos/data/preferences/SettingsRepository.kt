@@ -503,6 +503,11 @@ class SettingsRepository(
         edit { it[Keys.KeepScreenAwake] = keep }
     }
 
+    /** READ-18: iOS `@AppStorage(ReaderEndState.preferenceKey)` ("Card at chapter ends"). */
+    suspend fun updateCardAtChapterEnds(enabled: Boolean) {
+        edit { it[Keys.ReaderCardAtChapterEnds] = enabled }
+    }
+
     suspend fun updateReaderMargin(margin: Double) {
         edit { it[Keys.ReaderMargin] = margin }
     }
@@ -846,6 +851,8 @@ class SettingsRepository(
                 ),
                 keepScreenAwake = preferences[Keys.KeepScreenAwake]
                     ?: defaults.reader.keepScreenAwake,
+                cardAtChapterEnds = preferences[Keys.ReaderCardAtChapterEnds]
+                    ?: defaults.reader.cardAtChapterEnds,
                 // iOS `capture`: an empty string is no choice.
                 readerPageTurn = preferences[Keys.ReaderPageTurn]?.takeIf { it.isNotEmpty() }
             ),
@@ -923,6 +930,7 @@ class SettingsRepository(
         val ReaderMargin = doublePreferencesKey("readerMargin")
         val ReaderJustify = booleanPreferencesKey("readerJustify")
         val KeepScreenAwake = booleanPreferencesKey("keepScreenAwake")
+        val ReaderCardAtChapterEnds = booleanPreferencesKey(io.github.cidy02.kudos.reader.ReaderEndState.PREFERENCE_KEY)
         val DownloadOnSubscribe = booleanPreferencesKey("downloadOnSubscribe")
         val ConfirmBeforeDelete = booleanPreferencesKey("confirmBeforeDelete")
         val ShowsZeroStats = booleanPreferencesKey("showsZeroStats")

@@ -75,10 +75,11 @@ class ReaderChapterEndFactsTest {
     // iOS `footerShowsPostedOnlyForAWorkInProgress`
     @Test
     fun footerShowsPostedOnlyForAWorkInProgress() {
-        assertEquals("Chapter 7 of 20 · 12 posted · or keep swiping to read on",
-            ReaderChapterEndFacts.footer(7, 20, 12))
-        assertEquals("Chapter 7 of 12 · or keep swiping to read on", ReaderChapterEndFacts.footer(7, 12, 12))
-        assertEquals("Chapter 7 · or keep swiping to read on", ReaderChapterEndFacts.footer(7, null, 0))
+        // T-END1: the swipe hint is gone, and an unknown total still shows the posted count.
+        assertEquals("Chapter 7 of 20 · 12 posted", ReaderChapterEndFacts.footer(7, 20, 12))
+        assertEquals("Chapter 7 of 12", ReaderChapterEndFacts.footer(7, 12, 12))
+        assertEquals("Chapter 7", ReaderChapterEndFacts.footer(7, null, 0))
+        assertEquals("Chapter 7 · 12 posted", ReaderChapterEndFacts.footer(7, null, 12))
     }
 
     // iOS `latestChapterLineNeverInventsATime`
@@ -188,14 +189,14 @@ class ReaderChapterEndFactsTest {
     @Test
     fun theEndOfTheWorkWinsOverItsLastChapterAndSkipsChapterCards() {
         val last = ReaderViewport(spineIndex = 3, page = 2, pageCount = 2)
-        assertEquals(ReaderEndChrome.WorkEnd, readerEndChrome(last, spineCount = 4, sections = sections))
+        assertEquals(ReaderEndState.Boundary.Publication, ReaderEndState.Boundary.of(last, spineCount = 4, sections = sections))
         val firstChapterEnd = ReaderViewport(spineIndex = 1, page = 5, pageCount = 5)
         assertEquals(
-            ReaderEndChrome.ChapterEnd(ReaderChapterEndFacts.ChapterEnd(1, 1, 2, 2)),
-            readerEndChrome(firstChapterEnd, spineCount = 4, sections = sections)
+            ReaderEndState.Boundary.Chapter(ReaderChapterEndFacts.ChapterEnd(1, 1, 2, 2)),
+            ReaderEndState.Boundary.of(firstChapterEnd, spineCount = 4, sections = sections)
         )
         // The last story chapter's end with back matter after it: no card at all.
-        assertNull(readerEndChrome(ReaderViewport(spineIndex = 2, page = 5, pageCount = 5), 4, sections))
-        assertNull(readerEndChrome(ReaderViewport(spineIndex = 1, page = 4, pageCount = 5), 4, sections))
+        assertNull(ReaderEndState.Boundary.of(ReaderViewport(spineIndex = 2, page = 5, pageCount = 5), 4, sections))
+        assertNull(ReaderEndState.Boundary.of(ReaderViewport(spineIndex = 1, page = 4, pageCount = 5), 4, sections))
     }
 }

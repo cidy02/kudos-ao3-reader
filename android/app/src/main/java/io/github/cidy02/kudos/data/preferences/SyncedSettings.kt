@@ -73,6 +73,8 @@ object SyncedSettings {
     /** iOS `extraKeys` that this build holds in its settings DataStore. */
     val extraKeys: Map<String, Extra> = linkedMapOf(
         "keepScreenAwake" to Extra(Kind.BOOL, Storage.BOOLEAN),
+        // READ-18: iOS `ReaderEndState.preferenceKey` ("Card at chapter ends"), an iOS extra.
+        io.github.cidy02.kudos.reader.ReaderEndState.PREFERENCE_KEY to Extra(Kind.BOOL, Storage.BOOLEAN),
         "showsZeroStats" to Extra(Kind.BOOL, Storage.BOOLEAN),
         "downloadOnSubscribe" to Extra(Kind.BOOL, Storage.BOOLEAN),
         "keepsWorksYouRead" to Extra(Kind.BOOL, Storage.BOOLEAN),

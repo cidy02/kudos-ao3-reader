@@ -73,3 +73,31 @@ internal fun ReaderPageTurnRow(
         }
     }
 }
+
+/** iOS "Card at chapter ends" hint (`ReaderLayoutSection`). */
+internal const val CHAPTER_CARDS_HINT = "When off, swipe straight to the next chapter. The end tab still opens the card."
+
+/**
+ * READ-18: iOS `ReaderLayoutSection`'s "Card at chapter ends" toggle (Settings › Reader and the
+ * reader's Themes & Settings). On by default; off, a swipe goes straight to the next chapter and
+ * the end tab still opens the card. TalkBack hears iOS's hint as the toggle's state description.
+ */
+@Composable
+internal fun ReaderChapterCardsRow(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    leadingIcon: ImageVector? = null
+) {
+    io.github.cidy02.kudos.ui.subject.SubjectFormRow(
+        "Card at chapter ends",
+        leadingIcon = leadingIcon,
+        trailing = {
+            io.github.cidy02.kudos.ui.subject.SubjectToggle(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                contentDescription = "Card at chapter ends"
+            )
+        },
+        modifier = Modifier.semantics { stateDescription = CHAPTER_CARDS_HINT }
+    )
+}

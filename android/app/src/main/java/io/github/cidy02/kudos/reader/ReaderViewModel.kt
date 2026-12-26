@@ -862,6 +862,11 @@ class ReaderViewModel(
         viewModelScope.launch { settingsRepository.updateKeepScreenAwake(on) }
     }
 
+    /** READ-18: Themes & Settings' "Card at chapter ends" (iOS `@AppStorage(ReaderEndState.preferenceKey)`). */
+    fun setCardAtChapterEnds(on: Boolean) {
+        viewModelScope.launch { settingsRepository.updateCardAtChapterEnds(on) }
+    }
+
     fun setScrollMode(scroll: Boolean) {
         updatePreferences { it.copy(scroll = scroll, publisherStyles = false) }
         viewModelScope.launch {

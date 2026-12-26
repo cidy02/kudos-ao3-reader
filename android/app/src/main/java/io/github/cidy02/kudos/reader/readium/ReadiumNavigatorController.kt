@@ -26,6 +26,10 @@ class ReadiumNavigatorController {
 
     val currentLocator: Locator? get() = navigator?.currentLocator?.value
 
+    /** READ-18: the book reads right to left, so its forward swipe goes right (iOS `rightToLeftBook`). */
+    val isRightToLeft: Boolean
+        get() = navigator?.settings?.value?.readingProgression == org.readium.r2.navigator.preferences.ReadingProgression.RTL
+
     /**
      * READ-10 (iOS `ReadiumBook.jump`): every programmatic move below runs as a jump, so nothing it
      * causes is taken for the reader's own page turn and hides the chrome.

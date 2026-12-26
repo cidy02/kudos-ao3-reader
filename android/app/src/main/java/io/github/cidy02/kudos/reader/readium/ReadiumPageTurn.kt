@@ -34,9 +34,10 @@ internal class ReadiumPageTurnBinding(
     turns: ReaderTurnAutoHide,
     transition: () -> ReaderPageTransition,
     canTurn: (forward: Boolean) -> Boolean = { true },
-    fade: (move: () -> Boolean) -> Boolean = { it() }
+    fade: (move: () -> Boolean) -> Boolean = { it() },
+    consumeForward: () -> Boolean = { false }
 ) {
-    val proxy = ReaderTurnTrackingNavigator(navigator, turns, transition, canTurn, fade)
+    val proxy = ReaderTurnTrackingNavigator(navigator, turns, transition, canTurn, fade, consumeForward)
 
     /** `animatedTransition` stays false: the proxy picks the transition at each turn. */
     private val adapter = DirectionalNavigationAdapter(navigator = proxy)
@@ -56,7 +57,14 @@ internal class ReaderTurnTrackingNavigator(
     private val turns: ReaderTurnAutoHide,
     private val transition: () -> ReaderPageTransition,
     private val canTurn: (forward: Boolean) -> Boolean,
-    private val fade: (move: () -> Boolean) -> Boolean
+    private val fade: (move: () -> Boolean) -> Boolean,
+    /**
+     * READ-18 (iOS `DirectionalTurnTrackingNavigator.consumeForward`, T-END1/T-END3): true when a
+     * forward edge tap or key opens or continues the end card instead of moving the navigator.
+     * Read at the turn, never at bind. Readium Kotlin's adapter turns left and right into forward
+     * and backward by the reading progression, so this one check covers both directions.
+     */
+    private val consumeForward: () -> Boolean = { false }
 ) : OverflowableNavigator by base {
     /**
      * Directional moves begun so far, accepted or not: lets [EdgeConsumingInput] see that a tap
@@ -65,7 +73,10 @@ internal class ReaderTurnTrackingNavigator(
     var beganTurnCount = 0
         private set
 
-    override fun goForward(animated: Boolean): Boolean = track(forward = true) { base.goForward(it) }
+    override fun goForward(animated: Boolean): Boolean {
+        if (consumeForward()) return true
+        return track(forward = true) { base.goForward(it) }
+    }
 
     override fun goBackward(animated: Boolean): Boolean = track(forward = false) { base.goBackward(it) }
 

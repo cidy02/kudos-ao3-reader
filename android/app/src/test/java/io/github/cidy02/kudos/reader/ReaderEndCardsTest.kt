@@ -22,12 +22,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** READ-9: the two end cards' copy and actions (iOS `ReaderEndCard`, Reader-ChapterEnd board). */
+/** READ-18: the one end card's copy and actions (iOS `ReaderEndCard`, T-END1), and the end tab. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, qualifiers = "w411dp-h891dp")
 class ReaderEndCardsTest {
     @get:Rule val compose = createComposeRule()
 
+    // iOS ReaderEndCard (T-END1): caught up offers Subscribe as the one filled button; once
+    // subscribed, Up next takes its place.
     @Test
     fun aWorkInProgressOffersSubscribeUntilSubscribedAndThenUpNext() {
         var subscribed by mutableStateOf(false)
@@ -44,28 +46,26 @@ class ReaderEndCardsTest {
                     isSubscribed = subscribed,
                     latestChapterLine = "Chapter 15 of 30 is the latest",
                     upNext = ReaderEndOfWorkFacts.UpNext("Beach reads", next),
-                    onSubscribe = { taps += 1; subscribed = !subscribed },
+                    onSubscribe = { taps += 1; subscribed = true },
                     onBookmark = {},
                     onStartNextWork = { started += it }
                 )
             }
         }
         compose.onNodeWithText("You're caught up").assertExists()
-        compose.onNodeWithText("Read in 1 h 20 min over 3 evenings").assertExists()
+        compose.onNodeWithText("The Tide Table").assertExists()
+        // One facts line: the latest-chapter line wins over the reading log.
         compose.onNodeWithText("Chapter 15 of 30 is the latest").assertExists()
-        compose.onNodeWithText(ReaderEndCopy.SUBSCRIBE_NOTE).assertExists()
-        compose.onNodeWithContentDescription("Subscribe").performClick()
+        compose.onNodeWithText("Read in 1 h 20 min over 3 evenings").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Subscribe, New chapters appear on Home.").performClick()
         assertEquals(1, taps)
 
-        // Subscribed: the large button gives way to Kudos, and the row says Subscribed.
-        compose.onNodeWithContentDescription("Subscribe").assertDoesNotExist()
-        compose.onNodeWithText(ReaderEndCopy.SUBSCRIBE_NOTE).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Subscribe, New chapters appear on Home.").assertDoesNotExist()
         compose.onNodeWithContentDescription("Give Kudos").assertExists()
-        compose.onNodeWithContentDescription("Subscribed. Double tap to unsubscribe").assertExists()
+        compose.onNodeWithContentDescription("Comment").assertExists()
         compose.onNodeWithContentDescription("Bookmark on AO3").assertExists()
-
-        compose.onNodeWithText("Up next in Beach reads").assertExists()
-        compose.onNodeWithContentDescription("Start reading Harbour Lights").performClick()
+        compose.onNodeWithContentDescription("Up next in Beach reads, Harbour Lights, Wren · 10,000 words", substring = true)
+            .performClick()
         assertEquals(listOf(next.id), started.map { it.id })
     }
 
@@ -91,31 +91,53 @@ class ReaderEndCardsTest {
         compose.onNodeWithText("Up next", substring = true).assertDoesNotExist()
     }
 
+    // iOS ReaderEndCard with `chapter`: the chapter's footer, its note, Comment for that chapter,
+    // and the next chapter as the one filled button. No work title at a chapter's end.
     @Test
     fun theChapterCardGoesOnAndOffersCommentAndKudosForThatChapter() {
-        var nexts = 0
+        val nexts = mutableListOf<Int>()
         var comments = 0
         compose.setContent {
             CompositionLocalProvider(LocalKudosTokens provides KudosTokens.of(ReaderTheme.Sepia, Color.Red)) {
-                ReaderChapterEndCard(
-                    chapter = 7,
-                    nextChapterTitle = "Chapter 8: The Tide Table",
-                    nextChapterTime = "About 15 min",
-                    endNote = "Thank you for every comment.",
-                    footer = ReaderChapterEndFacts.footer(7, 20, 12),
+                ReaderEndCard(
+                    title = "The Tide Table",
+                    log = ReaderEndOfWorkFacts.ReadingLog(),
                     kudosGiven = true,
-                    onNextChapter = { nexts += 1 },
-                    onComment = { comments += 1 }
+                    onComment = { comments += 1 },
+                    onBookmark = {},
+                    chapter = ReaderEndCardChapter(
+                        end = ReaderChapterEndFacts.ChapterEnd(spineIndex = 7, storyChapter = 7, nextSpineIndex = 8, nextStoryChapter = 8),
+                        facts = ReaderChapterEndFacts.footer(7, 20, 12),
+                        nextTitle = "Chapter 8: The Tide Table",
+                        nextTime = "About 15 min",
+                        note = "Thank you for every comment."
+                    ),
+                    onNextChapter = { nexts += it }
                 )
             }
         }
-        compose.onNodeWithContentDescription("End of Chapter 7").assertExists()
+        compose.onNodeWithText("End of Chapter 7").assertExists()
+        compose.onNodeWithText("The Tide Table").assertDoesNotExist()
         compose.onNodeWithText("Thank you for every comment.").assertExists()
-        compose.onNodeWithText("Chapter 7 of 20 · 12 posted · or keep swiping to read on").assertExists()
+        compose.onNodeWithText("Chapter 7 of 20 · 12 posted").assertExists()
         compose.onNodeWithContentDescription("Chapter 8: The Tide Table, About 15 min").performClick()
-        assertEquals(1, nexts)
+        assertEquals(listOf(8), nexts)
         compose.onNodeWithContentDescription("Comment on chapter 7").performClick()
         assertEquals(1, comments)
         compose.onNodeWithContentDescription("Kudos Given").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Bookmark on AO3").assertExists()
+    }
+
+    // The tab opens the card on a tap (iOS `ReaderEndTab`).
+    @Test
+    fun theEndTabOpensTheCard() {
+        var opened = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalKudosTokens provides KudosTokens.of(ReaderTheme.Light, Color.Red)) {
+                ReaderEndTab(heading = "End of Chapter 1", onOpen = { opened += 1 })
+            }
+        }
+        compose.onNodeWithContentDescription("End of Chapter 1").performClick()
+        assertEquals(1, opened)
     }
 }

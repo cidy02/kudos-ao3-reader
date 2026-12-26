@@ -103,7 +103,16 @@ fun ReaderPositionCard(
     onSpeechSeekStart: () -> Unit = {},
     onSpeechSeekEnd: () -> Unit = {},
     onDownloadVoiceModel: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /**
+     * READ-18 (iOS `ReaderPositionCard.Display.merged`): the controls folded into the open end
+     * card. No glass of its own, no mini player and no work line: the slider, then the line
+     * ("Page 4 of 4 · End of Chapter 1", "Last page · The End") between [mergedLeading] and
+     * [mergedTrailing].
+     */
+    merged: ReaderEndState.Kind? = null,
+    mergedLeading: @Composable () -> Unit = {},
+    mergedTrailing: @Composable () -> Unit = {}
 ) {
     val tokens = LocalKudosTokens.current
     val cardShape = RoundedCornerShape(24.dp)
@@ -144,6 +153,80 @@ fun ReaderPositionCard(
         ReaderProgressDisplay.scrubPage(previewValue, pageCount) !=
         ReaderProgressDisplay.scrubPage(scrubOrigin ?: previewValue, pageCount)
     val pageA11y = ReaderProgressDisplay.pageLabel(page, pageCount)
+
+    // Scrub Slider with Origin Tick, shared by the bar and the merged controls.
+    val slider: @Composable () -> Unit = {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    val fullWidth = maxWidth
+
+                    Slider(
+                        value = (if (isDragging) previewValue else sliderValue).coerceIn(0f, 1f),
+                        onValueChange = { value ->
+                            val origin = scrubOrigin
+                            val snapped = if (origin != null &&
+                                ReaderProgressDisplay.scrubPage(value, pageCount) ==
+                                ReaderProgressDisplay.scrubPage(origin, pageCount)
+                            ) origin else value
+                            previewValue = snapped
+                            onSeek(snapped)
+                        },
+                        onValueChangeFinished = onSeekEnd,
+                        enabled = sliderEnabled,
+                        interactionSource = interactionSource,
+                        colors = SliderDefaults.colors(
+                            thumbColor = tokens.accent,
+                            activeTrackColor = tokens.accent,
+                            inactiveTrackColor = tokens.glassStroke(0.3)
+                        ),
+                        modifier = Modifier.fillMaxWidth().semantics {
+                            contentDescription = "Seek within chapter"
+                            stateDescription = pageA11y
+                        }
+                    )
+
+                    // Origin tick `|` marking where scrubbing began
+                    scrubOrigin?.let { origin ->
+                        val inset = 12.dp
+                        val usableWidth = fullWidth - (inset * 2)
+                        val tickOffset = inset + (usableWidth * origin.coerceIn(0f, 1f))
+
+                        Box(
+                            modifier = Modifier
+                                .padding(start = tickOffset)
+                                .size(width = 2.dp, height = 14.dp)
+                                .background(
+                                    tokens.secondaryInk.copy(alpha = 0.85f),
+                                    RoundedCornerShape(1.dp)
+                                )
+                        )
+                    }
+                }
+    }
+
+    if (merged != null) {
+        Column(modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            Box(Modifier.padding(horizontal = 10.dp)) { slider() }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Box(Modifier.width(44.dp), contentAlignment = Alignment.CenterStart) { mergedLeading() }
+                Text(
+                    text = ReaderProgressDisplay.mergedLine(
+                        page, pageCount, merged, chapterRemainingMinutes, emphasized = scrubValuesEmphasized
+                    ),
+                    fontSize = 12.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    color = tokens.secondaryInk,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(Modifier.width(44.dp), contentAlignment = Alignment.CenterEnd) { mergedTrailing() }
+            }
+        }
+        return
+    }
 
     Box(
         modifier = modifier
@@ -261,56 +344,7 @@ fun ReaderPositionCard(
                     }
                 }
 
-                // Scrub Slider with Origin Tick
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    val fullWidth = maxWidth
-
-                    Slider(
-                        value = (if (isDragging) previewValue else sliderValue).coerceIn(0f, 1f),
-                        onValueChange = { value ->
-                            val origin = scrubOrigin
-                            val snapped = if (origin != null &&
-                                ReaderProgressDisplay.scrubPage(value, pageCount) ==
-                                ReaderProgressDisplay.scrubPage(origin, pageCount)
-                            ) origin else value
-                            previewValue = snapped
-                            onSeek(snapped)
-                        },
-                        onValueChangeFinished = onSeekEnd,
-                        enabled = sliderEnabled,
-                        interactionSource = interactionSource,
-                        colors = SliderDefaults.colors(
-                            thumbColor = tokens.accent,
-                            activeTrackColor = tokens.accent,
-                            inactiveTrackColor = tokens.glassStroke(0.3)
-                        ),
-                        modifier = Modifier.fillMaxWidth().semantics {
-                            contentDescription = "Seek within chapter"
-                            stateDescription = pageA11y
-                        }
-                    )
-
-                    // Origin tick `|` marking where scrubbing began
-                    scrubOrigin?.let { origin ->
-                        val inset = 12.dp
-                        val usableWidth = fullWidth - (inset * 2)
-                        val tickOffset = inset + (usableWidth * origin.coerceIn(0f, 1f))
-
-                        Box(
-                            modifier = Modifier
-                                .padding(start = tickOffset)
-                                .size(width = 2.dp, height = 14.dp)
-                                .background(
-                                    tokens.secondaryInk.copy(alpha = 0.85f),
-                                    RoundedCornerShape(1.dp)
-                                )
-                        )
-                    }
-                }
+                slider()
 
                 // Whole-work progress summary line
                 if (workLine.isNotBlank()) {

@@ -66,15 +66,14 @@ object ReaderChapterEndFacts {
     }
 
     /**
-     * "Chapter 7 of 20 · 12 posted · or keep swiping to read on". "Posted" appears only for
-     * a work still in progress (total known and larger than the posted count).
+     * "Chapter 7 of 20 · 12 posted" (iOS T-END1). "Posted" appears only for a work still in
+     * progress (total unknown or larger than the posted count).
      */
     fun footer(chapter: Int, totalChapters: Int?, postedChapters: Int): String {
         val parts = mutableListOf(totalChapters?.let { "Chapter $chapter of $it" } ?: "Chapter $chapter")
-        if (totalChapters != null && postedChapters > 0 && postedChapters < totalChapters) {
+        if (postedChapters > 0 && (totalChapters == null || postedChapters < totalChapters)) {
             parts += "$postedChapters posted"
         }
-        parts += "or keep swiping to read on"
         return parts.joinToString(" · ")
     }
 
@@ -132,7 +131,7 @@ object ReaderChapterEndFacts {
     fun endNoteMatch(xhtml: String): EndNoteMatch? {
         if (xhtml.isEmpty() || xhtml.toByteArray(Charsets.UTF_8).size > MAX_NOTE_SOURCE_BYTES) return null
         val doc = runCatching { Jsoup.parse(xhtml) }.getOrNull() ?: return null
-        val ao3 = doc.select("[id^=endnotes], div.end.notes, div.endnotes").first()
+        val ao3 = doc.select(AO3_END_NOTE_SELECTOR).first()
         val container: Element
         val isConvertedAside: Boolean
         if (ao3 != null) {
@@ -148,6 +147,158 @@ object ReaderChapterEndFacts {
         val heading = cleaned.lowercase(Locale.ROOT).trim { it == ':' || it == ' ' }
         if (cleaned.isEmpty() || heading in setOf("notes", "end notes", "endnotes")) return null
         return EndNoteMatch(cleaned, isConvertedAside)
+    }
+
+    /**
+     * AO3's trailing end-note block. The card's preview and the page's hide rule both use this
+     * selector, so they agree on which block it is (iOS `ao3EndNoteSelector`).
+     */
+    const val AO3_END_NOTE_SELECTOR = "[id^=endnotes], div.end.notes, div.endnotes"
+
+    /** iOS `ao3EndNoteHideRule`. */
+    const val AO3_END_NOTE_HIDE_RULE =
+        "[id^=\"endnotes\"], div.end.notes, div.endnotes { display: none !important; }"
+
+    /**
+     * iOS `trailingEndNoteMarker`: written onto the one trailing `<aside class="author-note">`
+     * [endNote] returns, so the hide rule never matches an opening aside in another parent.
+     */
+    const val TRAILING_END_NOTE_MARKER = "data-kudos-trailing-endnote"
+
+    /** iOS `convertedTrailingEndNoteHideRule`. */
+    const val CONVERTED_TRAILING_END_NOTE_HIDE_RULE = "[$TRAILING_END_NOTE_MARKER] { display: none !important; }"
+
+    private const val HIDE_STYLE_ID = "kudos-hide-trailing-endnote"
+
+    /**
+     * iOS `servedChapterXHTML` (T-END1): the XHTML the navigator is served for one chapter. When
+     * [hideTrailingEndNote] is true and this chapter has the note the card shows, the trailing
+     * block is `display: none` and the text stays in the file (Find and Read Aloud still see it).
+     * Otherwise the text comes back unchanged.
+     */
+    fun servedChapterXHTML(xhtml: String, hideTrailingEndNote: Boolean): String {
+        if (!hideTrailingEndNote) return xhtml
+        val note = endNoteMatch(xhtml) ?: return xhtml
+        val marked = if (note.isConvertedAside) markingTrailingAside(xhtml) else xhtml
+        val rule = if (note.isConvertedAside) CONVERTED_TRAILING_END_NOTE_HIDE_RULE else AO3_END_NOTE_HIDE_RULE
+        return injectingHideStyle(rule, marked)
+    }
+
+    /** Writes the marker onto the last `aside.author-note` open tag only; nothing else is re-serialized. */
+    private fun markingTrailingAside(xhtml: String): String {
+        val tag = lastAuthorNoteAsideOpenTag(xhtml) ?: return xhtml
+        if (xhtml.substring(tag.first, tag.last + 1).contains(TRAILING_END_NOTE_MARKER, ignoreCase = true)) return xhtml
+        val insertAt = tag.last + 1
+        return xhtml.substring(0, insertAt) + " $TRAILING_END_NOTE_MARKER=\"\"" + xhtml.substring(insertAt)
+    }
+
+    /**
+     * The last `<aside class="…author-note…">` open tag, from `<` up to but not including `>`. An
+     * aside inside `<!-- -->` is not an element (Jsoup drops it), so it is never the one marked.
+     */
+    private fun lastAuthorNoteAsideOpenTag(xhtml: String): IntRange? {
+        var search = 0
+        var last: IntRange? = null
+        while (search < xhtml.length) {
+            val comment = xhtml.indexOf("<!--", search)
+            val aside = xhtml.indexOf("<aside", search, ignoreCase = true)
+            if (comment >= 0 && (aside < 0 || comment < aside)) {
+                val end = xhtml.indexOf("-->", comment + 4)
+                if (end < 0) break
+                search = end + 3
+                continue
+            }
+            if (aside < 0) break
+            val nameEnd = aside + "<aside".length
+            if (nameEnd < xhtml.length) {
+                val next = xhtml[nameEnd]
+                if (next != '>' && next != '/' && !next.isWhitespace()) {
+                    search = nameEnd
+                    continue
+                }
+            }
+            val end = openTagEnd(xhtml, nameEnd) ?: break
+            if (tagHasClass(xhtml.substring(aside, end), "author-note")) last = aside until end
+            search = end + 1
+        }
+        return last
+    }
+
+    private fun openTagEnd(xhtml: String, from: Int): Int? {
+        var quote: Char? = null
+        var cursor = from
+        while (cursor < xhtml.length) {
+            val character = xhtml[cursor]
+            val open = quote
+            if (open != null) {
+                if (character == open) quote = null
+            } else if (character == '"' || character == '\'') {
+                quote = character
+            } else if (character == '>') {
+                return cursor
+            }
+            cursor++
+        }
+        return null
+    }
+
+    /** A quoted `class` attribute holding [token]; `class=foo` inside another attribute is not it. */
+    private fun tagHasClass(tag: String, token: String): Boolean {
+        var cursor = 0
+        while (cursor < tag.length) {
+            val key = tag.indexOf("class", cursor, ignoreCase = true)
+            if (key < 0) return false
+            val keyEnd = key + "class".length
+            if (key > 0) {
+                val previous = tag[key - 1]
+                if (previous.isLetterOrDigit() || previous == '-' || previous == '_') {
+                    cursor = keyEnd
+                    continue
+                }
+            }
+            var valueStart = keyEnd
+            while (valueStart < tag.length && tag[valueStart].isWhitespace()) valueStart++
+            if (valueStart >= tag.length || tag[valueStart] != '=') {
+                cursor = keyEnd
+                continue
+            }
+            valueStart++
+            while (valueStart < tag.length && tag[valueStart].isWhitespace()) valueStart++
+            if (valueStart >= tag.length || (tag[valueStart] != '"' && tag[valueStart] != '\'')) {
+                cursor = valueStart
+                continue
+            }
+            val quote = tag[valueStart]
+            val tokensStart = valueStart + 1
+            val tokensEnd = tag.indexOf(quote, tokensStart)
+            if (tokensEnd < 0) return false
+            val tokens = tag.substring(tokensStart, tokensEnd).split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (tokens.any { it.equals(token, ignoreCase = true) }) return true
+            cursor = tokensEnd + 1
+        }
+        return false
+    }
+
+    /**
+     * Inserts the hide rule without rewriting the rest of the chapter. Before `</head>` when one sits
+     * above `</body>`, otherwise before `</body>` or `</html>`; never after `</html>`. A fragment
+     * with no close tag is left alone, and a chapter already served is not served twice.
+     */
+    private fun injectingHideStyle(css: String, xhtml: String): String {
+        if (xhtml.contains("id=\"$HIDE_STYLE_ID\"")) return xhtml
+        val anchor = hideStyleInsertionPoint(xhtml) ?: return xhtml
+        val style = "<style id=\"$HIDE_STYLE_ID\">$css</style>"
+        return xhtml.substring(0, anchor) + style + xhtml.substring(anchor)
+    }
+
+    private fun hideStyleInsertionPoint(xhtml: String): Int? {
+        val body = xhtml.lastIndexOf("</body>", ignoreCase = true)
+        if (body >= 0) {
+            val head = xhtml.lastIndexOf("</head>", startIndex = body, ignoreCase = true)
+            return if (head >= 0) head else body
+        }
+        val html = xhtml.lastIndexOf("</html>", ignoreCase = true)
+        return if (html >= 0) html else null
     }
 
     /**

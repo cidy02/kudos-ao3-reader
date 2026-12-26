@@ -481,6 +481,12 @@ fun SettingsReaderPage(repository: SettingsRepository, settings: KudosSettings) 
                     onSelect = { style -> scope.launch { repository.updateReaderPageTurn(style) } }
                 )
                 SubjectRowSeparator()
+                // READ-18: iOS `ReaderLayoutSection`'s "Card at chapter ends", under Page Turn.
+                ReaderChapterCardsRow(
+                    checked = settings.reader.cardAtChapterEnds,
+                    onCheckedChange = { scope.launch { repository.updateCardAtChapterEnds(it) } }
+                )
+                SubjectRowSeparator()
                 if (wide) {
                     SubjectFormRow(
                         "Two-page spread",
