@@ -63,7 +63,7 @@ class ReaderEndCardKeyTest {
         )
 
     private fun press(adapter: DirectionalNavigationAdapter, key: Key) =
-        adapter.onKey(KeyEvent(KeyEvent.Type.Down, key, emptySet()))
+        adapter.onKey(KeyEvent(KeyEvent.Type.Down, key, emptySet(), null))
 
     // iOS forwardKeyOpensTheEndCardInsteadOfTurning
     @Test fun forwardKeyOpensTheEndCardInsteadOfTurning() {
