@@ -529,8 +529,13 @@ struct ChapterBarsTests {
         #expect(QueueUpNextAction.title(for: work) == "Start")
         #expect(QueueUpNextAction.title(for: nil) == "Start")
         work.lastReadDate = Date()
-        work.legacyReaderProgress = 0.5
         #expect(QueueUpNextAction.title(for: work) == "Start")
+        // The macOS reader's percent draws a ring (`startedReadingProgress`), so the
+        // same rule says Resume: never "Start" beside a progress ring.
+        work.legacyReaderProgress = 0.5
+        #expect(work.startedReadingProgress == 0.5)
+        #expect(QueueUpNextAction.title(for: work) == "Resume")
+        work.legacyReaderProgress = nil
         work.readiumLocator = "{\"href\":\"chapter.xhtml\"}"
         #expect(QueueUpNextAction.title(for: work) == "Resume")
         work.readiumLocator = ""
@@ -539,6 +544,50 @@ struct ChapterBarsTests {
         work.lastSpineIndex = 0
         work.lastScrollFraction = 0.25
         #expect(QueueUpNextAction.title(for: work) == "Resume")
+    }
+
+    /// Home's Reading Now carousel passed `readingProgress` as the cards' explicit
+    /// progress, so a cleared 2/3 work still printed "Ch 1 · 33%"; Work Detail said
+    /// Continue Reading at 33%. Both follow `hasReadingPosition` now.
+    @Test @MainActor func clearedPositionShowsNoProgressOnHomeCarouselOrWorkDetail() {
+        let work = SavedWork(title: "Night Market", author: "lanternlight")
+        work.chapters = "2/3"
+        work.lastReadDate = Date()
+        work.readiumLocator = #"{"href":"chapter.xhtml","locations":{"progression":0.5}}"#
+        work.lastSpineIndex = 1
+        func carouselProgress() -> Double? {
+            WorkCoverCard.resolvedProgress(
+                for: work,
+                explicit: HomeView.cardProgress(.readingNow, work),
+                footer: WorkReadingPosition.cardProgressLabel(progress: work.publicationProgress)
+            )
+        }
+        #expect(carouselProgress() != nil)
+        #expect(WorkDetailPresentation.continuesReading(work))
+        #expect(WorkDetailPresentation.resumeProgress(work) != nil)
+        #expect(QueueUpNextAction.title(for: work) == "Resume")
+
+        // What Clear Reading Positions leaves: the last-opened date alone.
+        work.readiumLocator = ""
+        work.lastSpineIndex = 0
+        work.lastScrollFraction = 0
+        work.legacyReaderProgress = nil
+        #expect(work.readingProgress != nil)
+        #expect(HomeView.cardProgress(.readingNow, work) == nil)
+        #expect(carouselProgress() == nil)
+        #expect(!WorkDetailPresentation.continuesReading(work))
+        #expect(WorkDetailPresentation.readAction(
+            working: false, continueReading: WorkDetailPresentation.continuesReading(work)
+        ).title == "Read")
+        #expect(WorkDetailPresentation.resumeProgress(work) == nil)
+        #expect(QueueUpNextAction.title(for: work) == "Start")
+
+        // A finished work never says Continue Reading.
+        work.lastSpineIndex = 1
+        work.isFinished = true
+        #expect(!WorkDetailPresentation.continuesReading(work))
+        #expect(WorkDetailPresentation.continuesReading(nil) == false)
+        #expect(WorkDetailPresentation.resumeProgress(nil) == nil)
     }
 
     /// Deletes the `hasStartedReading` guard in `ResumeCardModel.init(work:)` and the Up next

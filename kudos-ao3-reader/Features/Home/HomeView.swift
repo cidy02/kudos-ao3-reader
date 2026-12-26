@@ -800,7 +800,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 SensitiveWorkCoverCard(
                     work: work,
                     footer: footer(.readingNow, work),
-                    progress: progress(.readingNow, work),
+                    progress: Self.cardProgress(.readingNow, work),
                     isSelecting: true,
                     isSelected: allowsSelection(work) && selection.contains(work.id),
                     onToggleSelection: { toggleSelection(work) }
@@ -810,14 +810,14 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 SensitiveWorkCoverCard(
                     work: work,
                     footer: footer(.readingNow, work),
-                    progress: progress(.readingNow, work)
+                    progress: Self.cardProgress(.readingNow, work)
                 )
             } else {
                 NavigationLink(value: LocalWorkDestination.reader(work)) {
                     SensitiveWorkCoverCard(
                         work: work,
                         footer: footer(.readingNow, work),
-                        progress: progress(.readingNow, work)
+                        progress: Self.cardProgress(.readingNow, work)
                     )
                 }
                 .buttonStyle(.plain)
@@ -1439,10 +1439,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         }
     }
 
-    /// Reading progress (0…1) for Reading Now cards: position over the work's AO3
-    /// chapter count, falling back to the in-chapter scroll fraction.
-    private func progress(_ kind: HomeSectionKind, _ work: SavedWork) -> Double? {
-        kind == .readingNow ? work.readingProgress : nil
+    /// Reading progress (0…1) for Reading Now cards, as Library's: none once Clear
+    /// Reading Positions leaves only the date, so the card prints no "Ch 1 · 33%".
+    static func cardProgress(_ kind: HomeSectionKind, _ work: SavedWork) -> Double? {
+        kind == .readingNow ? work.startedReadingProgress : nil
     }
 }
 

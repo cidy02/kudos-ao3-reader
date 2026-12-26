@@ -4,10 +4,11 @@ import Foundation
 /// queue page's Up next card both call this. `readingProgress` is not the
 /// signal: it guesses 1/N from the chapter count for a work never opened.
 /// A last-opened date survives clearing positions and cannot be used to resume.
+/// `SavedWork.hasReadingPosition` is the same rule `startedReadingProgress` uses,
+/// so "Start" never stands beside a progress ring.
 enum QueueUpNextAction {
     static func continues(_ work: SavedWork?) -> Bool {
-        guard let work else { return false }
-        return !work.readiumLocator.isEmpty || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
+        work?.hasReadingPosition ?? false
     }
 
     static func title(for work: SavedWork?) -> String {

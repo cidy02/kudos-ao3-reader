@@ -742,16 +742,22 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         return lastScrollFraction > 0 ? lastScrollFraction : nil
     }
 
-    /// Reading progress only while a reader holds a position in the work.
+    /// A reader holds a place in this work: Readium's locator, the legacy reader's
+    /// spine index or scroll fraction, or the macOS reader's percent. Not
+    /// `hasStartedReading`: Clear Reading Positions keeps `lastReadDate`. The one rule
+    /// for progress (`startedReadingProgress`), Start versus Resume
+    /// (`QueueUpNextAction`), Work Detail's Continue Reading, and what that clear selects.
+    var hasReadingPosition: Bool {
+        !readiumLocator.isEmpty || lastSpineIndex > 0 || lastScrollFraction > 0
+            || legacyReaderProgress != nil
+    }
+
+    /// Reading progress only while a reader holds a place (`hasReadingPosition`).
     /// `readingProgress` falls back to `(lastSpineIndex + 1) / total` for legacy
     /// multi-chapter works, which otherwise paints Chapter 1 as read on an unopened
-    /// work. Not `hasStartedReading`: Clear Reading Positions keeps `lastReadDate`, and
-    /// a cleared work said "Start" (`QueueUpNextAction`) beside "33 percent read".
-    /// The same fields as `LocalDataClearing.hasReadingPosition`.
+    /// or cleared work beside "Start".
     var startedReadingProgress: Double? {
-        let hasPosition = !readiumLocator.isEmpty || lastSpineIndex > 0 || lastScrollFraction > 0
-            || legacyReaderProgress != nil
-        return hasPosition ? readingProgress : nil
+        hasReadingPosition ? readingProgress : nil
     }
 
     /// Short progress label for the Reading Now / Recently Opened cards: the legacy
