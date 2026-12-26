@@ -1,0 +1,137 @@
+name: HTML reader build
+
+# Compiles and tests claude/html-reader-parity on GitHub's hosted Macs. Runs only for its own branch, reads the
+# repository, publishes nothing but logs. AO3 is never contacted: its names point at the runner itself.
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - 'claude/html-reader-parity-ci'
+
+concurrency:
+  group: html-reader-build
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: iPhone build and tests
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "127.0.0.1 archiveofourown.org www.archiveofourown.org download.archiveofourown.org ao3.org" \
+            | sudo tee -a /etc/hosts
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27.?.app | sort -V | tail -1)"; xcodebuild -version
+      - uses: actions/cache@v4
+        id: mupdf
+        with:
+          path: Vendor/MuPDF.xcframework
+          key: html-mupdf-${{ hashFiles('Scripts/build-mupdf.sh') }}
+      - if: steps.mupdf.outputs.cache-hit != 'true'
+        run: |
+          Scripts/build-mupdf.sh > mupdf.log 2>&1 || { tail -60 mupdf.log; exit 1; }
+          mkdir -p Vendor
+          cp -R build-mupdf/MuPDF.xcframework Vendor/
+      - run: Scripts/fetch-fluidaudio.sh
+      - uses: actions/cache@v4
+        id: mail
+        with:
+          path: build/KudosMail.xcframework
+          key: html-kudosmail-${{ hashFiles('kudos-mail-core/**', 'Scripts/build-mail-xcframework.sh') }}
+      - if: steps.mail.outputs.cache-hit != 'true'
+        run: |
+          Scripts/build-mail-xcframework.sh > mail.log 2>&1 || { tail -60 mail.log; exit 1; }
+          git checkout -- kudos-ao3-reader/Generated/KudosMail
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/packages
+          key: html-packages-${{ hashFiles('**/Package.resolved') }}
+      - name: Build
+        run: |
+          mkdir -p out
+          xcodebuild build-for-testing -project AO3_App_OpenSource.xcodeproj -scheme AO3_App_OpenSource \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/derived" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" -skipPackagePluginValidation -skipMacroValidation \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= > out/build.log 2>&1 || failed=1
+          grep -E "error:" out/build.log | sort -u | head -80 || true
+          grep -E "warning:" out/build.log | grep -E "HTML|Reader|WorkCardActions|CoverArt" | sort -u | head -60 || true
+          tail -3 out/build.log
+          exit ${failed:-0}
+      - name: Test
+        run: |
+          runtime="$(xcrun simctl list runtimes -j | python3 -c '
+          import json, sys
+          runs = [r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and "iOS" in r["name"]]
+          print(max(runs, key=lambda r: ([int(p) for p in r["version"].split(".")], -len(r["identifier"])))["identifier"])')"
+          udid="$(xcrun simctl create 'Kudos HTML' 'iPhone 17' "$runtime")"
+          xcrun simctl bootstatus "$udid" -b > /dev/null
+          only=(); for suite in $(grep -vE '^(#|$)' ci-suites.txt); do only+=("-only-testing:KudosTests/$suite"); done
+          xcodebuild test-without-building -project AO3_App_OpenSource.xcodeproj -scheme AO3_App_OpenSource \
+            -destination "id=$udid" -derivedDataPath "$RUNNER_TEMP/derived" -parallel-testing-enabled NO \
+            "${only[@]}" CODE_SIGNING_ALLOWED=NO -resultBundlePath out/tests.xcresult > out/test.log 2>&1 || true
+          xcrun xcresulttool get test-results summary --path out/tests.xcresult --format json > out/summary.json
+          jq '{result, totalTestCount, passedTests, failedTests, skippedTests}' out/summary.json
+          jq -r '.testFailures[]? | "FAILED \(.testName): \(.failureText)"' out/summary.json | head -120
+          [ "$(jq -r .failedTests out/summary.json)" = 0 ] && [ "$(jq -r .totalTestCount out/summary.json)" -gt 0 ]
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-logs
+          path: |
+            out/*.log
+            out/*.json
+          retention-days: 7
+
+  mac:
+    name: Mac build and lint
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_27.?.app | sort -V | tail -1)"; xcodebuild -version
+      - name: Lint
+        run: |
+          brew install swiftlint > /dev/null
+          swiftlint version
+          mkdir -p out
+          swiftlint lint kudos-ao3-reader --baseline .swiftlint-baseline.json --quiet > out/lint.txt || true
+          grep "error:" out/lint.txt || echo "no new lint errors"
+          swiftlint lint kudos-ao3-reader --write-baseline out/swiftlint-baseline.json --quiet > /dev/null || true
+      - uses: actions/cache@v4
+        id: mupdf
+        with:
+          path: Vendor/MuPDF.xcframework
+          key: html-mupdf-${{ hashFiles('Scripts/build-mupdf.sh') }}
+      - if: steps.mupdf.outputs.cache-hit != 'true'
+        run: |
+          Scripts/build-mupdf.sh > mupdf.log 2>&1 || { tail -60 mupdf.log; exit 1; }
+          mkdir -p Vendor
+          cp -R build-mupdf/MuPDF.xcframework Vendor/
+      - run: Scripts/fetch-fluidaudio.sh
+      - uses: actions/cache@v4
+        id: mail
+        with:
+          path: build/KudosMail.xcframework
+          key: html-kudosmail-${{ hashFiles('kudos-mail-core/**', 'Scripts/build-mail-xcframework.sh') }}
+      - if: steps.mail.outputs.cache-hit != 'true'
+        run: |
+          Scripts/build-mail-xcframework.sh > mail.log 2>&1 || { tail -60 mail.log; exit 1; }
+          git checkout -- kudos-ao3-reader/Generated/KudosMail
+      - name: Build
+        run: |
+          xcodebuild build -project AO3_App_OpenSource.xcodeproj -scheme AO3_App_OpenSource \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/derived" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" -skipPackagePluginValidation -skipMacroValidation \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= > out/mac-build.log 2>&1 || failed=1
+          grep -E "error:" out/mac-build.log | sort -u | head -60 || true
+          tail -3 out/mac-build.log
+          exit ${failed:-0}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-logs
+          path: out
+          retention-days: 7
