@@ -215,6 +215,8 @@ extension SearchView {
                     ForEach(Array(partition.unranked.enumerated()), id: \.element.id) { index, entry in
                         uprightResultRow(entry, at: partition.ranked.count + index)
                     }
+                    // With no ranked grid, leftover skeleton rows fade out here.
+                    if partition.ranked.isEmpty { ao3SkeletonRows }
                 }
             }
         }
@@ -223,14 +225,8 @@ extension SearchView {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 0) { nextPageSkeletonRows }
         }
         if let nextPageError {
-            AO3ResultListEndFooter(
-                currentPage: currentPage,
-                totalPages: totalPages,
-                isLoading: false,
-                errorMessage: nextPageError,
-                loadNextPage: retryFailedPage
-            )
-            .padding(.horizontal, SubjectMetrics.gutter)
+            nextPageFailedFooter(nextPageError)
+                .padding(.horizontal, SubjectMetrics.gutter)
         }
     }
 

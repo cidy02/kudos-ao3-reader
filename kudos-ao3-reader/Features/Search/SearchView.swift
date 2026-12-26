@@ -59,6 +59,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// failed next-page request retries that page instead of `runSearch`'s page 1.
     @State var requestedPage: Int?
     @State private(set) var failedPage: Int?
+    /// The first page's handoff phase when the latest load started as a pull to
+    /// refresh; nil after any other load. See `SearchLoading.firstPage`.
+    @State var refreshKept: LoadingHandoffPhase?
     /// The filters the results on screen were loaded with; nil while a new
     /// search has none yet. The panel edits the live `filters` before Apply, so
     /// they can differ from what is showing.
@@ -633,14 +636,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     Section {
                         nextPageSkeletonRows.skeletonListRows()
                         if let nextPageError {
-                            AO3ResultListEndFooter(
-                                currentPage: currentPage,
-                                totalPages: totalPages,
-                                isLoading: false,
-                                errorMessage: nextPageError,
-                                loadNextPage: retryFailedPage
-                            )
-                            .bareListRow()
+                            nextPageFailedFooter(nextPageError).bareListRow()
                         }
                     }
                 }
@@ -1524,7 +1520,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         let page = failedPage ?? (currentPage + 1)
         guard phase != .loading, page <= totalPages else { return }
         lastAppendError = nil
-        load(page: page)
+        // Try Again after a failed refresh is still the refresh, not another page.
+        load(page: page, refreshing: refreshKept != nil)
     }
 
     func loadPage(_ page: Int) {
@@ -1534,7 +1531,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         load(page: page)
     }
 
-    private func load(page: Int, recordingOpenOf savedSearchID: UUID? = nil) {
+    private func load(page: Int, recordingOpenOf savedSearchID: UUID? = nil, refreshing: Bool = false) {
         rankTop100.cancel()
         // A next-page load, refresh or Try Again after an un-applied filter edit
         // would otherwise ask for page N of a query whose page 1 never loaded.
@@ -1543,6 +1540,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             runSearch()
             return
         }
+        // Read before `phase` changes: it is what the screen shows now.
+        refreshKept = refreshing ? firstPagePhase : nil
         phase = .loading
         failedPage = nil
         requestedPage = page
@@ -1704,13 +1703,13 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         // AO3 serves search results `max-age=600, public`, so without this the
         // pull would re-render the cached page and visibly do nothing.
         await AO3Client.shared.invalidateCachedResponses()
-        phase = .loading
+        // `load` sets `phase` to `.loading`, once it has kept the phase on screen.
         // Reuses `load(page:)` rather than repeating it: that keeps the refresh in
         // the *same* `loadTask` slot, so paging mid-refresh cancels the
         // refresh instead of leaving it to finish and spend a paced request slot
         // ahead of the page the user is actually waiting for. Awaiting the task
         // holds the pull-to-refresh spinner until the load it started is done.
-        load(page: 1, recordingOpenOf: pendingSavedSearchID)
+        load(page: 1, recordingOpenOf: pendingSavedSearchID, refreshing: true)
         // `loadTask` is unstructured, so awaiting it plainly would drop the
         // cancellation edge this function used to get for free when it awaited the
         // AO3 request directly: SwiftUI cancels the `.refreshable` task when the

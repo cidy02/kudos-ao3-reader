@@ -10,37 +10,47 @@ enum SearchLoading {
     /// `AO3WorkRowSkeleton(presentation: .fandomTop)` at the default text size.
     static let rowHeight: CGFloat = 300
 
-    static func firstPage(_ phase: SearchView.Phase, hasResults: Bool) -> LoadingHandoffPhase {
+    /// `refreshKept` is what was on screen when a pull to refresh started. The
+    /// list that owns the pull stays through it: building the skeleton in its
+    /// place would end the pull, and cancel the refresh with it.
+    static func firstPage(
+        _ phase: SearchView.Phase, hasResults: Bool, refreshKept: LoadingHandoffPhase? = nil
+    ) -> LoadingHandoffPhase {
         if hasResults { return .loaded }
         switch phase {
-        case .idle, .loading: return .loading
+        case .idle: return .loading
+        case .loading: return refreshKept ?? .loading
         case .loaded: return .empty
         case .failed: return .failed
         }
     }
 
-    /// Another page than the one on screen is on its way. A pull to refresh of the
-    /// same page has the system's control and no rows.
+    /// Another page than the one on screen is on its way. A pull to refresh has the
+    /// system's control and no rows, whichever page it reloads.
     static func nextPage(
-        _ phase: SearchView.Phase, hasResults: Bool, requested: Int?, current: Int, hasError: Bool
+        _ phase: SearchView.Phase, hasResults: Bool, requested: Int?, current: Int, hasError: Bool,
+        refreshing: Bool = false
     ) -> LoadingHandoffPhase {
-        if phase == .loading, hasResults, let requested, requested != current { return .loading }
+        if phase == .loading, hasResults, !refreshing, let requested, requested != current { return .loading }
         return hasError ? .failed : .loaded
     }
 
     /// The title of the notice above kept results. Nil when the page that failed
     /// comes after them: that one is reported at the end of the list, where the
     /// reader asked for it.
-    static func noticeTitle(failedPage: Int?, currentPage: Int) -> String? {
+    static func noticeTitle(failedPage: Int?, currentPage: Int, refreshed: Bool = false) -> String? {
         guard let failedPage, failedPage <= currentPage else { return nil }
-        return failedPage == currentPage
+        return failedPage == currentPage || refreshed
             ? "Couldn't refresh" : "Couldn't load page \(failedPage.formatted())"
     }
 }
 
 extension SearchView {
     var firstPagePhase: LoadingHandoffPhase {
-        SearchLoading.firstPage(phase, hasResults: !results.isEmpty)
+        // Under library matches the list stays anyway: the screen's handoff is loaded.
+        SearchLoading.firstPage(
+            phase, hasResults: !results.isEmpty, refreshKept: hasLibrarySections ? nil : refreshKept
+        )
     }
 
     /// The "On AO3" section's own phase. With no library matches above it the whole
@@ -52,7 +62,7 @@ extension SearchView {
     var nextPagePhase: LoadingHandoffPhase {
         SearchLoading.nextPage(
             phase, hasResults: !results.isEmpty, requested: requestedPage, current: currentPage,
-            hasError: lastAppendError != nil
+            hasError: lastAppendError != nil, refreshing: refreshKept != nil
         )
     }
 
@@ -140,7 +150,9 @@ extension SearchView {
     /// Nil when there is no notice to show.
     var refreshFailedTitle: String? {
         guard lastAppendError != nil, phase != .loading else { return nil }
-        return SearchLoading.noticeTitle(failedPage: failedPage, currentPage: currentPage)
+        return SearchLoading.noticeTitle(
+            failedPage: failedPage, currentPage: currentPage, refreshed: refreshKept != nil
+        )
     }
 
     @ViewBuilder
@@ -155,14 +167,30 @@ extension SearchView {
     func startFreshHandoffs() {
         ao3Section = ao3Section.fresh()
         nextPage = nextPage.fresh()
+        refreshKept = nil
     }
 
     /// The message at the end of the list when a later page failed.
     var nextPageError: String? {
         guard phase != .loading,
-              SearchLoading.noticeTitle(failedPage: failedPage, currentPage: currentPage) == nil
+              SearchLoading.noticeTitle(
+                  failedPage: failedPage, currentPage: currentPage, refreshed: refreshKept != nil
+              ) == nil
         else { return nil }
         return lastAppendError
+    }
+
+    /// The end of the list when a later page failed. It takes VoiceOver from the
+    /// skeleton rows it replaces: no result row does, so focus would be lost.
+    func nextPageFailedFooter(_ message: String) -> some View {
+        AO3ResultListEndFooter(
+            currentPage: currentPage,
+            totalPages: totalPages,
+            isLoading: false,
+            errorMessage: message,
+            loadNextPage: retryFailedPage
+        )
+        .handoffRow(nextPage, phase: nextPagePhase, index: 0, count: 0) { EmptyView() }
     }
 }
 

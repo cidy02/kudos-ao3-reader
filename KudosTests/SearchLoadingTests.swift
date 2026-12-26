@@ -37,6 +37,80 @@ struct SearchLoadingTests {
         #expect(SearchLoading.noticeTitle(failedPage: nil, currentPage: 2) == nil)
     }
 
+    /// A pull to refresh keeps what was on screen: the list that owns the pull stays.
+    @Test func aRefreshKeepsTheFirstPagePhaseAndCountsAsNoOtherPage() {
+        #expect(SearchLoading.firstPage(.loading, hasResults: false, refreshKept: .empty) == .empty)
+        #expect(SearchLoading.firstPage(.loading, hasResults: false, refreshKept: .failed) == .failed)
+        #expect(SearchLoading.firstPage(.idle, hasResults: false, refreshKept: .empty) == .loading)
+        #expect(SearchLoading.nextPage(
+            .loading, hasResults: true, requested: 1, current: 2, hasError: false, refreshing: true
+        ) == .loaded)
+        #expect(SearchLoading.noticeTitle(failedPage: 1, currentPage: 2, refreshed: true) == "Couldn't refresh")
+    }
+
+    /// Pulling on a page with no results: the empty page stays up while AO3 answers,
+    /// instead of a skeleton that would take the list, and the pull, away.
+    @Test func aRefreshOfAnEmptyPageKeepsTheEmptyPage() async throws {
+        let gate = SearchPageGate()
+        var requests = 0
+        let (host, screen) = try await searched { _ in
+            requests += 1
+            if requests == 1 { return Self.page(1, of: 1, title: "First result") }
+            if requests > 2 { try await gate.wait() }
+            return AO3SearchPage(
+                works: [], currentPage: 1, totalPages: 1, summary: .init(total: 0, scope: nil, range: nil)
+            )
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        await screen.refreshCurrentResults()
+        #expect(screen.results.isEmpty)
+        #expect(screen.firstPagePhase == .empty)
+
+        let refresh = Task { await screen.refreshCurrentResults() }
+        try await becomes { requests == 3 }
+        #expect(screen.phase == .loading)
+        #expect(screen.firstPagePhase == .empty)
+        gate.open()
+        await refresh.value
+        #expect(screen.phase == .loaded)
+        #expect(screen.firstPagePhase == .empty)
+    }
+
+    /// Pulling on page 2 reloads page 1, but it is the refresh: no rows at the end,
+    /// and a failure says so.
+    @Test func aRefreshFromALaterPageIsNotAnotherPage() async throws {
+        let gate = SearchPageGate()
+        var requests = 0
+        let (host, screen) = try await searched { page in
+            requests += 1
+            if requests == 3 {
+                try await gate.wait()
+                throw AO3Error.notFound
+            }
+            return Self.page(page, of: 2, title: page == 1 ? "First result" : "Second result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        screen.loadPage(2)
+        await screen.loadTask?.value
+        try #require(screen.currentPage == 2)
+
+        let refresh = Task { await screen.refreshCurrentResults() }
+        try await becomes { requests == 3 }
+        #expect(screen.phase == .loading)
+        #expect(screen.nextPagePhase == .loaded)
+        gate.open()
+        await refresh.value
+        #expect(screen.results.first?.title == "Second result")
+        #expect(screen.refreshFailedTitle == "Couldn't refresh")
+        #expect(screen.nextPageError == nil)
+    }
+
     /// The skeleton is as tall as the row that replaces it, so the row under it stays put.
     @Test(arguments: [DynamicTypeSize.large, .accessibility5])
     func theSkeletonRowIsAsTallAsAResult(size: DynamicTypeSize) throws {
