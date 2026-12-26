@@ -544,7 +544,7 @@ struct WorkResumeCard: View {
     private var cardBackground: some View {
         WorkCoverCardBackground(
             recipe: model.coverRecipe,
-            epubURL: localWork?.hasEPUB == true ? localWork?.fileURL : nil,
+            epubURL: localWork?.coverArtURL,
             epubWorkID: localWork?.id,
             coverArtPreference: localWork?.coverArtPreferenceRaw,
             showsArt: showsContent

@@ -185,13 +185,15 @@ enum AO3HTMLLibraryStore {
         // A fresh copy starts at the beginning. Replacing an earlier copy keeps its place,
         // in the chapters the new one has, so the shelves' progress is right.
         let titles = file.chapterIndex.map(\.title)
-        if !hadCopy {
+        let place = cachedProgress(workUUID)
+        // A place read to in this copy stays, also when the file itself was lost.
+        if !hadCopy, place?.readAt == nil {
             // An EPUB place (from another device, or a freed EPUB) carries over by its
             // chapter, so the first HTML open goes on from there, not chapter 1.
             var seeded = seededPlace(from: work, chapterTitles: titles)
             seeded?.seededFrom = epubPlaceMark(of: work)
             setProgress(seeded, forWorkID: workUUID)
-        } else if let place = cachedProgress(workUUID), place.isPlace, !titles.isEmpty {
+        } else if let place, place.isPlace, !titles.isEmpty {
             let moved = place.moved(toChapters: titles)
             if moved != place { setProgress(moved, forWorkID: workUUID) }
         }
@@ -205,9 +207,7 @@ enum AO3HTMLLibraryStore {
     /// Read after the install's wait, so a work deleted meanwhile gets none.
     static func seededPlace(from work: SavedWork, chapterTitles: [String]) -> Progress? {
         let count = chapterTitles.count
-        guard work.modelContext != nil, count > 0,
-              !work.readiumLocator.isEmpty || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
-        else { return nil }
+        guard work.modelContext != nil, count > 0, hasEPUBPlace(work) else { return nil }
         // How many chapters the EPUB holds: this copy can have more. Counted in the file
         // where it has been, since the work's own count moves on when AO3's does.
         let counted = work.chapterWordCounts.count
@@ -215,10 +215,12 @@ enum AO3HTMLLibraryStore {
         let hadChapters = known > 0 ? min(known, count) : count
 
         let title = WorkReadingPosition.title(from: work.readiumLocator) ?? ""
-        let fraction = WorkReadingPosition.chapterProgress(from: work.readiumLocator) ?? 0
+        var fraction = WorkReadingPosition.chapterProgress(from: work.readiumLocator) ?? 0
+        let overall = work.publicationProgress
         func place(inChapter number: Int?, _ fraction: Double) -> Progress {
             let chapter = number ?? count
-            if number == hadChapters, fraction >= Progress.chapterEnd, count > hadChapters {
+            // The end of the book too, not only of the first page of a chapter that AO3 split.
+            if number == hadChapters, fraction >= Progress.chapterEnd, count > hadChapters, overall ?? 1 >= 0.9 {
                 return Progress(afterChapter: hadChapters, of: count)
             }
             return Progress(
@@ -239,12 +241,20 @@ enum AO3HTMLLibraryStore {
         case .numbered, .onlyChapter, .unknown:
             break
         }
-        if meaning != .unknown, hadChapters == 1 || title == work.title { return place(inChapter: 1, fraction) }
+        var isOnlyChapter = hadChapters == 1
+        // A count that is behind the place itself.
+        if case let .numbered(number, _) = meaning, number > 1, number <= count { isOnlyChapter = false }
+        if meaning != .unknown, isOnlyChapter || title == work.title {
+            // AO3 splits a long chapter over several pages of an EPUB, and only the first has
+            // the title: how far through the book says more than how far through that page.
+            if let overall, overall < fraction * 0.7 { fraction = overall }
+            return place(inChapter: 1, fraction)
+        }
         if case .numbered = meaning {
             return place(inChapter: ReaderChapterTitles(chapterTitles).number(for: title), fraction)
         }
         // No chapter to go by, only how far through the book.
-        guard let overall = work.publicationProgress else { return nil }
+        guard let overall else { return nil }
         if hadChapters == 1 { return place(inChapter: 1, overall) }
         let number = ChapterBarGeometry.readingChapter(posted: hadChapters, progress: overall, weights: nil)
         return place(inChapter: number, overall >= 0.98 && number == hadChapters ? 1 : 0)
@@ -256,20 +266,39 @@ enum AO3HTMLLibraryStore {
         let stored = cachedProgress(work.id)
         // The work's chapter count moves on once the copy is in, so a place already counted
         // against the EPUB's own chapters stands until the EPUB's place changes.
+        guard stored?.readAt == nil, work.modelContext != nil else { return stored }
         let mark = epubPlaceMark(of: work)
-        guard stored?.readAt == nil, stored == nil || stored?.seededFrom != mark,
-              var seeded = seededPlace(from: work, chapterTitles: chapterTitles)
-        else { return stored }
+        guard stored == nil || stored?.seededFrom != mark else { return stored }
+        guard var seeded = seededPlace(from: work, chapterTitles: chapterTitles) else {
+            // The EPUB's place was cleared, on another device say: there is none to bring.
+            guard stored?.seededFrom != nil, !hasEPUBPlace(work) else { return stored }
+            setProgress(nil, forWorkID: work.id)
+            return nil
+        }
         seeded.seededFrom = mark
         setProgress(seeded, forWorkID: work.id)
         return seeded
     }
 
+    private static func hasEPUBPlace(_ work: SavedWork) -> Bool {
+        !work.readiumLocator.isEmpty || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
+    }
+
     /// Tells one EPUB place from another. Nil once the work is gone.
     private static func epubPlaceMark(of work: SavedWork) -> String? {
-        guard work.modelContext != nil else { return nil }
-        let place = "\(work.lastSpineIndex)|\(work.lastScrollFraction)|\(work.readiumLocator)"
-        return SHA256.hash(data: Data(place.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        work.modelContext == nil ? nil : placeMark(work.epubPlaceKey)
+    }
+
+    nonisolated private static func placeMark(_ key: String) -> String {
+        SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Whether the copy's place is the one to show for the work. One carried over from the
+    /// EPUB stands in for it only until the EPUB is read on, here or on another device.
+    nonisolated static func placeStands(forWorkID id: UUID, epubPlaceKey: @autoclosure () -> String) -> Bool {
+        guard AO3HTMLLibraryGate.isEnabled, let place = cachedProgress(id) else { return false }
+        guard place.readAt == nil, let seededFrom = place.seededFrom else { return true }
+        return seededFrom == placeMark(epubPlaceKey())
     }
 
     // MARK: Remove
@@ -301,11 +330,14 @@ enum AO3HTMLLibraryStore {
         descriptor.propertiesToFetch = [\.id]
         guard let works = try? context.fetch(descriptor), !works.isEmpty else { return }
         let live = Set(works.map(\.id))
-        // A removal cut short left the pictures without their copy. Looked for first: a copy
-        // being saved now has its file before its folder.
+        // A save or a removal cut short left the pictures without their copy.
         let pictures = scanCopies(suffix: ".pictures")
         let copies = scanCopies()
-        for id in pictures.subtracting(copies) { AO3HTMLPictures.remove(besideCopy: htmlURL(forWorkID: id)) }
+        for id in pictures.subtracting(copies) {
+            let copy = htmlURL(forWorkID: id)
+            // One being saved now has its folder first; look again.
+            if !FileManager.default.fileExists(atPath: copy.path) { AO3HTMLPictures.remove(besideCopy: copy) }
+        }
         var orphans = copies.subtracting(live)
         for key in placeKeys {
             if let id = UUID(uuidString: String(key.dropFirst(prefix.count))), !live.contains(id) {

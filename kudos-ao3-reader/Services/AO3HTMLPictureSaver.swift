@@ -33,6 +33,7 @@ actor AO3HTMLPictureSaver {
 
     private let fetch: Fetch
     private let pause: Duration
+    private let rest: TimeInterval
     private let defaults: UserDefaults
     private let isOn: @Sendable () -> Bool
     private let copy: @Sendable (UUID) -> URL
@@ -45,12 +46,14 @@ actor AO3HTMLPictureSaver {
 
     init(
         pause: Duration = slowPause,
+        rest: TimeInterval = 30 * 60,
         defaults: UserDefaults = .standard,
         isOn: @escaping @Sendable () -> Bool = { AO3HTMLPictures.isOn },
         copy: @escaping @Sendable (UUID) -> URL = { AO3HTMLLibraryStore.htmlURL(forWorkID: $0) },
         fetch: @escaping Fetch = { try await AO3Client.shared.picture(at: $0) }
     ) {
         self.pause = pause
+        self.rest = rest
         self.defaults = defaults
         self.isOn = isOn
         self.copy = copy
@@ -123,6 +126,8 @@ actor AO3HTMLPictureSaver {
         var resting: Set<String> = []
         var answered: Set<String> = []
         var asked = 0
+        /// A picture was saved that nobody has been told of yet.
+        var hasNews = false
     }
 
     private func fetchAll() async {
@@ -138,6 +143,14 @@ actor AO3HTMLPictureSaver {
             goesOn = false
             resume()
         }
+        if sites.hasNews { await AO3HTMLLibraryActivity.shared.notePictures() }
+    }
+
+    /// Didn't answer in this run, or a short while ago: asking again now would only count as
+    /// one more try while it's the connection that is bad.
+    private func isResting(_ picture: AO3HTMLPictures.Picture, _ sites: Sites) -> Bool {
+        sites.resting.contains(Self.site(of: picture))
+            || picture.unansweredAt.map { abs($0.timeIntervalSinceNow) < rest } ?? false
     }
 
     /// One picture of `id`, or the end of its turn. True when the run can't go on.
@@ -149,8 +162,14 @@ actor AO3HTMLPictureSaver {
         }
         // Read again for every picture: the copy can be updated or removed meanwhile.
         let wanted = AO3HTMLPictures.wanted(besideCopy: copy)
-        guard let next = wanted.first(where: { !sites.resting.contains(Self.site(of: $0)) }) else {
-            await finish(id, isDone: wanted.isEmpty)
+        guard let next = wanted.first(where: { !isResting($0, sites) }) else {
+            queue.removeAll { $0 == id }
+            if wanted.isEmpty { unfinished.remove(id) }
+            if sites.hasNews {
+                sites.hasNews = false
+                await AO3HTMLLibraryActivity.shared.notePictures()
+            }
+            releaseAll(of: id)
             return false
         }
         let answer: Answer
@@ -170,10 +189,11 @@ actor AO3HTMLPictureSaver {
         let isSilent = !sites.answered.contains(site)
         do {
             // Not wanted any more, or the folder gone: the copy was updated or removed.
-            try AO3HTMLPictures.changeWanted(besideCopy: copy) { left in
-                guard let index = left.firstIndex(where: { $0.name == next.name }) else { return }
-                try Self.settle(answer, at: index, in: &left, isSilent: isSilent, besideCopy: copy)
+            let isSaved = try AO3HTMLPictures.changeWanted(besideCopy: copy) { left in
+                guard let index = left.firstIndex(where: { $0.name == next.name }) else { return false }
+                return try Self.settle(answer, at: index, in: &left, isSilent: isSilent, besideCopy: copy)
             }
+            if isSaved == true { sites.hasNews = true }
             return false
         } catch {
             // The disk is full, most likely. Going on would ask for the same picture again.
@@ -185,28 +205,36 @@ actor AO3HTMLPictureSaver {
     private static func site(of picture: AO3HTMLPictures.Picture) -> String { picture.url.host ?? "" }
 
     /// Stores what came for the picture at `index`, and takes off the list what is settled.
+    /// True when a picture was saved.
     private static func settle(
         _ answer: Answer, at index: Int, in left: inout [AO3HTMLPictures.Picture], isSilent: Bool, besideCopy copy: URL
-    ) throws {
+    ) throws -> Bool {
         let picture = left[index]
         let others = left.indices.filter { site(of: left[$0]) == site(of: picture) }
         switch answer {
         case .notNow:
-            return
+            return false
         case .noAnswer:
             // One file that never comes mustn't cost the others on its site, so it goes to
             // the back. A site that is gone would be asked once a picture, so it is given up
             // whole after a few silent occasions.
-            if isSilent { for other in others { left[other].silences += 1 } }
+            let now = Date()
+            if isSilent {
+                for other in others {
+                    left[other].silences += 1
+                    left[other].unansweredAt = now
+                }
+            }
             var last = left.remove(at: index)
             last.tries += 1
+            last.unansweredAt = now
             left.append(last)
             left.removeAll { $0.tries >= maxTries || $0.silences >= maxSilences }
         case .refused:
-            for other in others { left[other].silences = 0 }
+            for other in others { (left[other].silences, left[other].unansweredAt) = (0, nil) }
             left.remove(at: index)
         case let .picture(data):
-            for other in others { left[other].silences = 0 }
+            for other in others { (left[other].silences, left[other].unansweredAt) = (0, nil) }
             if data.count > AO3HTMLPictures.maxBytes || AO3HTMLPictures.mediaType(of: data) == nil {
                 left.remove(at: index)
             } else if AO3HTMLPictures.savedBytes(besideCopy: copy) + data.count > AO3HTMLPictures.maxBytesPerWork {
@@ -215,15 +243,10 @@ actor AO3HTMLPictureSaver {
             } else {
                 try AO3HTMLPictures.save(data, as: picture.name, besideCopy: copy)
                 left.remove(at: index)
+                return true
             }
         }
-    }
-
-    private func finish(_ id: UUID, isDone: Bool) async {
-        queue.removeAll { $0 == id }
-        if isDone { unfinished.remove(id) }
-        await AO3HTMLLibraryActivity.shared.notePictures()
-        releaseAll(of: id)
+        return false
     }
 
     // MARK: Unfinished copies

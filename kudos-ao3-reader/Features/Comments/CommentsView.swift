@@ -544,12 +544,15 @@ struct CommentsView: View {
     private func loadReaderSectionsIfNeeded() async {
         guard readerSections.isEmpty, let work = readableWork else { return }
         guard WorkReaderPreparation.hasReadableEPUB(for: work) else {
+            #if os(iOS)
+            // The Mac's HTML reader can't open at a page.
             let copyURL = AO3HTMLLibraryStore.htmlURL(for: work)
             let sections = await Task.detached(priority: .userInitiated) {
                 (try? AO3HTMLBook(contentsOf: copyURL))?.sections
             }.value
             guard readableWork?.id == work.id, let sections else { return }
             readerSections = sections
+            #endif
             return
         }
         let fileURL = work.fileURL

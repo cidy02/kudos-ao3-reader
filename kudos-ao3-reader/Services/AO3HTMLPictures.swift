@@ -28,6 +28,8 @@ nonisolated enum AO3HTMLPictures {
         var tries = 0
         /// On how many occasions in a row its site gave no answer at all.
         var silences = 0
+        /// When it was last asked for without an answer. It isn't asked for again soon after.
+        var unansweredAt: Date?
     }
 
     // MARK: Limits
@@ -80,7 +82,7 @@ nonisolated enum AO3HTMLPictures {
             guard host == AO3DownloadPlan.archiveHost, parts.path.hasPrefix("/images/"),
                   !parts.path.contains("..") else { return nil }
         }
-        return parts.url
+        return parts.url.flatMap { $0.host == nil ? nil : $0 }
     }
 
     static func isAO3(_ host: String) -> Bool {
@@ -141,6 +143,30 @@ nonisolated enum AO3HTMLPictures {
         let wanted = pictures.filter { !saved.contains($0.name) }
         try setWanted(wanted, besideCopy: copy)
         return wanted.count
+    }
+
+    /// Writes pictures down before the copy that shows them is in place: an app closed in
+    /// between would have lost their addresses. `prepare` then makes the folder fit. Returns
+    /// what takes them off again, for a copy that couldn't be saved.
+    static func announce(_ pictures: [Picture], besideCopy copy: URL) -> () -> Void {
+        folderLock.lock()
+        defer { folderLock.unlock() }
+        let folder = folder(besideCopy: copy)
+        let isNew = !FileManager.default.fileExists(atPath: folder.path)
+        let before = wanted(besideCopy: copy)
+        let known = savedNames(besideCopy: copy).union(before.map(\.name))
+        let added = pictures.filter { !known.contains($0.name) }
+        guard !added.isEmpty else { return {} }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? setWanted(before + added, besideCopy: copy)
+        let names = Set(added.map(\.name))
+        return {
+            if isNew {
+                remove(besideCopy: copy)
+            } else {
+                _ = try? changeWanted(besideCopy: copy) { left in left.removeAll { names.contains($0.name) } }
+            }
+        }
     }
 
     /// The pictures still to be fetched, in the order the work shows them.

@@ -1332,14 +1332,15 @@ struct ReadiumReaderView: View {
     /// Jumps to an annotation's anchor and closes the sheet. Highlights also
     /// open the note/colour/delete editor so a bare mark is editable in place.
     private func goToAnnotation(_ annotation: ReadingAnnotation) {
-        if let locator = locator(for: annotation) {
-            book.go(to: locator)
-        } else if soughtMarks[annotation.id] == nil {
-            toastCenter?.showNotice("Kudos is still finding your marks in this copy. Try again in a moment.")
-        } else {
-            toastCenter?.showNotice("That place isn't in this copy of the work.")
-        }
         router.panel = .none
+        guard let locator = locator(for: annotation) else {
+            // Without the editor, which would cover this.
+            toastCenter?.showNotice(needsPlacing(annotation) && soughtMarks[annotation.id] == nil
+                ? "Kudos is still finding your marks in this copy. Try again in a moment."
+                : "That place isn't in this copy of the work.")
+            return
+        }
+        book.go(to: locator)
         if annotation.kind == .highlight {
             editingNote = annotation
         }
@@ -2118,7 +2119,10 @@ struct ReadiumReaderView: View {
             accessibilityLabel: speechActive ? "Stop reading aloud" : "Read aloud",
             // Needs extractable content; a publication Readium can't tokenise
             // gets a disabled control rather than silent no-op playback.
-            isEnabled: speech.isAvailable,
+            // An Update took the voice's book away; the one on screen is still whole
+            // (`toggleReadingAloud`).
+            isEnabled: speech.isAvailable
+                || copy == .html && !speech.isPrepared && book.navigator != nil,
             isEmphasized: speechActive
         ) {
             playReaderToggleHaptic()

@@ -250,5 +250,22 @@ struct ReadiumHTMLPublicationTests {
         #expect(AO3HTMLLibraryStore.progress(forWorkID: session.work.id)?.chaptersBefore == 2)
         expectEPUBPlaceUntouched(session.work)
     }
+
+    /// Update brought two more chapters while this book was open.
+    @Test func theEndOfABookThatIsBehindIsNotTheEndOfTheWork() async throws {
+        let book = try book()
+        let session = try await session(book)
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: session.work.id) }
+        session.work.isComplete = true
+        session.work.chapters = "4/4"
+        try #require(session.work.postedChapterCount == 4)
+        _ = begin(session, book)
+        try ReadiumReaderPersistence.handlePublicationEnd(
+            for: session.work, persistingLocator: locator(book, 3, 1), sections: session.sections,
+            progressPersistence: session.persistence, copy: .html, in: session.context
+        )
+        #expect(!session.work.isFinished)
+        #expect(AO3HTMLLibraryStore.progress(forWorkID: session.work.id)?.chaptersBefore == 2)
+    }
 }
 #endif

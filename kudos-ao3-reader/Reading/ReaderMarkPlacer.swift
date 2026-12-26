@@ -83,7 +83,7 @@ nonisolated struct ReaderMarkPlacer: Sendable {
             let found = page.matches(quote, before: before, after: after)
             let clear = found.filter(\.isClear)
             if let best = Self.best(clear, near: stored.progression) ?? (found.count == 1 ? found.first : nil),
-               best.isClear || best.isLikely {
+               best.isClear || best.isLikely || expected == ownPage && best.agreesBefore && best.agreesAfter {
                 // On its own page the reader puts a stored mark back itself, as in an EPUB.
                 if expected == ownPage { return asStored }
                 return Place(locatorString: locator(page: expected, passage: page.passage(best)), showsMark: true)

@@ -244,9 +244,8 @@ struct HTMLReaderView: View {
             showPart(part + 1, at: 0)
         } else {
             // Next from the last chapter's end (into the Afterword) is reaching the end.
-            // Armed (not a reread) and read to near its end: a tap past an unread last
-            // chapter doesn't finish the work.
-            if let sections, isOnLastPart(sections), place.endArmed, fraction >= 0.9 {
+            // Armed: not a reread. How far down the page is isn't known here.
+            if let sections, isOnLastPart(sections), place.endArmed {
                 noteEndIfReached(sections, movingPastEnd: true)
             }
             go(to: index + 1)
