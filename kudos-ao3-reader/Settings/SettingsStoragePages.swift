@@ -38,10 +38,10 @@ struct SettingsDownloadsPage: View {
 
     /// Says which sites are asked, and what they learn: an EPUB from AO3 never asks them.
     static let picturesFooter = "AO3's HTML downloads leave out a work's pictures, which are usually on other "
-        + "sites. When this is on, Kudos contacts those sites once, when it saves or updates an HTML copy, "
-        + "so you see the pictures without internet. Those sites see your internet address, as they do when "
-        + "you read the work in a browser. When it's off, no other site is contacted and you see each "
-        + "picture's description."
+        + "sites. When this is on, Kudos contacts those sites after it saves or updates an HTML copy, so you "
+        + "see the pictures without internet. Those sites see your internet address, as they do when you "
+        + "read the work in a browser. When it's off, Kudos contacts none of them, and new copies show "
+        + "each picture's description. Pictures you already have stay."
 
     var body: some View {
         SettingsPageForm(route: .downloads) {

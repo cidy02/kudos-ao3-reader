@@ -121,6 +121,17 @@ struct AO3HTMLReadingPlaceTests {
             == ("kudos-html-chapter-2.html", 0.4))
     }
 
+    @Test func aChapterTakenOutOfTheMiddleOpensAtTheStartOfTheNext() throws {
+        let titles = ["Chapter 1: Lamp", "Chapter 2: Step", "Chapter 3: Door", "Chapter 4: Rain"]
+        let saved = Place(inChapter: 2, title: titles[1], fraction: 0.7, chapterCount: 4)
+        let now = saved.moved(toChapters: ["Chapter 1: Lamp", "Chapter 2: Door", "Chapter 3: Rain"])
+        #expect(now.chapterNumber == 2 && now.fraction == 0 && now.chapterCount == 3)
+        #expect(now.locator.map(WorkReadingPosition.title) == "Chapter 2: Door")
+        // Renamed, with none taken out: still the same chapter.
+        let renamed = saved.moved(toChapters: ["Chapter 1: Lamp", "Chapter 2: Stair"] + titles[2...])
+        #expect(renamed.chapterNumber == 2 && renamed.fraction == 0.7)
+    }
+
     // MARK: Through a real install
 
     @MainActor
@@ -142,7 +153,8 @@ struct AO3HTMLReadingPlaceTests {
 
     @MainActor
     @Test func aRedownloadThatDropsTheChapterOpensAtTheEndOfWhatIsLeft() async throws {
-        let (work, _) = try work()
+        let (work, context) = try work()
+        defer { withExtendedLifetime(context) {} }
         defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
         try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(5), updatedAt: 1, for: work)
         try AO3HTMLLibraryStore.setProgress(place(book(chapters: 5), 5, 0.2), forWorkID: work.id)
@@ -161,7 +173,8 @@ struct AO3HTMLReadingPlaceTests {
         }
         let old = try copy(["Chapter 1: Lamp", "Chapter 2: Step"])
         let new = try copy(["Chapter 1: Lamp", "Chapter 2: Letter", "Chapter 3: Step"])
-        let (work, _) = try work()
+        let (work, context) = try work()
+        defer { withExtendedLifetime(context) {} }
         defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
         try await AO3HTMLLibraryStore.install(old, updatedAt: 1, for: work)
         var saved = try place(AO3HTMLBook(data: old), 2, 0.4)
@@ -177,7 +190,8 @@ struct AO3HTMLReadingPlaceTests {
 
     @MainActor
     @Test func clearingThePlaceIsNewerThanWhatReadAloudKnew() async throws {
-        let (work, _) = try work()
+        let (work, context) = try work()
+        defer { withExtendedLifetime(context) {} }
         defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
         try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(2), updatedAt: 1, for: work)
         try AO3HTMLLibraryStore.setProgress(place(book(chapters: 2), 1, 0.2), forWorkID: work.id)
@@ -195,7 +209,8 @@ struct AO3HTMLReadingPlaceTests {
     private func seeded(
         _ title: String, _ progression: Double, total: Double = 0.5, known: Int, counted: Int = 0, now: Int
     ) throws -> (href: String, progression: Double)? {
-        let (work, _) = try work(epubPlace(title, progression, total: total))
+        let (work, context) = try work(epubPlace(title, progression, total: total))
+        defer { withExtendedLifetime(context) {} }
         work.knownChapterCount = known
         work.chapterWordCounts = Array(repeating: 100, count: counted)
         let book = try book(chapters: now)
@@ -233,14 +248,16 @@ struct AO3HTMLReadingPlaceTests {
 
     @MainActor
     @Test func theEPUBsPlaceFollowsItsChapterIntoTheNewCopy() throws {
-        let (work, _) = try work(epubPlace("Chapter 2: Step", 0.4))
+        let (work, context) = try work(epubPlace("Chapter 2: Step", 0.4))
+        defer { withExtendedLifetime(context) {} }
         let titles = ["Chapter 1: Lamp", "Chapter 2: Letter", "Chapter 3: Step"]
         #expect(AO3HTMLLibraryStore.seededPlace(from: work, chapterTitles: titles)?.chapterNumber == 3)
     }
 
     @MainActor
     @Test func untilTheCopyIsReadItsPlaceIsStillTheEPUBs() async throws {
-        let (work, _) = try work(epubPlace("Chapter 1", 0.2))
+        let (work, context) = try work(epubPlace("Chapter 1", 0.2))
+        defer { withExtendedLifetime(context) {} }
         defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
         try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(3), updatedAt: 1, for: work)
         let titles = try book(chapters: 3).chapterTitles
@@ -254,7 +271,8 @@ struct AO3HTMLReadingPlaceTests {
 
     @MainActor
     @Test func aWorkNeverOpenedHasNoPlaceToBring() throws {
-        let (work, _) = try work()
+        let (work, context) = try work()
+        defer { withExtendedLifetime(context) {} }
         #expect(AO3HTMLLibraryStore.seededPlace(from: work, chapterTitles: ["Chapter 1", "Chapter 2"]) == nil)
     }
 }

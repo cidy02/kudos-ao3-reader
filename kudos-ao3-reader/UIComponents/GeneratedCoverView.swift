@@ -100,7 +100,7 @@ struct GeneratedCoverView: View {
         .accessibilityLabel([recipe.title, recipe.subtitle, recipe.author, recipe.fandom]
             .filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityHidden(!showsWords)
-        .task(id: wantsEmbeddedArt ? epubURL : nil) {
+        .task(id: wantsEmbeddedArt ? epubURL.map { ArtSource(url: $0) } : nil) {
             guard showsArt, wantsEmbeddedArt, let epubURL, let epubWorkID else { return }
             let image = await GeneratedCoverArtLoader.shared.image(workID: epubWorkID, fileURL: epubURL)
             guard !Task.isCancelled else { return }

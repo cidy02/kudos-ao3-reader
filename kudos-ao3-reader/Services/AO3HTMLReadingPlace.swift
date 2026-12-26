@@ -46,15 +46,25 @@ nonisolated extension AO3HTMLLibraryStore.Progress {
     }
 
     /// The same place in a copy whose chapters are `titles`, where a chapter may have gone
-    /// in or been taken out since. The end of what is left, for a chapter that is gone.
+    /// in or been taken out since. For a chapter that is gone, the start of the one that
+    /// follows it now, or the end of what is left.
     func moved(toChapters titles: [String]) -> Self {
         var place = self
         if place.chapterCount != nil { place.chapterCount = titles.count }
         place.chaptersBefore = chaptersBefore.map { min($0, titles.count) }
         guard let number = chapterNumber, !titles.isEmpty else { return place }
         let title = locator.flatMap { WorkReadingPosition.title(from: $0) } ?? ""
-        let now = ReaderChapterTitles(titles).number(for: title, was: number)
-        if now == number { return place }
+        let chapters = ReaderChapterTitles(titles)
+        let now = chapters.number(for: title, was: number)
+        if now == number {
+            guard titles.count < chapterCount ?? 0, chapters.lacksName(in: title) else { return place }
+            place.fraction = 0
+            place.locator = Self(
+                inChapter: number, title: titles[number - 1], fraction: 0, chapterCount: titles.count
+            ).locator
+            (place.part, place.partCount, place.partFraction) = (nil, nil, nil)
+            return place
+        }
         let chapter = now ?? titles.count
         let moved = Self(
             inChapter: chapter, title: titles[chapter - 1], fraction: now == nil ? 1 : fraction,

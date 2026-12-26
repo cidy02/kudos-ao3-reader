@@ -529,7 +529,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     private var embeddedArtKey: String {
         guard let work = localWork else { return "" }
         // `replaceEPUB` rewrites the digest with every file it writes, so no file read is needed here.
-        return "\(work.id)|\(work.coverArtURL?.lastPathComponent ?? "")|\(work.epubDigest)"
+        let pictures = work.hasEPUB ? 0 : AO3HTMLLibraryActivity.shared.picturesRevision
+        return "\(work.id)|\(work.coverArtURL?.lastPathComponent ?? "")|\(pictures)|\(work.epubDigest)"
     }
 
     /// T-573: Follow Settings / Work's Art / Generated, saved on the work and applied to every

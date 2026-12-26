@@ -16,6 +16,7 @@ struct ReaderMarkPlacerTests {
             pages: book.pages.map {
                 .init(href: $0.href, mediaType: "text/html", title: $0.title, chapterNumber: $0.kind.chapterNumber)
             },
+            workTitle: "Two Nights",
             markup: { String(decoding: book.html(at: $0), as: UTF8.self) }
         )
     }

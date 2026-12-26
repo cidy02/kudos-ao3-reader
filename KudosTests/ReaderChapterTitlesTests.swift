@@ -41,9 +41,19 @@ struct ReaderChapterTitlesTests {
 
     @Test func aOneChapterWorksChapterIsItsFirstOnceItGrows() {
         #expect(ReaderChapterTitles(["Two Nights"]).number(for: "Two Nights") == 1)
-        #expect(ReaderChapterTitles(["Chapter 1", "Chapter 2: Two Nights"]).number(for: "Two Nights") == 1)
+        let grown = ["Chapter 1", "Chapter 2: Two Nights"]
+        #expect(ReaderChapterTitles(grown, workTitle: "Two Nights").number(for: "Two Nights") == 1)
         // A work can be called "Chapter 22". Its page's own name says it was chapter 1.
         #expect(ReaderChapterTitles(["Chapter 22"]).number(for: "Chapter 22") == 1)
         #expect(ReaderChapterTitles(["Chapter 1", "Chapter 2"]).number(for: "Chapter 22", was: 1) == 1)
+    }
+
+    @Test func aTitleThatIsNoHeadingIsLookedForByNameAndNotGuessedAt() {
+        let titles = ReaderChapterTitles(["Chapter 1: The Lamp", "Chapter 2: The Step"], workTitle: "Two Nights")
+        #expect(titles.number(for: "The Step") == 2)
+        #expect(titles.number(for: "5. The Storm") == nil)
+        #expect(titles.number(for: "Two Nights") == 1)
+        #expect(titles.lacksName(in: "Chapter 2: The Letter"))
+        #expect(!titles.lacksName(in: "Chapter 9: The Step") && !titles.lacksName(in: "Chapter 9"))
     }
 }

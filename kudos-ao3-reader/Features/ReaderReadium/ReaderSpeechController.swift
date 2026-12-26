@@ -486,8 +486,11 @@ final class ReaderSpeechController {
         tearDown()
     }
 
+    /// There is a book to read from. Replacing the saved file takes it away.
+    var isPrepared: Bool { ttsService != nil }
+
     /// The copy the session is reading, by the names of its pages.
-    private var sessionCopy: ReaderCopy? {
+    var sessionCopy: ReaderCopy? {
         (resumeLocator ?? chapterStartLocators.lazy.compactMap(\.self).first)
             .map { ReaderCopy(pageHref: $0.href.string) }
     }

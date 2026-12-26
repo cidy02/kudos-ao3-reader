@@ -30,8 +30,6 @@ nonisolated enum AO3HTMLDownloadCommit {
         let chapterIndex: [AO3HTMLDownloadParser.ChapterIndexEntry]
         let chapterIndexJSON: String
         let digest: String
-        /// How many of its pictures are still to be fetched (`AO3HTMLPictureSaver`).
-        var wantedPictures = 0
     }
 
     enum CommitOutcome: Equatable, Sendable {
@@ -85,7 +83,7 @@ nonisolated enum AO3HTMLDownloadCommit {
             return .rejected(reason, preservedUpdatedAt: previousUpdatedAt)
 
         case let .commit(accepted):
-            var committed = CommittedFile(
+            let committed = CommittedFile(
                 updatedAt: updatedAt,
                 chapterIndex: accepted.chapterIndex,
                 chapterIndexJSON: accepted.chapterIndexJSON,
@@ -103,9 +101,8 @@ nonisolated enum AO3HTMLDownloadCommit {
                 }
                 // After the text, which stands without them: a folder that can't be written
                 // leaves descriptions, not a failed save.
-                committed.wantedPictures = (
-                    try? AO3HTMLPictures.prepare(pictures.pictures, besideCopy: destinationURL)
-                ) ?? 0
+                // `AO3HTMLPictureSaver` fetches them.
+                _ = try? AO3HTMLPictures.prepare(pictures.pictures, besideCopy: destinationURL)
                 return .committed(committed)
             }
         }

@@ -60,6 +60,8 @@ struct AO3HTMLPicturesTests {
         "https://192.168.1.1/x.png", "https://127.1/x.png", "https://0x7f.0.0.1/x.png", "https://[::1]/x.png",
         "https://user:pass@a.example.com/x.png", "https://a.example.com:8443/x.png", "https://a.example.com./x.png",
         "https://archiveofourown.org/works/1", "https://archiveofourown.org/users/logout", "/works/1",
+        "https://ao3.org/works/1", "https://www.ao3.org/images/1.png",
+        "https://nosuch.archiveofourown.org/images/1.png",
         "/images/../works/1", "/images/%2e%2e/works/1", "/images/..%2Fworks/1",
         // Full-width letters and digits spelled with percent signs: 192.168.1.1, printer.local, AO3.
         "https://%EF%BC%91%EF%BC%99%EF%BC%92.168.1.%EF%BC%91/x.png", "https://printer.%EF%BD%8Cocal/x.png",
@@ -76,6 +78,7 @@ struct AO3HTMLPicturesTests {
         }
         #expect(try follow("https://192.168.1.1/x.png") == nil)
         #expect(try follow("https://archiveofourown.org/works/1") == nil)
+        #expect(try follow("https://archiveofourown.org/images/skin.png") == nil)
         #expect(try follow("https://%EF%BC%91%EF%BC%99%EF%BC%92.168.1.%EF%BC%91/x.png") == nil)
         #expect(hops.hops == 0)
         #expect(try follow("http://b.example.com/x.png")?.absoluteString == "https://b.example.com/x.png")
@@ -295,13 +298,50 @@ struct AO3HTMLPictureSaverTests {
         await saver.save(forWorkID: id)
         await saver.wait(forWorkID: id, atMost: Self.longEnough)
         #expect(test.sites.asked == ["down.example.com/1", "a.example.com/3"])
-        #expect(test.left(id) == [1, 1] && test.unfinished == [id.uuidString])
-        for _ in 0 ..< 4 {
+        #expect(test.left(id) == [0, 1] && test.unfinished == [id.uuidString])
+        // The next time the other one is asked for first, and it comes.
+        await saver.resume()
+        await saver.wait(forWorkID: id, atMost: Self.longEnough)
+        #expect(test.sites.asked.suffix(2) == ["down.example.com/2", "down.example.com/1"])
+        #expect(test.saved(id) == 2 && test.left(id) == [2])
+        await saver.resume()
+        await saver.wait(forWorkID: id, atMost: Self.longEnough)
+        #expect(test.left(id).isEmpty && test.unfinished.isEmpty)
+    }
+
+    @Test func aSiteThatIsGoneIsGivenUpWhole() async throws {
+        let test = try setup(), id = UUID(), saver = test.saver()
+        let pictures = (1 ... 30).map { "gone.example.com/\($0)" }
+        for picture in pictures { test.sites.set(picture, .noAnswer) }
+        try test.want(pictures, for: id)
+        await saver.save(forWorkID: id)
+        await saver.wait(forWorkID: id, atMost: Self.longEnough)
+        for _ in 0 ..< 10 {
             await saver.resume()
             await saver.wait(forWorkID: id, atMost: Self.longEnough)
         }
-        #expect(test.sites.asked.filter { $0.hasPrefix("down.") }.count == 3)
-        #expect(test.saved(id) == 1 && test.left(id).isEmpty && test.unfinished.isEmpty)
+        #expect(test.sites.asked.count == AO3HTMLPictureSaver.maxSilences)
+        #expect(test.left(id).isEmpty && test.unfinished.isEmpty)
+    }
+
+    @Test func aListThatCannotBeWrittenEndsTheRun() async throws {
+        let test = try setup(), id = UUID(), saver = test.saver()
+        try test.want(["a.example.com/1", "a.example.com/2"], for: id)
+        test.sites.set("a.example.com/1", .refused)
+        let list = AO3HTMLPictures.folder(besideCopy: test.copy(id)).appendingPathComponent("wanted.json")
+        let saved = try Data(contentsOf: list)
+        test.sites.onAsking("a.example.com/1") {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o500], ofItemAtPath: list.deletingLastPathComponent().path
+            )
+        }
+        await saver.save(forWorkID: id)
+        await saver.wait(forWorkID: id, atMost: Self.longEnough)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700], ofItemAtPath: list.deletingLastPathComponent().path
+        )
+        // Root writes anywhere, so this says something only where permissions hold.
+        if (try? Data(contentsOf: list)) == saved { #expect(test.sites.asked == ["a.example.com/1"]) }
     }
 
     @Test func aWorkPastItsShareIsAskedForNoMore() async throws {

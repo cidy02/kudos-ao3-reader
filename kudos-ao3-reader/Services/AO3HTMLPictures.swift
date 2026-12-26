@@ -24,8 +24,10 @@ nonisolated enum AO3HTMLPictures {
         /// The file's name beside the copy, and the only thing the copy says about it.
         let name: String
         let url: URL
-        /// How often a site didn't answer for it.
+        /// How often its site didn't answer for it.
         var tries = 0
+        /// On how many occasions in a row its site gave no answer at all.
+        var silences = 0
     }
 
     // MARK: Limits
@@ -57,7 +59,8 @@ nonisolated enum AO3HTMLPictures {
     /// What the app asks for a picture written as `source`, or nil when it asks nobody.
     /// Only https (an http address is asked over https, as a browser does on AO3's own
     /// page), and only a public site by name: never an address or a name on the reader's
-    /// own network, and on AO3 only its own images, not a page posing as a picture.
+    /// own network, and on AO3 only its own images, not a page posing as a picture. AO3 goes
+    /// by one name here: a short name or a subdomain of it could only be such a page.
     static func address(for source: String) -> URL? {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.utf8.count <= 2_048,
@@ -73,10 +76,15 @@ nonisolated enum AO3HTMLPictures {
         parts.scheme = "https"
         parts.port = nil
         parts.fragment = nil
-        if host == AO3DownloadPlan.archiveHost || host.hasSuffix(".\(AO3DownloadPlan.archiveHost)") {
-            guard parts.path.hasPrefix("/images/"), !parts.path.contains("..") else { return nil }
+        if isAO3(host) {
+            guard host == AO3DownloadPlan.archiveHost, parts.path.hasPrefix("/images/"),
+                  !parts.path.contains("..") else { return nil }
         }
         return parts.url
+    }
+
+    static func isAO3(_ host: String) -> Bool {
+        [AO3DownloadPlan.archiveHost, "ao3.org"].contains { host == $0 || host.hasSuffix(".\($0)") }
     }
 
     private static let localEndings: Set<String> = [
@@ -103,6 +111,9 @@ nonisolated enum AO3HTMLPictures {
     }
 
     private static let wantedName = "wanted.json"
+    /// An Update rewrites a folder that a picture may be arriving in. Held only for file
+    /// work on one folder, never while a site is asked.
+    private static let folderLock = NSLock()
 
     /// The pictures already saved for a copy.
     static func savedNames(besideCopy copy: URL) -> Set<String> {
@@ -115,6 +126,8 @@ nonisolated enum AO3HTMLPictures {
     /// many those are.
     @discardableResult
     static func prepare(_ pictures: [Picture], besideCopy copy: URL) throws -> Int {
+        folderLock.lock()
+        defer { folderLock.unlock() }
         let folder = folder(besideCopy: copy)
         guard !pictures.isEmpty else {
             try? FileManager.default.removeItem(at: folder)
@@ -136,11 +149,26 @@ nonisolated enum AO3HTMLPictures {
         return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Picture].self, from: $0) } ?? []
     }
 
-    /// Writes only into a folder that is there, so a copy removed meanwhile stays removed.
-    static func setWanted(_ pictures: [Picture], besideCopy copy: URL) throws {
+    /// Changes the list of pictures still wanted, together with any file `change` writes, as
+    /// one step that no Update or removal comes between. Nil when the folder is gone, which
+    /// this never makes again.
+    static func changeWanted<Result>(
+        besideCopy copy: URL, _ change: (inout [Picture]) throws -> Result
+    ) throws -> Result? {
+        folderLock.lock()
+        defer { folderLock.unlock() }
+        guard FileManager.default.fileExists(atPath: folder(besideCopy: copy).path) else { return nil }
+        let before = wanted(besideCopy: copy)
+        var after = before
+        let result = try change(&after)
+        if after != before { try setWanted(after, besideCopy: copy) }
+        return result
+    }
+
+    private static func setWanted(_ pictures: [Picture], besideCopy copy: URL) throws {
         let file = folder(besideCopy: copy).appendingPathComponent(wantedName)
         guard !pictures.isEmpty else {
-            try? FileManager.default.removeItem(at: file)
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
             return
         }
         try JSONEncoder().encode(pictures).write(to: file, options: .atomic)
@@ -159,6 +187,8 @@ nonisolated enum AO3HTMLPictures {
     }
 
     static func remove(besideCopy copy: URL) {
+        folderLock.lock()
+        defer { folderLock.unlock() }
         try? FileManager.default.removeItem(at: folder(besideCopy: copy))
     }
 

@@ -39,6 +39,7 @@ nonisolated struct ReaderMarkPlacer: Sendable {
     private static let evidence = 8
 
     let pages: [Page]
+    var workTitle = ""
     /// The markup of a page, nil when it can't be read. Asked for only as needed: most
     /// marks need just their own chapter.
     let markup: @Sendable (Int) -> String?
@@ -139,7 +140,7 @@ nonisolated struct ReaderMarkPlacer: Sendable {
             }
         }
         let chapters = pages.indices.filter { pages[$0].chapterNumber != nil }
-        return ReaderChapterTitles(chapters.map { pages[$0].title }).number(for: title, was: was)
+        return ReaderChapterTitles(chapters.map { pages[$0].title }, workTitle: workTitle).number(for: title, was: was)
             .map { chapters[$0 - 1] } ?? ownPage
     }
 

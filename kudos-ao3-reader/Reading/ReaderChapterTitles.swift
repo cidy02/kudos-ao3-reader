@@ -17,8 +17,13 @@ nonisolated struct ReaderChapterTitles: Sendable {
 
     /// The story chapters' titles, in order: chapter N is at N - 1.
     let titles: [String]
+    /// The work's own title, where a title from another copy may be it.
+    private let workTitle: String
 
-    init(_ titles: [String]) { self.titles = titles }
+    init(_ titles: [String], workTitle: String = "") {
+        self.titles = titles
+        self.workTitle = Self.folded(workTitle)
+    }
 
     /// The chapter's number here, or nil when it isn't here. `was` is its number when the
     /// title was stored, where that is known.
@@ -35,10 +40,19 @@ nonisolated struct ReaderChapterTitles: Sendable {
             let named = titles.indices.filter { Self.name(in: titles[$0]) == name }.map { $0 + 1 }
             return named.min { (abs($0 - number), -$0) < (abs($1 - number), -$1) } ?? existing(number)
         case .onlyChapter:
-            return existing(1)
+            if was != nil || titles.count == 1 || stored == workTitle { return existing(1) }
+            // An EPUB from elsewhere can list its chapters by name alone.
+            let named = titles.indices.filter { Self.name(in: titles[$0]) == stored }
+            return named.count == 1 ? named[0] + 1 : nil
         case .preface, .afterword, .unknown:
             return was.flatMap(existing)
         }
+    }
+
+    /// The title names a chapter, and no chapter here has that name.
+    func lacksName(in title: String) -> Bool {
+        guard let name = Self.name(in: title) else { return false }
+        return !titles.contains { Self.name(in: $0) == name }
     }
 
     private func existing(_ number: Int) -> Int? {

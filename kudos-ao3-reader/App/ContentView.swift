@@ -561,7 +561,9 @@ struct ContentView: View {
         // player and shrinking back into it, as Music does (owner audit, 2026-11-30).
         .fullScreenCover(item: $speechReaderWork, onDismiss: { readerCoverOnScreen = false }) { target in
             if let work = target.local {
-                rootSheets(on: NavigationStack { BookReaderView(work: work, remote: target.remote) }, isHost: true)
+                rootSheets(on: NavigationStack {
+                    BookReaderView(work: work, remote: target.remote, preferredCopy: speech.sessionCopy)
+                }, isHost: true)
                     .onAppear { readerCoverOnScreen = true }
                     .navigationTransition(.zoom(sourceID: "speechPlayer", in: speechPlayerZoom))
             }

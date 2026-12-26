@@ -117,10 +117,10 @@ enum AO3HTMLLibraryStore {
         if present { indexedCopies?.insert(id) } else { indexedCopies?.remove(id) }
     }
 
-    nonisolated private static func scanCopies() -> Set<UUID> {
+    nonisolated private static func scanCopies(suffix: String = ".html") -> Set<UUID> {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: Storage.worksDirectory.path)) ?? []
         return Set(names.compactMap { name in
-            name.hasSuffix(".html") ? UUID(uuidString: String(name.dropLast(5))) : nil
+            name.hasSuffix(suffix) ? UUID(uuidString: String(name.dropLast(suffix.count))) : nil
         })
     }
 
@@ -137,6 +137,7 @@ enum AO3HTMLLibraryStore {
         let destination = htmlURL(for: work)
         let hadCopy = FileManager.default.fileExists(atPath: destination.path)
         let savesPictures = AO3HTMLPictures.isOn
+        if savesPictures { await AO3HTMLPictureSaver.shared.expect(workUUID) }
         let outcome: AO3HTMLDownloadCommit.CommitOutcome
         do {
             outcome = try await Task.detached(priority: .userInitiated) {
@@ -172,7 +173,7 @@ enum AO3HTMLLibraryStore {
             if moved != place { setProgress(moved, forWorkID: workUUID) }
         }
         AO3HTMLLibraryActivity.shared.noteChange()
-        if savesPictures, file.wantedPictures > 0 { await AO3HTMLPictureSaver.shared.save(forWorkID: workUUID) }
+        if savesPictures { await AO3HTMLPictureSaver.shared.save(forWorkID: workUUID) }
         return file.chapterIndex.count
     }
 
@@ -262,7 +263,12 @@ enum AO3HTMLLibraryStore {
         descriptor.propertiesToFetch = [\.id]
         guard let works = try? context.fetch(descriptor), !works.isEmpty else { return }
         let live = Set(works.map(\.id))
-        var orphans = scanCopies().subtracting(live)
+        // A removal cut short left the pictures without their copy. Looked for first: a copy
+        // being saved now has its file before its folder.
+        let pictures = scanCopies(suffix: ".pictures")
+        let copies = scanCopies()
+        for id in pictures.subtracting(copies) { AO3HTMLPictures.remove(besideCopy: htmlURL(forWorkID: id)) }
+        var orphans = copies.subtracting(live)
         for key in placeKeys {
             if let id = UUID(uuidString: String(key.dropFirst(prefix.count))), !live.contains(id) {
                 orphans.insert(id)
@@ -390,6 +396,9 @@ enum AO3HTMLLibraryStore {
 final class AO3HTMLLibraryActivity {
     static let shared = AO3HTMLLibraryActivity()
     private(set) var revision = 0
+    /// Changes when a copy's pictures have arrived, for covers that use one.
+    private(set) var picturesRevision = 0
 
     func noteChange() { revision &+= 1 }
+    func notePictures() { picturesRevision &+= 1 }
 }
