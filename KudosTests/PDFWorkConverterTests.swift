@@ -666,14 +666,14 @@ struct PDFWorkConverterTests {
         #expect(joined == [sceneEnd + " " + mark, sceneStart])
     }
 
-    @Test(arguments: ["xXx", "oOo", "XxX", "o0o", "-x-x-x-", "~o0o~"])
+    @Test(arguments: ["xXx", "oOo", "XxX", "o0o", "-x-x-x-", "~o0o~", "xXx—", "~o0o", "o0o~"])
     func aLetterOrnamentAfterAFullWidthSentenceIsABreak(_ ornament: String) {
         // `sceneEnd` fills the measure, so only its full stop says the paragraph has ended.
         let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, ornament, sceneStart]).filter { !$0.isEmpty }
         #expect(joined == [sceneEnd, "* * *", sceneStart])
     }
 
-    @Test(arguments: ["Oooo", "xxx", "OOO"])
+    @Test(arguments: ["Oooo", "xxx", "OOO", "Oooo—", "xxx~"])
     func aWordInOneCaseAfterAFullWidthSentenceStaysProse(_ word: String) {
         // Kisses or a gasp at the end of a letter, not an ornament: the word stays.
         let joined = PDFWorkConverter.ocrParagraphs([sceneEnd, word, sceneStart]).filter { !$0.isEmpty }
@@ -701,6 +701,39 @@ struct PDFWorkConverterTests {
         // which then read as prose (`x x x Oooo`), or swallowed by it (`xXx •` is still a break).
         let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She left.", label, line, sceneStart])
         #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She left.", "* * *", line + " " + sceneStart]])
+    }
+
+    @Test(arguments: ["•", "Oooo", "xxx", "Oooo—"])
+    func aMarkRightAfterABreakAtThePageEndGoesBackOntoTheParagraphBeforeIt(_ line: String) {
+        // Standing alone at the end of the page, the repair pass made the mark a second break.
+        let page = PDFWorkConverter.ocrParagraphs([sceneStart, sceneEnd, "She left.", "x x x", line])
+        #expect(PDFParagraphRepair.repair([page]) == [[sceneStart + " " + sceneEnd + " She left. " + line, "* * *"]])
+    }
+
+    @Test(arguments: ["•", "Oooo"])
+    func aMarkRightAfterABreakIsCarriedPastABlankLine(_ line: String) {
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She left.", "x x x", line, "", sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She left.", "* * *", line + " " + sceneStart]])
+    }
+
+    @Test func aMarkRightAfterABreakGoesBackBeforeAHeading() {
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She left.", "x x x", "•", "Chapter 2", sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She left. •", "* * *", "Chapter 2", sceneStart]])
+    }
+
+    @Test(arguments: ["~~~", "xXx", "x x x"])
+    func aMarkRightAfterABreakGoesBackBeforeAnotherBreak(_ label: String) {
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She left.", "x x x", "•", label, sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " She left. •", "* * *", "* * *", sceneStart]])
+    }
+
+    @Test(arguments: zip(["Oooo", "•", "xxx"], ["•", "•", "xxx"]))
+    func twoMarksRightAfterABreakAreBothKept(_ first: String, _ second: String) {
+        // Joined, "Oooo •", "• •" and "xxx xxx" read as one break, and both marks were lost.
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "She left.", "x x x", first, second, sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [
+            [sceneEnd + " She left. " + first, "* * *", second + " " + sceneStart]
+        ])
     }
 
     @Test(arguments: ["* * *", "❦", "⁂", "§§", "xXx", "~o0o~", "x x x", "Line Break", "o0o"])
