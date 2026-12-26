@@ -6,6 +6,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -251,9 +252,13 @@ fun LoadingHandoff(
         }
         memory.now = first
         if (LoadingHandoffState.visual(inputs(first)).let { it.passesThrough || it.isSettled }) return@LaunchedEffect
+        var holding = false
         while (isActive) {
             currentRefresh()
-            val instant = frameSeconds()
+            // A skeleton up while the load runs is open-ended, like any infinite animation, so its
+            // frames go through the infinite-animation policy (UI tests stop it there); the show
+            // delay and the fade are finite and use plain frames.
+            val instant = if (holding) infiniteFrameSeconds() else frameSeconds()
             if (currentPhase == LoadingHandoffPhase.Loading) {
                 // iOS `onChange(of: loadingFocused)`: read while the loading element is still up.
                 if (structure.showsSkeleton) memory.focusWasOnLoading = screenReaderIsOnLoading(view, sectionName)
@@ -266,6 +271,7 @@ fun LoadingHandoff(
             val snapshot = inputs(memory.now)
             val shown = LoadingHandoffState.visual(snapshot)
             if (shown.passesThrough || shown.isSettled) return@LaunchedEffect
+            holding = currentPhase == LoadingHandoffPhase.Loading && shown.showsSkeleton
             val pause = LoadingHandoffState.tick(snapshot)
             if (pause > 1.0 / 60.0 + 1e-9) delay((pause * 1000).toLong())
         }
@@ -390,6 +396,8 @@ private fun ResolvedPage(
 }
 
 private suspend fun frameSeconds(): Double = withFrameNanos { it } / 1_000_000_000.0
+
+private suspend fun infiniteFrameSeconds(): Double = withInfiniteAnimationFrameNanos { it } / 1_000_000_000.0
 
 private fun screenReaderRunning(view: View): Boolean {
     val manager = view.context.getSystemService(AccessibilityManager::class.java) ?: return false

@@ -184,7 +184,8 @@ class AO3PacingWaitTest {
         background.await()
         scoped.await()
         assertFalse(hub.isWaiting(screen.id))
-        assertEquals(listOf(2_000L, 2_000L), waits)
+        // The clock stands still, so the second start is booked after the first: 2 s, then 4 s.
+        assertEquals(listOf(2_000L, 4_000L), waits)
     }
 
     /** The coalesced GET: a screen that started or joined the shared fetch lights while it waits. */
