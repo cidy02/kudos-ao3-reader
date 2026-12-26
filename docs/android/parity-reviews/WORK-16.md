@@ -163,4 +163,15 @@ verified anywhere:
 
 ## CI
 
-Final run: see the report (run id and result are recorded in the last commit's message).
+Run `51998606128` on `0fc3917b` (the last change under `android/`; this note follows it):
+Kokoro v1.0 variant passed (5,730 tests); Build and unit tests ran 5,730 tests with one
+failure, `CoverArtBackupTest.aCoverEditLeavesTheWorkClockAloneMarksSyncDirtyAndHealsAFarFutureStamp`
+("Sync was not marked dirty within 5 s", a Room refresh timing), which is on the flaky list and
+outside this package; lint 0 errors. Earlier runs on this branch failed on this package's own
+first drafts (a name clash, then UI tests that never went idle) and are superseded.
+
+One thing a reviewer should know from those runs: while the skeleton is up and the load is still
+running, the clock takes its frames through `withInfiniteAnimationFrameNanos`, as any open-ended
+animation does. Compose UI tests cancel such animations, so in a test the pulse and the waiting
+line freeze at their state when the skeleton first shows; the show delay and the fade use plain
+frames and run as on a phone. On a phone nothing is cancelled.
