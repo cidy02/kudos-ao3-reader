@@ -220,6 +220,24 @@ class ReaderSelectionActionModeCallbackTest {
         assertEquals(0, mode.finishes)
     }
 
+    // READ-18 fix round 1 (review P3-4): the menu's life is the page's selection, which the end
+    // swipe stands aside for.
+    @Test
+    fun theSelectionMenuReportsWhenItOpensAndCloses() {
+        val calls = mutableListOf<String>()
+        val shown = mutableListOf<Boolean>()
+        val menu = FakeMenu()
+        val mode = RecordingMode(menu.menu, calls)
+        val wrapped = wrapReaderSelectionActionMode(
+            RecordingCallback(calls), ActionMode.TYPE_FLOATING, isNavigatorWebView = true,
+            onHighlight = { it() }, onAddNote = { it() }, onSelectionMenu = { shown += it }
+        )
+        assertTrue(wrapped.onCreateActionMode(mode, menu.menu))
+        assertEquals(listOf(true), shown)
+        wrapped.onDestroyActionMode(mode)
+        assertEquals(listOf(true, false), shown)
+    }
+
     private fun wrapper(original: ActionMode.Callback, calls: MutableList<String>) =
         ReaderSelectionActionModeCallback(original,
             onHighlight = { complete -> calls += "highlight"; complete() },

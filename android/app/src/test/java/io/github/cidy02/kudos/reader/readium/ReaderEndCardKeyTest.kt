@@ -132,7 +132,7 @@ class ReaderEndCardKeyTest {
             ReaderSection("map.xhtml", "Map", ReaderSectionKind.OTHER, 2, null),
             ReaderSection("two.xhtml", "Dusk", ReaderSectionKind.CHAPTER, 3, 2)
         )
-        val chapter = ReaderEndState.Boundary.Chapter(ReaderChapterEndFacts.chapterEnd(1, sections)!!)
+        val chapter = ReaderEndState.Boundary.Chapter(ReaderChapterEndFacts.chapterEnd(2, sections)!!)
         val endCard = ReaderEndState().apply { arrive(chapter) }
         assertNull(endCard.handle(ReaderEndState.Input.TAB, chapterCards = false))
         assertEquals(chapter, endCard.presented)

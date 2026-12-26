@@ -15,12 +15,14 @@ import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.DefaultPublicationParser
 import io.github.cidy02.kudos.reader.ReaderChapterEndFacts
 import io.github.cidy02.kudos.reader.ReaderSection
-import io.github.cidy02.kudos.reader.ReaderSectionBuilder
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import org.readium.r2.shared.util.Try
 import org.readium.r2.shared.util.resource.TransformingContainer
+import org.readium.r2.shared.publication.Link
+import org.readium.r2.shared.util.Url
+import org.readium.r2.shared.util.resource.Resource
 import org.readium.r2.shared.util.resource.map
 
 /** Result of opening an EPUB with Readium, mapped onto app-owned errors. */
@@ -94,18 +96,9 @@ private fun org.readium.r2.shared.publication.Publication.Builder.hideTrailingEn
     if (manifest.metadata.layout == org.readium.r2.shared.publication.Layout.FIXED) return
     val readingOrder = manifest.readingOrder
     val sections = ReadiumTocAdapter.sections(manifest.tableOfContents, readingOrder)
-    val indices = ReaderEndNoteServing.hiddenNoteSpineIndices(
-        sections, readingOrder.map { it.mediaType?.isHtml != false }
-    )
-    if (indices.isEmpty()) return
-    val keys = indices.map { ReaderSectionBuilder.hrefKey(readingOrder[it].url().toString()) }.toSet()
-    container = TransformingContainer(container) { url, resource ->
-        if (ReaderSectionBuilder.hrefKey(url.toString()) !in keys) {
-            resource
-        } else {
-            resource.map { bytes -> Try.success(ReaderEndNoteServing.servedBytes(bytes)) }
-        }
-    }
+    val keys = ReaderEndNoteServing.hiddenNoteKeys(sections, readingOrder)
+    if (keys.isEmpty()) return
+    container = TransformingContainer(container, ReaderEndNoteServing.transformer(keys))
 }
 
 /** The pure half of the end-note hide (iOS `chapterEndResourceKeys`, `servedChapterXHTML`). */
@@ -120,6 +113,33 @@ internal object ReaderEndNoteServing {
             isHtml.getOrElse(index) { false } &&
                 ReaderChapterEndFacts.chapterEnd(index, sections) != null
         }.toSet()
+
+    /**
+     * iOS `chapterEndResourceKeys`: the resource keys of the spine items that hide their note.
+     * Fix round 1: the whole normalized path, as iOS keys it, not the last path segment (two
+     * chapters with one file name in different folders were both matched).
+     */
+    fun hiddenNoteKeys(sections: List<ReaderSection>, readingOrder: List<Link>): Set<String> =
+        hiddenNoteSpineIndices(sections, readingOrder.map { it.mediaType?.isHtml != false })
+            .mapNotNull { readingOrder.getOrNull(it)?.url()?.let { url -> resourceKey(url) } }
+            .toSet()
+
+    /**
+     * iOS `normalizedResourceKey`: query and fragment dropped, the path normalized and decoded,
+     * leading slashes trimmed, so the container's entry and the reading order's link agree however
+     * either spells it.
+     */
+    fun resourceKey(url: Url): String =
+        (url.removeQuery().removeFragment().normalize().path ?: url.toString()).trimStart('/')
+
+    /** The container transform: only the keyed chapters are served with their note hidden. */
+    fun transformer(keys: Set<String>): (Url, Resource) -> Resource = { url, resource ->
+        if (resourceKey(url) !in keys) {
+            resource
+        } else {
+            resource.map { bytes -> Try.success(servedBytes(bytes)) }
+        }
+    }
 
     /**
      * The chapter's bytes as served. Text that is not UTF-8, or too large to parse, is left as it

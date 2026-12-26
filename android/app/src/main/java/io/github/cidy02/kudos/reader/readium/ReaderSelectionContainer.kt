@@ -27,7 +27,8 @@ internal class ReaderSelectionContainer(
         type: Int
     ): ActionMode? {
         val wrapped = wrapReaderSelectionActionMode(
-            callback, type, originalView is WebView, onHighlight, onAddNote, onFixPronunciation
+            callback, type, originalView is WebView, onHighlight, onAddNote, onFixPronunciation,
+            onSelectionMenu = { shown -> noteSelectionMenu(shown) }
         )
         return try {
             super.startActionModeForChild(originalView, wrapped, type)
@@ -54,6 +55,18 @@ internal class ReaderSelectionContainer(
         }
     var endSwipeRightToLeft: Boolean = false
     var endSwipeScrolling: Boolean = false
+
+    /**
+     * READ-18 fix round 1 (review P3-4, iOS declines `endPan` while text is selected): the page's
+     * selection menu is up, so text is selected. A swipe that starts then is the page's.
+     */
+    internal val selectionActive: Boolean get() = selectionMenus > 0
+    private var selectionMenus = 0
+
+    /** Counted, as Chromium may open the next selection menu before it closes the last. */
+    internal fun noteSelectionMenu(shown: Boolean) {
+        selectionMenus = if (shown) selectionMenus + 1 else (selectionMenus - 1).coerceAtLeast(0)
+    }
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
@@ -98,11 +111,13 @@ internal class ReaderSelectionContainer(
         if (endSwipe != null) when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 endSwipeReset()
-                downX = event.x
-                downY = event.y
-                downTime = event.eventTime
-                endSwipeTracking = true
-                velocity = VelocityTracker.obtain().also { it.addMovement(event) }
+                if (!selectionActive) {
+                    downX = event.x
+                    downY = event.y
+                    downTime = event.eventTime
+                    endSwipeTracking = true
+                    velocity = VelocityTracker.obtain().also { it.addMovement(event) }
+                }
             }
             MotionEvent.ACTION_POINTER_DOWN -> endSwipeTracking = false
             MotionEvent.ACTION_MOVE -> if (endSwipeTracking) {
@@ -138,10 +153,11 @@ internal fun wrapReaderSelectionActionMode(
     isNavigatorWebView: Boolean,
     onHighlight: (() -> Unit) -> Unit,
     onAddNote: (() -> Unit) -> Unit,
-    onFixPronunciation: (() -> Unit) -> Unit = { complete -> complete() }
+    onFixPronunciation: (() -> Unit) -> Unit = { complete -> complete() },
+    onSelectionMenu: (Boolean) -> Unit = {}
 ): ActionMode.Callback {
     if (type != ActionMode.TYPE_FLOATING || !isNavigatorWebView) return original
-    return ReaderSelectionActionModeCallback(original, onHighlight, onAddNote, onFixPronunciation)
+    return ReaderSelectionActionModeCallback(original, onHighlight, onAddNote, onFixPronunciation, onSelectionMenu)
 }
 
 internal class ReaderSelectionActionModeCallback(
@@ -149,7 +165,9 @@ internal class ReaderSelectionActionModeCallback(
     // Completion runs after Readium's asynchronous selection read, before dismissal.
     private val onHighlight: (() -> Unit) -> Unit,
     private val onAddNote: (() -> Unit) -> Unit,
-    private val onFixPronunciation: (() -> Unit) -> Unit = { complete -> complete() }
+    private val onFixPronunciation: (() -> Unit) -> Unit = { complete -> complete() },
+    /** READ-18 fix round 1: true while this selection menu is up, false once it is gone. */
+    private val onSelectionMenu: (Boolean) -> Unit = {}
 ) : ActionMode.Callback2() {
     private var customActionsEnabled = true
     private var selectionActionPending = false
@@ -157,7 +175,10 @@ internal class ReaderSelectionActionModeCallback(
 
     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
         val created = original.onCreateActionMode(mode, menu)
-        if (created) addActions(menu)
+        if (created) {
+            addActions(menu)
+            onSelectionMenu(true)
+        }
         return created
     }
 
@@ -248,6 +269,7 @@ internal class ReaderSelectionActionModeCallback(
 
     override fun onDestroyActionMode(mode: ActionMode) {
         destroyed = true
+        onSelectionMenu(false)
         original.onDestroyActionMode(mode)
     }
 

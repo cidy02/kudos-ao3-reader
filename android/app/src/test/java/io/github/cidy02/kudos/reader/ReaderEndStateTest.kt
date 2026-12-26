@@ -21,8 +21,9 @@ class ReaderEndStateTest {
         ReaderSection("two.xhtml", "Dusk", ReaderSectionKind.CHAPTER, 3, 2)
     )
 
+    // Fix round 1: the unlisted map page is part of chapter one, so chapter one ends after it.
     private fun firstChapter(): ReaderEndState.Boundary =
-        ReaderEndState.Boundary.resolve(atPublicationEnd = false, endingSpineIndex = 1, sections = sections)!!
+        ReaderEndState.Boundary.resolve(atPublicationEnd = false, endingSpineIndex = 2, sections = sections)!!
 
     // iOS onlyAnExtraForwardSwipeOpensTheChapterThenAnotherContinues
     @Test fun onlyAnExtraForwardSwipeOpensTheChapterThenAnotherContinues() {
@@ -30,6 +31,7 @@ class ReaderEndStateTest {
         val arrived = firstChapter()
         assertTrue(ReaderEndState.DEFAULT_ENABLED)
         assertNull(ReaderEndState.Boundary.resolve(false, 0, sections))
+        assertNull(ReaderEndState.Boundary.resolve(false, 1, sections))
         assertNull(state.handle(ReaderEndState.Input.FORWARD, chapterCards = true))
         assertNull(state.presented)
         state.arrive(arrived)
@@ -242,11 +244,55 @@ class ReaderEndStateTest {
         assertEquals(ReaderEndCardKey.Result.Consumed, result)
         assertNull(state.presented)
     }
+
+    // Fix round 1 (review P2-2, P3-1, P3-5): the hide follows the setting, Hide Mature and the
+    // rating, never this session's reveals, so a reveal or relock never reopens the book.
+    @Test fun theHiddenNoteFollowsTheSettingAndTheRatingButNotAReveal() {
+        val on = PrivacySettings(hideMatureContent = true)
+        val off = PrivacySettings(hideMatureContent = false)
+        val general = SavedWork(title = "Tide", author = "Writer", rating = "General Audiences",
+            sourceUrl = "https://archiveofourown.org/works/442", ao3WorkID = 442)
+        assertTrue(ReaderEndState.hidesTrailingEndNotes(chapterCards = true, work = general, privacy = on))
+        assertFalse(ReaderEndState.hidesTrailingEndNotes(chapterCards = false, work = general, privacy = on))
+        assertFalse(ReaderEndState.hidesTrailingEndNotes(chapterCards = false, work = general, privacy = off))
+
+        val explicit = general.copy(rating = "Explicit")
+        assertTrue(ReaderEndState.hidesTrailingEndNotes(chapterCards = true, work = explicit, privacy = off))
+        // Covered: the notes stay on the page, revealed or not (the card may show the note again).
+        assertFalse(ReaderEndState.hidesTrailingEndNotes(chapterCards = true, work = explicit, privacy = on))
+        assertTrue(ReaderEndState.allowsCard(explicit, on, PrivacyRevealState(revealedIds = setOf(explicit.id))))
+        // A blank rating covers an AO3 copy and leaves a local file uncovered, as the card's gate does.
+        assertFalse(ReaderEndState.hidesTrailingEndNotes(true, general.copy(rating = ""), on))
+        val local = SavedWork(title = "Notebook", author = "Reader", rating = "", sourceUrl = "file:///tmp/notebook.epub")
+        assertTrue(ReaderEndState.hidesTrailingEndNotes(true, local, on))
+    }
+
+    // Fix round 1 (review P3-5): the tab's rules (iOS `bottomChromeLayer`) and what Back closes.
+    @Test fun theTabShowsOnlyAtABoundaryWithNoCardUpAndBackClosesOnlyADrawnCard() {
+        val chapter = firstChapter()
+        assertTrue(ReaderEndState.showsTab(chapter, null, hasPresentedFirstPage = true, allowsCard = true))
+        assertTrue(ReaderEndState.showsTab(ReaderEndState.Boundary.Publication, null, true, true))
+        assertFalse(ReaderEndState.showsTab(null, null, true, true))
+        assertFalse(ReaderEndState.showsTab(chapter, chapter, true, true))
+        assertFalse(ReaderEndState.showsTab(chapter, null, hasPresentedFirstPage = false, allowsCard = true))
+        assertFalse(ReaderEndState.showsTab(chapter, null, hasPresentedFirstPage = true, allowsCard = false))
+
+        val state = ReaderEndState()
+        state.arrive(chapter)
+        assertNull(ReaderEndState.presentedOnScreen(state.presented, allowsCard = true))
+        state.handle(ReaderEndState.Input.TAB, chapterCards = true)
+        assertEquals(chapter, ReaderEndState.presentedOnScreen(state.presented, allowsCard = true))
+        // Covered by privacy, the card is not drawn and Back is the reader's again.
+        assertNull(ReaderEndState.presentedOnScreen(state.presented, allowsCard = false))
+        // Back's action is a dismiss: the tab comes back, at the same boundary.
+        state.dismiss()
+        assertTrue(ReaderEndState.showsTab(state.boundary, ReaderEndState.presentedOnScreen(state.presented, true), true, true))
+    }
 }
 
 /** READ-18: the merged controls' line (iOS `compactPositionLine` with `.merged`). */
 class ReaderMergedPositionLineTest {
-    private val chapter = ReaderEndState.Kind.Chapter(ReaderChapterEndFacts.ChapterEnd(1, 1, 3, 2))
+    private val chapter = ReaderEndState.Kind.Chapter(ReaderChapterEndFacts.ChapterEnd(2, 1, 3, 2))
 
     @Test fun aChapterKeepsItsPageAndTheEndSaysLastPage() {
         assertEquals("Page 4 of 4 · End of Chapter 1", ReaderProgressDisplay.mergedLine(4, 4, chapter))

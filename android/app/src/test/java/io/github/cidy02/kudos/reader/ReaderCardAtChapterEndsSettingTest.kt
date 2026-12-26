@@ -15,7 +15,8 @@ import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -51,7 +52,11 @@ class ReaderCardAtChapterEndsSettingTest {
         into.applyBackupSettings(SyncedSettingsPayload.incoming(raw, normalized, now), fromSync = true, archiveDate = now)
     }
 
-    @After fun tearDown() { scope.cancel(); tempDir.deleteRecursively() }
+    // LESSONS.md: cancel and join the DataStore's scope before deleting its folder (fix round 1, P3-6).
+    @After fun tearDown() {
+        runBlocking { scope.coroutineContext[Job]?.cancelAndJoin() }
+        tempDir.deleteRecursively()
+    }
 
     // iOS: `#expect(KudosBackupSettings.extraKeys[ReaderEndState.preferenceKey] == .bool)` and not a recency key.
     @Test fun theKeyAndDefaultAreIosOwnAndItTravelsAsABoolExtra() {

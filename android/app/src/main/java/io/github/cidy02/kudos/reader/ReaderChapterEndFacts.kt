@@ -17,9 +17,11 @@ import org.jsoup.nodes.Element
 object ReaderChapterEndFacts {
     /** A chapter whose last page is on screen, and the chapter a swipe turns to. */
     data class ChapterEnd(
+        /** The chapter's last spine item: the one whose end is on screen and holds the end note. */
         val spineIndex: Int,
         /** 1-based story-chapter numbers (never raw spine positions). */
         val storyChapter: Int,
+        /** Always [spineIndex] + 1: the next story chapter's listed item. */
         val nextSpineIndex: Int,
         val nextStoryChapter: Int
     )
@@ -29,15 +31,28 @@ object ReaderChapterEndFacts {
      * Only a real story chapter with another story chapter after it qualifies: Preface,
      * Summary, a lone Afterword, and the publication's final page (the end-of-work card's)
      * never do.
+     *
+     * READ-18 fix round 1 (differs from iOS, see the review note): a chapter runs from its TOC-listed
+     * spine item through every unlisted ([ReaderSectionKind.OTHER]) item after it, so a chapter
+     * split across files (Calibre's `_split_` parts, an imported EPUB whose TOC lists only some
+     * files) or an unlisted interlude reads as that chapter's text. Its end is the last spine item
+     * before the next story chapter's listed item, and the card goes on to that very next item, so
+     * going forward from the card never skips a spine item. iOS takes the next chapter anywhere
+     * after the item and jumps over what lies between.
      */
     fun chapterEnd(endingSpineIndex: Int?, sections: List<ReaderSection>): ChapterEnd? {
         val index = endingSpineIndex ?: return null
         if (index !in sections.indices) return null
-        val section = sections[index]
-        if (section.kind != ReaderSectionKind.CHAPTER) return null
-        val story = section.storyChapterIndex ?: return null
-        val next = sections.drop(index + 1).firstOrNull { it.kind == ReaderSectionKind.CHAPTER } ?: return null
+        // The next spine item must itself start a story chapter: an untitled continuation means the
+        // chapter goes on, and back matter (or the publication's end) means no chapter follows.
+        val next = sections.getOrNull(index + 1) ?: return null
+        if (next.kind != ReaderSectionKind.CHAPTER) return null
         val nextStory = next.storyChapterIndex ?: return null
+        val owner = (index downTo 0).firstNotNullOfOrNull { i ->
+            sections[i].takeIf { it.kind != ReaderSectionKind.OTHER }
+        } ?: return null
+        if (owner.kind != ReaderSectionKind.CHAPTER) return null
+        val story = owner.storyChapterIndex ?: return null
         return ChapterEnd(index, story, next.spineIndex, nextStory)
     }
 

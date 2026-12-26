@@ -26,6 +26,23 @@ class ReadiumNavigatorController {
 
     val currentLocator: Locator? get() = navigator?.currentLocator?.value
 
+    /**
+     * READ-18 fix round 1: the locator a reopen of the same book starts from, set just before the
+     * new publication is shown and taken once by the new navigator (see [ReaderReopenLocator]).
+     */
+    @Volatile
+    var reopenLocator: Locator? = null
+
+    internal fun takeReopenLocator(): Locator? = reopenLocator.also { reopenLocator = null }
+
+    /** The live locator with the text of the first element on screen, for a reopen. Main thread. */
+    suspend fun textBearingLocator(): Locator? {
+        val nav = navigator ?: return null
+        val current = nav.currentLocator.value
+        val element = runCatching { nav.firstVisibleElementLocator() }.getOrNull()
+        return ReaderReopenLocator.merge(current, element)
+    }
+
     /** READ-18: the book reads right to left, so its forward swipe goes right (iOS `rightToLeftBook`). */
     val isRightToLeft: Boolean
         get() = navigator?.settings?.value?.readingProgression == org.readium.r2.navigator.preferences.ReadingProgression.RTL

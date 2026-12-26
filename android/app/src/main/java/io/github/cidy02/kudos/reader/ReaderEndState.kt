@@ -171,6 +171,29 @@ class ReaderEndState {
         fun allowsCard(work: SavedWork, privacy: PrivacySettings, reveal: PrivacyRevealState): Boolean =
             !isConcealed(work, privacy, reveal)
 
+        /**
+         * READ-18 fix round 1: whether the opener hides each non-final chapter's trailing end note.
+         * iOS keys this on `chapterCards && allowsEndCard`, which includes this session's reveals,
+         * so a reveal, and the relock every trip to the background brings, reopens the book.
+         * Android keys it on the setting, Hide Mature and the work's own rating only: a work that
+         * Hide Mature would cover keeps its notes on the page even while revealed (the card, when
+         * a reveal allows it, shows the same note again), so a reveal or a relock never reflows
+         * the book. Reverse: return `chapterCards && allowsCard(work, privacy, reveal)` and pass
+         * the reveals back in.
+         */
+        fun hidesTrailingEndNotes(chapterCards: Boolean, work: SavedWork, privacy: PrivacySettings): Boolean =
+            chapterCards && !isConcealed(work, privacy, PrivacyRevealState())
+
+        /** iOS `bottomChromeLayer`'s end tab: a boundary on screen, no card up, a page shown, privacy allowing. */
+        fun showsTab(boundary: Boundary?, presented: Boundary?, hasPresentedFirstPage: Boolean, allowsCard: Boolean): Boolean =
+            boundary != null && presented == null && hasPresentedFirstPage && allowsCard
+
+        /**
+         * The card on screen, or null: one that privacy no longer allows is not drawn, and system
+         * Back (iOS's edge swipe back) closes the card only while it is drawn.
+         */
+        fun presentedOnScreen(presented: Boundary?, allowsCard: Boolean): Boundary? = presented?.takeIf { allowsCard }
+
         /** iOS `allowsQueuedWork`: Up next may name a queued work only when that same gate would. */
         fun allowsQueuedWork(next: SavedWork, privacy: PrivacySettings, reveal: PrivacyRevealState): Boolean =
             !isConcealed(next, privacy, reveal)

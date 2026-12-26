@@ -182,7 +182,8 @@ fun ReadiumNavigatorHost(
         }
         EpubNavigatorFactory(publication).createFragmentFactory(
             // New imported fonts need new declarations, without returning to the opening page.
-            initialLocator = controller?.currentLocator ?: initialLocator,
+            // A reopen of the same book (READ-18) starts at the text that was on screen.
+            initialLocator = controller?.takeReopenLocator() ?: controller?.currentLocator ?: initialLocator,
             initialPreferences = preferences,
             listener = listener,
             paginationListener = paginationListener,

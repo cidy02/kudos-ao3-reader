@@ -296,9 +296,16 @@ private fun ReaderReading(
     val reveals by (privacyReveals ?: fallbackReveals).collectAsState()
     val allowsEndCard = ReaderEndState.allowsCard(state.work, settings.privacy, reveals)
     val chapterCards = settings.reader.cardAtChapterEnds
-    // iOS `bookLoadToken`'s `hidesTrailingEndNote`: the book opens again when this changes.
-    val hidesTrailingEndNotes = chapterCards && allowsEndCard
+    // iOS `bookLoadToken`'s `hidesTrailingEndNote`: the book opens again when this changes. Unlike
+    // iOS it leaves this session's reveals out (fix round 1), so a reveal or the relock a trip to
+    // the background brings never reflows the book.
+    val hidesTrailingEndNotes = ReaderEndState.hidesTrailingEndNotes(chapterCards, state.work, settings.privacy)
     val navigatorController = remember { ReadiumNavigatorController() }
+    // READ-18 fix round 1 (review P3-3): a reopen's replaced publication is closed once nothing reads
+    // it, and every one left when the reader goes. Remembered before speech's own disposal below,
+    // so it is forgotten after it: speech has stopped by then.
+    val replacedPublications = remember { io.github.cidy02.kudos.reader.readium.ReplacedPublications<org.readium.r2.shared.publication.Publication>() }
+    DisposableEffect(replacedPublications) { onDispose { replacedPublications.closeAll() } }
 
     // Floating chrome visibility state
     // iOS ReadiumBook.chromeHidden starts true: the reader opens immersive; a tap shows the chrome.
@@ -359,6 +366,9 @@ private fun ReaderReading(
     val kudosWorking by viewModel.kudosWorking.collectAsState()
     val endCard by viewModel.endCard.collectAsState()
 
+    LaunchedEffect(speechStatus) {
+        if (!speechHoldsPublication(speechStatus)) replacedPublications.speechReleased()
+    }
     LaunchedEffect(speechStatus, state.preferences.speechRate) {
         if (speechStatus == SpeechStatus.PLAYING) {
             viewModel.setListeningMode(
@@ -407,9 +417,16 @@ private fun ReaderReading(
         initialValue = null, state.epubPath, state.openGeneration, openEpub, hidesTrailingEndNotes
     ) {
         val book = state.epubPath to state.openGeneration
-        if (openedBook[0] != book) value = null
+        val reopening = openedBook[0] == book
+        if (!reopening) value = null
         val result = openEpub(state.epubPath.toFile(), hidesTrailingEndNotes)
         openedBook[0] = book
+        // Fix round 1 (review P2-2): read at the last moment, so it is the page on screen now. The
+        // new navigator is placed by this text, not by a fraction of a chapter that the hide has
+        // made longer or shorter.
+        if (reopening && result is ReadiumOpenResult.Success) {
+            navigatorController.reopenLocator = navigatorController.textBearingLocator()
+        }
         value = result
     }
 
@@ -449,6 +466,12 @@ private fun ReaderReading(
         )
         is ReadiumOpenResult.Success -> {
             val publication = result.publication
+            // Runs after the replaced navigator's fragment was removed (Compose disposes before it
+            // remembers), so the old publication is no longer drawn when it is closed.
+            DisposableEffect(publication) {
+                replacedPublications.shown(publication, speechHoldsAPublication = speechHoldsPublication(speechController.status.value))
+                onDispose { }
+            }
             val epubPreferences = remember(state.preferences) {
                 ReadiumSettingsAdapter.toEpubPreferences(state.preferences)
             }
@@ -783,7 +806,7 @@ private fun ReaderReading(
                     requireUnpresented = true
                 )
             ) ({ handleEndInput(ReaderEndState.Input.FORWARD) }) else null
-            val presentedEnd = endCardState.presented?.takeIf { allowsEndCard }
+            val presentedEnd = ReaderEndState.presentedOnScreen(endCardState.presented, allowsEndCard)
             // iOS `edgeSwipeToGoBack`: with the card up, the system Back closes it first.
             androidx.activity.compose.BackHandler(enabled = presentedEnd != null) { endCardState.dismiss() }
             val endTabHeight = with(androidx.compose.ui.platform.LocalDensity.current) {
@@ -1336,7 +1359,7 @@ private fun ReaderReading(
                         // controls show or not, never while the card is open or privacy covers it.
                         val tabBoundary = endCardState.boundary
                         Box(Modifier.fillMaxWidth().height(endTabHeight), contentAlignment = Alignment.Center) {
-                            if (tabBoundary != null && presentedEnd == null && hasPresentedFirstPage && allowsEndCard) {
+                            if (tabBoundary != null && ReaderEndState.showsTab(tabBoundary, presentedEnd, hasPresentedFirstPage, allowsEndCard)) {
                                 ReaderEndTab(
                                     heading = endKindOf(tabBoundary).heading,
                                     onOpen = { handleEndInput(ReaderEndState.Input.TAB) }
@@ -1826,3 +1849,7 @@ internal fun readerSectionSpineIndex(locator: Locator?, sections: List<ReaderSec
     val key = ReaderSectionBuilder.hrefKey(locator?.href?.toString() ?: return null)
     return sections.firstOrNull { ReaderSectionBuilder.hrefKey(it.href) == key }?.spineIndex
 }
+
+/** READ-18 fix round 1: Read Aloud is reading from (or paused in) the publication it started on. */
+internal fun speechHoldsPublication(status: SpeechStatus): Boolean =
+    status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED

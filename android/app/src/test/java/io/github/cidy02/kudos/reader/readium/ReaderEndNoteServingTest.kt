@@ -25,9 +25,11 @@ class ReaderEndNoteServingTest {
     )
 
     @Test fun onlyAStoryChapterWithAnotherAfterItHidesItsNote() {
-        assertEquals(setOf(1), ReaderEndNoteServing.hiddenNoteSpineIndices(sections, List(5) { true }))
+        // Fix round 1: the unlisted map page is chapter one's last item, so it is the one whose
+        // trailing note the card shows and the page hides (a split chapter's note is in its last part).
+        assertEquals(setOf(2), ReaderEndNoteServing.hiddenNoteSpineIndices(sections, List(5) { true }))
         // A chapter item that is not HTML is never rewritten.
-        assertEquals(emptySet<Int>(), ReaderEndNoteServing.hiddenNoteSpineIndices(sections, listOf(true, false, true, true, true)))
+        assertEquals(emptySet<Int>(), ReaderEndNoteServing.hiddenNoteSpineIndices(sections, listOf(true, true, false, true, true)))
     }
 
     @Test fun servedBytesHideTheNoteAndLeaveOtherBytesAlone() {
