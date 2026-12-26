@@ -612,21 +612,51 @@ extension LibraryStoreOpenerTests {
         #expect(try context.fetch(FetchDescriptor<Kudos.Bookmark>()).map(\.title) == ["Kept"])
     }
 
-    /// KNOWN LIMIT, not a wish. Before 5f0717763 `filters` had no `title`, and Core
-    /// Data cannot fill that mandatory column for a row that exists, so SwiftData
-    /// throws. The app before T-677 trapped here. T-691 carries `main`'s searches over
-    /// (`mainLibraryOpensWithEverySavedSearch`), but not those of the redesign builds of
-    /// 2026-08-05 and 06, which stored a language title. Their store stays unchanged.
-    @Test func searchesSavedBeforeFilterTitleCannotMigrateAndKeepBytes() throws {
+    /// Before 5f0717763 `filters` had no `title`, and Core Data cannot fill that mandatory
+    /// column for a row that exists, so the migration throws. Every launch showed the Try
+    /// Again screen, which never helped. The redesign builds of 2026-08-05 and 06 wrote
+    /// these searches, with the language title NULL. They are carried over as `main`'s
+    /// are (`TitleOnlyStoreShape`), and the second launch changes nothing more.
+    @Test func searchesSavedBeforeFilterTitleOpenWithEverySearch() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let titleURL = directory.appendingPathComponent("TitleOnly.store")
-        try writeFixture(types: [LanguageTitleOnlyStoreSchema.SavedSearch.self], at: titleURL) {
-            var filters = LanguageTitleOnlyStoreSchema.Filters()
-            filters.query = "slow burn"
-            $0.insert(LanguageTitleOnlyStoreSchema.SavedSearch(name: "Mine", filters: filters))
+        let storeURL = directory.appendingPathComponent("Library.store")
+        var old = LanguageTitleOnlyStoreSchema.Filters()
+        old.query = "slow burn"
+        old.fandom = "Naruto"
+        old.rating = .teen
+        old.warnings = [.violence]
+        old.chapterCount = .singleChapter
+        old.wordsFrom = "100"
+        old.language = .init(id: "fr", title: "Français")
+        old.sort = .kudos
+        let current = AO3SearchFilters(
+            query: "slow burn", fandom: "Naruto", rating: .teen, warnings: [.violence],
+            chapterCount: .singleChapter, wordsFrom: "100", language: .init(id: "fr"), sort: .kudos
+        )
+        var expected: [UUID: MainSavedSearchRescue.Row] = [:]
+        try writeFixture(types: [LanguageTitleOnlyStoreSchema.SavedSearch.self, Kudos.Bookmark.self], at: storeURL) {
+            let cases = [(old, current), (LanguageTitleOnlyStoreSchema.Filters(), AO3SearchFilters())]
+            for (index, filters) in cases.enumerated() {
+                let search = LanguageTitleOnlyStoreSchema.SavedSearch(name: "Search \(index)", filters: filters.0)
+                search.dateAdded = Date(timeIntervalSinceReferenceDate: 700_000_000.25 + Double(index))
+                $0.insert(search)
+                expected[search.id] = MainSavedSearchRescue.Row(
+                    id: search.id, name: search.name, dateAdded: search.dateAdded, filters: filters.1
+                )
+            }
+            $0.insert(Kudos.Bookmark(title: "Kept", urlString: "u"))
         }
-        try expectNotOpenedUnchanged(titleURL, in: directory)
+        try expectIncompatible(storeURL)
+        for launch in 1...2 {
+            let container = try openedContainer(storeURL)
+            #expect(try savedSearches(in: container) == expected, "launch \(launch)")
+            let links = try ModelContext(container).fetch(FetchDescriptor<Kudos.Bookmark>())
+            #expect(links.map(\.title) == ["Kept"])
+            #expect(!FileManager.default.fileExists(atPath: MainSavedSearchRescue.fileURL(for: storeURL).path))
+        }
+        let rollback = MainSavedSearchRescue.rollbackDirectory(for: storeURL)
+        #expect(FileManager.default.fileExists(atPath: rollback.path))
     }
 
     /// `true` is 67850e414, whose encoder left the language title NULL.
@@ -1025,7 +1055,7 @@ extension LibraryStoreOpenerTests {
             let screen = try await failed.read(until: LibraryNotOpenedScreen.title, attempts: 20)
             #expect(screen.contains(LibraryNotOpenedScreen.title))
             #expect(screen.contains(
-                "Nothing you saved in Kudos was changed. If storage is almost full, free up some space, then try again."
+                "Nothing you saved was lost. If storage is almost full, free up some space, then try again."
             ))
             #expect(!screen.contains(LibraryNewerVersionScreen.title))
             #expect(try await failed.activate(LibraryNotOpenedScreen.retryTitle))
@@ -1340,7 +1370,8 @@ extension LibraryStoreOpenerTests {
 
     /// Reviewer's case: the base opened a library that needs no rescue with no copy at all,
     /// and a probe's copy that did not fit kept it closed. The live file decides instead,
-    /// with the frame in the `-wal` and without.
+    /// with the frame in the `-wal` and without. A current library's metadata is read
+    /// without a copy, so that read is made to fail here, or the live read never runs.
     @Test(arguments: [false, true])
     func aCurrentLibraryOpensWhenTheProbeCopyDoesNotFit(withWalFrame: Bool) throws {
         let directory = try makeDirectory()
@@ -1349,7 +1380,17 @@ extension LibraryStoreOpenerTests {
         try writeCurrentStore(at: storeURL)
         try execute("PRAGMA wal_checkpoint(TRUNCATE)", at: storeURL)
         if withWalFrame { try leaveUncheckpointedFrame(at: storeURL) }
-        switch LibraryStoreOpener.open(storeURL: storeURL, copyStore: { _, _ in throw POSIXError(.ENOSPC) }) {
+        var copies = 0
+        let outcome = LibraryStoreOpener.open(
+            storeURL: storeURL,
+            copyStore: { _, _ in
+                copies += 1
+                throw POSIXError(.ENOSPC)
+            },
+            readsWithoutCopy: false
+        )
+        #expect(copies == 1)
+        switch outcome {
         case .opened(let container):
             let titles = try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).map(\.title)
             #expect(titles == [withWalFrame ? "WALFRAME" : "Kept"])
@@ -1470,7 +1511,7 @@ extension LibraryStoreOpenerTests {
         }
     }
 
-    @Test func onlyMainsShapeEntersTheRescue() throws {
+    @Test func onlyShapesCoreDataCannotMigrateEnterTheRescue() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let currentURL = directory.appendingPathComponent("Current.store")
@@ -1646,6 +1687,24 @@ extension LibraryStoreOpenerTests {
         #expect(try savedSearches(in: container) == expected)
         #expect(FileManager.default.fileExists(atPath: lockPath))
         #expect(!isLockedElsewhere())
+    }
+
+    /// Reviewer's case: after the probe outside the lock, the probe under it copied and
+    /// rehearsed the whole library again, on the main thread at launch, though nothing had
+    /// changed. Only the probe's own copy goes through `copyStore`.
+    @Test func anUnchangedLibraryIsProbedOnceBeforeItsSearchesMove() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let expected = try writeMainStore(at: storeURL, searches: 2)
+        var probeCopies = 0
+        let outcome = LibraryStoreOpener.open(storeURL: storeURL, copyStore: { source, destination in
+            probeCopies += 1
+            try LibraryStoreOpener.copyStoreFiles(from: source, to: destination)
+        })
+        guard case .opened(let container) = outcome else { throw StoreFixtureError("refused a main library") }
+        #expect(probeCopies == 1)
+        #expect(try savedSearches(in: container) == expected)
     }
 
     /// Reviewer's case: another process moved the searches while this one waited for the

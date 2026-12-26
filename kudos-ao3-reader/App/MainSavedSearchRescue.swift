@@ -81,9 +81,85 @@ enum MainStoreShape {
     }
 }
 
-/// Carries the saved searches of a `main` library over a migration Core Data refuses
-/// (T-691). `LibraryStoreOpener.open` is the only caller: it runs `rehearse` on a copy,
-/// then `keepRollbackCopy`, `setAside`, the normal open and `putBack` on the library.
+/// `SavedSearch` as the redesign builds of 2026-08-05 and 06 stored it (0c71a7307 until
+/// 5f0717763): `filters` had no `title`, and `Language` stored a title that its one-value
+/// encoder left NULL, so that build could not read its own searches either. Frozen like
+/// `MainStoreShape`. `title` is optional here only so the NULL reads: the columns are
+/// the same.
+enum TitleOnlyStoreShape {
+    @Model final class SavedSearch {
+        var id: UUID = UUID()
+        var name: String = ""
+        var dateAdded: Date = Date()
+        var filters: Filters = Filters()
+
+        init() {}
+    }
+
+    nonisolated struct Language: Codable {
+        let id: String
+        let title: String?
+
+        init(id: String) {
+            self.id = id
+            self.title = nil
+        }
+
+        init(from decoder: Decoder) throws {
+            self.init(id: try decoder.singleValueContainer().decode(String.self))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(id)
+        }
+    }
+
+    nonisolated struct Filters: Codable {
+        var query: String = ""
+        var fandom: String = ""
+        var characters: String = ""
+        var relationships: String = ""
+        var additionalTags: String = ""
+        var excludedFandoms: String = ""
+        var excludedCharacters: String = ""
+        var excludedRelationships: String = ""
+        var excludedAdditionalTags: String = ""
+        var rating: AO3SearchFilters.Rating = .any
+        var ratingMatch: AO3SearchFilters.RatingMatch = .exact
+        var includeNotRated: Bool = true
+        var warnings: Set<AO3SearchFilters.Warning> = []
+        var excludedWarnings: Set<AO3SearchFilters.Warning> = []
+        var categories: Set<AO3SearchFilters.Category> = []
+        var excludedCategories: Set<AO3SearchFilters.Category> = []
+        var crossover: AO3SearchFilters.Crossover = .any
+        var completion: AO3SearchFilters.Completion = .any
+        var chapterCount: AO3SearchFilters.ChapterCount = .any
+        var wordsFrom: String = ""
+        var wordsTo: String = ""
+        var updated: AO3SearchFilters.Updated = .any
+        var language: Language = Language(id: "")
+        var sort: AO3SearchFilters.Sort = .relevance
+
+        var current: AO3SearchFilters {
+            AO3SearchFilters(
+                query: query, fandom: fandom, characters: characters, relationships: relationships,
+                additionalTags: additionalTags, excludedFandoms: excludedFandoms,
+                excludedCharacters: excludedCharacters, excludedRelationships: excludedRelationships,
+                excludedAdditionalTags: excludedAdditionalTags, rating: rating, ratingMatch: ratingMatch,
+                includeNotRated: includeNotRated, warnings: warnings, excludedWarnings: excludedWarnings,
+                categories: categories, excludedCategories: excludedCategories, crossover: crossover,
+                completion: completion, chapterCount: chapterCount, wordsFrom: wordsFrom, wordsTo: wordsTo,
+                updated: updated, language: AO3SearchFilters.Language(id: language.id), sort: sort
+            )
+        }
+    }
+}
+
+/// Carries the saved searches of a `main` library, or of the 2026-08-05/06 redesign builds
+/// (`TitleOnlyStoreShape`), over a migration Core Data refuses (T-691).
+/// `LibraryStoreOpener.open` is the only caller: it runs `rehearse` on a copy, then
+/// `keepRollbackCopy`, `setAside`, the normal open and `putBack` on the library.
 /// Between `setAside` and `putBack` the searches live in a small file beside the store,
 /// and `putBack` runs on every launch, so an interrupted run finishes on the next one.
 enum MainSavedSearchRescue {
@@ -115,16 +191,32 @@ enum MainSavedSearchRescue {
         URL(fileURLWithPath: storeURL.path + ".before-saved-searches", isDirectory: true)
     }
 
-    /// True for exactly `main`'s table with at least one row in it. A store between the
-    /// two shapes has other columns, which the frozen shape would drop without a word.
+    /// True for exactly the table of one `OldShape`, with at least one row in it. A store
+    /// between the shapes has other columns, which a frozen shape would drop without a word.
     static func isNeeded(at copyURL: URL, in directory: URL) throws -> Bool {
         guard let columns = LibraryStoreOpener.sqliteColumns(at: copyURL)?["ZSAVEDSEARCH"],
-              columns.contains(where: { $0.name == "ZLANGUAGE" }),
               try execute("SELECT 1 FROM ZSAVEDSEARCH LIMIT 1", at: copyURL) else { return false }
-        let referenceURL = directory.appendingPathComponent("MainSavedSearch.store")
-        try withExtendedLifetime(mainContainer(at: referenceURL)) {}
+        let referenceURL = directory.appendingPathComponent("OldSavedSearch.store")
+        try withExtendedLifetime(oldContainer(OldShape(columns).model, at: referenceURL)) {}
         let reference = LibraryStoreOpener.sqliteColumns(at: referenceURL)?["ZSAVEDSEARCH"]
         return reference.map(Set.init) == Set(columns)
+    }
+
+    /// The two frozen shapes whose rows Core Data cannot migrate. Only `main`'s has a
+    /// `ZLANGUAGE` column. `isNeeded` checks the whole table before either is read.
+    private enum OldShape {
+        case main, titleOnly
+
+        init(_ columns: [LibraryStoreOpener.SQLiteColumn]) {
+            self = columns.contains(where: { $0.name == "ZLANGUAGE" }) ? .main : .titleOnly
+        }
+
+        var model: any PersistentModel.Type {
+            switch self {
+            case .main: return MainStoreShape.SavedSearch.self
+            case .titleOnly: return TitleOnlyStoreShape.SavedSearch.self
+            }
+        }
     }
 
     /// The whole move on a copy. Throws unless every search comes back the same.
@@ -326,19 +418,37 @@ enum MainSavedSearchRescue {
         let copyURL = directory.appendingPathComponent(storeURL.lastPathComponent)
         try LibraryStoreOpener.copyStoreFiles(from: storeURL, to: copyURL)
         let raw = try withDatabase(at: copyURL) { try query(allRows, $0) }
-        // The column allows NULL, the enum does not.
-        try execute("UPDATE ZSAVEDSEARCH SET ZLANGUAGE = '' WHERE ZLANGUAGE IS NULL", at: copyURL)
-        let container = try mainContainer(at: copyURL)
-        // A context does not keep its container alive.
-        let rows = try withExtendedLifetime(container) {
-            try ModelContext(container).fetch(FetchDescriptor<MainStoreShape.SavedSearch>())
-                .map { Row(id: $0.id, name: $0.name, dateAdded: $0.dateAdded, filters: $0.filters.current) }
+        guard let columns = LibraryStoreOpener.sqliteColumns(at: copyURL)?["ZSAVEDSEARCH"] else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let rows: [Row]
+        switch OldShape(columns) {
+        case .main:
+            // The column allows NULL, the enum does not.
+            try execute("UPDATE ZSAVEDSEARCH SET ZLANGUAGE = '' WHERE ZLANGUAGE IS NULL", at: copyURL)
+            rows = try fetch(MainStoreShape.SavedSearch.self, at: copyURL) {
+                Row(id: $0.id, name: $0.name, dateAdded: $0.dateAdded, filters: $0.filters.current)
+            }
+        case .titleOnly:
+            rows = try fetch(TitleOnlyStoreShape.SavedSearch.self, at: copyURL) {
+                Row(id: $0.id, name: $0.name, dateAdded: $0.dateAdded, filters: $0.filters.current)
+            }
         }
         return (rows, raw)
     }
 
-    private static func mainContainer(at url: URL) throws -> ModelContainer {
-        let schema = Schema([MainStoreShape.SavedSearch.self])
+    private static func fetch<Old: PersistentModel>(
+        _ type: Old.Type, at url: URL, _ row: (Old) -> Row
+    ) throws -> [Row] {
+        let container = try oldContainer(type, at: url)
+        // A context does not keep its container alive.
+        return try withExtendedLifetime(container) {
+            try ModelContext(container).fetch(FetchDescriptor<Old>()).map(row)
+        }
+    }
+
+    private static func oldContainer(_ type: any PersistentModel.Type, at url: URL) throws -> ModelContainer {
+        let schema = Schema([type])
         let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, configurations: [configuration])
     }

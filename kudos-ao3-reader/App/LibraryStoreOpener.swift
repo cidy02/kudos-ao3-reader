@@ -59,8 +59,9 @@ enum LibraryStoreOpener {
     /// returned. Only under `RescueLock`: a library with a lock or a searches file is
     /// not even probed without it, and nothing is moved without it. `freeBytes`,
     /// `lockWait`, `step`, `beforeLock` (run after a probe outside the lock found
-    /// searches to move, before the lock is taken) and `copyStore` (in place of the
-    /// probe's copy: a full disk) are for tests.
+    /// searches to move, before the lock is taken), `copyStore` (in place of the
+    /// probe's copy: a full disk) and `readsWithoutCopy` (false: the copy-free metadata
+    /// read fails, as with no room for the `-wal`'s copy) are for tests.
     static func open(
         storeURL: URL? = nil,
         inMemory: Bool = false,
@@ -68,7 +69,8 @@ enum LibraryStoreOpener {
         lockWait: TimeInterval = 10,
         step: (MainSavedSearchRescue.Step) -> Void = { _ in },
         beforeLock: () -> Void = {},
-        copyStore: ((URL, URL) throws -> Void)? = nil
+        copyStore: ((URL, URL) throws -> Void)? = nil,
+        readsWithoutCopy: Bool = true
     ) -> LibraryStoreOpenOutcome {
         let configuration = configuration(storeURL: storeURL, inMemory: inMemory)
         let onDisk = !configuration.isStoredInMemoryOnly
@@ -80,7 +82,8 @@ enum LibraryStoreOpener {
             probe = Probe()
             do {
                 return try refusesExistingStore(
-                    configuration, freeBytes: freeBytes, copyStore: copyStore ?? copyStoreFiles, probe: &probe
+                    configuration, freeBytes: freeBytes, copyStore: copyStore ?? copyStoreFiles,
+                    readsWithoutCopy: readsWithoutCopy, probe: &probe
                 )
             } catch {
                 probe.lacksRoom = error is MainSavedSearchRescue.NoRoom
@@ -105,6 +108,8 @@ enum LibraryStoreOpener {
             || FileManager.default.fileExists(atPath: searchesPath) {
             guard takeLock() else { return notOpened() }
         }
+        // Under the lock the first probe's answer stands unless another process wrote since.
+        let firstProbeRead = onDisk ? fileStamps(of: configuration.url) : nil
         var answer = refuses()
         // Another process may have started moving the searches after the check above.
         if answer != false, onDisk, lock == nil, FileManager.default.fileExists(atPath: lockPath) {
@@ -115,8 +120,11 @@ enum LibraryStoreOpener {
            probe.rescuesSearches || FileManager.default.fileExists(atPath: searchesPath) {
             beforeLock()
             guard takeLock() else { return notOpened() }
-            // The other process may have moved the searches while this one waited.
-            answer = refuses()
+            // The other process may have moved the searches while this one waited. A second
+            // probe copies and rehearses the whole library again, on the main thread.
+            if firstProbeRead == nil || fileStamps(of: configuration.url) != firstProbeRead {
+                answer = refuses()
+            }
         }
         switch answer {
         case true?: return refused()
@@ -150,7 +158,7 @@ enum LibraryStoreOpener {
 
     /// What a probe found besides its answer.
     private struct Probe {
-        /// A `main` library with saved searches, rehearsed on the copy.
+        /// Saved searches in `main`'s shape or the 2026-08-05/06 builds', rehearsed on the copy.
         var rescuesSearches = false
         /// The check failed on `MainSavedSearchRescue.requireRoom`, not on the store.
         var lacksRoom = false
@@ -244,7 +252,7 @@ enum LibraryStoreOpener {
     /// cannot tell. `probe` gets what else was found.
     private static func refusesExistingStore(
         _ configuration: ModelConfiguration, freeBytes: Int?, copyStore: (URL, URL) throws -> Void,
-        probe: inout Probe
+        readsWithoutCopy: Bool, probe: inout Probe
     ) throws -> Bool {
         guard !configuration.isStoredInMemoryOnly else { return false }
         let url = configuration.url
@@ -272,7 +280,7 @@ enum LibraryStoreOpener {
         }
         // A library is only copied when it has to be migrated, or when its metadata
         // cannot be read without a write. Every other answer comes from this.
-        let uncopied = metadataWithoutCopy(of: url, in: directory)
+        let uncopied = readsWithoutCopy ? metadataWithoutCopy(of: url, in: directory) : nil
         if uncopied == nil {
             do {
                 try makeCopy()
@@ -559,6 +567,23 @@ extension LibraryStoreOpener {
 
     private static let scratchPrefixes = ["kudos-store-probe-", "kudos-main-searches-"]
 
+    /// Size and modification date of the store, its `-wal` and the searches file, or nil
+    /// when one that is there cannot be read. "none" for a file that is not there.
+    private static func fileStamps(of storeURL: URL) -> [String]? {
+        var stamps: [String] = []
+        for path in [storeURL.path, storeURL.path + "-wal", MainSavedSearchRescue.fileURL(for: storeURL).path] {
+            guard FileManager.default.fileExists(atPath: path) else {
+                stamps.append("none")
+                continue
+            }
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+                  let size = attributes[.size] as? Int,
+                  let date = attributes[.modificationDate] as? Date else { return nil }
+            stamps.append("\(size) \(date.timeIntervalSinceReferenceDate)")
+        }
+        return stamps
+    }
+
     /// The SQLite URI that reads the live store read-only with the commits in its `-wal`,
     /// as the app would see them: a killed app leaves a `-wal` of full size, often with
     /// frames that are not in the main file yet. That read writes neither the store nor
@@ -799,7 +824,7 @@ struct LibraryNewerVersionScreen: View {
 struct LibraryNotOpenedScreen: View {
     static let title = "Kudos couldn’t open your library"
     static let explanation = """
-    Nothing you saved in Kudos was changed. If storage is almost full, \
+    Nothing you saved was lost. If storage is almost full, \
     free up some space, then try again.
     """
     static let retryTitle = "Try Again"
