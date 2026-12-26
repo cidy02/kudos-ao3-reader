@@ -28,6 +28,8 @@ struct ImportedChapterCountCorrectionTests {
             ("3/3", 3, 4),   // more story chapters than counted: not this bug
             ("3/3", 3, nil), // couldn't measure
             ("3/3", 3, 0),
+            ("3/3", 3, 1),   // one titled chapter against a longer spine: a failed split
+            ("5/5", 5, 1),
             ("1/1", 1, 1),
             ("", 3, 2),
             ("3/?", 3, 2)
@@ -143,6 +145,102 @@ struct ImportedChapterCountCorrectionTests {
         works = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
         #expect(works.first { $0.id == synced.id }?.chapters == "2/2")
         #expect(works.first { $0.id == pending.id }?.chapters == "2/2")
+    }
+
+    /// Nav titles one chapter and leaves the other spine items untitled. That measures
+    /// as one story chapter; the old spine count stays, and the work is not recorded
+    /// as checked.
+    @Test func oneTitledChapterIsNotRewrittenOrRecorded() async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let work = SavedWork(title: "Invented One Title", author: "Invented Author", sourceURL: "")
+        work.hasEPUB = true
+        work.chapters = "5/5"
+        try FileManager.default.createDirectory(
+            at: work.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try oneTitledChapterEPUB(spineCount: 5).write(to: work.fileURL)
+        context.insert(work)
+        try context.save()
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+
+        let saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(saved.first { $0.id == work.id }?.chapters == "5/5")
+        let checked = defaults.dictionary(forKey: ImportedChapterCountCorrection.checkedKey)
+        #expect(checked?[work.id.uuidString] == nil)
+    }
+
+    /// Five spine items, and a nav document that names only the first.
+    private func oneTitledChapterEPUB(spineCount: Int) throws -> Data {
+        let names = (1...spineCount).map { "chapter-\($0).xhtml" }
+        let manifest = names.enumerated().map { index, name in
+            "    <item id=\"chapter-\(index + 1)\" href=\"\(name)\" media-type=\"application/xhtml+xml\"/>"
+        }.joined(separator: "\n")
+        let spine = names.indices.map { "    <itemref idref=\"chapter-\($0 + 1)\"/>" }.joined(separator: "\n")
+        let opf = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:identifier id="bookid">invented-one-title</dc:identifier>
+            <dc:title>Invented One Title</dc:title>
+            <dc:language>en</dc:language>
+            <meta property="dcterms:modified">2020-01-01T00:00:00Z</meta>
+          </metadata>
+          <manifest>
+            <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+        \(manifest)
+          </manifest>
+          <spine>
+        \(spine)
+          </spine>
+        </package>
+        """
+        let nav = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en">
+          <head><title>Contents</title></head>
+          <body>
+            <nav epub:type="toc" id="toc">
+              <ol>
+                <li><a href="chapter-1.xhtml">Chapter 1</a></li>
+              </ol>
+            </nav>
+          </body>
+        </html>
+        """
+        let containerXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+          <rootfiles>
+            <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+          </rootfiles>
+        </container>
+        """
+        func chapter(_ title: String) -> Data {
+            Data("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+              <head><title>\(title)</title></head>
+              <body><h1>\(title)</h1><p>\(String(repeating: "word ", count: 40))</p></body>
+            </html>
+            """.utf8)
+        }
+        var entries: [(name: String, data: Data)] = [
+            ("mimetype", Data("application/epub+zip".utf8)),
+            ("META-INF/container.xml", Data(containerXML.utf8)),
+            ("OEBPS/content.opf", Data(opf.utf8)),
+            ("OEBPS/nav.xhtml", Data(nav.utf8))
+        ]
+        for (index, name) in names.enumerated() {
+            let title = index == 0 ? "Chapter 1" : "Untitled \(index + 1)"
+            entries.append(("OEBPS/\(name)", chapter(title)))
+        }
+        return try MiniZip.archiveData(entries)
     }
 }
 }

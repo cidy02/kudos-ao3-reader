@@ -14,7 +14,8 @@ import SwiftData
 /// A work changes only when all of these hold, which is exactly what an older import
 /// wrote: it isn't an AO3 work (AO3 sets its own count), its file states no chapter
 /// figure of its own, its count is "N/N" with N the spine's length, and the measured
-/// story chapters are fewer.
+/// story chapters are fewer but more than one. One titled chapter against untitled
+/// spine items is a failed split, not a correction, and is not recorded as checked.
 ///
 /// It runs at each launch, but each work is looked at once for a given count: the
 /// count it was checked at is remembered, so only works that are new here (restored,
@@ -33,9 +34,12 @@ actor ImportedChapterCountCorrection {
     nonisolated static let clockStep: TimeInterval = 0.01
 
     /// The corrected count, or nil when this work's count must stay as it is.
+    /// One story chapter against a longer spine is a failed split (the chapter bars
+    /// draw equal bars for that), not a book that really has a single chapter, so it
+    /// is not rewritten to "1/1".
     nonisolated static func correctedChapters(current: String, spineCount: Int, storyCount: Int?) -> String? {
         guard let posted = spineShapedCount(current), posted == spineCount,
-              let storyCount, storyCount > 0, storyCount < posted
+              let storyCount, storyCount > 1, storyCount < posted
         else { return nil }
         return "\(storyCount)/\(storyCount)"
     }
@@ -101,6 +105,11 @@ actor ImportedChapterCountCorrection {
                     continue
                 }
                 let story = (try? EPUBDocument.storyChapterLengths(ofEPUBAt: fileURL))?.words.count
+                // One titled chapter and untitled spine items measure as 1. That is the
+                // failed split the chapter bars already refuse, not a real single-chapter
+                // book. Leave the count, and don't record the check, so a later parse can
+                // still correct a real Preface.
+                if story == 1, spine > 1 { continue }
                 guard let corrected = Self.correctedChapters(
                     current: work.chapters, spineCount: spine, storyCount: story
                 ) else {
