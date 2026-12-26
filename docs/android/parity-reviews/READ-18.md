@@ -209,3 +209,157 @@ either: no Android unit test opens a publication through Readium's streamer.
   and two gesture imports; 7cee4742: a missing `KeyEvent.characters` in a test), both fixed.
 - Local: `sh android/Scripts/check-invariants.sh` is OK. No local Android SDK, so nothing ran here.
 - This note was committed afterwards with no code change.
+
+## Fix round 1
+
+Review `review-read-18` (verdict FIX) on head 30435925. The owner's standing rule applies: where
+iOS has a clear bug, Android fixes it rather than copying it, and the bug is written up for iOS
+below. Both P2s are such bugs.
+
+### P2-1: forward from a chapter's end skipped unlisted spine items. Fixed.
+
+- `ReaderChapterEndFacts.chapterEnd` now treats a chapter as its TOC-listed spine item plus every
+  unlisted (`OTHER`) item after it. A boundary is a chapter end only when the **next** spine item
+  is itself a story chapter's listed item, and `nextSpineIndex` is always `spineIndex + 1`. So:
+  - a chapter Calibre split into `_split_000/001/002` shows the tab only after its last part;
+  - an unlisted interlude or map page reads as the chapter's text and comes before the tab;
+  - an EPUB whose TOC lists only some files ends each chapter just before the next listed one;
+  - the last chapter (and its unlisted parts) runs to the publication's end, which stays the
+    end-of-work card's;
+  - listed back matter between chapters (an Afterword) gets no chapter card and takes the
+    ordinary turn.
+- Forward from the card (swipe, edge tap, key, the next-chapter button) can therefore never jump
+  over a spine item.
+- The hide set follows the same function, so the note hidden is the one in the chapter's **last**
+  file, the file whose end the card sits at (a split chapter's AO3 note is in its last part). An
+  unlisted interlude after a chapter's listed file now carries that chapter's card; the note in
+  the listed file then stays on the page, and the card at the interlude's end has no note.
+- Tests (`ReaderChapterEndFactsTest`): `anUnlistedItemBetweenChaptersIsTheFirstChaptersTextAndIsNeverSkipped`
+  (replaces the port of iOS `chapterEndSkipsNonChapterSectionsBetweenChapters`, and drives
+  `ReaderEndState.handle` to show the second forward lands on the next item),
+  `aSplitChapterEndsOnlyAfterItsLastPart` and `aTocListingOnlySomeFilesEndsEachChapterBeforeTheNextListedOne`
+  (invented AO3- and import-shaped file lists through the real `ReaderSectionBuilder`, with an
+  interlude, a map and the last chapter), `listedBackMatterBetweenChaptersTakesTheOrdinaryTurn`.
+  The `ReaderEndStateTest`, `ReaderEndCardKeyTest` and `ReaderEndNoteServingTest` fixtures (which
+  had a map page between chapters one and two) now end chapter one after the map page.
+- **Decision, differs from iOS.** Reverse: restore the old body of `chapterEnd` (next `CHAPTER`
+  anywhere after the item); the tests above then fail.
+
+### P2-2: changing the hide reopened the book by progression. Fixed for live reopens; saved positions not.
+
+- **Reopen at the text on screen.** On a reopen of the same book, after the new publication is
+  open and just before it is shown, the reader reads the old navigator's
+  `firstVisibleElementLocator()` (Readium 3.3.0) and merges its `text` and `cssSelector` into the
+  live `currentLocator` (`ReaderReopenLocator.merge`). The new navigator takes that locator once
+  (`ReadiumNavigatorController.reopenLocator` / `takeReopenLocator`, used by the host's fragment
+  factory before `currentLocator`). Readium's `R2EpubPageFragment.loadLocator` tries
+  `text.highlight` first, so the page is found by its text; the live progression and position stay
+  in the locator as the fallback. If no element is read (no page shown yet, a fixed layout, the JS
+  call failing, another resource), the old behaviour (live locator) is kept.
+  - The first visible element can begin on the previous page, so the reader may land up to one
+    page **back** (re-reading a line), never ahead.
+  - Until the next page change, the saved position written from the new navigator's first report
+    carries that element's text, as positions saved by Read Aloud already do. No schema change; the
+    next page turn writes an ordinary text-less locator again.
+- **The hide no longer depends on session reveals (P3-1 considered with it).**
+  `ReaderEndState.hidesTrailingEndNotes(chapterCards, work, privacy)` keys the hide on the setting,
+  Hide Mature and the work's own rating (the same rules as the card's gate, without reveals). A
+  work Hide Mature would cover keeps its notes on the page even while revealed; when a reveal
+  allows the card, the card shows the same note again. So a reveal, and the relock every trip to
+  the background brings, never reopens or reflows the book. Only the setting, Hide Mature itself or
+  a change of the work's rating reopens it, and those reopen by text as above.
+  - Why this matches iOS's intent: iOS's comment on `bookLoadToken` is that the page hides the
+    note "only while the card is on for this work", so the note is never lost. Leaving it on the page
+    for a covered work keeps that, and costs only a repeat in the card while revealed.
+  - Reverse: make `hidesTrailingEndNotes` return `chapterCards && allowsCard(work, privacy, reveal)`
+    and pass `reveals` from `ReaderScreen` again.
+- **Saved positions across layouts: not fixed.** A saved Readium 3.3.0 locator has no text
+  (`currentLocator` takes `text` from the position list, which has none), so a position saved with
+  the note hidden and opened with it shown (or the other way) is still placed by progression and
+  can land later (or earlier) by the note's share of the chapter. Fixing that needs text in every
+  saved position, which is a stored-data change I did not make without the owner. Positions in a
+  chapter whose note is not hidden (the last chapter, a chapter with no note, a covered work) open
+  exactly as before.
+- Tests: `ReaderReopenLocatorTest` (the merge keeps progression and position, adds text and the
+  selector, falls back without usable text or for another resource; the controller hands the
+  locator out once), `ReaderEndStateTest.theHiddenNoteFollowsTheSettingAndTheRatingButNotAReveal`.
+
+### P3-1: Hide Mature readers lose the tab after a background. Partly addressed.
+
+The reflow is gone (above). The tab and card still disappear once a background clears the
+reveal, because Android's reader has no in-place privacy boundary to reveal again (iOS's reader
+sits inside one). Not done here: an in-reader reveal is its own package.
+
+### P3-2: links, Find results and highlights inside a hidden note go nowhere. Recorded, not fixed.
+
+Routing these to the card needs a "present the card once the chapter's last page arrives" path for
+internal links (`EpubNavigatorFragment.Listener.shouldFollowInternalLink`), and a test of whether a
+Find hit or highlight lies inside the note's text; neither can be checked without a phone, so I left
+it. With the P3-1 change, a covered work's notes are never hidden, so this now affects only works the
+card is allowed for. Workaround for a reader: turn "Card at chapter ends" off.
+
+### P3-3: replaced publications leaked. Fixed.
+
+`ReplacedPublications` closes the publication a reopen replaces once its navigator is gone (a
+`DisposableEffect(publication)` that runs after the old fragment's removal, since Compose disposes
+before it remembers). Read Aloud keeps reading across a reopen from the publication it started on,
+so while speech is playing or paused the old one waits and is closed when speech stops; every
+publication left is closed when the reader goes away (remembered before speech's own disposal, so
+it is disposed after speech has shut down). Before, no publication was ever closed, the current one
+included. A publication opened by a reopen that is cancelled before it is shown is still not closed
+(rare). Test: `ReplacedPublicationsTest`. Reverse: drop the two effects in `ReaderScreen`.
+
+### P3-4: the end swipe ignored a text selection. Fixed.
+
+`ReaderSelectionContainer` counts the page's floating selection menus (opened in
+`ReaderSelectionActionModeCallback.onCreateActionMode`, closed in `onDestroyActionMode`; counted,
+since Chromium can open the next menu before it closes the last). A touch that goes down while a
+menu is up is left to the page, as iOS declines `endPan` while text is selected. Tests:
+`ReaderSelectionActionModeCallbackTest.theSelectionMenuReportsWhenItOpensAndCloses`,
+`ReaderEndSwipeContainerTest` (forward swipe taken, back and down not, RTL, no boundary, long press,
+selection up). Not verified on a phone: that Chromium's floating toolbar is always this action mode.
+
+### P3-5: tests that stayed green with the wiring broken. Added.
+
+- Opener key: `ReaderEndNoteKeyTest` (Robolectric, real Readium `Url`/`Link`) checks the key under
+  percent-encoding, a decoded path, a fragment, a query, a leading slash and `..`, and that the
+  transform hides the note only in the keyed chapter. The key is now iOS's
+  (`normalizedResourceKey`: the whole normalized path, not the last path segment; two chapters with
+  one file name in different folders were both matched before).
+- Hide flag: the decision is the tested `ReaderEndState.hidesTrailingEndNotes`. `ReaderScreen` still
+  drops the flag for an injected test opener, so no hosted test asserts the flag reaches the opener.
+- Reopen locator, tab rules (`ReaderEndState.showsTab`), Back (`ReaderEndState.presentedOnScreen`, the
+  `BackHandler`'s `enabled`), the swipe (`dispatchTouchEvent`): tests named above.
+- Still untested: the 44 dp strip, and the reopen end to end (no test hosts Readium's navigator).
+
+### P3-6: setting test teardown. Fixed.
+
+`ReaderCardAtChapterEndsSettingTest` cancels and joins its DataStore scope before deleting the
+folder (LESSONS.md).
+
+### Possible iOS bugs (for the iOS owner)
+
+1. **Forward from a chapter's end card skips unlisted spine items** (P2-1).
+   `kudos-ao3-reader/Features/ReaderReadium/ReaderChapterEndFacts.swift:20-32` (`chapterEnd` takes
+   the next `.chapter` anywhere after the item) with `ReaderEndState.swift:89` (`handle` returns
+   `end.nextSpineIndex`). Scenario: an imported EPUB whose TOC lists `ch5.xhtml` but not
+   `ch5_split_001.xhtml`, card on (default). On the last page of `ch5.xhtml` the tab reads "End of
+   Chapter 5" mid-chapter; swipe, swipe goes to chapter 6, and `ch5_split_001.xhtml` is never shown.
+   Android's fix: a boundary counts only when the next spine item is a listed chapter, and the card
+   goes to `index + 1`.
+2. **Toggling the end-note hide reopens the book by progression** (P2-2).
+   `ReadiumReaderView.swift:2348-2354` (`bookLoadToken` includes `chapterCards && allowsEndCard`),
+   `:2234` (`hideTrailingEndNotes:`), and the reload resume at `:2142-2158`
+   (`locatorForSameFileReload`, `ReadiumBook.swift:667`), which carries no text. Scenarios: turning
+   "Card at chapter ends" off at page 12 of 16 in a chapter with a 4-page end note lands about page
+   15 of 20; with Hide Mature on, a revealed mature work open mid-chapter reopens with the notes
+   shown after every trip to the background, because `MatureContent.swift:372-373` clears reveals
+   there and that flips the token. Android's fix: reopen at a text-bearing locator, and leave reveals
+   out of the hide's key.
+3. **Links, Find results and highlights inside a hidden end note go nowhere** (P3-2, shared).
+   `ReaderChapterEndFacts.swift:98-109` (`display: none`). Scenario: AO3's "(See the end of the
+   chapter for more notes.)" link does nothing with the card on.
+
+### CI
+
+Code commit 1226b1b9: run ids below (filled in after the run).

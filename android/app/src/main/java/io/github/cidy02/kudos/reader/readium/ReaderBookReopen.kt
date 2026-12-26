@@ -36,7 +36,7 @@ internal object ReaderReopenLocator {
  * replaced publication waits while speech holds one; every one left is closed when the reader
  * goes away.
  */
-internal class ReplacedPublications<T : AutoCloseable> {
+internal class ReplacedPublications<T : Any>(private val close: (T) -> Unit) {
     private var current: T? = null
     private val waiting = mutableListOf<T>()
 
@@ -62,6 +62,6 @@ internal class ReplacedPublications<T : AutoCloseable> {
     }
 
     private fun closeQuietly(publication: T) {
-        runCatching { publication.close() }
+        runCatching { close(publication) }
     }
 }

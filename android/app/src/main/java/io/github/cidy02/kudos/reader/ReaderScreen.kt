@@ -304,7 +304,7 @@ private fun ReaderReading(
     // READ-18 fix round 1 (review P3-3): a reopen's replaced publication is closed once nothing reads
     // it, and every one left when the reader goes. Remembered before speech's own disposal below,
     // so it is forgotten after it: speech has stopped by then.
-    val replacedPublications = remember { io.github.cidy02.kudos.reader.readium.ReplacedPublications<org.readium.r2.shared.publication.Publication>() }
+    val replacedPublications = remember { io.github.cidy02.kudos.reader.readium.ReplacedPublications<org.readium.r2.shared.publication.Publication> { it.close() } }
     DisposableEffect(replacedPublications) { onDispose { replacedPublications.closeAll() } }
 
     // Floating chrome visibility state
