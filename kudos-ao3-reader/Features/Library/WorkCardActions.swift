@@ -240,7 +240,7 @@ struct RemoteWorkReaderDestination: View {
                 // the reader destination read AO3's download menu and save EPUB or HTML.
                 let existing = ReadingQueueService.existingWork(for: summary, in: context)
                 let prior: (deletedAt: Date?, scheduledAt: Date?)? = existing.flatMap {
-                    $0.isPendingDeletion ? ($0.deletedAt, $0.permanentDeletionScheduledAt) : nil
+                    $0.isPendingDeletion ? (deletedAt: $0.deletedAt, scheduledAt: $0.permanentDeletionScheduledAt) : nil
                 }
                 let work = try ReadingQueueService.ensureLocalMetadata(
                     for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
@@ -270,6 +270,11 @@ struct RemoteWorkReaderDestination: View {
                 for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
             )
         } catch is CancellationError {
+            // The view's own task ending is silent; a download that stopped by itself
+            // says so, or the skeleton would wait forever.
+            if !Task.isCancelled {
+                failure = "The download stopped before it finished. Try opening the work again."
+            }
             return
         } catch {
             failure = WorkCardActionError.message(for: error)
