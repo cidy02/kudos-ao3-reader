@@ -502,6 +502,23 @@ struct AO3HTMLPhoneBuildTests {
         #expect(!runs.contains { $0.bold && $0.text.contains("bottom") })
     }
 
+    /// Unrun (no Swift toolchain where it was written). AO3's Retry-After can be huge,
+    /// infinite or not a number; no message or queue line may trap converting it.
+    @Test func aHugeOrNonNumericWaitFromAO3NeverTraps() {
+        for wait in [TimeInterval.infinity, -TimeInterval.infinity, .nan, 1e300, 86_401] {
+            let message = AO3Error.rateLimited(retryAfter: wait).errorDescription ?? ""
+            #expect(message.contains("Try again later"))
+        }
+        #expect(AO3Error.waitMinutes(.nan) == nil)
+        #expect(AO3Error.waitMinutes(.infinity) == nil)
+        #expect(AO3Error.waitMinutes(1e300) == nil)
+        #expect(AO3Error.waitMinutes(600) == 10)
+        #expect(AO3Error.rateLimited(retryAfter: 600).errorDescription?.contains("about 10 minutes") == true)
+        let now = Date()
+        #expect(DownloadQueue.holdSubtitle(until: now.addingTimeInterval(1e12), now: now) == "Try again later")
+        #expect(DownloadQueue.holdSubtitle(until: now.addingTimeInterval(30), now: now) == "About a minute")
+    }
+
     /// Unrun (no Swift toolchain where it was written).
     @Test func aLongParagraphWithLineBreaksSplitsAtItsLineBreaks() {
         let line = String(repeating: "word ", count: 400)

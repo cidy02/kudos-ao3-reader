@@ -47,9 +47,17 @@ enum AO3HTMLLibraryStore {
 
     enum InstallError: LocalizedError, Equatable {
         case noReadableChapters
+        /// Writing the file failed (a full disk, say). The system's own error names
+        /// file paths, which the reader should never see.
+        case couldNotSave
 
         var errorDescription: String? {
-            "AO3's download had no chapter text this app can show, so nothing was saved."
+            switch self {
+            case .noReadableChapters:
+                "AO3's download had no chapter text this app can show, so nothing was saved."
+            case .couldNotSave:
+                "The copy couldn't be saved on this device. Check that there's free space, then try again."
+            }
         }
     }
 
@@ -113,10 +121,10 @@ enum AO3HTMLLibraryStore {
     /// Sanitises and atomically installs `data` as this work's copy. The sanitiser
     /// and the readable-chapter check run off the main actor. A download with no
     /// readable chapter writes nothing and keeps any earlier copy.
-    /// Returns how many chapters the new copy holds.
+    /// Returns how many chapters the new copy holds. `seedingFromChapters`: how many
+    /// chapters the EPUB whose place seeds the copy had, when that differs from the
+    /// copy's (an Update that brings new chapters).
     @discardableResult
-    /// `seedingFromChapters`: how many chapters the EPUB whose place seeds the copy
-    /// had, when that differs from the copy's (an Update that brings new chapters).
     static func install(
         _ data: Data, updatedAt: Int64, for work: SavedWork, seedingFromChapters: Int? = nil
     ) async throws -> Int {
@@ -125,12 +133,22 @@ enum AO3HTMLLibraryStore {
         let destination = htmlURL(for: work)
         let sibling = work.fileURL
         let hadCopy = FileManager.default.fileExists(atPath: destination.path)
-        let outcome = try await Task.detached(priority: .userInitiated) {
-            try AO3HTMLDownloadCommit.commit(
-                rawHTMLData: data, destinationURL: destination, updatedAt: updatedAt, attributeSibling: sibling,
-                computesDigest: false
-            )
-        }.value
+        let outcome: AO3HTMLDownloadCommit.CommitOutcome
+        do {
+            outcome = try await Task.detached(priority: .userInitiated) {
+                try AO3HTMLDownloadCommit.commit(
+                    rawHTMLData: data, destinationURL: destination, updatedAt: updatedAt, attributeSibling: sibling,
+                    computesDigest: false
+                )
+            }.value
+        } catch let error as CocoaError {
+            // A file error's own text names paths, which the reader should never see.
+            Log.library.error("HTML copy write failed: \(error.localizedDescription, privacy: .private)")
+            throw InstallError.couldNotSave
+        } catch let error as POSIXError {
+            Log.library.error("HTML copy write failed: \(error.localizedDescription, privacy: .private)")
+            throw InstallError.couldNotSave
+        }
         guard case let .committed(file) = outcome else { throw InstallError.noReadableChapters }
         setIndexed(workUUID, true)
         // A fresh copy starts at the beginning. Replacing an earlier copy keeps its place,

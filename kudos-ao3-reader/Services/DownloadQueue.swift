@@ -200,12 +200,9 @@ final class DownloadQueue {
             return "\(item.title) · paced for AO3"
         }
         if current == nil, let holdingUntil {
-            let minutes = max(1, Int((holdingUntil.timeIntervalSinceNow / 60).rounded(.up)))
             return Feedback(
                 title: "Waiting for AO3",
-                // A clock time, which stays right while nothing redraws.
-                subtitle: minutes <= 1 ? "About a minute"
-                    : "Until \(holdingUntil.formatted(date: .omitted, time: .shortened))",
+                subtitle: Self.holdSubtitle(until: holdingUntil),
                 finishedCount: finished,
                 totalCount: visible.count,
                 hasVisibleTransfer: false
@@ -218,6 +215,15 @@ final class DownloadQueue {
             totalCount: visible.count,
             hasVisibleTransfer: current != nil
         )
+    }
+
+    /// The wait's line: a clock time, which stays right while nothing redraws. No Int
+    /// conversion, so a huge or infinite wait from AO3 can't trap.
+    nonisolated static func holdSubtitle(until: Date, now: Date = Date()) -> String {
+        let remaining = until.timeIntervalSince(now)
+        guard remaining.isFinite, remaining <= 86_400 else { return "Try again later" }
+        return remaining <= 60 ? "About a minute"
+            : "Until \(until.formatted(date: .omitted, time: .shortened))"
     }
 
     func accessoryProgress(for feedback: Feedback) -> AccessoryProgress {

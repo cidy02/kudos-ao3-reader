@@ -1289,11 +1289,22 @@ nonisolated enum AO3Error: LocalizedError, Sendable, Equatable {
         }
     }
 
+    /// Whole minutes of a wait AO3 asked for, or nil when it is not a number or longer
+    /// than a day (an Int conversion of a huge or infinite value would trap).
+    static func waitMinutes(_ seconds: TimeInterval) -> Int? {
+        guard seconds.isFinite, seconds >= 0, seconds <= 86_400 else { return nil }
+        return max(1, Int((seconds / 60).rounded(.up)))
+    }
+
     var errorDescription: String? {
         switch self {
         case let .rateLimited(retryAfter):
-            if let retryAfter, retryAfter > 90 {
-                "AO3 asked the app to slow down. Try again in about \(Int((retryAfter / 60).rounded(.up))) minutes."
+            if let retryAfter, retryAfter > 90 || !retryAfter.isFinite {
+                if let minutes = Self.waitMinutes(retryAfter) {
+                    "AO3 asked the app to slow down. Try again in about \(minutes) minutes."
+                } else {
+                    "AO3 asked the app to slow down. Try again later."
+                }
             } else {
                 "AO3 is rate-limiting requests. Wait a minute and try again."
             }
