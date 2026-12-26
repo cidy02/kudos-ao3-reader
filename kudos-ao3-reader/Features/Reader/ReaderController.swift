@@ -56,6 +56,9 @@ final class ReaderController: NSObject {
     /// in every message; `ReaderBridgeMessage.parse` drops mismatches so a late
     /// callback from an old chapter's document can't overwrite current state.
     private var generation = 0
+    /// The navigation the latest `load()` started. A cancel of any other one means a newer load
+    /// replaced it; a cancel of this one (its own policy check refused it) is a failure.
+    @ObservationIgnored private(set) var loadNavigation: WKNavigation?
     private var css = ""
     private var mode: ReadingMode = .scroll
     private var columns = 1
@@ -100,7 +103,7 @@ final class ReaderController: NSObject {
         publicationRoot = readAccess
         page = 1
         pageTotal = 1
-        webView.loadFileURL(url, allowingReadAccessTo: readAccess)
+        loadNavigation = webView.loadFileURL(url, allowingReadAccessTo: readAccess)
     }
 
     func nextPage() {
@@ -181,14 +184,19 @@ extension ReaderController: WKNavigationDelegate {
         webView.evaluateJavaScript("true") { [weak self] _, _ in self?.hasLaidOutPage = true }
     }
 
-    /// A chapter that cannot load must not leave the skeleton up for good. A load that was only
-    /// cancelled or replaced by the next one is no failure: that next load lifts it.
-    func webView(_: WKWebView, didFail _: WKNavigation!, withError error: Error) {
-        if !Self.isInterruptedLoad(error) { hasLaidOutPage = true }
+    /// A chapter that cannot load must not leave the skeleton up for good. A load that a newer
+    /// `load()` cancelled is no failure: that next load lifts it. The latest load's own cancel
+    /// (WebKit reports a refused policy as 102 too) is, since no other load will come.
+    func webView(_: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if !isReplacedLoad(navigation, error) { hasLaidOutPage = true }
     }
 
-    func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
-        if !Self.isInterruptedLoad(error) { hasLaidOutPage = true }
+    func webView(_: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if !isReplacedLoad(navigation, error) { hasLaidOutPage = true }
+    }
+
+    private func isReplacedLoad(_ navigation: WKNavigation?, _ error: Error) -> Bool {
+        Self.isInterruptedLoad(error) && navigation !== loadNavigation
     }
 
     /// NSURLErrorCancelled, or WebKit's 102 "frame load interrupted".

@@ -120,10 +120,12 @@ struct KudosHeartTests {
         #expect(saves == 0)
     }
 
-    /// A failed kudos stops saying so after a while, but that never ends the retry that replaced it.
+    /// A failed kudos stops saying so after a while, but its timer never ends the retry that
+    /// replaced it: the retry fails before the first deadline, so only the entry's id tells them apart.
     @Test func aFailureClearsItselfButNotTheRetryAfterIt() async {
+        let lifetime = Duration.milliseconds(400), clock = ContinuousClock()
         let auth = await signedInAuth()
-        let write = HeldWrite(), ledger = KudosLedger(failureLifetime: .milliseconds(50))
+        let write = HeldWrite(), ledger = KudosLedger(failureLifetime: lifetime)
         let model = model(write, ledger)
         func phase() -> KudosPhase { model.kudosPhase(workID: 42, auth: auth, saved: false) }
         func fail(_ count: Int) async {
@@ -134,14 +136,23 @@ struct KudosHeartTests {
 
         model.giveKudos(workID: 42, auth: auth)
         await fail(1)
+        // The first timer started by now (give or take a turn of the main actor).
+        let firstDue = clock.now + lifetime
         #expect(phase().failureMessage != nil)
         model.giveKudos(workID: 42, auth: auth)
-        try? await Task.sleep(for: .milliseconds(200))
         #expect(phase() == .pending)
-
+        try? await Task.sleep(for: .milliseconds(250))
+        // The second timer starts only after this.
+        let secondDue = clock.now + lifetime
         await fail(2)
         #expect(phase().failureMessage != nil)
-        for _ in 0 ..< 200 where phase() != .notGiven { try? await Task.sleep(for: .milliseconds(10)) }
+
+        try? await Task.sleep(until: firstDue + .milliseconds(100), clock: clock)
+        // A slow run that overslept past the second deadline can't tell; it skips this check.
+        if clock.now < secondDue {
+            #expect(phase().failureMessage != nil)
+        }
+        for _ in 0 ..< 300 where phase() != .notGiven { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(phase() == .notGiven)
     }
 
