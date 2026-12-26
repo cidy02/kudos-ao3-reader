@@ -1,0 +1,28 @@
+name: Speed results
+
+# Prints the results of an earlier speed run (its number is in Scripts/speed/show.txt) into this run's log.
+permissions:
+  contents: read
+  actions: read
+
+on:
+  push:
+    branches:
+      - 'claude/rd-speed-harness'
+    paths:
+      - 'Scripts/speed/show.txt'
+
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: echo "run=$(grep -E '^[0-9]+$' Scripts/speed/show.txt | head -1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: results
+          run-id: ${{ steps.read.outputs.run }}
+          github-token: ${{ github.token }}
+      - run: python3 -m pip install --quiet pillow && python3 Scripts/speed/pack.py results
