@@ -112,6 +112,7 @@ struct ScopedRemovalBulkActionBar: View {
                 Text("Actions")
                     .font(.subheadline.weight(.medium))
             }
+            .minimumHitTarget()
             .disabled(works.isEmpty)
         }
 

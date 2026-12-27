@@ -28,6 +28,7 @@ struct WorkBulkActionBar: View {
             Text("Actions")
                 .font(.subheadline.weight(.medium))
         }
+        .minimumHitTarget()
         .disabled(LibraryWorkSwipePrivacy.actionableWorks(selectedWorks, gate: gate, hideMature: hideMature).isEmpty)
         Spacer()
         Button(action: onDone) {
