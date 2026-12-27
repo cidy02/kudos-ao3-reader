@@ -75,6 +75,17 @@ jobs:
           xcrun xcresulttool get test-results summary --path out/tests.xcresult --format json > out/summary.json
           jq '{result, totalTestCount, passedTests, failedTests, skippedTests}' out/summary.json
           jq -r '.testFailures[]? | "FAILED \(.testName): \(.failureText)"' out/summary.json | head -120
+          # Once more, only the tests that failed: one that passes now depends on this Mac's speed.
+          again=(); while IFS= read -r t; do [ -n "$t" ] && again+=("-only-testing:KudosTests/$t"); done \
+            < <(jq -r '.testFailures[]?.testIdentifierString' out/summary.json | sort -u | head -40)
+          if [ ${#again[@]} -gt 0 ]; then
+            xcodebuild test-without-building -project AO3_App_OpenSource.xcodeproj -scheme AO3_App_OpenSource \
+              -destination "id=$udid" -derivedDataPath "$RUNNER_TEMP/derived" -parallel-testing-enabled NO \
+              "${again[@]}" CODE_SIGNING_ALLOWED=NO -resultBundlePath out/again.xcresult > out/again.log 2>&1 || true
+            xcrun xcresulttool get test-results summary --path out/again.xcresult --format json > out/again.json
+            echo "Second try:"; jq '{result, totalTestCount, passedTests, failedTests}' out/again.json
+            jq -r '.testFailures[]? | "FAILED AGAIN \(.testIdentifierString): \(.failureText)"' out/again.json | cut -c1-600
+          fi
           [ "$(jq -r .failedTests out/summary.json)" = 0 ] && [ "$(jq -r .totalTestCount out/summary.json)" -gt 0 ]
       - if: always()
         uses: actions/upload-artifact@v4
@@ -100,6 +111,7 @@ jobs:
           swiftlint lint kudos-ao3-reader --baseline .swiftlint-baseline.json --quiet > out/lint.txt || true
           grep "error:" out/lint.txt || echo "no new lint errors"
           swiftlint lint kudos-ao3-reader --write-baseline out/swiftlint-baseline.json --quiet > /dev/null || true
+          echo "BASELINE-START"; gzip -9 -c out/swiftlint-baseline.json | base64 -b 4000; echo "BASELINE-END"
       - uses: actions/cache@v4
         id: mupdf
         with:
