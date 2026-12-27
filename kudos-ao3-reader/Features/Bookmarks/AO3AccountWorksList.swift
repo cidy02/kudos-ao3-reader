@@ -147,6 +147,7 @@ struct AO3AccountWorksList: View {
     @State private var currentPage = 1
     @State private var totalPages = 1
     @State private var phase: Phase = .idle
+    @State private var pacingWait = AO3PacingWaitToken()
     @State private var loadToken = 0
     @State private var showLogin = false
     /// Spec 1p's "X New" badge. Loaded once per appearance rather than read from
@@ -221,9 +222,9 @@ struct AO3AccountWorksList: View {
     /// generation cancels it from `clearLoadedAccount`, and a new page replaces it.
     @State private var subscriptionEnrichment: Task<Void, Never>?
 
-    private enum Phase: Equatable {
-        case idle, loading, loaded, failed(String)
-    }
+    private typealias Phase = AccountWorksLoadPhase
+
+    private var keepsEmptyScreen: Bool { kind == .subscriptions }
 
     /// The loaded page narrowed by the active refine filters. Subscriptions judges
     /// each row on its work-page summary once fetched, and keeps a row nothing is
@@ -498,35 +499,74 @@ struct AO3AccountWorksList: View {
 
     @ViewBuilder
     private var signedInContent: some View {
-        switch phase {
-        // Subscriptions keeps its screen: Series and Authors are its own pills.
-        case .loaded where works.isEmpty && kind != .subscriptions:
-            headedState {
-                ContentUnavailableView {
-                    Label(kind.emptyTitle, systemImage: kind.emptySymbol)
-                } description: {
-                    Text(kind.emptyMessage)
-                }
+        // The first page fades in. A page already loaded stays, including while
+        // the next one is asked for: the pager says it is busy.
+        LoadingHandoff(
+            phase: AccountWorksLoading.handoffPhase(
+                phase, hasWorks: !works.isEmpty, keepsEmptyScreen: keepsEmptyScreen
+            ),
+            sectionName: kind.title,
+            layout: .list,
+            waitingOnAO3: pacingWait.isWaiting,
+            countKey: AccountWorksLoading.countKey(kind),
+            rowCount: works.count,
+            refreshWaiting: { pacingWait.refresh() },
+            skeleton: { accountWorksSkeleton },
+            content: { worksKeepingRows },
+            failure: { accountWorksFailure },
+            empty: { accountWorksEmpty }
+        )
+    }
+
+    private var accountWorksSkeleton: some View {
+        List {
+            SkeletonRows(rowHeight: AccountWorksLoading.rowHeight) { _ in
+                AO3WorkRowSkeleton()
             }
+            .skeletonListRows()
+        }
+        .cardList()
+    }
 
-        case let .failed(message):
-            headedState {
-                ContentUnavailableView {
-                    Label("Couldn't load your list", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(message)
-                } actions: {
-                    Button("Try Again") { Task { await load(page: currentPage) } }
-                }
+    /// Subscriptions keeps its screen when the page is empty: Series and Authors
+    /// are its own pills. Every other list fades into this.
+    private var accountWorksEmpty: some View {
+        headedState {
+            ContentUnavailableView {
+                Label(kind.emptyTitle, systemImage: kind.emptySymbol)
+            } description: {
+                Text(kind.emptyMessage)
             }
+        }
+    }
 
-        case .loading where works.isEmpty:
-            // First page of this AO3 list — show the work-row shape (same skeleton as
-            // Search/Browse) instead of a centered spinner.
-            AO3WorkRowSkeletonList()
+    private var accountWorksFailure: some View {
+        headedState {
+            ContentUnavailableView {
+                Label("Couldn't load your list", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(failureMessage)
+            } actions: {
+                Button("Try Again") { Task { await load(page: currentPage) } }
+            }
+        }
+    }
 
-        default:
-            worksList
+    private var failureMessage: String {
+        if case let .failed(message) = phase { return message }
+        return ""
+    }
+
+    /// Rows stay up through a refresh. A failed one is a notice, not a new page.
+    private var worksKeepingRows: some View {
+        worksList.safeAreaInset(edge: .top, spacing: 0) {
+            if let message = AccountWorksLoading.refreshFailure(phase, hasWorks: !works.isEmpty) {
+                RefreshFailedNotice(message: message) {
+                    Task { await load(page: currentPage) }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
         }
     }
 
@@ -733,9 +773,7 @@ struct AO3AccountWorksList: View {
             }
         }
         .overlay {
-            if phase == .loading {
-                ProgressView().controlSize(.large).accentFill()
-            } else if visibleWorks.isEmpty, !works.isEmpty {
+            if visibleWorks.isEmpty, !works.isEmpty {
                 // Everything on the page was filtered out by the refine facets.
                 ContentUnavailableView {
                     Label("No matching works", systemImage: "line.3.horizontal.decrease.circle")
@@ -1257,41 +1295,34 @@ extension AO3AccountWorksList {
         }
         phase = .loading
         do {
-            let request = try auth.authenticatedRequest(for: url)
-            // 1q: a bookmark row is the work plus a note, tags, a privacy flag,
-            // and a date. `AO3SearchPage` has nowhere to put those, and a second
-            // fetch of the same URL would spend another paced request to recover
-            // them. One `accountBookmarksPage` feeds both the work list and
-            // `bookmarkDetails`. Subscriptions does the same with the unsubscribe
-            // form already on the index. Every other kind still goes through `fetch`.
-            let result: AO3SearchPage
-            let details: [Int: AO3AuthorBookmark]
-            let paths: [Int: String]
-            if kind == .bookmarks {
-                let parsed = try await AO3Client.shared.accountBookmarksPage(for: request, page: page)
-                result = AO3SearchPage(
-                    works: parsed.bookmarks.map(\.work),
-                    currentPage: parsed.currentPage,
-                    totalPages: parsed.totalPages
-                )
-                details = Dictionary(
-                    parsed.bookmarks.map { ($0.work.id, $0) },
-                    uniquingKeysWith: { first, _ in first }
-                )
-                paths = [:]
-            } else if kind == .subscriptions {
-                // The unsubscribe action is the `<dd><form>` beside each work.
-                // `AO3SearchPage` has nowhere to put it. One `subscriptionsIndex`
-                // feeds both the work list and `unsubscribePaths`.
-                let parsed = try await AO3Client.shared.subscriptionsIndex(for: request, page: page)
-                result = parsed.page
-                details = [:]
-                paths = parsed.unsubscribePaths
-            } else {
-                result = try await kind.fetch(for: request, page: page)
-                details = [:]
-                paths = [:]
+            // One scope for the request this screen is waiting on, so "Waiting on
+            // AO3…" is this page and not some other fetch.
+            let loaded = try await pacingWait.scoped { () async throws -> (
+                AO3SearchPage, [Int: AO3AuthorBookmark], [Int: String]
+            ) in
+                let request = try auth.authenticatedRequest(for: url)
+                if kind == .bookmarks {
+                    // 1q: a bookmark row is the work plus a note, tags, a privacy
+                    // flag, and a date. One `accountBookmarksPage` feeds both.
+                    let parsed = try await AO3Client.shared.accountBookmarksPage(for: request, page: page)
+                    return (
+                        AO3SearchPage(
+                            works: parsed.bookmarks.map(\.work),
+                            currentPage: parsed.currentPage,
+                            totalPages: parsed.totalPages
+                        ),
+                        Dictionary(parsed.bookmarks.map { ($0.work.id, $0) }, uniquingKeysWith: { first, _ in first }),
+                        [:]
+                    )
+                }
+                if kind == .subscriptions {
+                    // The unsubscribe action is the `<dd><form>` beside each work.
+                    let parsed = try await AO3Client.shared.subscriptionsIndex(for: request, page: page)
+                    return (parsed.page, [:], parsed.unsubscribePaths)
+                }
+                return (try await kind.fetch(for: request, page: page), [:], [:])
             }
+            let (result, details, paths) = loaded
             guard auth.sessionGeneration == expectedSessionGeneration, token == loadToken else { return }
             works = result.works
             readingEntries = Dictionary(
