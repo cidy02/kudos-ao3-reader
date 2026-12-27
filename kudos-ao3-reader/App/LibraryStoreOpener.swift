@@ -133,12 +133,15 @@ nonisolated enum LibraryStoreOpener {
     }
 
     /// The window contents for `outcome`. The two closed screens are not given
-    /// a container, so they cannot read or write the library.
+    /// a container, so they cannot read or write the library. `heldURLs` is what the
+    /// window got before the library was open.
     @MainActor @ViewBuilder
-    static func root(_ outcome: LibraryStoreOpenOutcome, retry: @escaping () -> Void = {}) -> some View {
+    static func root(
+        _ outcome: LibraryStoreOpenOutcome, heldURLs: [URL] = [], retry: @escaping () -> Void = {}
+    ) -> some View {
         switch outcome {
         case .opened(let container):
-            ContentView()
+            ContentView(heldURLs: heldURLs)
                 .modelContainer(container)
         case .newerVersion:
             LibraryNewerVersionScreen()

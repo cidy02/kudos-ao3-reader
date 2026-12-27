@@ -1102,6 +1102,44 @@ extension LibraryStoreOpenerTests {
         #expect(opens.withLock { $0 } == 2)
     }
 
+    /// Two windows open the same library. The file one of them got before is asked
+    /// about there and nowhere else. A file, because opening a link contacts AO3.
+    @Test func aHeldURLOpensOnlyInTheWindowThatGotIt() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("Held.txt")
+        try Data("A held file".utf8).write(to: file)
+        let suite = "LibraryStoreOpenerTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "hasCompletedOnboarding")
+        defaults.set(true, forKey: FolderSyncOnboardingState.permanentlyDismissedKey)
+        let changelogKey = "lastSeenChangelogVersion"
+        let previousChangelog = UserDefaults.standard.object(forKey: changelogKey)
+        Changelog.markSeen()
+        defer { UserDefaults.standard.set(previousChangelog, forKey: changelogKey) }
+        let release = DispatchSemaphore(value: 0)
+        let launch = LibraryLaunch {
+            _ = release.wait(timeout: .now() + 20)
+            return MyApp.openLaunchStore(inMemory: true)
+        }
+        let opening = launch.start()
+        // The window that got the file is shown last, so the other has every chance to take it.
+        let other = try SweepWindow(root: AnyView(LibraryWindow(launch: launch).defaultAppStorage(defaults)))
+        defer { other.close() }
+        let receiver = try SweepWindow(
+            root: AnyView(LibraryWindow(launch: launch, heldURLs: [file]).defaultAppStorage(defaults))
+        )
+        defer { receiver.close() }
+        release.signal()
+        #expect(await opening.value.container != nil)
+        let asked = try await receiver.read(until: "Confirm Import", attempts: 40, minimumSheetDepth: 1)
+        #expect(asked.contains("Confirm Import"))
+        let quiet = try await other.read(attempts: 5)
+        #expect(quiet.sheetDepth == 0)
+        #expect(!quiet.contains("Confirm Import"))
+    }
+
     /// The window `MyApp` shows for each closed outcome, and a press on Try Again.
     @Test func onlyTheNotOpenedScreenOffersToTryAgain() async throws {
         var retries = 0

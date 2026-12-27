@@ -1,25 +1,5 @@
-import os
 import SwiftData
 import SwiftUI
-
-/// A file or link that arrived while the library was still opening. `ContentView`
-/// is not in the window yet, so its `onOpenURL` cannot see it. Held here and
-/// drained once that view exists.
-enum LaunchIncomingURL {
-    private static let held = OSAllocatedUnfairLock(initialState: [URL]())
-
-    static func hold(_ url: URL) {
-        held.withLock { $0.append(url) }
-    }
-
-    static func drain() -> [URL] {
-        held.withLock { urls in
-            let copy = urls
-            urls.removeAll()
-            return copy
-        }
-    }
-}
 
 /// The one open of a library, off the main thread. Every window shows `outcome`; the
 /// background sync waits for it. The app has `shared`; a test makes its own.
@@ -62,13 +42,27 @@ enum LaunchIncomingURL {
 /// One window. It keeps no copy of what `launch` found, so no window can be behind.
 struct LibraryWindow: View {
     let launch: LibraryLaunch
+    /// Files and links this window got before the library was open. `ContentView`,
+    /// which opens them, is not there yet. No other window sees them.
+    @State private var heldURLs: [URL]
+
+    init(launch: LibraryLaunch, heldURLs: [URL] = []) {
+        self.launch = launch
+        _heldURLs = State(initialValue: heldURLs)
+    }
 
     var body: some View {
-        if let outcome = launch.outcome {
-            LibraryStoreOpener.root(outcome, retry: { launch.start(retrying: true) })
+        if let outcome = launch.outcome, outcome.container != nil {
+            LibraryStoreOpener.root(outcome, heldURLs: heldURLs)
         } else {
-            LibraryOpeningScreen()
-                .onOpenURL { LaunchIncomingURL.hold($0) }
+            Group {
+                if let outcome = launch.outcome {
+                    LibraryStoreOpener.root(outcome, retry: { launch.start(retrying: true) })
+                } else {
+                    LibraryOpeningScreen()
+                }
+            }
+            .onOpenURL { heldURLs.append($0) }
         }
     }
 }

@@ -74,9 +74,13 @@ struct ContentView: View {
     @State private var bugReportScreenshot: UIImage?
     #endif
 
-    init(externalImport: ExternalFileImport? = nil, auth: AO3AuthService? = nil) {
+    /// What this window got before the library was open, until `.task` opens it.
+    @State private var heldURLs: [URL]
+
+    init(externalImport: ExternalFileImport? = nil, auth: AO3AuthService? = nil, heldURLs: [URL] = []) {
         _externalImport = State(initialValue: externalImport ?? ExternalFileImport())
         _auth = State(initialValue: auth ?? AO3AuthService())
+        _heldURLs = State(initialValue: heldURLs)
     }
 
     /// A file or link opened while the library was still opening, or once it is.
@@ -198,9 +202,9 @@ struct ContentView: View {
             // don't re-render the whole TabView (which was hitching Liquid Glass).
             .background { FolderSyncObserver() }
             .task {
-                for url in LaunchIncomingURL.drain() {
-                    openIncomingURL(url)
-                }
+                let held = heldURLs
+                heldURLs = []
+                held.forEach(openIncomingURL)
                 if !didRestoreStoredTab {
                     didRestoreStoredTab = true
                     router.restoreSelection(from: storedTab)
