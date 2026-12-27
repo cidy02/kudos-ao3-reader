@@ -468,7 +468,7 @@ struct HTMLReaderView: View {
             if work.hasEPUB, FileManager.default.fileExists(atPath: work.fileURL.path) {
                 AO3HTMLLibraryStore.setOpensHTML(false, forWorkID: work.id)
                 AO3HTMLLibraryActivity.shared.noteChange()
-                toastCenter?.showNotice("AO3 sent an EPUB this time, so Read opens that copy now.")
+                toastCenter?.showNotice("AO3 sent an EPUB this time. Close the reader and tap Read to open it.")
             }
             return
         }
