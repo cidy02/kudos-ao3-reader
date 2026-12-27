@@ -8,10 +8,13 @@ import SwiftUI
 /// over a bar-less page) and the navigation bar is left alone.
 struct ScrollAwayTopChrome: ViewModifier {
     var external: Binding<Bool>?
+    /// Compact search results keep the bar: it is the only title. A value, so
+    /// turning it on does not swap this modifier out from under the list.
+    var suppressed: Bool = false
     @State private var own = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var isHidden: Bool { external?.wrappedValue ?? own }
+    private var isHidden: Bool { !suppressed && (external?.wrappedValue ?? own) }
 
     func body(content: Content) -> some View {
         #if os(iOS)
@@ -64,7 +67,7 @@ struct ScrollAwayTopChrome: ViewModifier {
 
 extension View {
     /// For a tab's root scroll view (see `ScrollAwayTopChrome`).
-    func scrollAwayTopChrome(isHidden: Binding<Bool>? = nil) -> some View {
-        modifier(ScrollAwayTopChrome(external: isHidden))
+    func scrollAwayTopChrome(isHidden: Binding<Bool>? = nil, suppressed: Bool = false) -> some View {
+        modifier(ScrollAwayTopChrome(external: isHidden, suppressed: suppressed))
     }
 }

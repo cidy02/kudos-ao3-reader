@@ -79,9 +79,15 @@ extension SearchView {
                         uprightSkeletonGrid(columns: twoColumns)
                     }
                 } else if phase == .loaded && results.isEmpty && hasLibrarySections {
+                    if compactAO3SectionTitle != nil {
+                        compactAO3Heading
+                    }
                     ContentUnavailableView.search(text: filters.query)
                         .padding(.horizontal, SubjectMetrics.gutter)
                 } else if case let .failed(message) = phase, hasLibrarySections {
+                    if compactAO3SectionTitle != nil {
+                        compactAO3Heading
+                    }
                     ContentUnavailableView {
                         Label("Search failed", systemImage: "exclamationmark.triangle")
                     } description: {
@@ -189,6 +195,9 @@ extension SearchView {
 
     @ViewBuilder
     private func uprightAO3Sections(columns: [GridItem]) -> some View {
+        if compactAO3SectionTitle != nil {
+            compactAO3Heading
+        }
         if rankTop100.showsStatusLine {
             RankTop100ProgressCard(controller: rankTop100, totalPages: totalPages)
                 .padding(.horizontal, SubjectMetrics.gutter)

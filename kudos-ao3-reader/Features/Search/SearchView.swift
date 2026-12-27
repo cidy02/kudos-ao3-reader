@@ -262,15 +262,17 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                         .ignoresSafeArea()
                 )
                 .searchScrollAwayChrome(keepsBar: showsCompactResultsChrome)
-                .searchResultsTopBar(isShown: showsCompactResultsChrome) {
-                    SearchResultsControlRow(
-                        sort: resultsSort,
-                        sortOptions: SearchSortByView.displayedColumns(allowsRelevanceSort: true),
-                        chips: resultFilterChips,
-                        showsClear: showsClearFilters,
-                        onOpenFilters: openResultsFilters,
-                        onClear: clearAllFilters
-                    )
+                .searchResultsTopBar {
+                    if showsCompactResultsChrome {
+                        SearchResultsControlRow(
+                            sort: resultsSort,
+                            sortOptions: SearchSortByView.displayedColumns(allowsRelevanceSort: true),
+                            chips: resultFilterChips,
+                            showsClear: showsClearFilters,
+                            onOpenFilters: openResultsFilters,
+                            onClear: clearFiltersKeepingSubject
+                        )
+                    }
                 }
                 .task { await FandomCatalog.shared.warmCache() }
                 #if DEBUG
@@ -330,6 +332,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 .navigationDestination(for: WorkCollection.self) { collection in
                     CollectionDetailView(collection: collection)
                 }
+                #if DEBUG
+                .navigationDestination(for: SearchResultsPathProbe.self) { _ in Color.clear }
+                #endif
                 .ao3AuthorNavigation(path: $path, tab: .search)
                 .toolbar {
                     if bulkSelection.isSelecting {
@@ -403,10 +408,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                             // hidden while the Duo's Filters pane is already open.
                             isFiltersDocked && showsDockedFilters
                                 ? nil
-                                : AnyView(FilterButton(filtersActive: filters.hasActiveFilters,
+                                : AnyView(FilterButton(filtersActive: resultsFilterButtonIsActive,
                                                        showingFilters: filterPanelPresented,
                                                        onClearFilters: clearAllFilters,
-                                                       badgeCount: SearchFilterBadge.count(for: filters))),
+                                                       badgeCount: resultsFilterBadgeCount)),
                             (!results.isEmpty && (phase == .loaded || phase == .loading))
                                 ? AnyView(WorkListMoreMenu {
                                     // Insights is its own group, then Save Search (compact only —
@@ -420,7 +425,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                                         Divider()
                                     }
                                     if let saveSearchMenuTitle {
-                                        Button(saveSearchMenuTitle, action: presentResultsSaveDialog)
+                                        Button(action: presentResultsSaveDialog) {
+                                            Label(saveSearchMenuTitle, systemImage: "bookmark")
+                                        }
                                         Divider()
                                     }
                                     if hideMature {
@@ -592,6 +599,13 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                             // card insets on top of them pushed it 26pt right of the cards.
                             .pageBodyRow(top: 8, gutter: 0)
                     }
+                } else if phase == .loading && hasLibrarySections && showsCompactResultsChrome {
+                    Section {
+                        ForEach(0 ..< 5, id: \.self) { _ in AO3WorkRowSkeleton() }
+                            .cardRow(chrome: .plain)
+                    } header: {
+                        compactAO3Heading
+                    }
                 } else if phase == .loading && hasLibrarySections {
                     Section("On AO3") {
                         ForEach(0 ..< 5, id: \.self) { _ in AO3WorkRowSkeleton() }
@@ -610,6 +624,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     Section {
                         ContentUnavailableView.search(text: filters.query)
                             .bareListRow()
+                    } header: {
+                        compactAO3Heading
                     }
                 } else if case let .failed(message) = phase, hasLibrarySections {
                     Section {
@@ -621,8 +637,18 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                             Button("Try Again", action: retryFailedLoad)
                         }
                         .bareListRow()
+                    } header: {
+                        compactAO3Heading
                     }
                 } else {
+                    if compactAO3SectionTitle != nil {
+                        Section {
+                            EmptyView()
+                        } header: {
+                            compactAO3Heading
+                        }
+                    }
+
                     if rankTop100.showsStatusLine {
                         Section {
                             RankTop100ProgressCard(
@@ -1139,12 +1165,21 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         facets = AO3SearchFacets()
     }
 
-    /// Resets every filter (keeping the query) and refreshes — shared by the
-    /// long-press confirmation and mirroring the sidebar's "Reset Filters".
+    /// Resets every filter (keeping the query) and refreshes — the long-press
+    /// on Filters, mirroring the sidebar's "Reset Filters".
     func clearAllFilters() {
+        applyCleared(AO3SearchFilters(query: filters.query))
+    }
+
+    /// The pinned row's Clear: keeps what the title names.
+    func clearFiltersKeepingSubject() {
+        applyCleared(SearchResultsChrome.clearedFilters(keepingSubjectOf: filters))
+    }
+
+    private func applyCleared(_ next: AO3SearchFilters) {
         filterHistory.removeAll()
         isLibraryExpanded = false
-        filters = SearchResultsChrome.clearedFilters(keepingQueryOf: filters)
+        filters = next
         dockedDraftFilters = filters
         if filters.isSearchable {
             runSearch()
@@ -1158,13 +1193,12 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     var showsAO3Results: Bool { phase != .idle }
 
-    /// Phone results at the Search root. Docked Duo filters and a pushed work keep
-    /// the in-list heading, and the tab bar comes back with them.
+    /// Phone results, including while a work is pushed on top. Docked Duo filters
+    /// keep the in-list heading. The tab bar is the part that comes back on a push.
     var showsCompactResultsChrome: Bool {
         SearchResultsChrome.usesCompactTop(
             isPhone: SearchResultsChrome.isPhone,
             isFiltersDocked: isFiltersDocked,
-            pathIsEmpty: path.isEmpty,
             showsAO3Results: showsAO3Results
         )
     }
@@ -1172,6 +1206,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     var hidesSearchTabBar: Bool {
         SearchResultsChrome.hidesTabBar(
             showsCompactResults: showsCompactResultsChrome,
+            pathIsEmpty: path.isEmpty,
             isSelectingLocal: isSelectingLocal,
             isSelectingRemote: bulkSelection.isSelecting
         )
@@ -1184,6 +1219,36 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     var showsClearFilters: Bool {
         SearchResultsChrome.showsClear(filters)
     }
+
+    var resultsFilterBadgeCount: Int {
+        SearchFilterBadge.count(for: filters)
+    }
+
+    var resultsFilterButtonIsActive: Bool {
+        SearchResultsChrome.filterButtonIsActive(count: resultsFilterBadgeCount)
+    }
+
+    var compactAO3SectionTitle: String? {
+        SearchResultsChrome.ao3SectionTitle(hasLibrarySections: hasLibrarySections)
+    }
+
+    @ViewBuilder
+    var compactAO3Heading: some View {
+        if let title = compactAO3SectionTitle {
+            combinedHeader(title)
+        }
+    }
+
+    #if DEBUG
+    /// A hosted test pushes and pops this so the results list stays mounted.
+    func probeResultsPath() {
+        if path.isEmpty {
+            path.append(SearchResultsPathProbe())
+        } else {
+            path = NavigationPath()
+        }
+    }
+    #endif
 
     var insightsMenuTitle: String? {
         SearchResultsChrome.insightsTitle(hasFacets: !facets.isEmpty)
@@ -1260,33 +1325,34 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
 
     /// Browse returns to the idle screen, which is when the tab bar comes back.
-    /// At accessibility sizes the field drops under the button so neither is cut.
+    /// The same glass capsule as the field. At accessibility sizes the word is
+    /// hidden (VoiceOver still says it) so the two stay on one line.
     @ViewBuilder
     private var compactBottomChrome: some View {
+        let symbolOnly = dynamicTypeSize.isAccessibilitySize
         let browse = Button(action: returnToBrowse) {
-            Label("Browse", systemImage: "safari")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Image(systemName: "safari")
+                if !symbolOnly {
+                    Text("Browse")
+                        .lineLimit(1)
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, symbolOnly ? 0 : 14)
+            .frame(minWidth: 44, minHeight: 44)
         }
         .buttonStyle(.plain)
         .tint(Color.primary)
+        .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Browse")
         .accessibilityHint("Leaves these results and shows the tab bar")
         let field = searchField
             .frame(maxWidth: .infinity, minHeight: 44)
             .glassEffect(.regular.interactive(), in: .capsule)
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) {
-                    browse
-                    field
-                }
-            } else {
-                HStack(spacing: 8) {
-                    browse
-                    field
-                }
-            }
+        HStack(spacing: 8) {
+            browse
+            field
         }
         .padding(.horizontal, SubjectMetrics.gutter)
         .padding(.bottom, 8)
@@ -1296,8 +1362,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     var compactResultsHeading: (title: String, count: String?, spoken: String) {
         let title = SearchResultsChrome.barTitle(
             subject: heroSummary?.subject ?? filters.searchSubject.text,
-            query: filters.query,
-            hasLibrarySections: hasLibrarySections
+            query: filters.query
         )
         let count = SearchResultsChrome.barCount(
             total: heroSummary?.total,
@@ -1953,6 +2018,12 @@ enum SearchRetry {
         return requested ?? current
     }
 }
+
+#if DEBUG
+/// Pushed by `SearchView.probeResultsPath`. Not a work, so the results list stays
+/// the screen underneath and a test can read its scroll position on the way back.
+struct SearchResultsPathProbe: Hashable {}
+#endif
 
 /// Pure rules separating the docked Duo Filters draft from the applied search on screen:
 /// panel edits stay in `draft` until Show Works commits them, while results, pagination,

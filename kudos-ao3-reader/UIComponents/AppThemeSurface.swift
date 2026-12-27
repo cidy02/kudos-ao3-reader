@@ -258,8 +258,6 @@ enum CardListMetrics {
     }
 }
 
-/// Makes a List render as plain (ungrouped) over the themed backdrop, so each row's
-/// `.cardRow()` background reads as a free-standing card.
 private struct ResultsListCanvasKey: EnvironmentKey {
     static let defaultValue: Color? = nil
 }
@@ -273,6 +271,8 @@ extension EnvironmentValues {
     }
 }
 
+/// Makes a List render as plain (ungrouped) over the themed backdrop, so each row's
+/// `.cardRow()` background reads as a free-standing card.
 private struct CardList: ViewModifier {
     @Environment(ThemeManager.self) private var theme
     @Environment(\.isOnSubjectWash) private var isOnSubjectWash

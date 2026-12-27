@@ -7,27 +7,28 @@ import SwiftUI
 /// Mac, and the Duo's docked Filters pane keep the in-list heading. The page
 /// picker is not part of this type: it stays `SearchPaginationBar`.
 enum SearchResultsChrome {
-    /// Phone results at the root of Search, and not the Duo's docked Filters split.
+    /// Phone results, and not the Duo's docked Filters split. The path is not
+    /// part of this: a pushed work must not take the pinned row off the list
+    /// underneath, or the list is rebuilt and comes back at the top.
     static func usesCompactTop(
         isPhone: Bool,
         isFiltersDocked: Bool,
-        pathIsEmpty: Bool,
         showsAO3Results: Bool
     ) -> Bool {
-        isPhone && !isFiltersDocked && pathIsEmpty && showsAO3Results
+        isPhone && !isFiltersDocked && showsAO3Results
     }
 
     /// Hidden for the whole compact results screen, and still while selecting
-    /// (the selection bar occupies the bottom). A pushed work is not compact —
-    /// `pathIsEmpty` is false — so the bar comes back on the way in and on the
-    /// way out. Leaving results (Browse, Back to the idle screen) is
-    /// `showsAO3Results: false`.
+    /// (the selection bar occupies the bottom). A pushed work is the one path
+    /// check: the bar comes back on the way in and on the way out. Leaving
+    /// results (Browse, Back to the idle screen) is `showsCompactResults: false`.
     static func hidesTabBar(
         showsCompactResults: Bool,
+        pathIsEmpty: Bool,
         isSelectingLocal: Bool,
         isSelectingRemote: Bool
     ) -> Bool {
-        showsCompactResults || isSelectingLocal || isSelectingRemote
+        (showsCompactResults && pathIsEmpty) || isSelectingLocal || isSelectingRemote
     }
 
     #if os(iOS)
@@ -42,19 +43,50 @@ enum SearchResultsChrome {
         filters.summaryLabels(excluding: filters.searchSubject.text, includesSort: false)
     }
 
+    /// Something other than the titled subject is set, including a non-default sort.
     static func showsClear(_ filters: AO3SearchFilters) -> Bool {
-        filters.hasActiveFilters
+        clearedFilters(keepingSubjectOf: filters) != filters
     }
 
-    /// Every filter off, including sort. The typed query stays.
-    static func clearedFilters(keepingQueryOf filters: AO3SearchFilters) -> AO3SearchFilters {
-        AO3SearchFilters(query: filters.query)
+    /// Drops every filter and the sort. Keeps what the title names: the one tag,
+    /// fandom or other subject, or the typed words when the title is those words.
+    /// A tag page with nothing else set is unchanged, so Clear cannot remove it.
+    static func clearedFilters(keepingSubjectOf filters: AO3SearchFilters) -> AO3SearchFilters {
+        let subject = filters.searchSubject
+        var kept = AO3SearchFilters()
+        switch subject.field {
+        case .fandom: kept.fandom = subject.text
+        case .character: kept.characters = subject.text
+        case .relationship: kept.relationships = subject.text
+        case .freeform: kept.additionalTags = subject.text
+        case .warning:
+            if let warning = AO3SearchFilters.Warning.allCases.first(where: { $0.title == subject.text }) {
+                kept.warnings = [warning]
+            }
+        case nil:
+            if subject.text != AO3SearchFilters.searchResultsFallback {
+                kept.query = filters.query
+            }
+        }
+        return kept
     }
 
-    static func barTitle(subject: String?, query: String?, hasLibrarySections: Bool) -> String {
-        AO3ResultListPaging.title(
-            subject: subject, query: query, hasLibrarySections: hasLibrarySections
+    /// The words in the bar. "On AO3" is a list heading, never this title.
+    static func barTitle(subject: String?, query: String?) -> String {
+        AO3ResultListPaging.title(subject: subject, query: query, hasLibrarySections: false)
+    }
+
+    /// The list heading above AO3's own results when library matches sit above them.
+    static func ao3SectionTitle(hasLibrarySections: Bool) -> String? {
+        guard hasLibrarySections else { return nil }
+        return SearchCombinedResultsLogic.ao3HeaderTitle(
+            hasLibrarySections: true, subject: nil, query: nil
         )
+    }
+
+    /// Filled only when the badge has a number. The subject the title names is not a filter.
+    static func filterButtonIsActive(count: Int) -> Bool {
+        count > 0
     }
 
     /// "1–20 of N works". Nil until a result total exists.
@@ -120,8 +152,13 @@ struct SearchResultsSortMenu: View {
             .background(themeManager.appTheme.glassFill(0.12))
             .foregroundStyle(Color.primary)
             .clipShape(SubjectMetrics.controlShape(dynamicTypeSize))
+            // The glass stays 32pt. The extra padding is the rest of a 44pt tap,
+            // and the menu below gives that padding back so the row does not grow.
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.vertical, -6)
         .accessibilityLabel("Sort by: \(title)")
     }
 }
@@ -140,7 +177,7 @@ struct SearchResultsControlRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
                     // The ordinary line was tried first: at AX5 the chips were
@@ -172,6 +209,9 @@ struct SearchResultsControlRow: View {
             }
             .padding(.horizontal, SubjectMetrics.gutter)
             .padding(.vertical, 8)
+            // Claim the bar's width so the gutter stays inside it. A row that
+            // only wraps its chips is placed on the leading edge, padding and all.
+            .frame(maxWidth: .infinity, alignment: .leading)
             Divider()
         }
         .background(themeManager.appTheme.cardBackdrop)
@@ -199,8 +239,9 @@ struct SearchResultsControlRow: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.accentInk)
+            .layoutFreeHitTarget(action: onClear)
             .accessibilityLabel("Clear all filters")
-            .accessibilityHint("Removes every filter and keeps the search text")
+            .accessibilityHint("Removes every other filter and keeps what the title names")
         }
     }
 }
@@ -233,36 +274,29 @@ private struct SearchResultsFilterChip: View {
             .clipShape(SubjectMetrics.controlShape(dynamicTypeSize))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(label.text), opens Filters")
+        .layoutFreeHitTarget(action: action)
+        .accessibilityLabel(label.text)
         .accessibilityHint("Opens Filters")
     }
 }
 
 extension View {
-    /// Pins the filter row. Omitted off the compact results screen so a pushed
-    /// work does not inherit the inset.
+    /// Always the same bar. An empty `bar` takes no height. Swapping the bar
+    /// off (`if … else self`) rebuilt the list under it, so a push or the first
+    /// results came back at the top.
     @ViewBuilder
-    func searchResultsTopBar<Bar: View>(isShown: Bool, @ViewBuilder bar: () -> Bar) -> some View {
+    func searchResultsTopBar<Bar: View>(@ViewBuilder bar: () -> Bar) -> some View {
         #if os(iOS)
-        if isShown {
-            safeAreaBar(edge: .top, spacing: 0, content: bar)
-        } else {
-            self
-        }
+        safeAreaBar(edge: .top, spacing: 0, content: bar)
         #else
         self
         #endif
     }
 
     /// Compact results have no second title in the list, so the bar must stay.
-    /// Everywhere else the app still hides the top chrome while scrolling.
-    @ViewBuilder
+    /// The flag is a value on the one modifier every other screen already uses.
     func searchScrollAwayChrome(keepsBar: Bool) -> some View {
-        if keepsBar {
-            self
-        } else {
-            scrollAwayTopChrome()
-        }
+        scrollAwayTopChrome(suppressed: keepsBar)
     }
 }
 
