@@ -344,6 +344,22 @@ struct ReadingLogTests {
         #expect(ReadingLogService.totalDuration(of: second.id, in: context) == 30)
     }
 
+    /// Clear Reading Positions leaves the date and a guess at chapter 1: no stalled place.
+    @Test func aClearedWorkIsNeverAbandoned() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let work = SavedWork(title: "Dusty", author: "A")
+        work.hasEPUB = true
+        work.chapters = "2/3"
+        work.lastReadDate = now.addingTimeInterval(-30 * 24 * 3600)
+        #expect(work.readingProgress.map { $0 > 0.05 && $0 < 0.95 } == true)
+        #expect(!ReadingLogService.isAbandoned(work: work, now: now))
+        #expect(!InsightsStoppedSheet.progressSummary(for: work).contains("%"))
+        #expect(!InsightsStoppedSheet.progressSummary(for: work).contains("Chapter"))
+        work.lastSpineIndex = 1
+        #expect(ReadingLogService.isAbandoned(work: work, now: now))
+        #expect(InsightsStoppedSheet.progressSummary(for: work).contains("Chapter 2 of 3"))
+    }
+
     @Test func abandonedIsDerivedAndOverrideSticks() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let work = SavedWork(title: "Dusty", author: "A")

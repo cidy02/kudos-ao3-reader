@@ -543,9 +543,11 @@ struct AccountInboxHandoff {
     /// list: its answer, which may be none, takes the old rows' place through the
     /// skeleton. If it fails, the old rows come back.
     static func phase(
-        _ phase: AO3InboxModel.Phase, isEmpty: Bool, isChangingFilter: Bool
+        _ phase: AO3InboxModel.Phase, isEmpty: Bool, isChangingFilter: Bool, isSignedOut: Bool = false
     ) -> LoadingHandoffPhase {
-        switch phase {
+        // Nothing is asked for, so there is nothing to wait for.
+        guard !isSignedOut else { return .failed }
+        return switch phase {
         case .failed: .failed
         case .paginationFailed: .loaded
         case .idle, .loading: isEmpty || isChangingFilter ? .loading : .loaded

@@ -196,12 +196,12 @@ struct InsightsStoppedSheet: View {
         var parts: [String] = []
         if !discreetMode, let locatorTitle = WorkReadingPosition.title(from: work.readiumLocator) {
             parts.append(locatorTitle)
-        } else if work.postedChapterCount > 0 {
+        } else if work.postedChapterCount > 0, work.hasReadingPosition {
             let current = min(work.postedChapterCount, max(1, work.lastSpineIndex + 1))
             // Same wording as the reader: the work's total when known, else the bare chapter number.
             parts.append(SavedWork.totalChapterCount(from: work.chapters).map { (total: Int) -> String in "Chapter \(current) of \(total)" } ?? "Chapter \(current)")
         }
-        if let progress = work.readingProgress {
+        if let progress = work.startedReadingProgress {
             parts.append("\(Int((progress * 100).rounded()))%")
         }
         if let lastRead = work.lastReadDate {

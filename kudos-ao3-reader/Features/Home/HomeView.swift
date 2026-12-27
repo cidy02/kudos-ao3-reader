@@ -446,7 +446,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 }
                 .task(id: auth.isLoggedIn) {
                     await Task.yield()
-                    await subscriptions.load(from: subscriptionsSource)
+                    await subscriptions.loadIfNeeded(from: subscriptionsSource)
                 }
                 .task(id: accountAvatarCacheKey) { await loadCachedAccountAvatar() }
                 .onChange(of: auth.sessionGeneration, initial: true) { _, _ in
@@ -1106,7 +1106,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let rowCount = updateRows.isEmpty ? visibleRows.count : updateRows.count
         let handoff = subscriptionsHandoff
         let phase = HomeSubscriptionsHandoff.phase(
-            isLoggedIn: auth.isLoggedIn, hasRows: rowCount > 0,
+            isLoggedIn: auth.isLoggedIn, isRestoring: auth.status == .restoring, hasRows: rowCount > 0,
             hasAnswer: subscriptions.hasAnswer, loadFailed: subscriptions.loadFailed
         )
         let totalCount = phase == .loading
@@ -1290,6 +1290,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let pacing = subscriptionsPacing
         return HomeSubscriptionsLoader.Source(
             session: { auth.isLoggedIn ? auth.sessionGeneration : nil },
+            account: { auth.username },
             fetch: { try await pacing.scoped { try await auth.accountSubscriptions() } },
             count: {
                 AO3AccountListCountsCache.shared.count(

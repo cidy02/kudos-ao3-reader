@@ -3,6 +3,18 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Delete Queue's question. It names one queue and can only ever delete that one.
+nonisolated struct QueueDeleteQuestion: Equatable {
+    let id: UUID
+    let name: String
+
+    /// Nil when the queue has gone, or is Saved for Later, which can't be deleted.
+    @MainActor
+    func queue(in queues: [ReadingQueue]) -> ReadingQueue? {
+        queues.first { $0.id == id && $0.isUserQueue }
+    }
+}
+
 /// Single Reading Queue screen: Safari-style queue switcher + the full manage
 /// surface (filters, reorder, select, display mode, rename/delete) for the
 /// active queue. There is no separate "Manage Queue" page — that used to live
@@ -51,7 +63,9 @@ struct ReadingQueueBrowserView: View {
 
     @Namespace private var sheetZoom
     @State private var editAsk = SheetAsk()
-    @State private var confirmDelete = false
+    /// The queue Delete Queue asked about, held by the question: the queue on screen can
+    /// go away under it (deleted on another device), and another one then takes its place.
+    @State private var deleteQuestion: QueueDeleteQuestion?
     /// A row's Remove from Queue waits here for the same confirmation a
     /// collection row and the queue's bulk Remove already ask.
     @State private var pendingRemoval: SavedWork?
@@ -680,9 +694,10 @@ struct ReadingQueueBrowserView: View {
                 }
                 #endif
             }
-            .onChange(of: selectedQueue?.id) { _, _ in
+            .onChange(of: selectedQueue?.id) { old, _ in
                 sourcePages = [:]
                 startSourceCheck()
+                if old != nil { closeQueueQuestions() }
             }
             .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
                 selection.formIntersection(ids)
@@ -1748,20 +1763,17 @@ extension ReadingQueueBrowserView {
     private func queueMenuButton(_ menu: some View) -> some View {
         menu
             .labelStyle(.iconOnly)
-            .confirmationDialog(
-                "Delete “\(selectedQueue?.displayName ?? "Queue")”?",
-                isPresented: $confirmDelete,
-                titleVisibility: .visible
-            ) {
-                Button("Delete", role: .destructive) { deleteSelectedQueue() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(
+            .destructiveConfirmation(
+                for: $deleteQuestion,
+                style: .dialog,
+                title: "Delete “\(deleteQuestion?.name ?? "Queue")”?",
+                message: { _ in
                     "Kudos will move this queue to Recently Deleted for "
                         + "\(PreservedWorkService.recoveryWindowText). Its list of works stays with it, "
                         + "and the works stay in Kudos."
-                )
-            }
+                },
+                perform: { delete($0) }
+            )
     }
 
     /// + and •••. Two items, not a group, so each one's sheet can grow out of it alone;
@@ -1824,7 +1836,7 @@ extension ReadingQueueBrowserView {
                 Label(queue.kind == .smart ? "Edit Rules" : "Edit Queue", systemImage: "pencil")
             }
             Button(role: .destructive) {
-                confirmDelete = true
+                deleteQuestion = QueueDeleteQuestion(id: queue.id, name: queue.displayName)
             } label: {
                 Label("Delete Queue", systemImage: "trash")
             }
@@ -2138,9 +2150,23 @@ extension ReadingQueueBrowserView {
         }
     }
 
-    private func deleteSelectedQueue() {
-        guard let queue = selectedQueue else { return }
+    /// The sheets and questions below are about the queue that was on screen. Another one
+    /// may be there now only because that one was deleted.
+    private func closeQueueQuestions() {
+        deleteQuestion = nil
+        pendingRemoval = nil
+        editAsk.isPresented = false
+        addWorksAsk.isPresented = false
+        showingQueueTags = false
+        showingQueueDetails = false
+        showingSources = false
+    }
+
+    private func delete(_ question: QueueDeleteQuestion) {
+        guard let queue = question.queue(in: allQueues) else { return }
+        let wasOnScreen = queue.id == selectedQueue?.id
         PreservedWorkService.softDelete(queue, in: context)
+        guard wasOnScreen else { return }
         exitSelectMode()
         setReordering(false)
         // Prefer staying on the browser if other queues remain.

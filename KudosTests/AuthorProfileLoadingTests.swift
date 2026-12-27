@@ -66,6 +66,110 @@ struct AuthorProfileLoadingTests {
         #expect(AuthorProfileLoading.refreshFailure(model.headerPhase, hasContent: model.header != nil) != nil)
     }
 
+    /// Pull to refresh with Most Kudos still on its way, and AO3 out of reach for the author's
+    /// page: the section's own read goes on, and its skeleton ends.
+    @Test func aFailedRefreshLeavesNoSectionLoadingForGood() async throws {
+        struct Offline: Error {}
+        let dashboard = try fixture("ao3_author_dashboard")
+        let about = try fixture("ao3_author_profile")
+        let works = try fixture("ao3_author_works")
+        var isOffline = false
+        var holdsWorks = true
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
+        let model = AO3AuthorProfileModel(route: route, overviewMode: true) { url, _, _ in
+            if url.path.hasSuffix("/works") {
+                while holdsWorks { try await Task.sleep(for: .milliseconds(10)) }
+                return .init(html: works, isStale: false)
+            }
+            if isOffline { throw Offline() }
+            return .init(html: url.path.hasSuffix("/profile") ? about : dashboard, isStale: false)
+        }
+        let auth = AO3AuthService()
+        model.activate(auth: auth)
+        await model.waitForActiveLoad()
+        model.ensureSectionVisible(.popular, auth: auth)
+        try await wait { model.popularPhase == .loading }
+
+        isOffline = true
+        await model.refresh(auth: auth)
+        holdsWorks = false
+        try await wait { model.popularPhase == .loaded }
+        #expect(model.popularPhase == .loaded)
+        #expect(!model.popularWorks.isEmpty)
+    }
+
+    /// The same section, read by a refresh this time, when Try Again (About had failed) takes
+    /// that refresh's place.
+    @Test func tryAgainFinishesTheSectionsItInterrupted() async throws {
+        struct Offline: Error {}
+        let dashboard = try fixture("ao3_author_dashboard")
+        let about = try fixture("ao3_author_profile")
+        let works = try fixture("ao3_author_works")
+        var failsAbout = false
+        var worksFails = true
+        var holdsWorks = false
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
+        let model = AO3AuthorProfileModel(route: route, overviewMode: true) { url, _, _ in
+            if url.path.hasSuffix("/works") {
+                if worksFails { throw Offline() }
+                while holdsWorks { try await Task.sleep(for: .milliseconds(10)) }
+                return .init(html: works, isStale: false)
+            }
+            if failsAbout, url.path.hasSuffix("/profile") { throw Offline() }
+            return .init(html: url.path.hasSuffix("/profile") ? about : dashboard, isStale: false)
+        }
+        let auth = AO3AuthService()
+        model.activate(auth: auth)
+        await model.waitForActiveLoad()
+        model.ensureSectionVisible(.popular, auth: auth)
+        await model.waitForActiveLoad()
+
+        worksFails = false
+        holdsWorks = true
+        failsAbout = true
+        Task { await model.refresh(auth: auth) }
+        try await wait { model.popularPhase == .loading }
+        failsAbout = false
+        model.retry(auth: auth)
+        holdsWorks = false
+        await model.waitForActiveLoad()
+        #expect(model.popularPhase == .loaded)
+    }
+
+    /// A work opened from a page still loading stops the load. Coming back goes on with it,
+    /// and a page that had loaded asks AO3 for nothing.
+    @Test(arguments: [true, false])
+    func comingBackFinishesTheLoadThatLeavingStopped(isOverview: Bool) async throws {
+        let dashboard = try fixture("ao3_author_dashboard")
+        let about = try fixture("ao3_author_profile")
+        let works = try fixture("ao3_author_works")
+        var isHeld = true
+        var requests = 0
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
+        let model = AO3AuthorProfileModel(route: route, overviewMode: isOverview) { url, _, _ in
+            requests += 1
+            let isRows = url.path.hasSuffix(isOverview ? "/profile" : "/works")
+            while isRows, isHeld { try await Task.sleep(for: .milliseconds(10)) }
+            let page = url.path.hasSuffix("/profile") ? about : url.path.hasSuffix("/works") ? works : dashboard
+            return .init(html: page, isStale: false)
+        }
+        let auth = AO3AuthService()
+        model.activate(auth: auth)
+        try await wait { model.contentPhase == .loading }
+        model.cancel()
+        isHeld = false
+        model.resumeInterruptedLoad(auth: auth)
+        await model.waitForActiveLoad()
+        #expect(model.headerPhase == .loaded)
+        #expect(model.contentPhase == .loaded)
+
+        let asked = requests
+        model.cancel()
+        model.resumeInterruptedLoad(auth: auth)
+        await model.waitForActiveLoad()
+        #expect(requests == asked)
+    }
+
     /// "Waiting on AO3…" shows over the section whose own request is queued, so that
     /// request has to carry that section's token, on a retry too.
     @Test func eachOverviewSectionsRequestCarriesItsOwnWait() async throws {
@@ -126,6 +230,10 @@ struct AuthorProfileLoadingTests {
         AO3PacingWaitScope.$tokenID.withValue(page.id) { model.selectScope(pseud, auth: auth) }
         await model.waitForActiveLoad()
         #expect(tokens == [handoffs.popularWait.id, handoffs.popularWait.id])
+    }
+
+    private func wait(until isDone: () -> Bool) async throws {
+        for _ in 0..<150 where !isDone() { try await Task.sleep(for: .milliseconds(20)) }
     }
 
     #if os(iOS)
@@ -212,10 +320,6 @@ struct AuthorProfileLoadingTests {
         try await wait { !pseudTokens.isEmpty }
         let page = try #require(authorTokens.first ?? nil)
         #expect(pseudTokens.first == .some(page))
-    }
-
-    private func wait(until isDone: () -> Bool) async throws {
-        for _ in 0..<150 where !isDone() { try await Task.sleep(for: .milliseconds(20)) }
     }
 
     private func window(

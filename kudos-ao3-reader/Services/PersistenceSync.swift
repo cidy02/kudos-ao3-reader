@@ -790,7 +790,8 @@ nonisolated enum SyncMerge {
         }
         if let percent = incoming.legacyReaderProgress {
             work.legacyReaderProgress = percent
-        } else if Self.keylessLocatorMoved(incoming.readiumLocator, from: localProgression) {
+        } else if Self.keylessLocatorMoved(incoming.readiumLocator, from: localProgression)
+            || Self.isClearedPlace(incoming) {
             // No Mac-percent key. A locator that actually moved — an older
             // build or Android that read on — must not leave the card on the
             // stale percent. An unmoved locator still keeps it.
@@ -799,6 +800,13 @@ nonisolated enum SyncMerge {
         work.lastReadDate = incoming.lastReadDate
         work.progressModifiedAt = incomingModifiedAt
         work.markModified(work.progressModifiedAt ?? Date())
+    }
+
+    /// Clear Reading Positions as another app hands it on (Android rewrites the manifest and
+    /// drops the percent's key): a locator that is there and empty, at the very start. The
+    /// percent goes with the place, or the card would go on showing it.
+    private static func isClearedPlace(_ incoming: ProgressSnapshot) -> Bool {
+        incoming.readiumLocator == "" && incoming.lastSpineIndex == 0 && incoming.lastScrollFraction == 0
     }
 
     /// Key absent is not a clear unless the incoming locator's progression

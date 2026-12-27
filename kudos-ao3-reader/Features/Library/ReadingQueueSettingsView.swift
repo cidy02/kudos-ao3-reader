@@ -142,7 +142,7 @@ struct ReadingQueueSettingsView: View {
                 ))
                     .pageBodyRow(top: 12, gutter: 0)
                 if !currentWorks.isEmpty {
-                    let progress = ReadingQueueFacts.progress(of: currentWorks.map(\.readingState))
+                    let progress = ReadingQueueFacts.progress(of: currentWorks)
                     // 1h.3 repeats the queue page's strip and its legend.
                     VStack(alignment: .leading, spacing: 7) {
                         QueueProgressStrip(progress: progress, palette: palette)

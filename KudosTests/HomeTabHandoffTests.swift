@@ -25,6 +25,10 @@ struct HomeTabHandoffTests {
         #expect(phase(true, rows: true, answer: true, failed: true) == .loaded)
         // Signed out asks AO3 for nothing, so it never waits.
         #expect(phase(false, rows: false, answer: false, failed: false) == .empty)
+        // At launch the saved session is still being read: no "Log in" yet.
+        #expect(HomeSubscriptionsHandoff.phase(
+            isLoggedIn: false, isRestoring: true, hasRows: false, hasAnswer: false, loadFailed: false
+        ) == .loading)
     }
 
     @Test func aFailedRefreshIsSaidOverAnyRowsThatStayed() {

@@ -213,9 +213,12 @@ enum ReadingQueueFacts {
     /// `.inProgress` but holds no place (`hasReadingPosition`), so it counts as to go,
     /// as its empty segment and "Start" show.
     static func progress(of works: [SavedWork]) -> Progress {
-        progress(of: works.map { work -> SavedWork.ReadingState in
-            work.readingState == .inProgress && !work.hasReadingPosition ? .unread : work.readingState
-        })
+        progress(of: works.map(stripState))
+    }
+
+    /// The segment a work gets, for the strip, its legend and the Unread filter alike.
+    static func stripState(of work: SavedWork) -> SavedWork.ReadingState {
+        work.readingState == .inProgress && !work.hasReadingPosition ? .unread : work.readingState
     }
 
     /// One queue-bar segment follows its work, rather than grouping finished
@@ -507,7 +510,7 @@ enum QueueQuickFilter: String, CaseIterable, Identifiable {
     func apply(to works: [SavedWork], preservedIDs: Set<UUID>) -> [SavedWork] {
         switch self {
         case .all: works
-        case .unread: works.filter { $0.readingState == .unread || $0.readingState == .freedHistory }
+        case .unread: works.filter { [.unread, .freedHistory].contains(ReadingQueueFacts.stripState(of: $0)) }
         case .offline: works.filter { preservedIDs.contains($0.id) }
         // AO3's posted status, as in `FavoriteQuickFilter.wip`.
         case .wip: works.filter { !$0.isComplete }
@@ -808,7 +811,7 @@ struct QueueHeaderDetails<FilterRail: View>: View {
     @ScaledMetric(relativeTo: .caption) private var legendSize: CGFloat = 11.5
 
     var body: some View {
-        let progress = ReadingQueueFacts.progress(of: works.map(\.readingState))
+        let progress = ReadingQueueFacts.progress(of: works)
         let counts = QueueQuickFilter.counts(in: works, preservedIDs: preservedIDs)
         VStack(alignment: .leading, spacing: 8) {
             if !works.isEmpty {

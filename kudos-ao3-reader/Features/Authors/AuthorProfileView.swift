@@ -53,7 +53,8 @@ struct AuthorProfileView: View {
     @State private var isBulkDeleting = false
     /// 1u's swipe actions. Edit / Tags / Chapter push; Delete confirms first.
     @State private var pendingOwnWorkAction: AO3OwnWorkAction?
-    @State private var pendingDeleteWork: (id: Int, title: String)?
+    /// With the session it was asked under, as `pendingBulkDelete`.
+    @State private var pendingDeleteWork: (id: Int, title: String, generation: Int)?
     @State private var deleteErrorMessage: String?
     @State private var confirmingUnsubscribe = false
     /// Haptic triggers bumped by `toggleSubscription()` from the write's outcome, never from the
@@ -150,12 +151,14 @@ struct AuthorProfileView: View {
             }
             // A centred alert: only a row's swipe asks this, and the swipe button is gone by then.
             .alert(
-                "Delete “\(pendingDeleteWork?.title ?? "this work")”?",
-                isPresented: deleteConfirmationBinding
-            ) {
-                Button("Delete on AO3", role: .destructive) { confirmDeleteWork() }
+                "Delete “\(deleteQuestionTitle)”?",
+                isPresented: deleteConfirmationBinding,
+                // Handed to the button: the tap closes the alert, and so clears the state, first.
+                presenting: pendingDeleteWork
+            ) { pending in
+                Button("Delete on AO3", role: .destructive) { confirmDeleteWork(pending) }
                 Button("Cancel", role: .cancel) { pendingDeleteWork = nil }
-            } message: {
+            } message: { _ in
                 Text("This permanently removes the work and its chapters, kudos, comments and bookmarks "
                     + "from AO3 for everyone.")
             }
@@ -240,6 +243,8 @@ struct AuthorProfileView: View {
             .onDisappear {
                 model.cancel()
             }
+            // Back from a work opened while the page was still loading.
+            .onAppear { paced { model.resumeInterruptedLoad(auth: auth) } }
     }
 }
 
@@ -343,7 +348,9 @@ private extension AuthorProfileView {
 
     private var contentRowCount: Int {
         switch model.selectedTab {
-        case .works, .gifts: model.works.count
+        // Hidden works draw no row, so they are neither announced nor remembered.
+        case .works, .gifts:
+            model.works.count { !gate.isHidden($0, enabled: hideMature, mode: matureMode) }
         case .series: model.series.count
         case .bookmarks: model.bookmarks.count
         case .about: 1
@@ -933,16 +940,26 @@ private extension AuthorProfileView {
     /// Delete forks to the confirmation; everything else becomes a push.
     private func handleOwnWorkAction(_ action: AO3OwnWorkAction) {
         if case let .delete(workID, title) = action {
-            pendingDeleteWork = (id: workID, title: title)
+            pendingDeleteWork = (id: workID, title: title, generation: auth.sessionGeneration)
         } else {
             pendingOwnWorkAction = action
         }
     }
 
-    private func confirmDeleteWork() {
-        guard let pending = pendingDeleteWork else { return }
+    /// Covered again while the question is up, the work is no longer named.
+    private var deleteQuestionTitle: String {
+        guard let pending = pendingDeleteWork else { return "this work" }
+        guard let work = model.works.first(where: { $0.id == pending.id }) else { return pending.title }
+        return OwnWorksBulkBar.displayTitle(work, isConcealed: gate.isConcealed(work, enabled: hideMature))
+    }
+
+    private func confirmDeleteWork(_ pending: (id: Int, title: String, generation: Int)) {
         pendingDeleteWork = nil
         Task {
+            guard auth.sessionGeneration == pending.generation else {
+                deleteErrorMessage = "Your AO3 session changed, so nothing was deleted."
+                return
+            }
             do {
                 _ = try await auth.deleteWork(workID: pending.id)
                 await model.refresh(auth: auth)

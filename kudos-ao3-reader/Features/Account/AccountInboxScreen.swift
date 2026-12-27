@@ -64,6 +64,7 @@ struct AccountInboxScreen: View {
     @Environment(ThemeManager.self) private var theme
     @State private var showingFilters = false
     @State private var showingPreferences = false
+    @State private var showingLogin = false
     @State private var handoffModel = LoadingHandoffModel()
     @ScaledMetric(relativeTo: .subheadline) private var skeletonRowHeight = InboxMessageRowSkeleton.defaultHeight
 
@@ -130,6 +131,8 @@ struct AccountInboxScreen: View {
                             action: onSeeAll
                         )
                     }
+                } else if isSignedOut {
+                    signedOutRow
                 } else if handoff.phase != .loading {
                     inboxStatus
                 }
@@ -184,6 +187,28 @@ struct AccountInboxScreen: View {
             Text(model.actionError ?? "AO3 couldn't update your Inbox.")
         }
         .task(id: metadataTaskID) { await onEnrichVisible() }
+        .sheet(isPresented: $showingLogin) { AO3LoginView() }
+        // Signed in again from here: the hub under this screen does not ask for it.
+        .onChange(of: auth.sessionGeneration) { _, _ in model.activate(auth: auth) }
+    }
+
+    /// AO3 can end the session with this screen open.
+    private var isSignedOut: Bool {
+        switch auth.status {
+        case .signedOut, .usingFallback: true
+        case .restoring, .signingIn, .signedIn: false
+        }
+    }
+
+    private var signedOutRow: some View {
+        AO3ProfileMessageRow(
+            title: "Not signed in",
+            systemImage: "person.crop.circle.badge.questionmark",
+            message: "Log in to AO3 to see your Inbox.",
+            actionTitle: "Log In",
+            action: { showingLogin = true }
+        )
+        .accountControlCardRow()
     }
 
     private var availablePills: [AO3InboxPill] {
@@ -284,7 +309,8 @@ struct AccountInboxScreen: View {
         AccountInboxHandoff(
             model: handoffModel,
             phase: AccountInboxHandoff.phase(
-                model.phase, isEmpty: model.items.isEmpty, isChangingFilter: model.isChangingFilter
+                model.phase, isEmpty: model.items.isEmpty, isChangingFilter: model.isChangingFilter,
+                isSignedOut: isSignedOut
             ),
             count: handoffModel.skeletonCount(key: countKey, rowHeight: skeletonRowHeight)
         )

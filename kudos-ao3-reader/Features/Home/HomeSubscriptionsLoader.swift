@@ -9,6 +9,8 @@ final class HomeSubscriptionsLoader {
     struct Source {
         /// The session's generation, nil when signed out.
         let session: () -> Int?
+        /// Whose list it is, nil when signed out.
+        let account: () -> String?
         let fetch: () async throws -> [AO3WorkSummary]
         /// What AO3's pagination said of the list just fetched.
         let count: () -> AO3AccountListCount?
@@ -30,6 +32,9 @@ final class HomeSubscriptionsLoader {
     private var retryTask: Task<Void, Never>?
     /// The last session whose own answer, list or error, is in the state above.
     @ObservationIgnored private var answeredSession: Int?
+    @ObservationIgnored private var answeredAt: ContinuousClock.Instant?
+    /// Whose rows are on screen.
+    @ObservationIgnored private var shownAccount: String?
     /// Requests still out, by the session that sent them.
     @ObservationIgnored private var running: [Int: Int] = [:]
 
@@ -50,10 +55,38 @@ final class HomeSubscriptionsLoader {
         retryTask = nil
     }
 
+    /// How long Home's list stands before coming back to Home asks AO3 again. Pull to
+    /// refresh always asks.
+    static let freshness: Duration = .seconds(15 * 60)
+
+    /// Coming back to Home: asks only when this session has no good answer from just now.
+    func loadIfNeeded(from source: Source, freshness: Duration = HomeSubscriptionsLoader.freshness) async {
+        if let session = source.session(), session == answeredSession, refreshFailure == nil,
+           let answeredAt, answeredAt.duration(to: .now) < freshness { return }
+        await load(from: source)
+    }
+
+    /// Another account signed in without Home seeing a signed-out moment: the rows on
+    /// screen are the last account's, and nothing of theirs may stay under the new one.
+    private func dropAnotherAccountsRows(_ source: Source) -> Bool {
+        guard let shownAccount, let account = source.account(), account != shownAccount else { return false }
+        clear()
+        return true
+    }
+
+    private func clear() {
+        works = []
+        listCount = nil
+        loadFailed = false
+        refreshFailure = nil
+        hasAnswer = false
+        shownAccount = nil
+    }
+
     /// A retry belongs to the session that asked. If one is still signed in, it asks again,
-    /// unless that session has asked already.
+    /// unless that session has asked already. So does an account that takes another's place.
     func sessionChanged(source: Source) {
-        guard isRetrying else { return }
+        guard dropAnotherAccountsRows(source) || isRetrying else { return }
         if let session = source.session(), hasAsked(for: session) { return }
         cancelRetry()
         if source.session() != nil { retry(from: source) }
@@ -67,13 +100,10 @@ final class HomeSubscriptionsLoader {
         // No request happens when signed out, so the signed-out empty state shows
         // immediately. The next session starts unanswered.
         guard let session = source.session() else {
-            works = []
-            listCount = nil
-            loadFailed = false
-            refreshFailure = nil
-            hasAnswer = false
+            clear()
             return
         }
+        _ = dropAnotherAccountsRows(source)
         let result: Result<[AO3WorkSummary], any Error>
         running[session, default: 0] += 1
         do {
@@ -99,9 +129,11 @@ final class HomeSubscriptionsLoader {
             return
         }
         answeredSession = session
+        answeredAt = .now
         switch result {
         case .success(let loaded):
             works = loaded
+            shownAccount = source.account()
             listCount = source.count()
             loadFailed = false
             refreshFailure = nil

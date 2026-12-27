@@ -275,18 +275,22 @@ struct ReadingQueueFactsTests {
         let unread = work(in: context, title: "Unread")
         let reading = work(in: context, title: "Reading")
         reading.lastReadDate = Date(timeIntervalSince1970: 50)
+        reading.lastSpineIndex = 2
+        // Its position was cleared: opened once, but its button says Start.
+        let cleared = work(in: context, title: "Cleared")
+        cleared.lastReadDate = Date(timeIntervalSince1970: 50)
         let finished = work(in: context, title: "Finished")
         finished.isFinished = true
         finished.isComplete = true
         let freed = work(in: context, title: "Freed")
         freed.hasEPUB = false
         freed.isComplete = true
-        let works = [unread, reading, finished, freed]
+        let works = [unread, reading, cleared, finished, freed]
 
         let counts = QueueQuickFilter.counts(in: works, preservedIDs: [unread.id, reading.id])
-        #expect(counts == [.all: 4, .unread: 2, .offline: 2, .wip: 2])
+        #expect(counts == [.all: 5, .unread: 3, .offline: 2, .wip: 3])
         // Unread is exactly the strip's unread bucket.
-        #expect(counts[.unread] == ReadingQueueFacts.progress(of: works.map(\.readingState)).unread)
+        #expect(counts[.unread] == ReadingQueueFacts.progress(of: works).unread)
     }
 
     @Test func minutesLeftAndHeaderDetailShareTheSameTimeRule() throws {

@@ -28,6 +28,40 @@ struct ShellQuestionTests {
         ) { fixture.queue.isPendingDeletion }
     }
 
+    /// The queue goes away on another device while its question is up. The page falls back to
+    /// another queue, which the question must never delete.
+    @MainActor @Test func theDeleteQuestionIsOnlyEverAboutItsOwnQueue() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .queue)
+        defer { fixture.cleanUp() }
+        let context = fixture.container.mainContext
+        let other = ReadingQueue(name: "Another queue")
+        context.insert(other)
+        try context.save()
+        let menus = SweepMenuItems()
+        let host = try SweepWindow(root: fixture.root(hosting: VStack(spacing: 0) {
+            NavigationStack { ReadingQueueDetailView(queue: fixture.queue) }
+                .environment(\.observeToolbarMenu) { menus.observe($0) }
+            SweepMenuShelf(menus: menus)
+        }))
+        defer { host.close() }
+        let question = "Delete “\(fixture.queue.displayName)”?"
+        try await host.press("Delete Queue", amongItems: { menus.items(of: "More") }, of: menus)
+        try #require(try await host.read(until: question, attempts: 24).contains(question))
+
+        PreservedWorkService.softDelete(fixture.queue, in: context)
+        // Gone with its queue, or still up: either way its Delete reaches no other queue.
+        _ = try await host.activate("Delete")
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(!other.isPendingDeletion)
+        #expect(try context.fetch(FetchDescriptor<ReadingQueue>()).filter { !$0.isPendingDeletion }.contains { $0.id == other.id })
+
+        let asked = QueueDeleteQuestion(id: fixture.queue.id, name: "Gone")
+        #expect(asked.queue(in: [other]) == nil)
+        let savedForLater = ReadingQueue(name: "Saved for Later", kind: .savedForLater)
+        #expect(QueueDeleteQuestion(id: savedForLater.id, name: "Saved for Later").queue(in: [savedForLater]) == nil)
+        #expect(QueueDeleteQuestion(id: other.id, name: other.displayName).queue(in: [savedForLater, other]) === other)
+    }
+
     @MainActor private func askAndDelete(
         on page: AnyView, row: String, question: String,
         fixture: ConcealedWorkSweepFixture, isDeleted: () -> Bool

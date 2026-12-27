@@ -160,6 +160,60 @@ struct HomeSubscriptionsTests {
         await load.value
         #expect(loader.works.map(\.id) == [ao3.work.id])
     }
+
+    /// Bob signs in over Alice, with no signed-out moment Home could see: her rows go at
+    /// once, and stay gone when his own list can't be read.
+    @Test func anotherAccountsRowsNeverStay() async throws {
+        let ao3 = HeldSubscriptions()
+        let loader = HomeSubscriptionsLoader()
+        let first = Task { await loader.load(from: ao3.source) }
+        try await ao3.waitForRequests(1)
+        ao3.answer(0, with: .success([ao3.work]))
+        await first.value
+
+        // Verify Session moves the session on for the same account: the rows stay.
+        ao3.session = 2
+        loader.sessionChanged(source: ao3.source)
+        #expect(loader.works.map(\.id) == [ao3.work.id])
+        #expect(ao3.requests.count == 1)
+
+        ao3.session = 3
+        ao3.account = "bob"
+        loader.sessionChanged(source: ao3.source)
+        #expect(loader.works.isEmpty && !loader.hasAnswer)
+        try await ao3.waitForRequests(2)
+        ao3.answer(1, with: .failure(HeldSubscriptions.Offline()))
+        try await ao3.wait { !loader.isRetrying }
+        #expect(loader.works.isEmpty && loader.loadFailed)
+
+        ao3.session = nil
+        await loader.load(from: ao3.source)
+        #expect(!loader.hasAnswer && !loader.loadFailed && loader.refreshFailure == nil)
+    }
+
+    /// Going to another tab and back asks AO3 for nothing while its answer is from just now,
+    /// and asks again after a failure, a new session, or a while.
+    @Test func comingBackToHomeDoesNotAskAgain() async throws {
+        let ao3 = HeldSubscriptions()
+        let loader = HomeSubscriptionsLoader()
+        func comeBack(freshness: Duration = .seconds(60), answer: Result<[AO3WorkSummary], any Error>?) async throws {
+            let count = ao3.requests.count
+            let load = Task { await loader.loadIfNeeded(from: ao3.source, freshness: freshness) }
+            if let answer {
+                try await ao3.waitForRequests(count + 1)
+                ao3.answer(count, with: answer)
+            }
+            await load.value
+            #expect(ao3.requests.count == count + (answer == nil ? 0 : 1))
+        }
+        try await comeBack(answer: .success([ao3.work]))
+        try await comeBack(answer: nil)
+        try await comeBack(freshness: .zero, answer: .failure(HeldSubscriptions.Offline()))
+        #expect(loader.refreshFailure != nil)
+        try await comeBack(answer: .success([ao3.work]))
+        ao3.session = 2
+        try await comeBack(answer: .success([ao3.work]))
+    }
 }
 
 /// AO3's answers, held until the test gives them. Like a request that has already come
@@ -169,12 +223,14 @@ private final class HeldSubscriptions {
     struct Offline: Error {}
 
     var session: Int? = 1
+    var account = "alice"
     let work = AO3WorkSummary.subscription(id: 7, title: "Salt", authors: ["Wren"])
     private(set) var requests: [CheckedContinuation<[AO3WorkSummary], any Error>] = []
 
     var source: HomeSubscriptionsLoader.Source {
         HomeSubscriptionsLoader.Source(
             session: { self.session },
+            account: { self.session == nil ? nil : self.account },
             fetch: { try await withCheckedThrowingContinuation { self.requests.append($0) } },
             count: { nil }
         )

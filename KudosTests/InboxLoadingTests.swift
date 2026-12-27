@@ -284,6 +284,107 @@ struct InboxLoadingTests {
         #expect(model.canSelectItems)
     }
 
+    /// A pick that failed leaves the old rows and their pager. Paging, refreshing and the
+    /// reload after a delete are then about those rows; only Try Again asks for the pick.
+    @Test func aFailedPickNeverAnswersForTheRowsOnScreen() async throws {
+        struct Offline: Error {}
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "alice", password: "password")
+        let fixture = try #require(
+            Bundle(for: BundleAnchor.self).url(forResource: "ao3_inbox_manage", withExtension: "html")
+        )
+        let full = try String(contentsOf: fixture, encoding: .utf8)
+        var isOffline = false
+        var asked: [(page: Int, isReplied: Bool)] = []
+        let model = AO3InboxModel(
+            pageLoader: { url, _, _, _, _ in
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                asked.append((
+                    page: items.first { $0.name == "page" }.flatMap { Int($0.value ?? "") } ?? 1,
+                    isReplied: items.contains { $0.name == "filters[replied_to]" && $0.value == "true" }
+                ))
+                if isOffline { throw Offline() }
+                return AO3AuthorProfileFetcher.Page(html: full, isStale: false)
+            },
+            bulkActionSubmitter: { action, _, _, _, _ in action.successMessage }
+        )
+        func settle(_ count: Int) async throws {
+            for _ in 0..<150 where asked.count < count || model.isChangingFilter {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        func failAPick() async throws {
+            isOffline = true
+            let count = asked.count + 1
+            model.applyFilters(AO3InboxPill.replied.values, auth: auth)
+            try await settle(count)
+            #expect(asked.last?.isReplied == true)
+            isOffline = false
+        }
+        model.syncAuthenticationContext(auth: auth)
+        await model.refresh(auth: auth)
+
+        try await failAPick()
+        await model.refresh(auth: auth)
+        #expect(asked.last?.isReplied == false)
+
+        try await failAPick()
+        model.goToPage(2, auth: auth)
+        try await settle(5)
+        #expect(asked.last?.page == 2)
+        #expect(asked.last?.isReplied == false)
+
+        try await failAPick()
+        let item = try #require(model.items.first)
+        await model.startItemAction(.delete, item: item, auth: auth)?.value
+        #expect(asked.last?.isReplied == false)
+
+        try await failAPick()
+        model.retry(auth: auth)
+        try await settle(9)
+        #expect(asked.last?.isReplied == true)
+        #expect(asked.count == 9)
+    }
+
+    /// AO3 ended the session with the Inbox open: it says so and offers the way back in,
+    /// instead of loading for good.
+    @Test func aSessionThatEndsIsNotLoadedForever() async throws {
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "alice", password: "password")
+        var isExpired = false
+        let model = AO3InboxModel(pageLoader: { _, _, _, _, _ in
+            if isExpired { throw AO3Error.authenticationRequired }
+            return AO3AuthorProfileFetcher.Page(html: Self.html(replied: false), isStale: false)
+        })
+        let host = try window(model, auth: auth)
+        defer { host.close() }
+        model.activate(auth: auth)
+        #expect(try await host.read(until: "5 comments", attempts: 12).contains("5 comments"))
+
+        isExpired = true
+        await model.refresh(auth: auth)
+        let ended = try await host.read(until: "Log In", attempts: 24)
+        #expect(ended.contains("Log In"))
+        #expect(!ended.contains("Loading Inbox"))
+
+        isExpired = false
+        await auth.login(username: "alice", password: "password")
+        #expect(try await host.read(until: "5 comments", attempts: 24).contains("5 comments"))
+    }
+
     private final class BundleAnchor {}
 
     private func window(

@@ -91,6 +91,11 @@ final class CommentsModel {
     /// The page on screen is the kept copy, shown because its read just failed,
     /// offline or not (A74: after a timeout it showed with no notice).
     private(set) var isKeptAfterFailure = false
+    /// A page the reader turned to that did not load, and why. The one they turned from stays.
+    private(set) var failedPage: (number: Int, message: String)?
+    /// Told apart by number: only the latest load may change the screen. A slow refresh that
+    /// answers after a page turn would put its own page back.
+    private var latestLoad = 0
 
     /// The line above a kept copy, or nil when the page is AO3's own answer.
     var keptCopyNotice: String? {
@@ -288,8 +293,14 @@ final class CommentsModel {
         isOffline = false
         isFromCache = false
         isKeptAfterFailure = false
+        failedPage = nil
         phase = .idle
         return true
+    }
+
+    private func beginLoad() -> Int {
+        latestLoad += 1
+        return latestLoad
     }
 
     private func isCurrent(_ expected: AuthContext, _ auth: AO3AuthService) -> Bool {
@@ -314,6 +325,8 @@ final class CommentsModel {
         clearRenderedThreads()
         phase = .idle
         currentPageNumber = 1
+        failedPage = nil
+        latestLoad += 1
     }
 
     /// Drops the rendered page and everything derived from it. `conversationRows`
@@ -412,6 +425,7 @@ final class CommentsModel {
     private func loadFocusedThread(commentID: Int, auth: AO3AuthService) async {
         let expected = AuthContext.current(auth)
         guard isCurrent(expected, auth) else { return }
+        let load = beginLoad()
         let requestedChapterPosition = pendingInitialChapterPosition
         pendingInitialChapterPosition = nil
         isApplyingInitialContext = true
@@ -459,7 +473,7 @@ final class CommentsModel {
                 // then include the explicitly requested root if it lives on a
                 // later AO3 page so focus remains deterministic without crawling.
                 guard let chapterPage = await fetchPage(
-                    1, auth: auth, forceRefresh: false, expected: expected
+                    1, auth: auth, forceRefresh: false, expected: expected, load: load
                 ) else { return }
                 guard isCurrent(expected, auth) else { return }
                 chapterPageWasKept = isKeptAfterFailure
@@ -486,6 +500,8 @@ final class CommentsModel {
                 throw AO3Error.parse
             }
 
+            // Another scope or order was picked meanwhile: that load draws the list.
+            guard load == latestLoad else { return }
             page = presentedPage
             rebuildDisplayThreads()
             currentPageNumber = 1
@@ -496,6 +512,7 @@ final class CommentsModel {
                 isFromCache = false
                 isKeptAfterFailure = false
             }
+            failedPage = nil
             phase = .loaded
             if let replyID = pendingInitialReplyCommentID,
                let target = presentedPage.comments
@@ -509,7 +526,7 @@ final class CommentsModel {
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard isCurrent(expected, auth) else { return }
+            guard isCurrent(expected, auth), load == latestLoad else { return }
             isOffline = Self.isOfflineError(error)
             phase = .failed(Self.message(for: error))
         }
@@ -655,6 +672,7 @@ final class CommentsModel {
         expected: AuthContext
     ) async {
         guard isCurrent(expected, auth) else { return }
+        let load = beginLoad()
         // Newest-first starts at the last page; we may need one fetch of page 1
         // first to learn the page count (cached afterwards).
         var target = 1
@@ -662,17 +680,23 @@ final class CommentsModel {
             if let known = knownTotalPages() {
                 target = known
             } else if let first = await fetchPage(
-                1, auth: auth, forceRefresh: forceRefresh, expected: expected
+                1, auth: auth, forceRefresh: forceRefresh, expected: expected, load: load
             ) {
-                guard isCurrent(expected, auth) else { return }
+                guard isCurrent(expected, auth), load == latestLoad else { return }
                 target = first.totalPages
             } else {
-                return // fetchPage set the failure phase
+                // fetchPage set the failure phase. With comments on screen this was a refresh,
+                // not a turn to page 1.
+                if load == latestLoad, failedPage != nil {
+                    failedPage = nil
+                    isKeptAfterFailure = true
+                }
+                return
             }
         }
         guard isCurrent(expected, auth) else { return }
         await loadPage(
-            target, auth: auth, forceRefresh: forceRefresh, expected: expected
+            target, auth: auth, forceRefresh: forceRefresh, expected: expected, load: load
         )
     }
 
@@ -681,20 +705,21 @@ final class CommentsModel {
         syncAuthenticationContext(auth: auth)
         let expected = authContext
         await loadPage(
-            number, auth: auth, forceRefresh: forceRefresh, expected: expected
+            number, auth: auth, forceRefresh: forceRefresh, expected: expected, load: beginLoad()
         )
     }
 
     private func loadPage(
         _ number: Int, auth: AO3AuthService, forceRefresh: Bool,
-        expected: AuthContext
+        expected: AuthContext, load: Int
     ) async {
         guard isCurrent(expected, auth) else { return }
         guard let fetched = await fetchPage(
-            number, auth: auth, forceRefresh: forceRefresh, expected: expected
-        ), isCurrent(expected, auth) else {
+            number, auth: auth, forceRefresh: forceRefresh, expected: expected, load: load
+        ), isCurrent(expected, auth), load == latestLoad else {
             return
         }
+        failedPage = nil
         absorbWorkAuthors(from: fetched)
         page = fetched
         rebuildDisplayThreads()
@@ -834,9 +859,9 @@ final class CommentsModel {
     /// user-readable failure phase (keeping any cached page visible).
     private func fetchPage(
         _ number: Int, auth: AO3AuthService, forceRefresh: Bool,
-        expected: AuthContext
+        expected: AuthContext, load: Int
     ) async -> AO3CommentsPage? {
-        guard isCurrent(expected, auth) else { return nil }
+        guard isCurrent(expected, auth), load == latestLoad else { return nil }
         // Key includes session identity so a signed-out fetch (no Reply/Edit
         // actions) is never reused after login — that was hiding Reply in All
         // when By Chapter was loaded fresh under the same work id.
@@ -874,6 +899,7 @@ final class CommentsModel {
             }
             guard isCurrent(expected, auth) else { return nil }
             cache.store(fetched, for: key)
+            guard load == latestLoad else { return nil }
             isOffline = false
             isFromCache = false
             isKeptAfterFailure = false
@@ -883,11 +909,11 @@ final class CommentsModel {
         } catch let error as URLError where error.code == .cancelled {
             return nil
         } catch AO3Error.authenticationRequired {
-            guard isCurrent(expected, auth) else { return nil }
+            guard isCurrent(expected, auth), load == latestLoad else { return nil }
             phase = .failed(Self.message(for: AO3Error.authenticationRequired))
             return nil
         } catch {
-            guard isCurrent(expected, auth) else { return nil }
+            guard isCurrent(expected, auth), load == latestLoad else { return nil }
             isOffline = Self.isOfflineError(error)
             // Keep showing a cached page if one exists (marked stale) — only a
             // cold miss surfaces the full-screen failure state.
@@ -896,6 +922,15 @@ final class CommentsModel {
                 isKeptAfterFailure = true
                 phase = .loaded
                 return cached
+            }
+            // The comments on screen stay under a page turn, or a refresh, that failed.
+            if page != nil, phase == .loaded {
+                if number == currentPageNumber {
+                    isKeptAfterFailure = true
+                } else {
+                    failedPage = (number, Self.message(for: error))
+                }
+                return nil
             }
             phase = .failed(Self.message(for: error))
             return nil
@@ -1211,7 +1246,7 @@ final class CommentsModel {
         composerText = ""
         // One refresh so the new/updated comment is visible (bypasses cache).
         if staysOnPage {
-            await loadPage(pageOnScreen, auth: auth, forceRefresh: true, expected: expected)
+            await loadPage(pageOnScreen, auth: auth, forceRefresh: true, expected: expected, load: beginLoad())
         } else {
             await load(auth: auth, forceRefresh: true, expected: expected)
         }

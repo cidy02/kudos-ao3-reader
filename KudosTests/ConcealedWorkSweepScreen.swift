@@ -9,7 +9,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     case home, homeReadingNow, newChapters, library, readingNow, finished, downloaded, wantToRead
     case libraryFilters, sharedFacetCount, libraryQueueCard, libraryQueueLedger
     case queueOrganizer, queueOrganizerSearch, addToQueueList, editQueue, queueSources
-    case history, favorites, favoriteAuthors, favoriteFandoms, favoriteTags, recentlyDeleted
+    case history, favorites, favoriteAuthors, favoriteFandoms, favoriteTags, recentlyDeleted, queueStorage
     case queue, queueSortNew, collection, collectionReorder, insights
     case localSearch, localSearchQueries, localFandomChips, browseRoot, browseFandomList, tagWorks, remoteResultsRow, remoteCover
     case waiting, waitingPush, following, followingPush, homeSubscriptionsPreview, newToYou
@@ -99,7 +99,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .home, .homeReadingNow, .newChapters, .library, .readingNow, .finished, .downloaded, .wantToRead,
              .libraryFilters, .sharedFacetCount, .libraryQueueCard, .libraryQueueLedger,
              .queueOrganizer, .queueOrganizerSearch, .addToQueueList, .editQueue, .queueSources,
-             .history, .favorites, .recentlyDeleted, .queue, .queueSortNew, .collection, .localSearch, .tagWorks,
+             .history, .favorites, .recentlyDeleted, .queueStorage, .queue, .queueSortNew, .collection, .localSearch, .tagWorks,
              .favoriteAuthors, .favoriteFandoms, .favoriteTags, .localFandomChips, .localSearchQueries,
              .browseRoot, .browseFandomList,
              .remoteResultsRow, .remoteCover, .waiting, .following, .newToYou, .insights, .downloadAccessory,
@@ -219,6 +219,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             push(LibrarySectionListView(kind: .favorites))
         case .recentlyDeleted:
             push(RecentlyDeletedView())
+        case .queueStorage:
+            push(ReadingQueueStorageView())
         case .queue:
             push(ReadingQueueDetailView(queue: fixture.queue))
         case .queueOrganizer, .queueOrganizerSearch:

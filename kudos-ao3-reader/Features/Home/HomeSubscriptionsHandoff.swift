@@ -8,11 +8,14 @@ enum HomeSubscriptionsHandoff {
     /// `hasAnswer` is false until this session's list has loaded or failed once. After
     /// that a refresh keeps what is on screen, the empty and failed states included:
     /// pull to refresh has its own spinner.
+    ///
+    /// While the saved session is being restored at launch, nobody knows yet whether to
+    /// ask the reader to log in.
     static func phase(
-        isLoggedIn: Bool, hasRows: Bool, hasAnswer: Bool, loadFailed: Bool
+        isLoggedIn: Bool, isRestoring: Bool = false, hasRows: Bool, hasAnswer: Bool, loadFailed: Bool
     ) -> LoadingHandoffPhase {
         if hasRows { return .loaded }
-        guard isLoggedIn else { return .empty }
+        guard isLoggedIn else { return isRestoring ? .loading : .empty }
         guard hasAnswer else { return .loading }
         return loadFailed ? .failed : .empty
     }

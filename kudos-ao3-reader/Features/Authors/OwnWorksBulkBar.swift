@@ -69,12 +69,14 @@ struct OwnWorksBulkDelete: ViewModifier {
     func body(content: Content) -> some View {
         content.alert(
             OwnWorksBulkBar.deleteTitle(pending?.works ?? [], isConcealed: isConcealed),
-            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })
-        ) {
-            Button("Delete on AO3", role: .destructive) { confirm() }
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            // Handed to the button: the tap closes the alert, and so clears `pending`, first.
+            presenting: pending
+        ) { named in
+            Button("Delete on AO3", role: .destructive) { confirm(named) }
             Button("Cancel", role: .cancel) { pending = nil }
-        } message: {
-            Text(OwnWorksBulkBar.deleteMessage(pending?.works ?? [], isConcealed: isConcealed))
+        } message: { named in
+            Text(OwnWorksBulkBar.deleteMessage(named.works, isConcealed: isConcealed))
         }
     }
 
@@ -82,8 +84,8 @@ struct OwnWorksBulkDelete: ViewModifier {
         gate.isConcealed(work, enabled: hideMature)
     }
 
-    private func confirm() {
-        guard let named = pending, !isDeleting else { return }
+    private func confirm(_ named: (works: [AO3WorkSummary], generation: Int)) {
+        guard !isDeleting else { return }
         pending = nil
         isDeleting = true
         Task {

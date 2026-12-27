@@ -224,6 +224,8 @@ final class AO3AuthorProfileModel {
     private var activeTask: Task<Void, Never>?
     private var sectionTasks: [AuthorProfileOverviewSection: Task<Void, Never>] = [:]
     private var requestedOverviewSections = Set<AuthorProfileOverviewSection>()
+    /// The screen went away with its page or rows still loading.
+    @ObservationIgnored private var wasInterrupted = false
     /// Whose "Waiting on AO3…" each overview section's reload lights. Set by the page.
     @ObservationIgnored var overviewWaitIDs: [AuthorProfileOverviewSection: UInt64] = [:]
     typealias ModerationSubmitter = @MainActor (AO3AuthorModerationForm, AO3AuthService) async throws -> String
@@ -524,14 +526,17 @@ final class AO3AuthorProfileModel {
     }
 
     func retry(auth: AO3AuthService) {
-        cancelSectionTasks()
         launch {
             if self.headerPhase != .loaded {
                 await self.loadHeader(auth: auth, bypassCache: true)
             }
-            guard self.headerPhase == .loaded else { return }
+            guard self.headerPhase == .loaded else {
+                await self.finishInterruptedLoads(auth: auth)
+                return
+            }
             if self.overviewMode {
                 await self.loadAbout(auth: auth, bypassCache: true)
+                await self.reloadRequestedOverviewSections(auth: auth, bypassCache: true, onlyInterrupted: true)
                 return
             }
             await self.loadSelectedTab(auth: auth, force: true, bypassCache: true)
@@ -545,11 +550,15 @@ final class AO3AuthorProfileModel {
         // — so without this the gesture re-renders the same bytes for ten minutes
         // on exactly the screen where "has this author posted since?" is the point.
         await AO3Client.shared.invalidateCachedResponses()
-        cancelSectionTasks()
         let task = launch {
             await self.loadHeader(auth: auth, bypassCache: true)
-            guard self.headerPhase == .loaded else { return }
+            guard !Task.isCancelled else { return }
+            guard self.headerPhase == .loaded else {
+                await self.finishInterruptedLoads(auth: auth)
+                return
+            }
             if self.overviewMode {
+                self.cancelSectionTasks()
                 self.requestedOverviewSections.insert(.about)
                 await self.loadAbout(auth: auth, bypassCache: true)
                 await self.reloadRequestedOverviewSections(auth: auth, bypassCache: true)
@@ -710,6 +719,7 @@ final class AO3AuthorProfileModel {
     }
 
     func cancel() {
+        wasInterrupted = headerPhase == .loading || contentPhase == .loading
         activeTask?.cancel()
         activeTask = nil
         cancelSectionTasks()
@@ -728,6 +738,19 @@ final class AO3AuthorProfileModel {
         requestedOverviewSections.removeAll()
     }
 
+    /// Leaving the screen stopped its load (`cancel()`). Coming back goes on with it: nothing
+    /// else would, and its skeleton would stay up. The overview's other sections ask again
+    /// for themselves as their rows appear.
+    func resumeInterruptedLoad(auth: AO3AuthService) {
+        guard wasInterrupted else { return }
+        wasInterrupted = false
+        if overviewMode, headerPhase == .loaded {
+            ensureSectionVisible(.about, auth: auth)
+        } else {
+            activate(auth: auth)
+        }
+    }
+
     /// Lets deterministic tests await the model's current load without changing
     /// the view-facing fire-and-forget API used by tab and scope controls.
     func waitForActiveLoad() async {
@@ -739,7 +762,8 @@ final class AO3AuthorProfileModel {
     /// Overview lazy sections. Each keeps its own Task so scrolling Most Kudos
     /// into view cannot cancel the header/about load still in flight.
     func ensureSectionVisible(_ section: AuthorProfileOverviewSection, auth: AO3AuthService) {
-        guard overviewMode, headerPhase == .loaded,
+        // A refresh that failed leaves the author, and the sections below them, on screen.
+        guard overviewMode, headerPhase == .loaded || header != nil,
               !requestedOverviewSections.contains(section) else { return }
         switch section {
         case .about:
@@ -1196,21 +1220,40 @@ final class AO3AuthorProfileModel {
 }
 
 private extension AO3AuthorProfileModel {
+    /// A refresh or a retry whose author page failed goes no further, but it had already
+    /// stopped the load before it. What that one had begun is finished here, or fails and
+    /// says so, instead of keeping its skeleton for good.
+    func finishInterruptedLoads(auth: AO3AuthService) async {
+        guard !Task.isCancelled, header != nil else { return }
+        if overviewMode {
+            if contentPhase == .loading { await loadAbout(auth: auth) }
+            await reloadRequestedOverviewSections(auth: auth, onlyInterrupted: true)
+        } else if contentPhase == .loading {
+            await loadSelectedTab(auth: auth)
+        }
+    }
+
+    /// `onlyInterrupted`: those asked for with no answer and no load of their own under way.
     func reloadRequestedOverviewSections(
         auth: AO3AuthService,
-        bypassCache: Bool = false
+        bypassCache: Bool = false,
+        onlyInterrupted: Bool = false
     ) async {
-        if requestedOverviewSections.contains(.popular) {
+        func wants(_ section: AuthorProfileOverviewSection, _ phase: Phase) -> Bool {
+            requestedOverviewSections.contains(section)
+                && (!onlyInterrupted || ([.idle, .loading].contains(phase) && sectionTasks[section] == nil))
+        }
+        if wants(.popular, popularPhase) {
             await underOwnWait(.popular) {
                 await self.loadPopular(auth: auth, bypassCache: bypassCache)
             }
         }
-        if requestedOverviewSections.contains(.series) {
+        if wants(.series, seriesPhase) {
             await underOwnWait(.series) {
                 await self.loadSeries(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
             }
         }
-        if requestedOverviewSections.contains(.bookmarks) {
+        if wants(.bookmarks, bookmarksPhase) {
             await underOwnWait(.bookmarks) {
                 await self.loadBookmarks(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
             }

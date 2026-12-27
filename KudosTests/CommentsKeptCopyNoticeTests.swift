@@ -85,6 +85,65 @@ struct CommentsKeptCopyNoticeTests {
         }
     }
 
+    /// Page 2 did not load: page 1 stays, and the failure names the page that was asked for.
+    @Test func aFailedPageTurnKeepsTheCommentsOnScreen() async {
+        let loader = Loader()
+        let (model, auth) = makeModel(loader)
+        model.newestFirst = false
+        await model.loadInitial(auth: auth)
+        #expect(model.currentPageNumber == 1)
+        loader.failure = URLError(.timedOut)
+        await model.loadPage(2, auth: auth)
+        #expect(model.phase == .loaded)
+        #expect(model.currentPageNumber == 1)
+        #expect(model.displayThreads.map(\.id) == [1])
+        #expect(model.failedPage?.number == 2)
+        #expect(model.keptCopyNotice == nil, "page 1 is as fresh as it was")
+        loader.failure = nil
+        await model.loadPage(2, auth: auth)
+        #expect(model.currentPageNumber == 2)
+        #expect(model.failedPage == nil)
+    }
+
+    /// A refresh that answers after the reader has turned the page, or picked another order,
+    /// is late: it neither takes the page back nor reports its failure over the new one.
+    @Test(arguments: [true, false])
+    func aLateRefreshNeverReplacesANewerChoice(succeeds: Bool) async throws {
+        var held: CheckedContinuation<Void, Never>?
+        var holds = false
+        let model = CommentsModel(
+            workID: 95_004,
+            workContext: AO3CommentsWorkContext(title: "Fixture", authors: ["Creator"]),
+            pageLoader: { _, _, number, _ in
+                if holds {
+                    holds = false
+                    await withCheckedContinuation { held = $0 }
+                    if !succeeds { throw URLError(.timedOut) }
+                }
+                return AO3CommentsPage(
+                    comments: [AO3Comment(id: number, author: "Root", isGuest: false)],
+                    currentPage: number, totalPages: 3
+                )
+            },
+            chapterLoader: { _, _ in [] },
+            pageCache: CommentsPageCache()
+        )
+        let auth = makeModel(Loader()).1
+        model.newestFirst = false
+        await model.loadInitial(auth: auth)
+        holds = true
+        let refresh = Task { await model.load(auth: auth, forceRefresh: true) }
+        for _ in 0..<200 where held == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let answer = try #require(held)
+        await model.loadPage(2, auth: auth)
+        #expect(model.currentPageNumber == 2)
+        answer.resume()
+        await refresh.value
+        #expect(model.currentPageNumber == 2)
+        #expect(model.displayThreads.map(\.id) == [2])
+        #expect(model.phase == .loaded && model.failedPage == nil && model.keptCopyNotice == nil)
+    }
+
     /// A page served from this session's cache is AO3's recent answer: the notice
     /// belongs to the kept copy it replaces, not to the screen.
     @Test func aFreshCachedPageAfterAKeptOneHasNoNotice() async {

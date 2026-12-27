@@ -1123,6 +1123,15 @@ struct CommentsView: View {
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         if let page = model.page, CommentsLoading.showsPager(phase, totalPages: page.totalPages) {
+            // Said by the pager it came from: the top of the list may be far off.
+            if let failed = model.failedPage {
+                Section {
+                    RefreshFailedNotice(
+                        title: "Couldn't load page \(failed.number)", message: failed.message
+                    ) { loadPage(failed.number) }
+                }
+                .cardRow()
+            }
             paginationSection(page)
         }
     }

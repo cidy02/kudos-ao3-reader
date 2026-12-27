@@ -124,7 +124,7 @@ nonisolated enum InsightsReloadDigest {
         let isAbandoned = ReadingLogService.isAbandoned(work: work, now: now)
         hasher.mix(isAbandoned)
         if isAbandoned {
-            hasher.mix(work.readingProgress.map { Int(($0 * 100).rounded()) } ?? -1)
+            hasher.mix(work.startedReadingProgress.map { Int(($0 * 100).rounded()) } ?? -1)
             hasher.mix(work.lastSpineIndex)
             hasher.mix(work.postedChapterCount)
             hasher.mix(work.lastReadDate.map { calendar.startOfDay(for: $0).timeIntervalSince1970 })
