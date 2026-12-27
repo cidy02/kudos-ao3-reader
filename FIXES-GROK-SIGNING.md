@@ -201,7 +201,7 @@ None of those are 0.000s setup throws. Tree restored; guard OK.
 Identifier=com.cidy02.Kudos
 Format=app bundle with Mach-O thin (arm64)
 CodeDirectory v=20500 size=89372 flags=0x10000(runtime) hashes=2782+7 location=embedded
-Authority=Apple Development: yan.cid@icloud.com (<REDACTED-TEAM-ID>)
+Authority=Apple Development: <REDACTED-APPLE-ID> (<REDACTED-TEAM-ID>)
 TeamIdentifier=NQH85H7343
 check-macos-release-entitlements: OK
 ```
@@ -256,8 +256,8 @@ This is **not** caused by the signing pin:
 
 ```
 security find-identity -v -p codesigning
-  1) … "Apple Development: yan.cid@icloud.com (<REDACTED-TEAM-ID>)"
-  2) … "Apple Development: yan.cid@icloud.com (<REDACTED-TEAM-ID>)"
+  1) … "Apple Development: <REDACTED-APPLE-ID> (<REDACTED-TEAM-ID>)"
+  2) … "Apple Development: <REDACTED-APPLE-ID> (<REDACTED-TEAM-ID>)"
      2 valid identities found
 
 security find-identity -v -p codesigning | grep -c "Developer ID Application"

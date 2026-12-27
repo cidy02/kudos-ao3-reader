@@ -45,7 +45,7 @@
 #   2. Store it in this Mac's keychain, once, ever:
 #
 #        xcrun notarytool store-credentials "AC_NOTARIZE" \
-#          --apple-id "yan.cid@icloud.com" \
+#          --apple-id "<your Apple ID>" \
 #          --team-id "NQH85H7343" \
 #          --password "<the app-specific password from step 1>"
 #
@@ -139,7 +139,7 @@ This is a one-time setup only you can do (needs your Apple ID password):
      (Sign-In and Security -> App-Specific Passwords)
   2. Run once:
        xcrun notarytool store-credentials "$KEYCHAIN_PROFILE" \\
-         --apple-id "yan.cid@icloud.com" \\
+         --apple-id "<your Apple ID>" \\
          --team-id "$TEAM_ID" \\
          --password "<app-specific password>"
 
