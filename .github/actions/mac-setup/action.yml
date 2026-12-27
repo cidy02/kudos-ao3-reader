@@ -26,9 +26,12 @@ runs:
         echo "version=$(xcodebuild -version | tr '\n' ' ' | tr -c 'A-Za-z0-9.' -)" >> "$GITHUB_OUTPUT"
         echo "rust=$(rustc --version | tr -c 'A-Za-z0-9.' -)" >> "$GITHUB_OUTPUT"
 
+    # Each cache is saved as soon as its content is there and not at the end of the job, so a build that fails later
+    # doesn't cost the next one these minutes again.
     - name: MuPDF (cache)
+      id: mupdf
       if: inputs.prerequisites == 'true' && inputs.cache == 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: Vendor/MuPDF.xcframework
         key: ci-mupdf-${{ steps.xcode.outputs.version }}-${{ hashFiles('Scripts/build-mupdf.sh') }}
@@ -40,6 +43,12 @@ runs:
         Scripts/build-mupdf.sh > "$RUNNER_TEMP/mupdf.log" 2>&1 || { tail -60 "$RUNNER_TEMP/mupdf.log"; exit 1; }
         mkdir -p Vendor
         cp -R build-mupdf/MuPDF.xcframework Vendor/
+    - name: MuPDF (keep)
+      if: inputs.prerequisites == 'true' && inputs.cache == 'true' && steps.mupdf.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: Vendor/MuPDF.xcframework
+        key: ${{ steps.mupdf.outputs.cache-primary-key }}
 
     - name: FluidAudio
       if: inputs.prerequisites == 'true'
@@ -47,8 +56,9 @@ runs:
       run: Scripts/fetch-fluidaudio.sh > /dev/null
 
     - name: Mail core (cache)
+      id: mail
       if: inputs.prerequisites == 'true' && inputs.cache == 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: build/KudosMail.xcframework
         key: ci-kudosmail-${{ steps.xcode.outputs.version }}-${{ steps.xcode.outputs.rust }}-${{ hashFiles('kudos-mail-core/**', 'Scripts/build-mail-xcframework.sh', 'kudos-ao3-reader/Generated/KudosMail/**') }}
@@ -64,10 +74,34 @@ runs:
           echo "::error::The committed mail binding doesn't match kudos-mail-core. Run Scripts/build-mail-xcframework.sh and commit it."
           exit 1
         }
+    - name: Mail core (keep)
+      if: inputs.prerequisites == 'true' && inputs.cache == 'true' && steps.mail.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: build/KudosMail.xcframework
+        key: ${{ steps.mail.outputs.cache-primary-key }}
 
     - name: Swift packages (cache)
+      id: packages
       if: inputs.prerequisites == 'true' && inputs.cache == 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/packages
         key: ci-packages-${{ hashFiles('AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/fetch-fluidaudio.sh', 'Scripts/fluidaudio-kudos.patch') }}
+    # Package.resolved decides the versions; a download that breaks off is tried once more.
+    - name: Swift packages
+      if: inputs.prerequisites == 'true' && inputs.cache == 'true' && steps.packages.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        resolve() {
+          xcodebuild -resolvePackageDependencies -project AO3_App_OpenSource.xcodeproj -scheme AO3_App_OpenSource \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" -onlyUsePackageVersionsFromResolvedFile \
+            > "$RUNNER_TEMP/packages.log" 2>&1
+        }
+        resolve || resolve || { tail -40 "$RUNNER_TEMP/packages.log"; exit 1; }
+    - name: Swift packages (keep)
+      if: inputs.prerequisites == 'true' && inputs.cache == 'true' && steps.packages.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/packages
+        key: ${{ steps.packages.outputs.cache-primary-key }}
