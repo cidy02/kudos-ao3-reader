@@ -48,11 +48,9 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
         case unmatched = "Unmatched"
     }
 
-    private enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
+    private var phase: ChallengeBoardPhase {
+        get { board.phase }
+        nonmutating set { board.phase = newValue }
     }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
@@ -100,27 +98,27 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
         List {
             Section {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
-                if !statCells.isEmpty {
-                    ChallengeBoardStatStrip(cells: statCells, surface: .list)
-                        .pageBodyRow(top: 14, gutter: gutter)
+                if board.hasContent, !statCells.isEmpty {
+                    ChallengeBoardArriving(
+                        load: board,
+                        content: ChallengeBoardStatStrip(cells: statCells, surface: .list)
+                    )
+                    .pageBodyRow(top: 14, gutter: gutter)
                 }
                 filterChipRail.pageBodyRow(top: 14, gutter: 0)
             }
 
-            switch phase {
-            case .loading where signUps.isEmpty:
-                Section {
-                    loadingRow.pageBodyRow(top: 20, gutter: gutter)
-                }
-            case let .failed(message) where signUps.isEmpty:
-                Section {
-                    failureCard(message).pageBodyRow(top: 14, gutter: gutter)
-                }
-            default:
-                contentSections
-            }
+            // A failed refresh or Load more keeps the pages already shown and
+            // says so above them. The first load is the skeleton or the card.
+            ChallengeBoardLoadSections(
+                load: board, gutter: gutter, refreshFailedTitle: "Couldn't load sign-ups",
+                retry: { await loadSignUps(resetPage: true) },
+                content: { contentSections },
+                failure: { failureCard($0) }
+            )
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: ChallengesBoardCopy.signUpsTitle, palette: palette, role: .content)
@@ -171,7 +169,7 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
         var cells: [ChallengeBoardStatStrip.Cell] = []
         if let total = signUpTotal {
             cells.append(ChallengeBoardStatStrip.Cell(value: total.formatted(), label: "Sign-ups"))
-        } else if phase == .loaded, !pages.hasMore {
+        } else if board.hasContent, !pages.hasMore {
             cells.append(ChallengeBoardStatStrip.Cell(value: signUps.count.formatted(), label: "Sign-ups"))
         }
         if let assignments, !assignments.isEmpty, !pages.hasMore {
@@ -229,12 +227,6 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
     @ViewBuilder
     private var contentSections: some View {
         Section {
-            // A failed page (refresh or Load more) is reported above the rows
-            // already loaded, which stay.
-            if case let .failed(message) = phase {
-                note("Couldn't load sign-ups: \(message)").padding(.bottom, 8).pageBodyRow(top: 10, gutter: gutter)
-            }
-
             if let matchNote {
                 note(matchNote).padding(.bottom, 8).pageBodyRow(top: 10, gutter: gutter)
             }
@@ -488,10 +480,6 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
 
     // MARK: - State Cards
 
-    private var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .list)
-    }
-
     private func failureCard(_ message: String) -> some View {
         VStack(spacing: 8) {
             Text("Couldn't load sign-ups")
@@ -520,10 +508,14 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
         await loadSignUps(resetPage: true)
     }
 
+    private func loadSignUps(resetPage: Bool) async {
+        await board.paced { await fetchSignUps(resetPage: resetPage) }
+    }
+
     /// A refresh starts a fresh pager and Load more continues this one; either
     /// way `pages` only changes once the page arrives, so a failure keeps the
     /// rows on screen and Load more still offers the same page.
-    private func loadSignUps(resetPage: Bool) async {
+    private func fetchSignUps(resetPage: Bool) async {
         phase = .loading
 
         if resetPage {

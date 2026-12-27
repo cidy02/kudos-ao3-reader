@@ -6,6 +6,16 @@ import SwiftUI
 // is one row on the way in and a copy lying over the list, where that row was, on the
 // way out.
 
+/// What `ChallengeBoardLoadSections` puts under the header.
+enum ChallengeBoardPresentation: Equatable {
+    /// Nothing loaded yet, including the moment before the skeleton appears.
+    case skeleton
+    /// The first read failed, so there are no rows to keep.
+    case failure(String)
+    /// Rows, or this screen's empty state, are on screen. A failed refresh names itself.
+    case content(refreshFailure: String?)
+}
+
 /// How far a challenge screen's AO3 read has got.
 enum ChallengeBoardPhase: Equatable {
     case idle
@@ -58,6 +68,14 @@ final class ChallengeBoardLoad {
         return message
     }
 
+    /// What the list shows under the header. A refresh of rows already on screen
+    /// stays `.content`: the skeleton is only for a screen with nothing yet.
+    var presentation: ChallengeBoardPresentation {
+        if handoffPhase == .loading { return .skeleton }
+        if let message = failure { return .failure(message) }
+        return .content(refreshFailure: refreshFailure)
+    }
+
     /// For another account: nothing on screen is this one's, and what the last load's
     /// skeleton did must not make the next one fade or speak.
     func forget() {
@@ -83,13 +101,14 @@ struct ChallengeBoardLoadSections<Content: View, Failure: View>: View {
     @ViewBuilder let failure: (String) -> Failure
 
     var body: some View {
-        if let message = load.refreshFailure {
+        if case let .content(message?) = load.presentation {
             Section {
                 RefreshFailedNotice(title: refreshFailedTitle, message: message) { Task { await retry() } }
                     .pageBodyRow(top: 8, gutter: gutter)
             }
         }
-        if load.handoffPhase == .loading {
+        switch load.presentation {
+        case .skeleton:
             Section {
                 LoadingHandoffSkeletonRows(
                     load.handoff, phase: .loading, sectionName: load.sectionName, count: 1
@@ -101,13 +120,13 @@ struct ChallengeBoardLoadSections<Content: View, Failure: View>: View {
                 }
                 .pageBodyRow(top: 20, gutter: gutter)
             }
-        } else if let message = load.failure {
+        case let .failure(message):
             Section {
                 failure(message)
                     .handoffRow(load.handoff, phase: .failed, index: 0, count: 0) { EmptyView() }
                     .pageBodyRow(top: 14, gutter: gutter)
             }
-        } else {
+        case .content:
             // Built here, so a frame of the fade does not build the sections again.
             ChallengeBoardArriving(load: load, content: content())
         }
