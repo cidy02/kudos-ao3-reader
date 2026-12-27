@@ -1,1 +1,1 @@
-launch,home,library,shelf,all-works,finished,favorites,queue-50,queue-100,detail,reader,search,ao3,browse,rest,queue-200,fandoms-2000
+launch,home,library,shelf,all-works,finished,favorites,queue-50,queue-100,detail,reader,search,ao3,browse,rest
