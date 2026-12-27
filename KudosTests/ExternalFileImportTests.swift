@@ -47,8 +47,8 @@ struct ExternalFileImportTests {
         #expect(try setup.context.fetch(FetchDescriptor<SavedWork>()).count == setup.worksBefore)
     }
 
-    /// Read Now opens the book. A file that still waits is not asked about over it.
-    @Test func aWaitingFileDoesNotCloseTheBookReadNowOpened() async throws {
+    /// Read Now opens the book. A file that still waits is asked about once it is closed.
+    @Test func aWaitingFileIsAskedAboutAfterTheBookReadNowOpened() async throws {
         let setup = try Setup()
         defer { setup.cleanUp() }
         let file = try setup.makeFile("Waiting.txt")
@@ -63,6 +63,8 @@ struct ExternalFileImportTests {
         let reader = try await host.readRevealedReaderChapter(ConcealedWorkSweepFixture.chapter)
         #expect(reader.contains(ConcealedWorkSweepFixture.chapter))
         #expect(externalImport.pendingImport == nil)
+        #expect(try await host.activate("Close reader"))
+        try await wait("the file after the book") { externalImport.pendingImport?.url == file }
     }
 
     private func wait(_ what: String, until isReady: () -> Bool) async throws {
