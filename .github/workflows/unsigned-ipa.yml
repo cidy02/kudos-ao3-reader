@@ -31,7 +31,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RUN: ${{ inputs.nosuch }}
+      RUN: ${{ inputs.run }}
     steps:
       - name: The run passed, on a branch builds are handed out from
         id: run

@@ -288,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refused_token()
         name = (form.get("user[login]") or "").strip()
         reader = ARCHIVE.world["readers"].get(name)
-        if reader is None:
+        if reader is None or reader["password"] != form.get("user[password]"):
             return self.page(pages.login(
                 self.session["token"], "The user name or password you entered is wrong in this made-up archive."
             ), main_class="sessions-create")
