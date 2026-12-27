@@ -24,8 +24,10 @@ import os
 ///
 /// `AO3SubscriptionsPageEnrichment` calls `prefetch` for a loaded subscriptions
 /// page, so Updated can classify a row that has not appeared. Other callers ask
-/// as a row appears. The tasks this actor creates are not children of the caller:
-/// cancelling the caller does not stop a fetch that has already been handed over.
+/// as a row appears. The tasks this actor creates are not children of the caller, so
+/// each one knows who still waits for it: a work nobody waits for any more is dropped
+/// from its lookup, and when the last caller is cancelled (its screen is gone) the
+/// lookup or work page is cancelled too, so nothing more is sent.
 ///
 /// Results are memoised for the process lifetime: paging back to a list must not
 /// re-fetch what it already has. Nothing is written to disk — this is presentation
@@ -95,20 +97,29 @@ actor AO3SparseWorkEnricher {
     /// registered users) is not retried on every scroll — the sparse card stands.
     private var failed: Set<Int> = []
 
-    private func markFailed(_ id: Int) { failed.insert(id) }
-
     /// In-flight work-page fetches, so two rows appearing at once share one request
-    /// rather than racing. `RequestCoalescer` would also merge them at the
-    /// transport, but this avoids even queuing the second one behind a `pace()` slot.
-    private var inFlight: [Int: Task<AO3WorkSummary?, Never>] = [:]
+    /// rather than racing. The one at the transport would also merge them, but this
+    /// avoids even queuing the second one behind a `pace()` slot. A page is cancelled
+    /// once no row waits for it.
+    private let pages = RequestCoalescer<Int, AO3WorkSummary>()
+    /// How many callers wait for each work page being fetched.
+    private var fetching: [Int: Int] = [:]
 
-    /// Listing rows waiting for the next id lookup, in the order they were asked for.
-    private var gathering: [AO3WorkSummary] = []
-    /// The lookup that `gathering` will join. Nil when nothing is waiting.
-    private var gatherTask: Task<Set<Int>, Never>?
-    /// Which lookup each waiting or searching id belongs to. The task's value is
-    /// the ids whose search stopped on a fatal error and must not fall back.
-    private var lookupFor: [Int: Task<Set<Int>, Never>] = [:]
+    /// One id lookup, from its gathering pause to its last answer.
+    private struct Lookup {
+        /// The value is the ids whose search stopped and must not fall back.
+        let task: Task<Set<Int>, Never>
+        /// Listing rows not searched for yet, in the order they were asked for.
+        var rows: [AO3WorkSummary] = []
+        /// Who is waiting, and for which works.
+        var callers: [UUID: Set<Int>] = [:]
+    }
+
+    private var lookups: [UUID: Lookup] = [:]
+    /// The lookup new rows join. Nil when none is in its gathering pause.
+    private var gatheringID: UUID?
+    /// Which lookup each waiting or searching id belongs to.
+    private var lookupFor: [Int: UUID] = [:]
     /// Ids a finished lookup did not return, until their own page fetch starts. A row
     /// that asks for one in between goes straight to that fetch (or waits for it)
     /// instead of joining a second search.
@@ -120,156 +131,177 @@ actor AO3SparseWorkEnricher {
         guard Self.isSparse(work) else { return nil }
         if let cached = enriched[work.id] { return cached }
         if failed.contains(work.id) { return nil }
-        if isPaused, inFlight[work.id] == nil, lookupFor[work.id] == nil { return nil }
+        if isPaused, fetching[work.id] == nil, lookupFor[work.id] == nil { return nil }
 
         // Join (or start) a batched id lookup, unless a work-page fetch for this
         // work is already running.
-        if inFlight[work.id] == nil, !awaitingFallback.contains(work.id) {
-            let lookup = lookupFor[work.id] ?? join([work])
-            let stopped = await lookup.value
+        if fetching[work.id] == nil, !awaitingFallback.contains(work.id) {
+            let stopped = await lookUp([work])
             if let cached = enriched[work.id] { return cached }
+            if Task.isCancelled { return nil }
             if stopped.contains(work.id) || failed.contains(work.id) || isPaused {
                 awaitingFallback.remove(work.id)
                 return nil
             }
         }
 
-        // Await someone else's fetch, then fall through to the *same* merge and
-        // cache below rather than returning its raw result: the merge restores the
-        // listing's title and author, and two rows showing one work must not
-        // disagree about them.
-        if let running = inFlight[work.id] {
-            _ = await running.value
-            return enriched[work.id]
-        }
-
         awaitingFallback.remove(work.id)
         let fetchWork = fetchWork
-        let task = Task<AO3WorkSummary?, Never> {
-            do {
-                return try await fetchWork(work.id)
-            } catch {
-                Log.network.notice(
-                    "Sparse work \(work.id, privacy: .private(mask: .hash)) could not be enriched: \(error.localizedDescription, privacy: .public)"
-                )
-                // Only AO3's own answer about this work is final. Unreachable,
-                // throttled or down for maintenance: the next appearance asks again.
-                let isTransient = (error as? AO3Error)?.allowsStalePage ?? (error is URLError)
-                if !isTransient { await self.markFailed(work.id) }
-                return nil
-            }
+        fetching[work.id, default: 0] += 1
+        defer { fetching[work.id] = fetching[work.id].flatMap { $0 > 1 ? $0 - 1 : nil } }
+        do {
+            let result = try await pages.shared(work.id) { try await fetchWork(work.id) }
+            // The first of two rows sharing a fetch has merged it already: two rows
+            // showing one work must not disagree about its title and author.
+            return enriched[work.id] ?? record(result, listing: work)
+        } catch {
+            // The row is gone, which says nothing about the work.
+            if error is CancellationError || Task.isCancelled { return nil }
+            Log.network.notice(
+                "Sparse work \(work.id, privacy: .private(mask: .hash)) could not be enriched: \(error.localizedDescription, privacy: .public)"
+            )
+            // Only AO3's own answer about this work is final. Unreachable,
+            // throttled or down for maintenance: the next appearance asks again.
+            let isTransient = (error as? AO3Error)?.allowsStalePage ?? (error is URLError)
+            if !isTransient { failed.insert(work.id) }
+            return nil
         }
-        inFlight[work.id] = task
-        let result = await task.value
-        inFlight[work.id] = nil
-
-        guard let result else { return nil }
-        return record(result, listing: work)
     }
 
     /// Looks up every sparse, not-yet-known work in `works` with as few id searches
     /// as possible, and returns once they have answered. Works the search did not
     /// return are left for `enrich` to fetch one by one.
     func prefetch(_ works: [AO3WorkSummary]) async {
-        let lookup = join(works)
-        _ = await lookup.value
+        _ = await lookUp(works)
     }
 
-    /// Adds `works` to the gathering lookup (starting one if none is waiting) and
-    /// returns it. Works that are known, failed, already fetching or already in a
-    /// lookup are not added again.
-    private func join(_ works: [AO3WorkSummary]) -> Task<Set<Int>, Never> {
-        var seen = Set<Int>()
-        let joining = works.filter { work in
-            Self.isSparse(work) && work.id > 0 && seen.insert(work.id).inserted
-                && enriched[work.id] == nil && !failed.contains(work.id)
-                && inFlight[work.id] == nil && lookupFor[work.id] == nil
-                && !awaitingFallback.contains(work.id)
+    /// Waits for the lookups these works are in, once the ones that are in none have
+    /// joined the gathering one. Returns the ids that must not fall back to their own page.
+    private func lookUp(_ works: [AO3WorkSummary]) async -> Set<Int> {
+        guard !Task.isCancelled else { return [] }
+        join(works)
+        let caller = UUID()
+        let ids = Set(works.map(\.id))
+        let joined = Set(ids.compactMap { lookupFor[$0] })
+        for lookup in joined { lookups[lookup]?.callers[caller] = ids }
+        let tasks = joined.compactMap { lookups[$0]?.task }
+        return await withTaskCancellationHandler {
+            var stopped = Set<Int>()
+            for task in tasks { stopped.formUnion(await task.value) }
+            return stopped
+        } onCancel: {
+            Task { await self.leave(caller) }
         }
-        // Nothing new, or paused: answer at once with nothing stopped. `enrich`
-        // checks the pause itself.
-        guard !joining.isEmpty, !isPaused else {
-            return gatherTask ?? Task { [] }
-        }
-        let task = gatherTask ?? startGathering()
-        for work in joining {
-            gathering.append(work)
-            lookupFor[work.id] = task
-        }
-        return task
     }
 
-    private func startGathering() -> Task<Set<Int>, Never> {
+    /// Adds `works` to the gathering lookup, starting one if none is waiting. Works that
+    /// are known, failed, already fetching or already in a lookup are not added again,
+    /// and none is while paused (`enrich` checks the pause itself).
+    private func join(_ works: [AO3WorkSummary]) {
+        guard !isPaused else { return }
+        for work in works {
+            guard Self.isSparse(work), work.id > 0,
+                  enriched[work.id] == nil, !failed.contains(work.id),
+                  fetching[work.id] == nil, lookupFor[work.id] == nil,
+                  !awaitingFallback.contains(work.id)
+            else { continue }
+            let id = gatheringID ?? startGathering()
+            lookups[id]?.rows.append(work)
+            lookupFor[work.id] = id
+        }
+    }
+
+    private func startGathering() -> UUID {
         let window = gatherWindow
+        let id = UUID()
         let task = Task<Set<Int>, Never> {
             try? await Task.sleep(for: window)
-            return await self.runGathered()
+            return await self.runGathered(id)
         }
-        gatherTask = task
-        return task
+        lookups[id] = Lookup(task: task)
+        gatheringID = id
+        return id
     }
 
-    /// Takes everything gathered so far and searches for it, 20 ids per request.
+    /// A cancelled caller stops waiting. Rows only it wanted are not searched for, and a
+    /// lookup nobody waits for is cancelled. Either way those ids are free again at once,
+    /// so a card that comes straight back starts a new lookup.
+    private func leave(_ caller: UUID) {
+        for id in Array(lookups.keys) {
+            guard var lookup = lookups[id], lookup.callers.removeValue(forKey: caller) != nil else { continue }
+            guard !lookup.callers.isEmpty else {
+                lookup.task.cancel()
+                close(id)
+                continue
+            }
+            let wanted = lookup.callers.values.reduce(into: Set<Int>()) { $0.formUnion($1) }
+            for row in lookup.rows where !wanted.contains(row.id) { lookupFor[row.id] = nil }
+            lookup.rows.removeAll { !wanted.contains($0.id) }
+            lookups[id] = lookup
+        }
+    }
+
+    private func close(_ id: UUID) {
+        lookups[id] = nil
+        if gatheringID == id { gatheringID = nil }
+        lookupFor = lookupFor.filter { $0.value != id }
+    }
+
+    /// Searches for everything gathered that is still wanted, 20 ids per request.
     /// Returns the ids that must not fall back to their own page.
-    private func runGathered() async -> Set<Int> {
-        let works = gathering
-        gathering = []
-        gatherTask = nil
-        defer { for work in works { lookupFor[work.id] = nil } }
+    private func runGathered(_ id: UUID) async -> Set<Int> {
+        if gatheringID == id { gatheringID = nil }
+        defer { close(id) }
 
         // A lone work: its own page costs the same one request and never misses.
-        guard works.count > 1 else {
-            awaitingFallback.formUnion(works.map(\.id))
+        if let rows = lookups[id]?.rows, rows.count == 1 {
+            awaitingFallback.formUnion(rows.map(\.id))
             return []
         }
 
-        let listing = Dictionary(works.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let ids = works.map(\.id)
-        let size = AO3Client.workIDSearchMaxWorkIDs
-        let chunks = stride(from: 0, to: ids.count, by: size).map {
-            Array(ids[$0..<min($0 + size, ids.count)])
-        }
-        var stopped = Set<Int>()
-        for (index, chunk) in chunks.enumerated() {
+        // Read again before every request: rows leave with the callers that wanted them.
+        while let rows = lookups[id]?.rows, !rows.isEmpty {
             // Another lookup may have met a stop while this one waited out its
             // gathering window: send nothing behind it.
-            if isPaused {
-                for rest in chunks[index...] { stopped.formUnion(rest) }
-                break
-            }
+            if isPaused { return Set(rows.map(\.id)) }
+            let batch = Array(rows.prefix(AO3Client.workIDSearchMaxWorkIDs))
+            lookups[id]?.rows.removeFirst(batch.count)
+            let asked = Set(batch.map(\.id))
             do {
-                let results = try await searchByIDs(chunk)
-                let asked = Set(chunk)
+                let results = try await searchByIDs(batch.map(\.id))
                 for result in results where asked.contains(result.id) && enriched[result.id] == nil {
-                    if let row = listing[result.id] {
+                    if let row = batch.first(where: { $0.id == result.id }) {
                         _ = record(result, listing: row)
                     }
                 }
             } catch {
+                // Cancelled with its last caller. AO3 said nothing, so nothing is paused.
+                if Task.isCancelled { return asked }
                 Log.network.notice(
                     // swiftlint:disable:next line_length
-                    "Work id lookup for \(chunk.count, privacy: .public) works failed: \(error.localizedDescription, privacy: .public)"
+                    "Work id lookup for \(batch.count, privacy: .public) works failed: \(error.localizedDescription, privacy: .public)"
                 )
+                let stopped = asked.union((lookups[id]?.rows ?? []).map(\.id))
                 if Self.stopsFallback(error) {
                     // Stop here: neither the rest of the lookup nor per-work pages
                     // go out behind a maintenance page, a 403/429 or a sign-in wall.
-                    for rest in chunks[index...] { stopped.formUnion(rest) }
                     if error is AO3Error {
                         pausedUntil = now().addingTimeInterval(Self.pauseAfterStop)
                     }
-                    break
+                    return stopped
                 }
-                if case AO3Error.parse = error { continue } // An unreadable page: own pages.
-                // A server error or no connection: work pages would meet the same
-                // answer. Hold everything briefly, so the rows still being walked
-                // don't each start another search; a later appearance asks again.
-                for rest in chunks[index...] { stopped.formUnion(rest) }
-                pausedUntil = max(pausedUntil ?? .distantPast, now().addingTimeInterval(Self.pauseAfterFailure))
-                break
+                guard case AO3Error.parse = error else {
+                    // A server error or no connection: work pages would meet the same
+                    // answer. Hold everything briefly, so the rows still being walked
+                    // don't each start another search; a later appearance asks again.
+                    pausedUntil = max(pausedUntil ?? .distantPast, now().addingTimeInterval(Self.pauseAfterFailure))
+                    return stopped
+                }
+                // An unreadable page: own pages.
             }
+            awaitingFallback.formUnion(asked.filter { enriched[$0] == nil })
         }
-        awaitingFallback.formUnion(ids.filter { enriched[$0] == nil && !stopped.contains($0) })
-        return stopped
+        return []
     }
 
     /// Merges a fetched summary with the listing row it fills in, and caches it.

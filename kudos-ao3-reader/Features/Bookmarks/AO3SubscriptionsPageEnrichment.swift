@@ -11,8 +11,8 @@ import Foundation
 /// already on screen. `prefetch` first looks the whole page up with one
 /// `/works/search` id lookup per 20 works; the per-row walk below then finds
 /// those cached, and only works the search did not return cost a work page
-/// each. `enrich` detaches the network task, so cancelling here
-/// does not stop a fetch that has already been handed over. `maxInFlight` is
+/// each. Cancelling here also cancels the lookup and the fetches already handed
+/// over, unless a visible row still waits for them. `maxInFlight` is
 /// `AO3RequestCoordinator`'s width: at most that many stay in flight, and the
 /// rest are not started. Each one still goes through `withSlot` and `pace()`.
 /// A result is recorded only while the generation that loaded the page is
@@ -20,8 +20,7 @@ import Foundation
 enum AO3SubscriptionsPageEnrichment {
     /// How many work-page fetches may be handed to the enricher before one
     /// of them finishes. Matches `AO3RequestCoordinator`'s default limit.
-    /// Wider than that would queue fetches the coordinator will run anyway,
-    /// and those cannot be cancelled once `enrich` has detached them.
+    /// Wider than that would only queue fetches behind the coordinator.
     static let maxInFlight = 3
 
     /// Sparse rows on this page, in page order, one entry per work id.

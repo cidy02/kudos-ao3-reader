@@ -197,6 +197,121 @@ struct AO3SparseWorkEnricherBatchTests {
         #expect(await enricher.enrich(Self.full(99)) == nil)
     }
 
+    // MARK: - Leaving the screen
+
+    /// An enricher whose searches wait at `gate`, or whose work pages do.
+    private func makeGatedEnricher(log: LookupLog, gate: SearchGate, window: Duration) -> AO3SparseWorkEnricher {
+        AO3SparseWorkEnricher(
+            searchByIDs: { ids in
+                await log.search(ids)
+                await gate.wait()
+                return ids.map { Self.full($0) }
+            },
+            fetchWork: { id in
+                await log.fetch(id)
+                return Self.full(id)
+            },
+            gatherWindow: window,
+            now: { Date() }
+        )
+    }
+
+    private func settle() async { try? await Task.sleep(for: .milliseconds(100)) }
+
+    @Test(arguments: [[301], [301, 302]])
+    func leavingDuringTheGatheringPauseSendsNothing(ids: [Int]) async {
+        let log = LookupLog()
+        let enricher = makeEnricher(log: log, searchable: Set(ids), window: .milliseconds(400))
+        let cards = ids.map { id in Task { await enricher.enrich(Self.sparse(id)) } }
+        await settle()
+
+        cards.forEach { $0.cancel() }
+        for card in cards { #expect(await card.value == nil) }
+        try? await Task.sleep(for: .milliseconds(600))
+        #expect(await log.searches.isEmpty)
+        #expect(await log.workFetches.isEmpty)
+
+        // The same cards on screen again are looked up as usual.
+        await enricher.prefetch(ids.map(Self.sparse))
+        #expect(await enricher.enrich(Self.sparse(301)) != nil)
+        #expect(await log.searches.count + log.workFetches.count == 1)
+    }
+
+    @Test func leavingBetweenTwoGroupsSendsNoSecondOne() async {
+        let log = LookupLog()
+        let gate = SearchGate()
+        let enricher = makeGatedEnricher(log: log, gate: gate, window: .zero)
+        let page = Task { await enricher.prefetch((401...430).map(Self.sparse)) }
+        while await log.searches.isEmpty { await settle() }
+
+        page.cancel()
+        await settle()
+        await gate.open()
+        await page.value
+
+        #expect(await log.searches.map(\.count) == [20])
+        #expect(await log.workFetches.isEmpty)
+    }
+
+    /// One of the two cards goes away. The other one is alone now, so its own page is the
+    /// one request, and nothing is asked about the card that left.
+    @Test func theCardThatStaysStillGetsItsAnswer() async {
+        let log = LookupLog()
+        let enricher = makeEnricher(log: log, searchable: [501, 502], window: .milliseconds(400))
+        let leaving = Task { await enricher.enrich(Self.sparse(501)) }
+        let staying = Task { await enricher.enrich(Self.sparse(502)) }
+        await settle()
+
+        leaving.cancel()
+        #expect(await staying.value?.rating == "General Audiences")
+        #expect(await leaving.value == nil)
+        #expect(await log.searches.isEmpty)
+        #expect(await log.workFetches == [502])
+    }
+
+    /// Two callers for the same 30 works: the search goes on for the one that stays.
+    @Test func aSharedLookupGoesOnForTheCallerThatStays() async {
+        let log = LookupLog()
+        let gate = SearchGate()
+        let enricher = makeGatedEnricher(log: log, gate: gate, window: .milliseconds(600))
+        let rows = (601...630).map(Self.sparse)
+        let leaving = Task { await enricher.prefetch(rows) }
+        await settle()
+        let staying = Task { await enricher.prefetch(Array(rows.suffix(5))) }
+        while await log.searches.isEmpty { await settle() }
+
+        leaving.cancel()
+        await settle()
+        await gate.open()
+        await staying.value
+
+        // The first 20 were already out; of the other ten only the five still wanted follow.
+        #expect(await log.searches.map(\.count) == [20, 5])
+        #expect(await log.searches.last == Array(626...630))
+    }
+
+    /// A work page still queued behind the pacer when its card goes away is not fetched.
+    @Test func aWorkPageIsCancelledWithItsLastCard() async {
+        let cancelled = LockedIDs()
+        let started = LockedIDs()
+        let enricher = AO3SparseWorkEnricher(
+            searchByIDs: { _ in [] },
+            fetchWork: { id in
+                started.append([id])
+                do { try await Task.sleep(for: .seconds(5)) } catch { cancelled.append([id]); throw error }
+                return Self.full(id)
+            },
+            gatherWindow: .zero,
+            now: { Date() }
+        )
+        let card = Task { await enricher.enrich(Self.sparse(701)) }
+        while started.ids.isEmpty { await settle() }
+
+        card.cancel()
+        #expect(await card.value == nil)
+        #expect(cancelled.ids == [701])
+    }
+
     // MARK: - Failures
 
     @Test(arguments: [
