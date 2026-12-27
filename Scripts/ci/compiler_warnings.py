@@ -16,19 +16,28 @@ import re
 import sys
 
 LINE = re.compile(r"^(?P<file>/[^:]+\.(?:swift|m|mm|h|c)):(?P<line>\d+):(?P<column>\d+): warning: (?P<text>.*)$")
+# Inside a macro such as #expect the first line names only the macro; the place in the file is in the lines after it.
+IN_MACRO = re.compile(r"^macro expansion (?P<macro>[^ :]+):\d+:\d+: warning: (?P<text>.*)$")
+PLACE = re.compile(r"(?P<file>/[^:]+\.swift):(?P<line>\d+):(?P<column>\d+)")
 OWN = ("kudos-ao3-reader/", "KudosShared/", "KudosWidgets/", "KudosTests/", "KudosUITests/")
 
 
 def read(log, root):
     root = str(pathlib.Path(root).resolve()) + "/"
     seen = set()
-    for line in pathlib.Path(log).read_text(errors="replace").splitlines():
-        match = LINE.match(line)
-        if not match or not match["file"].startswith(root):
+    lines = pathlib.Path(log).read_text(errors="replace").splitlines()
+    for number, line in enumerate(lines):
+        if match := LINE.match(line):
+            place, text = match, match["text"].strip()
+        elif match := IN_MACRO.match(line):
+            place = next(filter(None, map(PLACE.search, lines[number + 1:number + 16])), None)
+            text = f"{match['text'].strip()} (inside {match['macro']})"
+        else:
             continue
-        file = match["file"][len(root):]
-        if file.startswith(OWN):
-            seen.add((file, match["line"], match["column"], match["text"].strip()))
+        if not place:
+            seen.add(("somewhere", "?", str(number), text))
+        elif place["file"].startswith(root) and place["file"][len(root):].startswith(OWN):
+            seen.add((place["file"][len(root):], place["line"], place["column"], text))
     return collections.Counter(f"{file}: {text}" for file, _, _, text in seen), seen
 
 

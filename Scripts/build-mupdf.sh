@@ -30,7 +30,10 @@ MIN_MACOS=14.0
 # a different one; bump the default here once a newer tag is verified to build
 # all three slices AND to still return byte-identical structured text on the
 # reference PDF (docs/PDF_ENGINE_MUPDF.md).
-MUPDF_REF="${MUPDF_REF:-1.28.3}"
+#
+# The commit is what that tag named when it was verified: a tag can be moved, and what the app ships mustn't follow it.
+MUPDF_COMMIT=e85b44bee98e322a81d91be2535c2b089f74ebb4
+if [ -n "${MUPDF_REF:-}" ]; then MUPDF_COMMIT=""; else MUPDF_REF=1.28.3; fi
 
 mkdir -p "$OUT"
 
@@ -38,6 +41,11 @@ if [ ! -d "$SRC" ]; then
   echo "== cloning MuPDF $MUPDF_REF (shallow, with submodules) =="
   git clone --depth 1 --branch "$MUPDF_REF" --recurse-submodules --shallow-submodules \
     https://github.com/ArtifexSoftware/mupdf.git "$SRC"
+  if [ -n "$MUPDF_COMMIT" ] && [ "$(git -C "$SRC" rev-parse HEAD)" != "$MUPDF_COMMIT" ]; then
+    echo "MuPDF $MUPDF_REF is now $(git -C "$SRC" rev-parse HEAD), not the $MUPDF_COMMIT that was verified." >&2
+    rm -rf "$SRC"
+    exit 1
+  fi
 else
   # An existing tree is left exactly as it is: it may be a deliberate local
   # experiment, and silently resetting someone's working checkout to a tag is

@@ -6,12 +6,17 @@ import sys
 
 root = pathlib.Path(sys.argv[1])
 found = False
+seen = 0
 for target in ("kudos-ao3-reader", "KudosTests", "KudosUITests", "KudosWidgets"):
     names = collections.defaultdict(list)
     for path in sorted((root / target).rglob("*.swift")):
         names[path.name.lower()].append(path.relative_to(root))
+        seen += 1
     for paths in names.values():
         for path in paths[1:]:
             found = True
             print(f"{path}:1: {target} already has {paths[0]}. Give one of them another name.")
+if not seen:
+    print("no Swift file in any target: has a folder been renamed?")
+    sys.exit(2)
 sys.exit(1 if found else 0)

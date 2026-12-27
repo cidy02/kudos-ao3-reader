@@ -11,7 +11,7 @@ can still end with a cheerful line (2,190 of 4,320 tests once ran in a "finished
 A run passes only if all of this holds:
   - every job that should have run tests delivered a file, for this commit;
   - every test that exists ran, exactly as many exist as Scripts/ci/tests-floor.txt says at least;
-  - every one passed, or was skipped and is listed in Scripts/ci/skips-allowed.txt;
+  - every one passed; one that was skipped, or failed as a "known issue", is in Scripts/ci/skips-allowed.txt;
   - the test process never crashed, and xcodebuild itself ended well.
 """
 
@@ -21,7 +21,9 @@ import pathlib
 import re
 import sys
 
-PASSED = {"Passed", "Expected Failure"}
+PASSED = "Passed"
+# Neither proves anything about the app, so each needs its reason in skips-allowed.txt.
+EXCUSED = {"Skipped": "skipped", "Expected Failure": "failed as a known issue"}
 CRASHED = re.compile(
     r"Restarting after unexpected exit|crashed with signal|Test crashed|"
     r"The test runner (?:crashed|exited|hung|timed out)|Failed to open the store"
@@ -47,6 +49,10 @@ def texts(node, kinds):
     return found
 
 
+def badness(entry):
+    return 0 if entry["result"] == PASSED else 1 if entry["result"] in EXCUSED else 2
+
+
 def walk(node, bundle, tests):
     kind = node.get("nodeType") or ""
     if kind.endswith("test bundle"):
@@ -59,11 +65,11 @@ def walk(node, bundle, tests):
         }
         if entry["result"] == "Skipped":
             entry["why"] = "; ".join(texts(node, {"Skip Message", "Runtime Warning", "Test Value"}))[:300]
-        elif entry["result"] not in PASSED:
+        elif entry["result"] != PASSED:
             entry["why"] = " | ".join(texts(node, {"Failure Message"}))[:1500]
         # The same test recorded twice (a repetition, or two devices) counts as its worst result.
         earlier = tests.get(key)
-        if earlier is None or earlier["result"] in PASSED:
+        if earlier is None or badness(entry) > badness(earlier):
             tests[key] = entry
         return
     for child in node.get("children") or []:
@@ -102,10 +108,11 @@ def collect(args):
         report["listed"] = sorted(listed_tests(json.loads(pathlib.Path(args.listed).read_text())))
     pathlib.Path(args.out).write_text(json.dumps(report, indent=1))
 
-    bad = {k: v for k, v in tests.items() if v["result"] not in PASSED | {"Skipped"}}
-    skipped = [k for k, v in tests.items() if v["result"] == "Skipped"]
+    bad = {k: v for k, v in tests.items() if badness(v) == 2}
+    excused = [k for k, v in tests.items() if badness(v) == 1]
     seconds = sum(v["seconds"] for v in tests.values())
-    print(f"{args.job}: {len(tests)} tests ran, {len(bad)} failed, {len(skipped)} skipped, {seconds:.0f} s of tests")
+    print(f"{args.job}: {len(tests)} tests ran, {len(bad)} failed, {len(excused)} skipped or known to fail, "
+          f"{seconds:.0f} s of tests")
     for key, entry in sorted(bad.items()):
         fail(f"{key}: {entry['result']}. {entry.get('why', '')}".replace("\n", " "))
     for line in crashes:
@@ -185,21 +192,23 @@ def verify(args):
         problems.append(f"... and {len(missing) - 60} more never ran")
     problems.extend(f"ran but isn't in the list of tests: {key}" for key in sorted(set(ran) - listed)[:20])
 
-    skipped = 0
+    excused = 0
     for key, (_, entry) in sorted(ran.items()):
-        if entry["result"] in PASSED:
-            continue
-        if entry["result"] == "Skipped":
-            skipped += 1
+        if entry["result"] == PASSED:
+            if key in allowed:
+                problems.append(f"{key} passes now: take it out of {args.skips}, so it can't be skipped unnoticed")
+        elif entry["result"] in EXCUSED:
+            excused += 1
             if key not in allowed:
-                problems.append(f"skipped without being allowed to: {key} ({entry.get('why', '')})")
+                problems.append(f"{EXCUSED[entry['result']]} without being allowed to: {key} ({entry.get('why', '')})")
         else:
             problems.append(f"{entry['result']}: {key}. {entry.get('why', '')}".replace("\n", " "))
     for key in sorted(set(allowed) - listed):
         problems.append(f"{args.skips} names a test that doesn't exist: {key}")
 
-    passed = sum(1 for _, e in ran.values() if e["result"] in PASSED)
-    print(f"{len(listed)} tests exist (at least {minimum} must), {len(ran)} ran: {passed} passed, {skipped} skipped")
+    passed = sum(1 for _, e in ran.values() if e["result"] == PASSED)
+    print(f"{len(listed)} tests exist (at least {minimum} must), {len(ran)} ran: {passed} passed, "
+          f"{excused} skipped or known to fail")
     if len(listed) > minimum + 25:
         print(f"::notice::{len(listed)} tests exist now. Raise {args.floor} so none of them can go missing.")
     slowest = sorted(ran.items(), key=lambda item: -item[1][1]["seconds"])[:15]
@@ -208,8 +217,8 @@ def verify(args):
         fail(problem)
     if args.summary:
         with open(args.summary, "a") as out:
-            out.write(f"### Tests\n\n| Exist | Ran | Passed | Skipped | Problems |\n|---|---|---|---|---|\n")
-            out.write(f"| {len(listed)} | {len(ran)} | {passed} | {skipped} | {len(problems)} |\n\n")
+            out.write(f"### Tests\n\n| Exist | Ran | Passed | Skipped or known to fail | Problems |\n|---|---|---|---|---|\n")
+            out.write(f"| {len(listed)} | {len(ran)} | {passed} | {excused} | {len(problems)} |\n\n")
             for problem in problems[:100]:
                 out.write(f"- {problem}\n")
     return 1 if problems else 0

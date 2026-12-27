@@ -1,6 +1,22 @@
-# Known vulnerabilities that were looked at and don't matter for Kudos: the id and why. CI: Scripts/ci/advisories.sh.
+# Entries of the public lists of known vulnerabilities that were looked at and don't matter for Kudos: the id and why.
+# CI: Scripts/ci/advisories.sh. A Rust one goes into kudos-mail-core/deny.toml too, where it can run out.
 #
 # [[IgnoredVulns]]
 # id = "GHSA-…"
 # reason = "…"
-# ignoreUntil = 2027-03-01
+
+[[IgnoredVulns]]
+id = "GHSA-g454-wj9r-jpg4"
+reason = "Zip, through Readium, which links it and calls nothing in it. Kudos doesn't either: books are unpacked by other code."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono, through async-imap: no longer maintained, no known hole."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0441"
+reason = "pin-utils, through async-imap: no longer maintained, no known hole."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0374"
+reason = "basic-toml, through uniffi's code generator, which isn't in the app: no longer maintained, no known hole."

@@ -13,14 +13,19 @@ cd "$(dirname "$0")/../.."
 commit="$(git rev-parse HEAD)"
 build="$(git rev-list --count HEAD)"
 [ "$(git rev-parse --is-shallow-repository)" = false ] || { echo "::error::the build number needs the whole history"; exit 1; }
-git diff --exit-code HEAD > /dev/null || { echo "::error::files differ from commit $commit"; exit 1; }
+# The project takes in every file in these folders, so one that git doesn't know would be built in as well.
+as_committed() {
+  git diff --exit-code HEAD > /dev/null \
+    && [ -z "$(git status --porcelain --untracked-files=all -- Config KudosShared KudosWidgets kudos-ao3-reader)" ]
+}
+as_committed || { echo "::error::files differ from commit $commit"; exit 1; }
 
 Scripts/build-unsigned-ipa.sh "$OUT" > "$OUT/build.log" 2>&1 || {
   grep -E "(error|fatal error): " "$OUT/build.log" | sort -u | head -40 | sed 's/^/::error::/' || true
   tail -25 "$OUT/build.log"
   exit 1
 }
-git diff --exit-code HEAD > /dev/null || { echo "::error::the build changed files that git tracks"; exit 1; }
+as_committed || { echo "::error::the build changed the app's own files"; exit 1; }
 
 version="$(python3 Scripts/ci/check_ipa.py "$OUT"/Kudos-*.ipa --commit "$commit" --build "$build" \
   --project AO3_App_OpenSource.xcodeproj/project.pbxproj)"

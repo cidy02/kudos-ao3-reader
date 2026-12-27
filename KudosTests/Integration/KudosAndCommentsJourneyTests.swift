@@ -46,7 +46,8 @@ extension IntegrationSuites {
                     try await auth.giveKudos(workID: Work.short, using: phone.client)
                 }
                 await #expect(throws: AO3WriteError.notSignedIn) { try await post(Self.text, as: auth, on: phone) }
-                #expect(try await FakeAO3.requests("POST").isEmpty)
+                let sent = try await FakeAO3.requests("POST")
+                #expect(sent.isEmpty)
             }
         }
 
