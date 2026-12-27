@@ -70,9 +70,9 @@ enum GeneratedCoverTitleFit {
 
     /// The pieces a line can break between: words split at white space, and after a
     /// hyphen, dash or slash, which Core Text also breaks after. Scripts written
-    /// without spaces (Chinese, Japanese, Thai and their neighbours) break between
-    /// characters, so each of their characters is a piece of its own; treating a
-    /// whole title as one word would shrink it for nothing.
+    /// without spaces (Chinese, Japanese, Korean, Thai and their neighbours) break
+    /// between characters, so each of their characters is a piece of its own;
+    /// treating a whole title as one word would shrink it for nothing.
     static func breakableWords(in text: String) -> [String] {
         var pieces: [String] = []
         for word in text.split(whereSeparator: \.isWhitespace) {
@@ -96,18 +96,28 @@ enum GeneratedCoverTitleFit {
     }
 
     /// Characters of scripts that line-break between characters rather than at spaces.
+    /// Every scalar is checked: a cluster whose first scalar is not the letter still
+    /// breaks when a later one is.
     private static func breaksAround(_ character: Character) -> Bool {
-        guard let scalar = character.unicodeScalars.first?.value else { return false }
+        character.unicodeScalars.contains { breaksAround($0.value) }
+    }
+
+    private static func breaksAround(_ scalar: UInt32) -> Bool {
         switch scalar {
         case 0x0E00...0x0EFF, // Thai, Lao
              0x1000...0x109F, // Myanmar
+             0x1100...0x11FF, // Hangul jamo
              0x1780...0x17FF, // Khmer
+             0x3130...0x318F, // Hangul compatibility jamo
              0x2E80...0x2FFF, // CJK radicals
              0x3000...0x303F, // CJK punctuation
              0x3040...0x30FF, // Hiragana, Katakana
              0x3100...0x31FF, // Bopomofo, Katakana extensions
              0x3400...0x4DBF, // CJK extension A
              0x4E00...0x9FFF, // CJK unified ideographs
+             0xA960...0xA97F, // Hangul jamo extended-A
+             0xAC00...0xD7AF, // Hangul syllables
+             0xD7B0...0xD7FF, // Hangul jamo extended-B
              0xF900...0xFAFF, // CJK compatibility ideographs
              0xFF00...0xFFEF, // Full-width forms
              0x20000...0x3FFFF: // CJK extensions B and later
@@ -161,8 +171,15 @@ enum GeneratedCoverTitleFit {
         guard style != 2 else { return base }
         var descriptor = base.fontDescriptor
         if let serif = descriptor.withDesign(.serif) { descriptor = serif }
-        if style == 1 { descriptor = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.italic)) }
-        return NSFont(descriptor: descriptor, size: size) ?? base
+        guard style == 1 else { return NSFont(descriptor: descriptor, size: size) ?? base }
+        // `withSymbolicTraits` drops the semibold weight, the same way UIFont's does,
+        // so the measurement is narrower than the italic SwiftUI draws and a long
+        // word still splits. Set the italic trait and the weight together.
+        var traits = descriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any] ?? [:]
+        traits[.symbolic] = descriptor.symbolicTraits.union(.italic).rawValue
+        traits[.weight] = weight.rawValue
+        let italic = descriptor.addingAttributes([.traits: traits])
+        return NSFont(descriptor: italic, size: size) ?? base
     }
     #endif
 }

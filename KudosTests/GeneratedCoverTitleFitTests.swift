@@ -78,6 +78,12 @@ struct GeneratedCoverTitleFitTests {
             title: "灯台守の長い夜と小さな舟", designedSize: 22, style: 1, columnWidth: 90
         )
         #expect(size == 22)
+        #expect(GeneratedCoverTitleFit.breakableWords(in: "마법사의긴밤")
+            == ["마", "법", "사", "의", "긴", "밤"])
+        let korean = GeneratedCoverTitleFit.fontSize(
+            title: "마법사의긴밤", designedSize: 22, style: 1, columnWidth: 90
+        )
+        #expect(korean == 22)
     }
 
     /// Bold Text draws a heavier weight, so a long word shrinks at least as far.
@@ -96,6 +102,24 @@ struct GeneratedCoverTitleFitTests {
             )
         }
     }
+
+    #if canImport(AppKit)
+    /// Style 1 is semibold serif italic. The measurement has to keep that weight:
+    /// AppKit's `withSymbolicTraits` drops it and the word is measured too narrow.
+    @Test func italicSerifKeepsTheSemiboldWeight() {
+        let word = "Accompanying" as NSString
+        let drawn = GeneratedCoverTitleFit.width(of: "Accompanying", size: 22, style: 1)
+        let base = NSFont.systemFont(ofSize: 22, weight: .semibold)
+        var descriptor = base.fontDescriptor
+        if let serif = descriptor.withDesign(.serif) { descriptor = serif }
+        var traits = descriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any] ?? [:]
+        traits[.symbolic] = descriptor.symbolicTraits.union(.italic).rawValue
+        traits[.weight] = NSFont.Weight.semibold.rawValue
+        let kept = NSFont(descriptor: descriptor.addingAttributes([.traits: traits]), size: 22) ?? base
+        let keptWidth = ceil(word.size(withAttributes: [.font: kept]).width)
+        #expect(drawn == keptWidth)
+    }
+    #endif
 
     @Test func degenerateInputsKeepTheDesignedSize() {
         #expect(GeneratedCoverTitleFit.fontSize(title: "", designedSize: 15, style: 1, columnWidth: 90) == 15)
