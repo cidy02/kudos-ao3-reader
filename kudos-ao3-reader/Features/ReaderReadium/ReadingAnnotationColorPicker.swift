@@ -186,6 +186,7 @@ struct ReaderHighlightColorBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .layoutFreeHitTarget(action: onDismiss)
         .accessibilityLabel("Dismiss colour picker")
     }
 }
