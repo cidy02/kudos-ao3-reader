@@ -28,6 +28,8 @@ enum HostedTap {
             _ = UIApplication.shared.perform(enqueue, with: event)
             try await Task.sleep(for: .milliseconds(80))
         }
+        // Longer than a double tap: each one is a first tap.
+        try await Task.sleep(for: .milliseconds(500))
         return "sent \(point)"
     }
 
@@ -53,11 +55,13 @@ enum HostedTap {
         let touchMask: UInt32 = 2
         let rangeAndTouchMask: UInt32 = 3
         let isDisplayIntegrated: UInt32 = 0xB0019
+        // Nearly a point, so a wide finger cannot stand in for a tall control.
+        let radius = 0.1
         guard let hand = createHand(
             kCFAllocatorDefault, time, handKind, 0, 0, touchMask, 0, 0, 0, 0, 0, 0, false, touching, 0
         ), let finger = createFinger(
             kCFAllocatorDefault, time, 1, 2, rangeAndTouchMask,
-            point.x, point.y, 0, 0, 0, 5, 5, 1, 1, 1, touching, touching, 0
+            point.x, point.y, 0, 0, 0, radius, radius, 1, 1, 1, touching, touching, 0
         ) else { return nil }
         setInteger(hand, isDisplayIntegrated, 1)
         setInteger(finger, isDisplayIntegrated, 1)

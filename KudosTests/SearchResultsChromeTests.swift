@@ -329,6 +329,9 @@ struct SearchResultsChromeHostTests {
 
     /// Sort, a chip and Clear are drawn 30 to 32pt high. Each takes a tap 5pt above and
     /// below what it draws, on the row that fits and on the one that scrolls.
+    ///
+    /// Sort is the one that can miss. iOS 27 gives a SwiftUI button near misses too, so the
+    /// chip and Clear pass here without their `layoutFreeHitTarget`.
     @Test(arguments: [1, 9])
     func everyPinnedControlTakesATallTap(chipCount: Int) async throws {
         var opened = 0
@@ -360,7 +363,7 @@ struct SearchResultsChromeHostTests {
         }
 
         let chip = try await frame(of: "Filter 1", in: host)
-        for offset in [0.0, -20, 20] {
+        for offset in [0.0, -21, 21] {
             let before = opened
             let point = CGPoint(x: chip.midX, y: chip.midY + offset)
             let sent = try await HostedTap.send(at: point, in: host.window)
