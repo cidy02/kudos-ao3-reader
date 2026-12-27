@@ -1,0 +1,501 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import Kudos
+
+/// AO3 as these tests need it: one work page and one HTML download, counted, with room
+/// for whatever happens meanwhile. Nothing here reaches the network.
+@MainActor
+private final class FakeAO3 {
+    private(set) var pages = 0
+    private(set) var downloads = 0
+    var pageHTML = ""
+    var finalURL: URL?
+    var copy = Data()
+    /// Runs before the page (or the download) is answered: what the reader does while it
+    /// loads, or the error AO3 answers with.
+    var beforePage: (() async throws -> Void)?
+    var beforeDownload: (() async throws -> Void)?
+
+    /// The HTML-only menu page for `id`, rated `rating`.
+    init(id: Int, rating: String = "General Audiences") throws {
+        pageHTML = try Self.fixture("ao3_download_work_menu_html_only")
+            .replacingOccurrences(of: "900000001", with: String(id))
+            .replacingOccurrences(of: ">General Audiences<", with: ">\(rating)<")
+        finalURL = URL(string: "https://archiveofourown.org/works/\(id)")
+        copy = Data(try Self.fixture("ao3_download_one_chapter").utf8)
+    }
+
+    static func fixture(_ name: String) throws -> String {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/\(name).html")
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    private func page() async throws -> (html: String, finalURL: URL?) {
+        pages += 1
+        try await beforePage?()
+        return (pageHTML, finalURL)
+    }
+
+    private func download() async throws -> (data: Data, assessment: AO3DownloadGuard.Assessment) {
+        downloads += 1
+        try await beforeDownload?()
+        return (copy, AO3DownloadGuard.Assessment(
+            failure: nil, replacesStoredFile: true, updatesDownloadTimestamp: true, downloadUpdatedAt: 7
+        ))
+    }
+
+    var requests: AO3DownloadPlan.Requests {
+        AO3DownloadPlan.Requests(
+            workPage: { _, _ in try await self.page() },
+            html: { _, _, _ in try await self.download() },
+            epub: { _ in throw AO3Error.notFound }
+        )
+    }
+}
+
+/// The phone test build's downloads end to end, AO3 stood in for: the rating a work's page
+/// shows, what a failed download leaves behind, and what the queue and a bulk run do next.
+@MainActor
+@Suite(.serialized)
+struct HTMLDownloadPathTests {
+    private func makeContext() throws -> ModelContext {
+        let schema = Schema([
+            ChapterUpdateEvent.self, SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+            WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
+            SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self,
+            ReadingAnnotation.self, ReadingSession.self, ReadingFavorite.self,
+            FandomReadWatermark.self
+        ])
+        return ModelContext(try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        ))
+    }
+
+    private func works(in context: ModelContext) throws -> [SavedWork] {
+        try context.fetch(FetchDescriptor<SavedWork>())
+    }
+
+    private func cleanUp(_ context: ModelContext, id: Int) {
+        for work in (try? works(in: context)) ?? [] {
+            AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+            try? FileManager.default.removeItem(at: work.fileURL)
+        }
+        AO3LearnedRatings.shared.note("General Audiences", forWorkID: id)
+    }
+
+    @discardableResult
+    private func record(_ id: Int, rating: String = "General Audiences", in context: ModelContext) -> SavedWork {
+        let work = SavedWork(
+            title: "The Lighthouse Almanac", author: "Riley Harbor",
+            sourceURL: "https://archiveofourown.org/works/\(id)"
+        )
+        work.ao3WorkID = id
+        work.rating = rating
+        work.hasEPUB = false
+        context.insert(work)
+        return work
+    }
+
+    private func item(_ id: Int, rating: String = "General Audiences") -> DownloadQueue.Item {
+        DownloadQueue.Item(
+            id: id, title: "The Lighthouse Almanac",
+            sourceURL: URL(string: "https://archiveofourown.org/works/\(id)"),
+            isComplete: true, seriesURL: "", rating: rating
+        )
+    }
+
+    private func queue(_ ao3: FakeAO3, hold: DownloadQueue.RateLimitHold? = nil) -> DownloadQueue {
+        DownloadQueue(
+            verifyAvailability: { _, _ in }, sleep: { _ in }, rateLimitHold: hold, menuRequests: ao3.requests
+        )
+    }
+
+    private func finish(_ queue: DownloadQueue) async {
+        for _ in 0..<500 where queue.isRunning { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(!queue.isRunning)
+    }
+
+    // MARK: The rating the page shows
+
+    @Test func aRatingRaisedOnAO3StaysThoughTheDownloadThenFails() async throws {
+        let id = 910_000_001
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        let twin = record(id, in: context)
+        let ao3 = try FakeAO3(id: id, rating: "Explicit")
+        ao3.beforeDownload = { throw AO3Error.notFound }
+
+        await #expect(throws: AO3Error.notFound) {
+            try await WorkReaderPreparation.restoreReadableEPUB(
+                for: work, in: context, signedIn: false, requests: ao3.requests
+            )
+        }
+        #expect(work.rating == "Explicit")
+        // A second record of the same work doesn't go on showing it.
+        #expect(twin.rating == "Explicit")
+        #expect(!WorkReaderPreparation.hasReadableCopy(for: work))
+    }
+
+    @Test func anUpdateKeepsTheRatingItsPageShowed() async throws {
+        let id = 910_000_002
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        work.hasEPUB = true
+        work.chapters = "3/3"
+        work.knownChapterCount = 1
+        try Data("an invented EPUB".utf8).write(to: work.fileURL)
+        #expect(work.hasUpdate)
+        let ao3 = try FakeAO3(id: id, rating: "Mature")
+        ao3.beforeDownload = { throw AO3Error.notFound }
+
+        await #expect(throws: AO3Error.notFound) {
+            _ = try await WorkReaderPreparation.updateDownloadedEPUB(for: work, in: context, requests: ao3.requests)
+        }
+        #expect(ao3.pages == 1)
+        #expect(work.rating == "Mature")
+    }
+
+    /// The listing was read before the rating went up, and the record the failed download
+    /// made is gone: the work stays covered all the same.
+    @Test func aListingReadBeforeTheRatingWentUpIsCoveredToo() async throws {
+        let id = 910_000_003
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        var listing = AO3WorkSummary.subscription(id: id, title: "The Lighthouse Almanac", authors: ["riley"])
+        listing.rating = "General Audiences"
+        let gate = PrivacyGate()
+        #expect(!gate.isHidden(listing, enabled: true, mode: .hide))
+
+        let ao3 = try FakeAO3(id: id, rating: "Explicit")
+        ao3.beforeDownload = { throw AO3Error.notFound }
+        let queue = queue(ao3)
+        queue.enqueue([item(id)], into: context)
+        await finish(queue)
+
+        #expect(try works(in: context).isEmpty)
+        #expect(gate.isHidden(listing, enabled: true, mode: .hide))
+        #expect(gate.isBlurred(listing, enabled: true, mode: .obscure))
+        #expect(gate.isConcealed(listing, enabled: true))
+        #expect(gate.isHidden(remoteID: id, rating: "General Audiences", enabled: true, mode: .hide))
+        #expect(gate.isBlurred(remoteID: id, rating: "General Audiences", enabled: true, mode: .obscure))
+        #expect(!gate.isHidden(listing, enabled: false, mode: .hide))
+        // A record made from that listing starts with the rating AO3 shows now.
+        let made = try ReadingQueueService.ensureLocalMetadata(for: listing, in: context)
+        #expect(made.rating == "Explicit")
+
+        AO3LearnedRatings.shared.note("Teen And Up Audiences", forWorkID: id)
+        #expect(!gate.isHidden(listing, enabled: true, mode: .hide))
+    }
+
+    // MARK: The queue
+
+    @Test func aWorkRatedUpWhileItWaitedIsSkippedNotFailed() async throws {
+        let id = 910_000_004
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let ao3 = try FakeAO3(id: id, rating: "Explicit")
+        let queue = queue(ao3)
+        queue.enqueue([item(id)], into: context, allowsItem: { _ in !AO3LearnedRatings.shared.isAdult(id) })
+        await finish(queue)
+
+        #expect(ao3.pages == 1)
+        #expect(ao3.downloads == 0)
+        #expect(queue.items.map(\.status) == [.skipped])
+        // Nothing is said about it, and nothing is left of it.
+        #expect(queue.stopNotice == nil)
+        #expect(try works(in: context).isEmpty)
+    }
+
+    /// AO3's pause as the queue sees it: on from the first 429, off once it is waited out.
+    private actor Pause {
+        private var remaining: TimeInterval?
+        private(set) var waits = 0
+        func start() { remaining = 60 }
+        func left() -> TimeInterval? { remaining }
+        func waitOut() {
+            waits += 1
+            remaining = nil
+        }
+
+        nonisolated var hold: DownloadQueue.RateLimitHold {
+            DownloadQueue.RateLimitHold(remaining: { await self.left() }, waitOut: { await self.waitOut() })
+        }
+    }
+
+    @Test func aWorkAO3PausedOnIsTriedAgainOnce() async throws {
+        let id = 910_000_005
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let ao3 = try FakeAO3(id: id)
+        let pause = Pause()
+        ao3.beforePage = {
+            guard ao3.pages == 1 else { return }
+            await pause.start()
+            throw AO3Error.rateLimited(retryAfter: 60)
+        }
+        let queue = queue(ao3, hold: pause.hold)
+        queue.enqueue([item(id)], into: context)
+        await finish(queue)
+
+        #expect(ao3.pages == 2)
+        #expect(await pause.waits == 1)
+        #expect(queue.items.map(\.status) == [.done])
+        let saved = try #require(try works(in: context).first)
+        #expect(WorkReaderPreparation.hasReadableCopy(for: saved))
+    }
+
+    @Test func aSecondPauseOnTheSameWorkEndsTheRun() async throws {
+        let id = 910_000_006
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let ao3 = try FakeAO3(id: id)
+        let pause = Pause()
+        ao3.beforePage = {
+            await pause.start()
+            throw AO3Error.rateLimited(retryAfter: 60)
+        }
+        let queue = queue(ao3, hold: pause.hold)
+        queue.enqueue([item(id)], into: context)
+        await finish(queue)
+
+        #expect(ao3.pages == 2)
+        #expect(queue.items.map(\.status) == [.failed])
+        #expect(queue.stopNotice?.contains("1 work wasn't downloaded.") == true)
+        #expect(try works(in: context).isEmpty)
+    }
+
+    @Test func aWorkCancelledWhileAO3PausedDoesNotComeBack() async throws {
+        let id = 910_000_007
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let ao3 = try FakeAO3(id: id)
+        let pause = Pause()
+        let queue = queue(ao3, hold: pause.hold)
+        ao3.beforePage = {
+            queue.cancel()
+            await pause.start()
+            throw AO3Error.rateLimited(retryAfter: 60)
+        }
+        queue.enqueue([item(id)], into: context)
+        await finish(queue)
+
+        #expect(ao3.pages == 1)
+        #expect(await pause.waits == 0)
+        #expect(queue.items.map(\.status) == [.skipped])
+        #expect(try works(in: context).isEmpty)
+    }
+
+    /// Only works for registered users failed: that is the one failure signing in helps with.
+    @Test func theEndNoticeSaysSignInOnlyWhenSigningInHelps() async throws {
+        let id = 910_000_008
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let restricted = try FakeAO3(id: id)
+        restricted.finalURL = URL(string: "https://archiveofourown.org/users/login")
+        let first = queue(restricted)
+        first.enqueue([item(id)], into: context)
+        await finish(first)
+        #expect(first.stopNotice?.contains("registered users") == true)
+
+        let missing = try FakeAO3(id: id)
+        missing.beforeDownload = { throw AO3Error.notFound }
+        let second = queue(missing)
+        second.enqueue([item(id)], into: context)
+        await finish(second)
+        #expect(second.stopNotice?.contains("Couldn't download the work.") == true)
+        #expect(second.stopNotice?.contains("registered users") == false)
+    }
+
+    // MARK: What a failed download leaves
+
+    private func recentlyDeleted(_ id: Int, in context: ModelContext) -> (work: SavedWork, deletedAt: Date, due: Date) {
+        let work = record(id, in: context)
+        let deletedAt = Date(timeIntervalSince1970: 1_796_000_000)
+        let due = Date().addingTimeInterval(40 * 86_400)
+        PreservedWorkService.softDelete(work, priorDates: (deletedAt, due), in: context)
+        return (work, deletedAt, due)
+    }
+
+    @Test func aFailedDownloadPutsAWorkBackInRecentlyDeleted() async throws {
+        let id = 910_000_009
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let (work, deletedAt, due) = recentlyDeleted(id, in: context)
+        let ao3 = try FakeAO3(id: id)
+        ao3.beforePage = { #expect(!work.isPendingDeletion) }
+        ao3.beforeDownload = { throw AO3Error.notFound }
+        let queue = queue(ao3)
+        queue.enqueue([item(id)], into: context)
+        await finish(queue)
+
+        #expect(ao3.downloads == 1)
+        #expect(work.isPendingDeletion)
+        #expect(work.deletedAt == deletedAt)
+        #expect(work.permanentDeletionScheduledAt == due)
+    }
+
+    /// The reader favorited it while it downloaded: deleting it again would take it, and
+    /// the favorite, off their other devices.
+    @Test func aFailedDownloadLeavesAWorkTheReaderKeptMeanwhile() async throws {
+        let id = 910_000_010
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let (work, _, _) = recentlyDeleted(id, in: context)
+        let ao3 = try FakeAO3(id: id)
+        ao3.beforeDownload = {
+            work.isFavorite = true
+            throw AO3Error.notFound
+        }
+        let queue = queue(ao3)
+        queue.enqueue([item(id)], into: context)
+        await finish(queue)
+
+        #expect(ao3.downloads == 1)
+        #expect(!work.isPendingDeletion)
+        #expect(work.isFavorite)
+        #expect(work.deletedAt == nil)
+    }
+
+    @Test func aNewRecordGoesUnlessTheReaderUsedIt() throws {
+        let id = 910_000_011
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let undo = DownloadRecordUndo(existing: nil)
+        #expect(undo.changedLibrary)
+        let unused = record(id, in: context)
+        undo.undo(unused, in: context)
+        #expect(try works(in: context).isEmpty)
+
+        let kept = record(id, in: context)
+        kept.isFavorite = true
+        undo.undo(kept, in: context)
+        #expect(try works(in: context).map(\.id) == [kept.id])
+
+        // One that was in the library already is never this download's to take.
+        kept.isFavorite = false
+        let untouched = DownloadRecordUndo(existing: kept)
+        #expect(!untouched.changedLibrary)
+        untouched.undo(kept, in: context)
+        #expect(try works(in: context).map(\.id) == [kept.id])
+    }
+
+    /// A copy that came as HTML, with its download date, is the download's own doing: it
+    /// must not read as the reader's change, or Undo would leave the work behind.
+    @Test func anHTMLCopyIsNotTheReadersOwnChange() async throws {
+        let id = 910_000_012
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        let baseline = RevivedWorkBaseline.capture(work, in: context)
+        let ao3 = try FakeAO3(id: id)
+        try await WorkReaderPreparation.restoreReadableEPUB(
+            for: work, in: context, signedIn: false, forReading: false, requests: ao3.requests
+        )
+        #expect(work.downloadedAt != nil)
+        #expect(!work.hasEPUB)
+        #expect(!baseline.hasChanges(on: work, in: context))
+
+        AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+        #expect(baseline.hasChanges(on: work, in: context))
+    }
+
+    // MARK: Runs over many works
+
+    @Test func aBulkRunSaysWhyAndCountsNothingHidden() async throws {
+        let id = 910_000_013
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        var said: [String] = []
+        let report = ActionToastCenter(announce: { said.append($0) })
+
+        let restricted = try FakeAO3(id: id)
+        restricted.finalURL = URL(string: "https://archiveofourown.org/users/login")
+        await WorkDownload.downloadCopies(
+            [work], in: context, queue: nil, marksSaved: true, report: report,
+            requests: restricted.requests, allowsWork: { _ in true }
+        )
+        #expect(said.last?.contains("registered users") == true)
+
+        let missing = try FakeAO3(id: id)
+        missing.beforeDownload = { throw AO3Error.notFound }
+        await WorkDownload.downloadCopies(
+            [work], in: context, queue: nil, marksSaved: true, report: report,
+            requests: missing.requests, allowsWork: { _ in true }
+        )
+        #expect(said.count == 2)
+        #expect(said.last?.contains("registered users") == false)
+
+        // Rated up on the page just read: skipped, and no notice tells of it.
+        let raised = try FakeAO3(id: id, rating: "Explicit")
+        let outcome = await WorkDownload.downloadCopies(
+            [work], in: context, queue: nil, marksSaved: true, report: report,
+            requests: raised.requests, allowsWork: { $0.rating != "Explicit" }
+        )
+        #expect(raised.downloads == 0)
+        #expect(outcome.saved == 0)
+        #expect(outcome.stoppedBy == nil)
+        #expect(said.count == 2)
+    }
+
+    @Test func aHiddenWorkLeavesTheBulkRunsCount() async throws {
+        let gate = PrivacyGate()
+        let queue = DownloadQueue(downloadEPUB: { _, _ in throw AO3Error.notFound })
+        var hidden = 0
+        queue.beginBulkRun(total: 3, hiddenCount: { hidden }, cancel: {})
+        #expect(queue.feedback(gate: gate, privacyEnabled: true)?.title == "Downloading 1 of 3")
+        hidden = 1
+        #expect(queue.feedback(gate: gate, privacyEnabled: true)?.title == "Downloading 1 of 2")
+        hidden = 3
+        #expect(queue.feedback(gate: gate, privacyEnabled: true)?.title == "Downloading")
+        queue.endBulkRun()
+        #expect(queue.feedback(gate: gate, privacyEnabled: true) == nil)
+    }
+
+    /// Download tapped on a work that something else is already fetching: it is kept when
+    /// that copy lands, as it would be on its own.
+    @Test func aDownloadTappedWhileItsCopyIsOnTheWayKeepsTheWork() async throws {
+        let id = 910_000_014
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        let ao3 = try FakeAO3(id: id)
+        let queue = queue(ao3)
+        ao3.beforeDownload = {
+            try await WorkDownload.downloadCopy(
+                for: work, in: context, queue: queue, marksSaved: true, requests: ao3.requests,
+                allowsWork: { _ in true }
+            )
+            #expect(!work.isSaved)
+        }
+        try await WorkDownload.downloadCopy(
+            for: work, in: context, queue: queue, signedIn: false, marksSaved: false, requests: ao3.requests,
+            allowsWork: { _ in true }
+        )
+        #expect(ao3.pages == 1)
+        #expect(ao3.downloads == 1)
+        #expect(work.isSaved)
+    }
+
+    /// While a work's copy is on its way, closing Add to Queue without picking anything
+    /// doesn't take the record out from under it.
+    @Test func aRecordIsNotDroppedWhileItsCopyIsOnTheWay() async throws {
+        let id = 910_000_015
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        let ao3 = try FakeAO3(id: id)
+        ao3.beforeDownload = { ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context) }
+        try await WorkReaderPreparation.restoreReadableEPUB(
+            for: work, in: context, signedIn: false, forReading: false, requests: ao3.requests
+        )
+        #expect(work.modelContext != nil)
+        #expect(WorkReaderPreparation.hasReadableCopy(for: work))
+    }
+}

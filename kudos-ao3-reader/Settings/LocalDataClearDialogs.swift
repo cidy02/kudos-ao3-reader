@@ -24,7 +24,20 @@ struct LocalDataClearDialogs: ViewModifier {
     /// `isProtected`: saved, favourited, imported and AO3-404'd works are not
     /// history and the dialog promises they stay.
     static func freedHistory(from works: [SavedWork]) -> [SavedWork] {
-        works.filter { !$0.hasLocalCopy && !$0.isProtected }
+        works.filter { !$0.hasLocalCopy && !$0.isProtected && !mayHaveCopyElsewhere($0) }
+    }
+
+    /// AO3 stopped sending EPUBs on 2026-12-04. HTML copies date from then, and they and
+    /// their places stay on the device that made them.
+    static let firstHTMLDownloads = Date(timeIntervalSince1970: 1_796_342_400)
+
+    /// A work downloaded since then whose EPUB this device never held: another device may
+    /// be reading its HTML copy, which nothing here can see. Clearing it here would sync
+    /// and take it off that device too.
+    static func mayHaveCopyElsewhere(_ work: SavedWork) -> Bool {
+        guard AO3HTMLLibraryGate.isEnabled, work.epubDigest.isEmpty, let downloaded = work.downloadedAt
+        else { return false }
+        return downloaded >= firstHTMLDownloads
     }
 
     private var freedHistory: [SavedWork] { Self.freedHistory(from: works) }

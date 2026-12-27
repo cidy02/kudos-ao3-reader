@@ -1149,7 +1149,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             position: index + 1,
                             showsPosition: false,
                             // The saved copy speaks only for a work AO3 pinned.
-                            library: WaitingListView.libraryID(update).flatMap { libraryFacts[$0] },
+                            library: WaitingListView.libraryID(update).flatMap { libraryFacts[$0]?.forRows },
                             opensSubscriptionsForUnroutableUpdates: true,
                             adultRatingsByWork: adultRatings
                         )
@@ -1357,7 +1357,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         return works.filter { seen.insert($0.id).inserted }
     }
 
-    private func markUpdateSeen(_ work: SavedWork) {
+    private func markUpdateSeen(_ work: SavedWork) { Self.markUpdateSeen(work, in: context) }
+
+    /// Opening an updated work marks its chapters as seen, unless Update can still fetch them.
+    static func markUpdateSeen(_ work: SavedWork, in context: ModelContext) {
         guard work.hasUpdate else { return }
         // An HTML copy opens as it is (phone test build): its new chapters stay to
         // fetch with Update until the copy holds them.

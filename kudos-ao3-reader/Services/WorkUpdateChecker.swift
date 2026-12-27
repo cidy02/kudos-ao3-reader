@@ -282,7 +282,7 @@ enum WorkUpdateChecker {
                     isTruncated = page1.totalPages > 2
                 } catch is CancellationError {
                     return .stop
-                } catch AO3Error.maintenance, AO3Error.forbidden {
+                } catch AO3Error.maintenance, AO3Error.forbidden, AO3Error.rateLimited {
                     return .stop
                 } catch {
                     isTruncated = true
@@ -291,7 +291,7 @@ enum WorkUpdateChecker {
             return .completed(results: results, isTruncated: isTruncated)
         } catch is CancellationError {
             return .stop
-        } catch AO3Error.maintenance, AO3Error.forbidden {
+        } catch AO3Error.maintenance, AO3Error.forbidden, AO3Error.rateLimited {
             return .stop
         } catch {
             return .failed
@@ -327,7 +327,9 @@ enum WorkUpdateChecker {
                 )
             } catch is CancellationError {
                 return true
-            } catch AO3Error.maintenance, AO3Error.forbidden {
+            } catch AO3Error.maintenance, AO3Error.forbidden, AO3Error.rateLimited {
+                // Under a 429 hold nothing is even sent, so nothing was checked: a stamp
+                // here would hide a new chapter for good (the date is the next search's floor).
                 return true
             } catch {
                 // Network / parse / locked page — keep what we have, but still stamp

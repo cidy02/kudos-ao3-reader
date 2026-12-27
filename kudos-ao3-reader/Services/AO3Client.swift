@@ -352,6 +352,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         return false
     }
 
+    /// While true every request is refused before it is sent, so a background check that
+    /// runs now must not mark anything as checked.
+    var isHeldForAnyReason: Bool { isHeldForMaintenance || rateLimitHoldRemaining != nil }
+
     func throwIfHeldForMaintenance() throws {
         if isHeldForMaintenance {
             throw AO3Error.maintenance

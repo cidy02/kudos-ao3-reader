@@ -103,7 +103,10 @@ struct WaitingListView: View {
         enabled: Bool,
         mode: MaturePrivacyMode
     ) -> (updates: [SubscriptionUpdate], adultRatingsByWork: [UInt64: String]) {
-        let adultRatings = WaitingRow.adultRatingsByWork(in: updates)
+        var adultRatings = WaitingRow.adultRatingsByWork(in: updates)
+        for (id, facts) in library where facts.isPrivacyOnly {
+            if let id = UInt64(exactly: id), adultRatings[id] == nil { adultRatings[id] = facts.adultRating }
+        }
         let shown = updates.filter { update in
             let rating = WaitingRow.privacyRating(
                 update,
@@ -199,7 +202,7 @@ struct WaitingListView: View {
                                 .listRowSeparator(.hidden)
                         }
                         ForEach(shownBaselines(library, adultRatingsByWork: adultRatings)) { snapshot in
-                            WaitingBaselineRow(snapshot: snapshot, library: library[snapshot.workID])
+                            WaitingBaselineRow(snapshot: snapshot, library: library[snapshot.workID]?.forRows)
                                 // A scan snapshot carries no rating; a saved copy or peer update's adult one counts.
                                 .concealedForPrivacy(privacyGate.isBlurred(
                                     remoteID: snapshot.workID,
@@ -274,7 +277,7 @@ struct WaitingListView: View {
                 update: update,
                 position: index + 1,
                 showsPosition: showsPosition,
-                library: Self.libraryID(update).flatMap { library[$0] },
+                library: Self.libraryID(update).flatMap { library[$0]?.forRows },
                 adultRatingsByWork: adultRatingsByWork
             )
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))

@@ -3122,7 +3122,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
                       !ReadingInsights.isExcludedAuthorByline(username) else { return nil }
                 return username
             })
-            let sortDate = work.lastReadDate ?? work.dateAdded
+            let sortDate = work.shelfLastReadDate ?? work.dateAdded
             for name in names {
                 authorEntries[name, default: []].append(AuthorEntry(
                     sortDate: sortDate, item: .saved(work.id), words: wordsByWork[work.id] ?? 0, finished: work.isFinished
@@ -3183,7 +3183,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
         }
 
         var drillDownItems = drillWorks.mapValues { list in
-            list.sorted { ($0.lastReadDate ?? $0.dateAdded) > ($1.lastReadDate ?? $1.dateAdded) }
+            list.sorted { ($0.shelfLastReadDate ?? $0.dateAdded) > ($1.shelfLastReadDate ?? $1.dateAdded) }
                 .map { DrillDownItem.saved($0.id) }
         }
         drillDownItems[.nextPartWaiting] = nextWaitingItems

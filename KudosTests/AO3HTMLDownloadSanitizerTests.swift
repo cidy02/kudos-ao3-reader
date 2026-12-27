@@ -446,6 +446,12 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape) {
             _ = try AO3HTMLDownloadSanitizer.sanitize(html)
         }
+        // Every one of these starts a tag that never ends: looking for the end of each
+        // from the start of each would take the square of the length.
+        let manyTags = "<html><body><div id=\"preface\"></div>" + String(repeating: "<a ", count: 40_000)
+        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape) {
+            _ = try AO3HTMLDownloadSanitizer.sanitize(manyTags)
+        }
         #expect(ContinuousClock.now - started < .seconds(5))
     }
 

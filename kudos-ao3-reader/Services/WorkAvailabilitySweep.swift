@@ -43,8 +43,17 @@ enum WorkAvailabilitySweep {
     /// session by accident. What is left over is reported and picked up next time.
     static let defaultLimit = 150
 
+    /// Checks in a row that got no answer (offline, AO3 down) before the run stops: the
+    /// rest would only fail the same way.
+    static let unansweredInARowLimit = 3
+
     struct Summary: Equatable {
+        /// Works AO3 answered about.
         var checked = 0
+        /// Asked about, with no answer: a timeout, no connection. Still to check.
+        var unanswered = 0
+        /// AO3 (or the connection) stopped answering, so the run ended early.
+        var stoppedByNoAnswer = false
         var stillAvailable = 0
         var nowUnavailable = 0
         /// Skipped because they were checked within `recheckInterval`.
@@ -91,7 +100,9 @@ enum WorkAvailabilitySweep {
             // A work deleted for good during the run has no context: nothing to check.
             guard let context = work.modelContext else { return }
             await WorkAvailability.verify(work, in: context, signedIn: false)
-        }
+        },
+        // Under a hold every check fails before it is sent.
+        isHeld: () async -> Bool = { await AO3Client.shared.isHeldForAnyReason }
     ) async -> Summary {
         var summary = Summary()
         let all = (try? context.fetch(FetchDescriptor<SavedWork>())) ?? []
@@ -103,6 +114,7 @@ enum WorkAvailabilitySweep {
         let batch = queue.prefix(limit)
         summary.remaining = queue.count - batch.count
 
+        var unansweredInARow = 0
         for (index, work) in batch.enumerated() {
             if Task.isCancelled {
                 summary.cancelled = true
@@ -124,20 +136,36 @@ enum WorkAvailabilitySweep {
 
             // Deleted for good while the run waited (a sync merge, a purge): skip it.
             guard work.modelContext != nil else { continue }
-            let wasUnavailable = work.ao3Unavailable
+            let stampBefore = work.lastAvailabilityCheck
             await verify(work)
             guard work.modelContext != nil else { continue }
-            summary.checked += 1
-            // Read the flag rather than trusting the call: an inconclusive check (a
-            // timeout) deliberately records nothing, and must not be counted either way.
-            if work.lastAvailabilityCheck != nil || wasUnavailable != work.ao3Unavailable {
+            progress(index + 1, batch.count)
+            // Read the stamp rather than trusting the call: a check that got no answer
+            // deliberately records nothing, and must not be counted as one.
+            if work.lastAvailabilityCheck != stampBefore {
+                unansweredInARow = 0
+                summary.checked += 1
                 if work.ao3Unavailable {
                     summary.nowUnavailable += 1
                 } else {
                     summary.stillAvailable += 1
                 }
+                continue
             }
-            progress(index + 1, batch.count)
+            if Task.isCancelled {
+                summary.cancelled = true
+                summary.remaining += batch.count - index
+                break
+            }
+            unansweredInARow += 1
+            summary.unanswered += 1
+            summary.remaining += 1
+            let held = await isHeld()
+            if held || unansweredInARow >= unansweredInARowLimit {
+                summary.stoppedByNoAnswer = true
+                summary.remaining += batch.count - index - 1
+                break
+            }
         }
 
         let checked = summary.checked

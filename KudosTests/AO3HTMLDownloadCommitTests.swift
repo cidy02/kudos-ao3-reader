@@ -177,6 +177,13 @@ struct AO3HTMLDownloadCommitTests {
             == AO3HTMLDownloadCommit.FileAttributes.read(plain)?.isExcludedFromBackup)
     }
 
+    /// Read from the disk each time: a URL keeps the values it was asked for before.
+    private func isExcludedFromBackup(_ url: URL) throws -> Bool? {
+        var fresh = URL(fileURLWithPath: url.path)
+        fresh.removeAllCachedResourceValues()
+        return try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    }
+
     /// Added in the phone-build review (unrun). The HTML copies the sibling EPUB's
     /// backup flag, whatever it is, so the two formats move together.
     @Test func installedFileCopiesTheSiblingEPUBsBackupFlag() throws {
@@ -202,6 +209,9 @@ struct AO3HTMLDownloadCommitTests {
         }
         #expect(AO3HTMLDownloadCommit.FileAttributes.read(destination)
             == AO3HTMLDownloadCommit.FileAttributes.read(sibling))
+        // Both sides above read through the app's own code; the disk says it too.
+        #expect(try isExcludedFromBackup(sibling) == true)
+        #expect(try isExcludedFromBackup(destination) == true)
     }
 
     @Test func unsupportedWrapperDoesNotBecomeAChapterOrReplacePreviousFile() throws {

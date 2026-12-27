@@ -71,13 +71,11 @@ Every added test is unrun until a Mac runs the suite.
 
 ## Not in this build
 
-- The download queue, Keep Offline and series preserve still use the EPUB path. Opening a work, or Download from a remote card, is what
-  saves its HTML copy.
+- Series preserve still uses the EPUB path. The download queue (a series, Keep Offline)
+  reads the work's download menu like every other Download.
 - Read Aloud and the EPUB chapter panel do not apply to an HTML copy.
 - No backup, Folder Sync or iCloud of the HTML copy or its reading place.
-- No update check for an HTML copy. For a new chapter: Delete the work, then
-  Delete Permanently in Recently Deleted, then open it again (a plain Delete keeps
-  the file so it can be undone).
+- Update on an HTML copy downloads the work again over it and keeps the place.
 
 ## Round 1 (2026-12-13)
 
@@ -1407,9 +1405,54 @@ rating (Hide Mature could show a work AO3 had raised to Explicit); Stopped Readi
 EPUB's chapter; usesHTMLPlace called a main-actor helper from code Insights runs off the main
 actor; the chapter-bar cache decoded and rewrote its whole file for every row.
 
-Not fixed yet: the HTML reader has no end-of-work card (a known gap, DESIGN.md); two
-QueueQuickAddTests fail when AO3's shared 429 hold is active in the test process (the hold
-needs a seam in DownloadQueue so tests don't wait on it).
+Not fixed yet: the HTML reader has no end-of-work card (a known gap, DESIGN.md). Two
+QueueQuickAddTests failed when AO3's shared 429 hold was on in the test process; round 42
+gave each queue its own hold (`DownloadQueue.RateLimitHold`), none for a test's.
+
+## Round 42 (2026-12-27)
+
+Five fresh reviewers on d3d0afe.
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Deletes that reach other devices | 0 | 3 | 5 |
+| Failed loads, and d3d0afe's own changes | 0 | 4 | 8 |
+| Places that show hidden works | 1 | 2 | 4 |
+| Code that reads a field only the EPUB reader sets | 0 | 1 | 7 |
+| Tests that pass when the feature is broken | - | - | 12 |
+
+Fixed (the tests are unrun until a Mac runs them):
+
+- Hidden works: Queue Storage listed a hidden work by name (also on the base). A
+  subscription row showed a work whose adult rating only a record without a copy knew. The
+  download bar kept naming a work whose page had just shown an adult rating. A failed first
+  download lost that rating, so the listing went on showing the work (`AO3LearnedRatings`),
+  and an Update dropped it too. A run's notices counted works hidden since it started.
+- Deletes: Clear Reading History on a second device deleted a work whose HTML copy another
+  device was reading. A failed Download put a work back in Recently Deleted after the reader
+  had favorited or queued it meanwhile; every Download now takes back only what it did
+  (`DownloadRecordUndo`). Closing Add to Queue could drop a record while its copy was coming.
+- Failed loads: under AO3's 429 hold the update check, the weekly series check and the
+  followed tags check marked works as checked though nothing was sent, which hid new chapters.
+  The "still on AO3?" check called works fine when AO3 never answered, and went on through
+  all 150. Cancel during a 429 came back after the hold. Copies kept while orphaning had no
+  title.
+- The end of an HTML copy that lacks AO3's newest chapters marked a complete work Finished.
+- A file picked in Files didn't open when the work was read as HTML; History, Insights and
+  Browse read the EPUB's chapter or date; Privacy & Data didn't count HTML files.
+
+Tests: `HTMLDownloadPathTests` runs the real download path with AO3 stood in for
+(`AO3DownloadPlan.Requests`), `HTMLCopySafetyTests` covers what must not treat an HTML copy
+as no copy, and six older tests that could not fail now can. No test covers: Queue Storage's
+rows, the download bar's name, the weekly series and followed tags holds, the orphan copy's
+title, the reader's end of a copy that is behind, and the History, Insights, Browse and
+Privacy & Data fixes.
+
+Left for later, all P2: a failed download can undo a newer restore made on another device; a
+bulk Download saves a record for every selected work before the first copy comes; an HTML
+reader opening doesn't stop Read Aloud of another book; one restricted work among several
+kept while orphaning says "Sign in" to a signed-in writer; an EPUB imported from the in-app
+browser doesn't take over from the HTML copy.
 
 ## Mac needs
 

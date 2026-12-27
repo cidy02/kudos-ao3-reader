@@ -424,7 +424,10 @@ struct PrivacyDataView: View {
     }
 
     private func measure() async {
-        let readingCopies = works.filter { $0.hasEPUB && !$0.isDownloaded }.map(\.fileURL)
+        let readingCopies = works.filter { $0.hasLocalCopy && !$0.isDownloaded }.flatMap { work in
+            (work.hasEPUB ? [work.fileURL] : [])
+                + (AO3HTMLLibraryStore.hasCopy(forWorkID: work.id) ? [AO3HTMLLibraryStore.htmlURL(for: work)] : [])
+        }
         footprint = await LocalDataFootprintScanner.measure(readingCopies: readingCopies)
         hasMeasured = true
     }

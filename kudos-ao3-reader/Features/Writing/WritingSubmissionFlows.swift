@@ -66,6 +66,9 @@ enum OrphanSubmissionFlow {
     /// True while copies of several works are being saved: a run over many works is
     /// anonymous (DESIGN.md), so `saveLocalCopy` leaves the session out then.
     private(set) static var isCopyingSeveralWorks = false
+    /// The title of the work being copied, for the record `saveLocalCopy` makes: the
+    /// downloaded copy doesn't carry it, and the page that does may not load.
+    private static var titleBeingCopied = ""
 
     private static func copyAllWorks(
         form: AO3OrphanForm,
@@ -92,7 +95,10 @@ enum OrphanSubmissionFlow {
         }
         guard !Task.isCancelled else { return .cancelled }
         isCopyingSeveralWorks = items.count > 1
-        defer { isCopyingSeveralWorks = false }
+        defer {
+            isCopyingSeveralWorks = false
+            titleBeingCopied = ""
+        }
         for (offset, item) in items.enumerated() {
             guard !Task.isCancelled else { return .cancelled }
             // Copies of several works keep the gap every run over many works keeps.
@@ -100,6 +106,7 @@ enum OrphanSubmissionFlow {
                 try? await Task.sleep(nanoseconds: ReadingQueueService.preservationRequestPauseNanos)
                 guard !Task.isCancelled else { return .cancelled }
             }
+            titleBeingCopied = item.title
             do {
                 try await copyWork(item.workID)
             } catch is CancellationError {
@@ -143,7 +150,7 @@ enum OrphanSubmissionFlow {
         }
         if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
             // Phone test build: a new record, then its copy from the download menu.
-            let stub = SavedWork(title: "", author: "", sourceURL: sourceURL.absoluteString)
+            let stub = SavedWork(title: titleBeingCopied, author: "", sourceURL: sourceURL.absoluteString)
             stub.ao3WorkID = workID
             stub.hasEPUB = false
             context.insert(stub)
