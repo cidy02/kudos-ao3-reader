@@ -59,6 +59,8 @@ run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only
     -resultBundlePath "$bundle" "$@" > "$log" 2>&1 || status=$?
   failures "$bundle" "$json" || { echo "no result bundle ($status)"; tail -40 "$log"; return 1; }
   grep -E "Test run with|Restarting after|crashed|Fatal error" "$log" | cut -c1-300 | sort -u | head -20
+  # The arguments of a failing case and the test's own comment are only in the log.
+  grep -E "recorded an issue|^ *↳" "$log" | cut -c1-700 | awk '!seen[$0]++' | head -60
   xcrun xcresulttool get test-results tests --path "$bundle" --format json > "$OUT/$label-tests.json"
   jq -r '.. | objects | select(.nodeType? == "Test Case" and .result? == "Skipped") | "SKIPPED " + (.nodeIdentifier // .name)' \
     "$OUT/$label-tests.json" | sort -u | head -40
@@ -72,6 +74,7 @@ run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only
       -parallel-testing-enabled NO "${again[@]}" -resultBundlePath "$OUT/$label-again.xcresult" \
       > "$OUT/$label-again.log" 2>&1
     failures "$OUT/$label-again.xcresult" "$OUT/$label-again.json" | sed 's/^FAILED/FAILED AGAIN/'
+    grep -E "recorded an issue|^ *↳" "$OUT/$label-again.log" | cut -c1-700 | awk '!seen[$0]++' | head -40
   fi
   [ "$(jq -r .failedTests "$json")" = 0 ] && [ "$(jq -r .totalTestCount "$json")" -gt 0 ]
 }

@@ -1,11 +1,8 @@
 [
- {"kind": "ios", "name": "ui-reader", "ref": "cbbc72365c1ee27a7cf56e1c2a81651114a40c28"},
- {"kind": "ios", "name": "ui-shell", "ref": "820f4c7827b5ed024eeb2fa99e5a0472cd52e8e8"},
- {"kind": "ios", "name": "ui-lists", "ref": "aa987a2551b4601d3ce6b1ee927fbcca39a03b95"},
- {"kind": "ios", "name": "ios-target-latest", "ref": "f852aba6e4f0113f052eb647188ce26c09f2f2cb", "minimum": "27.2", "runtime": "27.3"},
- {"kind": "mactest", "name": "ui-reader", "ref": "cbbc72365c1ee27a7cf56e1c2a81651114a40c28", "suites": ["ReaderControllerSkeletonTests", "ReaderControllerM8Tests", "ReaderOpeningFadeTests"]},
- {"kind": "mac", "name": "ui-shell", "ref": "820f4c7827b5ed024eeb2fa99e5a0472cd52e8e8"},
- {"kind": "mac", "name": "ui-lists", "ref": "aa987a2551b4601d3ce6b1ee927fbcca39a03b95"},
- {"kind": "mac", "name": "ios-target-latest", "ref": "f852aba6e4f0113f052eb647188ce26c09f2f2cb"},
- {"kind": "ios", "name": "base", "ref": "8999ca50e2603248556df4b2d97437daec507e10", "lint": false}
+ {"kind": "ios", "name": "ui-shell", "ref": "bace74d3d39b5e9341f8f059b3177c2302e76cbb"},
+ {"kind": "ios", "name": "ui-reader", "ref": "90cb4869ea7df15d7eb5253ec9bc2c74739cc9c9"},
+ {"kind": "ios", "name": "ui-lists", "ref": "bd6817fcd12d2861f37eb31d4261f32fb958ce7c"},
+ {"kind": "mactest", "name": "ui-reader", "ref": "90cb4869ea7df15d7eb5253ec9bc2c74739cc9c9", "suites": ["ReaderControllerSkeletonTests", "ReaderControllerM8Tests", "ReaderOpeningFadeTests"]},
+ {"kind": "ios", "name": "ios-target-latest", "ref": "e42ae7435286af528f4d1eeb6b950fed51a6e411", "minimum": "27.2", "runtime": "27.3", "suites": ["ConcealedWorkSweepTests", "ReaderChromeAutoHideTests", "PDFWorkConverterTests", "PDFParagraphRepairTests"]},
+ {"kind": "mac", "name": "ios-target-latest", "ref": "e42ae7435286af528f4d1eeb6b950fed51a6e411"}
 ]
