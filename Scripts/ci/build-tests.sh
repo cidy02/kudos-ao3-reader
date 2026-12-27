@@ -14,18 +14,9 @@ mkdir -p "$OUT"
 cd "$ROOT"
 : > "$OUT/build.log"
 
-# The app may ask for a newer iOS than this Mac has a simulator for. Then the build for the tests, and only that one,
-# asks for less.
 # shellcheck source=Scripts/ci/simulator.sh
 . Scripts/ci/simulator.sh
-wanted="$(sed -nE 's/.*IPHONEOS_DEPLOYMENT_TARGET = ([0-9.]+);.*/\1/p' AO3_App_OpenSource.xcodeproj/project.pbxproj \
-  | sort -V | tail -1)"
-newest="$(newest_ios version)"
-target=()
-if [ "$(printf '%s\n%s\n' "$wanted" "$newest" | sort -V | tail -1)" != "$newest" ]; then
-  echo "::notice::The app asks for iOS $wanted and the newest simulator here has $newest, so the tests are built for that."
-  target=("IPHONEOS_DEPLOYMENT_TARGET=$newest")
-fi
+for_this_simulator
 
 # Package versions come from Package.resolved and nowhere else: a build that wants another version fails.
 # The test that taps through the app has a scheme of its own, which finds the app already built.

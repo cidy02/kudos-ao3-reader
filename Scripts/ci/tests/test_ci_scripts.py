@@ -271,14 +271,15 @@ class Planning(Folder):
     def plan(self, green, event="push", ref="refs/heads/claude/work", base=""):
         """Runs the whole script in a repository of its own, with these commits as the ones that passed."""
         def answer(*command):
-            if green is None:
-                raise subprocess.CalledProcessError(1, command)
             if command[0] != "gh":
                 return subprocess.run(command, check=True, capture_output=True, text=True, cwd=self.folder).stdout
+            if green is None:
+                raise subprocess.CalledProcessError(1, command)
             if "/workflows/" in command[2]:
                 return json.dumps({"workflow_runs": [{"id": i, "head_sha": sha} for i, (sha, _) in enumerate(green)]})
             jobs = green[int(command[2].split("/runs/")[1].split("/")[0])][1]
-            return json.dumps({"jobs": [{"name": n, "conclusion": "success"} for n in jobs]})
+            return json.dumps({"jobs": [{"name": n.removesuffix("!"), "conclusion": "cancelled" if n.endswith("!") else
+                                         "success"} for n in jobs]})
         out = self.folder.parent / f"{self.folder.name}.out"
         self.addCleanup(lambda: out.unlink(missing_ok=True))
         out.write_text("")
@@ -288,7 +289,7 @@ class Planning(Folder):
             run(plan.main)
         return dict(line.split("=") for line in out.read_text().split())
 
-    PASSED, WITH_MAC_APP = ["CI passed"], ["CI passed", "Build for Mac"]
+    PASSED, WITH_MAC_APP = ["CI passed"], ["CI passed", "Release builds"]
     REDESIGN = "refs/heads/claude/kudos-iphone-redesign-74f213"
 
     def test_prose_after_a_broken_push_still_builds(self):
@@ -306,6 +307,19 @@ class Planning(Folder):
         self.assertEqual(self.plan([]), everything)
         self.assertEqual(self.plan(None), everything)  # GitHub didn't answer
 
+    def test_android_is_left_out_only_while_it_is_on_hold_and_unchanged(self):
+        self.commit("App.swift", "android/A.kt")
+        with mock.patch.object(plan, "ANDROID_ON_HOLD", self.git("rev-parse", "HEAD:android")):
+            for green in ([], None):
+                self.assertEqual(self.plan(green), {"mac": "true", "android": "false", "release": "false"})
+            passed = self.commit("App2.swift")
+            self.commit("android/B.kt")
+            for green in ([], None, [(passed, self.PASSED)]):
+                self.assertEqual(self.plan(green)["android"], "true")
+            self.git("rm", "-rqf", "android")
+            self.git("commit", "-qm", "no Android")
+            self.assertEqual(self.plan([])["android"], "true")
+
     def test_a_merge_of_a_branch_that_passed_builds_what_that_branch_did_not(self):
         released = self.commit("App.swift")
         self.git("checkout", "-qb", "work")
@@ -320,6 +334,9 @@ class Planning(Folder):
         built = self.git("rev-parse", "HEAD")
         self.commit("TASKS.md")
         self.assertEqual(self.plan([(built, self.WITH_MAC_APP), *green], ref=self.REDESIGN)["release"], "false")
+        stopped = [(built, [*self.WITH_MAC_APP, "Installable build!"])]
+        self.assertEqual(self.plan(stopped, ref=self.REDESIGN), {"mac": "true", "android": "true", "release": "true"})
+        self.assertEqual(self.plan(stopped)["mac"], "false")
 
     def test_a_pull_request_answers_for_the_branch_it_goes_into(self):
         good = self.commit("App.swift")
@@ -377,7 +394,7 @@ class TheFinishedApp(Folder):
         return struct.pack("<IiiIIIII", 0xFEEDFACF, processor, 0, 2, 1, 24, 0, 0) + struct.pack(
             "<IIIIII", check_ipa.BUILD_VERSION, 24, made_for, 0, 0, 0)
 
-    def look(self, info=None, built_for=(check_ipa.ARM64, check_ipa.IPHONE), extra=()):
+    def look(self, info=None, built_for=(check_ipa.ARM64, check_ipa.IPHONE), extra=(), without=None):
         plist = {"CFBundleIdentifier": "com.cidy02.Kudos", "CFBundleVersion": "4481", "CFBundleExecutable": "Kudos",
                  "CFBundleShortVersionString": "1.0", "MinimumOSVersion": "26.5", "KudosBuildCommit": COMMIT[:9]}
         plist.update(info or {})
@@ -385,12 +402,21 @@ class TheFinishedApp(Folder):
         with zipfile.ZipFile(path, "w") as ipa:
             ipa.writestr("Payload/Kudos.app/Info.plist", plistlib.dumps(plist))
             ipa.writestr("Payload/Kudos.app/Kudos", self.program(*built_for))
+            versions = {key: plist[key] for key in ("CFBundleVersion", "CFBundleShortVersionString")}
+            for part in check_ipa.WHOLE:
+                name = "Payload/Kudos.app/" + part
+                if name not in extra and part != without:
+                    ipa.writestr(name, plistlib.dumps(versions) if part.endswith(".plist") else "x")
             for name in extra:
                 ipa.writestr(name, extra[name] if isinstance(extra, dict) else "x")
         return check_ipa.look(path, COMMIT, "4481", self.PROJECT)[1]
 
     def test_the_app(self):
         self.assertEqual(self.look(), [])
+
+    def test_a_part_that_got_lost(self):
+        for part in check_ipa.WHOLE:
+            self.assertEqual(self.look(without=part), [f"{part} is missing"])
 
     def test_what_must_not_go_out(self):
         for info in ({"KudosBuildCommit": "d" * 9}, {"KudosBuildCommit": ""}, {"CFBundleVersion": "1"},

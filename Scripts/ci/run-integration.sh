@@ -75,6 +75,11 @@ if [ ! -s "$OUT/fake-ao3-requests.txt" ]; then
   echo "::error::the app never asked the made-up AO3 for anything"
   status=1
 fi
+# The evening on the screen would show nothing of it.
+if grep ' unknown$' "$OUT/fake-ao3-requests.txt"; then
+  echo "::error::the app asked for pages that the made-up AO3 doesn't know (above)"
+  status=1
+fi
 
 idle="$(jq -r '.tests | to_entries[] | select(.value.result == "Skipped") | .key' \
   "$OUT"/results-integration.json "$OUT"/results-screen.json 2> /dev/null || true)"

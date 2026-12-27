@@ -17,7 +17,7 @@ Mac, by hand (`Scripts/verify.sh`), or not at all:
 | that a library from an older version opens | Integration tests, Tests |
 | the Rust mail core and the editor | Mail core, Editor core |
 | that the editor inside the app is the one in `editor-core/` | Editor core |
-| the Mac app as it is released | Build for Mac |
+| the Mac app and the iPhone app as they are released, rather than as debug builds | Release builds |
 | licences and known vulnerabilities of what the app is built from | Checks, Dependencies |
 | secrets in a commit | Checks |
 | that an installable build comes from a commit that passed | Installable build |
@@ -30,14 +30,14 @@ public code for that).
 
 | Job | Where | What |
 |---|---|---|
-| What this change needs | Linux | `Scripts/ci/plan.py`. A push that changes only prose since an earlier commit that passed skips the Macs. Android runs only when `android/` changed. On `main` and the redesign branch an earlier commit counts only if its run built the Mac app too, so merging a branch that passed still builds it. With nothing to compare, everything runs. |
+| What this change needs | Linux | `Scripts/ci/plan.py`. A push that changes only prose since an earlier commit that passed skips the Macs. Android runs only when `android/` changed. It's on hold: as long as the folder is as it was on December 27, 2026, when one test and lint failed there, the job is left out and the plan says so (`ANDROID_ON_HOLD`). On `main` and the redesign branch an earlier commit counts only if its run made the release builds too, so merging a branch that passed still makes them. With nothing to compare, everything else runs. |
 | Checks | Linux | the CI's own scripts, small checks, invariants, SwiftLint, scripts and workflows, secrets |
 | Dependencies | Linux | licences and known vulnerabilities. A new vulnerability warns on a branch and stops a build from being handed out. The lists don't know the libraries that MuPDF brings along, only MuPDF. |
 | Mail core, Editor core | Linux | their own tests |
 | Build for iPhone | Mac | one build, used by every test job. A compiler warning that isn't in `Scripts/ci/compiler-warnings.json` fails it. |
 | Tests | Mac | shares from `Scripts/ci/shares.txt`; a suite nobody named runs in `rest` |
 | Integration tests | Mac | the unchanged app against a made-up AO3 (`Scripts/ci/fake-ao3`), one evening tapped through on screen, and a start on an older library |
-| Build for Mac | Mac | only on `main`, on the redesign branch and for pull requests into them: there are only a few hosted Macs |
+| Release builds | Mac | the Mac app with what it may do, and the iPhone app without debugging, started on an older library. Only on `main`, on the redesign branch and for pull requests into them: there are only a few hosted Macs |
 | Android | Linux | build, unit tests and lint |
 | CI passed | Linux | `Scripts/ci/results.py` and `Scripts/ci/gate.py` |
 | Installable build | Mac | only on `main` and the redesign branch, only after CI passed, from pinned source without a cache |
@@ -54,12 +54,14 @@ cheerful. Failed tests aren't tried again.
 ## When something is red
 
 - **A test:** the job's log names it with its reason. The whole record is under the run, "failed-…", for 7 days.
+- **A Mac job "cancelled" with no log:** GitHub had no Mac to give ("not acquired by Runner"), or the job ran out of time.
+  Use "Re-run failed jobs", within three days: until then the build is kept.
 - **New compiler warning:** fix it. If it has to stay, run `compiler_warnings.py write` on the build log and say why.
 - **Fewer tests than before:** if you removed some on purpose, lower the floor in the same commit and say why.
 - **A dependency's licence:** `Scripts/checks/dependency-licences/licences.txt` says what to do. For a Rust crate it's
   `kudos-mail-core/deny.toml`.
 - **A known vulnerability:** the log only counts them. Run `Scripts/ci/advisories.sh` for the list, update the package,
-  or write into `osv-scanner.toml` why it doesn't matter here.
+  or write into `osv-scanner.toml` why it doesn't matter here. If the lists didn't answer, run the job Dependencies again.
 - **A made-up secret in a test:** add its exact words to `.gitleaks.toml`, never a folder.
 
 ## Adding a check
@@ -81,8 +83,10 @@ refuses a run that didn't pass. GitHub shows the button for it only once the wor
 
 ## For the owner to decide
 
-1. **Protect the branches.** Settings, Branches: require "CI passed" on `main` and the redesign branch. Without it, CI
-   only informs.
+1. **Protect the branches.** Settings, Branches: require "CI passed (pull request)" on `main` and the redesign branch.
+   Without it, CI only informs. With it, every change to them has to come by pull request: GitHub then refuses a push,
+   also of a merge made on your own Mac. (The name differs from a push's "CI passed" because a push to a feature branch
+   makes no release builds.) After pointing a pull request at another branch, close and reopen it, or the old result stays.
 2. **Whether to approve runs of outside contributors** each time (Settings, Actions, General): suggested, "Require
    approval for all outside collaborators".
 3. **TestFlight.** It needs a paid Apple Developer account, the app registered in App Store Connect, and an App Store

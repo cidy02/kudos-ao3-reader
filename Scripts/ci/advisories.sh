@@ -56,7 +56,9 @@ if [ "$status" -ne 0 ]; then
 fi
 
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
-  echo "$(grep -c 'https://osv.dev/' "$list") known vulnerabilities (run Scripts/ci/advisories.sh yourself for the list)"
+  echo "Named by osv.dev: $(grep -c 'https://osv.dev/' "$list"), by the Rust list: $(printf '%s\n' "$rust" \
+    | jq -rR 'fromjson? | .fields | select(.severity == "error") | .advisory.id // empty' | sort -u | grep -c .)." \
+    "Run Scripts/ci/advisories.sh yourself to see them"
 else
   cat "$list"
 fi

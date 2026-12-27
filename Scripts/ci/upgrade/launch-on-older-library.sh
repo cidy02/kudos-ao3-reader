@@ -2,7 +2,7 @@
 # Starts the finished app on the library of an older version, the way an update from the App Store does, and checks
 # that it stays open, brings the store up to date and still has every work.
 #
-#   Scripts/ci/upgrade/launch-on-older-library.sh <products.tar.zst> [library name]
+#   Scripts/ci/upgrade/launch-on-older-library.sh <products.tar.zst, or a Kudos.app> [library name]
 #
 # UpgradeFromOlderLibraryTests looks at every value, through a container it makes itself. This looks at the one thing
 # a test inside the app can't: the app's own start (`MyApp.sharedModelContainer`), which stops the app when the store
@@ -16,8 +16,10 @@ FIXTURES="$ROOT/KudosTests/Fixtures/Upgrade"
 BUNDLE=com.cidy02.Kudos
 rm -rf "$WORK"
 mkdir -p "$WORK/app"
-zstd -q -d -c "$PRODUCTS" | tar -C "$WORK/app" -xf -
-app="$(ls -d "$WORK"/app/Products/Debug-iphonesimulator/Kudos.app)"
+if [ -d "$PRODUCTS" ]; then app="$PRODUCTS"; else
+  zstd -q -d -c "$PRODUCTS" | tar -C "$WORK/app" -xf -
+  app="$(ls -d "$WORK"/app/Products/Debug-iphonesimulator/Kudos.app)"
+fi
 
 if [ $# -gt 1 ]; then libraries=("$2"); else
   libraries=()
