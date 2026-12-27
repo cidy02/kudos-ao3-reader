@@ -149,9 +149,9 @@ actor ImportedChapterCountCorrection {
         checked: inout [String: CheckedFile],
         defaults: UserDefaults
     ) {
-        guard let now = fileStamp(at: fileURL), now.bytes == stamp.bytes, now.modified == stamp.modified else { return }
+        guard let now = Self.fileStamp(at: fileURL), now.bytes == stamp.bytes, now.modified == stamp.modified else { return }
         checked[key] = CheckedFile(chapters: chapters, bytes: stamp.bytes, modified: stamp.modified)
-        store(checked, defaults: defaults)
+        Self.store(checked, defaults: defaults)
     }
 
     /// The work as the store holds it now, in a context of its own, so nothing read
