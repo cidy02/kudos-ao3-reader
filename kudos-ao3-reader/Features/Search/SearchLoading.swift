@@ -35,13 +35,19 @@ enum SearchLoading {
         return hasError ? .failed : .loaded
     }
 
-    /// What a load cancelled with no newer one behind it puts back. Nil for a
-    /// first load: nothing was on screen before it.
+    /// Shown when a first load is cancelled (the reader left the tab) before AO3
+    /// answered. Its Try Again runs the search again.
+    static let cancelledMessage = "The search stopped before AO3 answered."
+
+    /// What a load cancelled with no newer one behind it puts back. A first load had
+    /// nothing on screen before it, so it fails plainly: left `.loading`, its skeleton
+    /// would stay up with no request behind it, and Try Again would be blocked.
     static func afterCancel(_ before: SearchView.Phase, hasResults: Bool) -> SearchView.Phase? {
         if hasResults { return .loaded }
         switch before {
         case .loaded, .failed: return before
-        case .idle, .loading: return nil
+        case .loading: return .failed(cancelledMessage)
+        case .idle: return nil
         }
     }
 
@@ -217,8 +223,9 @@ extension SearchView {
     func loadPage(_ page: Int) {
         guard phase != .loading, page >= 1, page <= totalPages, page != currentPage else { return }
         bulkSelection.selection.removeAll()
-        lastAppendError = nil
         load(page: page)
+        // Cleared after `load` has kept it, so a cancelled page puts the notice back.
+        lastAppendError = nil
     }
 
     /// For a search that starts, comes back or is cleared: what the last one's

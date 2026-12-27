@@ -118,9 +118,74 @@ struct SearchLoadingTests {
         #expect(SearchLoading.afterCancel(.loading, hasResults: true) == .loaded)
         #expect(SearchLoading.afterCancel(.loaded, hasResults: false) == .loaded)
         #expect(SearchLoading.afterCancel(.failed("No"), hasResults: false) == .failed("No"))
-        // A first load had nothing before it.
-        #expect(SearchLoading.afterCancel(.loading, hasResults: false) == nil)
+        // A first load had nothing before it: it fails plainly, so Try Again can run it again.
+        #expect(SearchLoading.afterCancel(.loading, hasResults: false) == .failed(SearchLoading.cancelledMessage))
         #expect(SearchLoading.afterCancel(.idle, hasResults: false) == nil)
+    }
+
+    /// A search under library matches is left before AO3 answers. Coming back, the
+    /// "On AO3" section says the search stopped, not a skeleton with nothing behind
+    /// it, and its Try Again sends the search again.
+    @Test func aTabChangeDuringAFirstLoadLeavesAFailureThatTryAgainReruns() async throws {
+        let gate = SearchPageGate()
+        let router = AppRouter()
+        var requests = 0
+        let (host, screen) = try await searched(router: router) { page in
+            requests += 1
+            if requests > 1 { try await gate.wait() }
+            return Self.page(page, of: 1, title: "First result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        try await holdASearch(on: screen, underLibraryMatch: true)
+        try await becomes { screen.ao3Section.skeletonDidShow }
+        try #require(requests == 2)
+
+        router.selection = .home
+        try await becomes { screen.phase != .loading }
+        #expect(screen.phase == .failed(SearchLoading.cancelledMessage))
+        #expect(screen.ao3SectionPhase == .failed)
+        #expect(screen.requestedPage == nil)
+
+        screen.retryFailedLoad()
+        try await becomes { requests == 3 }
+        #expect(screen.phase == .loading)
+    }
+
+    /// "Couldn't refresh" is up, the reader taps page 2 and leaves the tab before it
+    /// lands. The notice comes back with its message.
+    @Test func aTabChangeDuringAnotherPagePutsBackTheRefreshNotice() async throws {
+        let gate = SearchPageGate()
+        let router = AppRouter()
+        var requests = 0
+        let (host, screen) = try await searched(router: router) { page in
+            requests += 1
+            switch requests {
+            case 1: return Self.page(page, of: 2, title: "First result")
+            case 2: throw AO3Error.notFound
+            default:
+                try await gate.wait()
+                return Self.page(page, of: 2, title: "Second result")
+            }
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        await screen.refreshCurrentResults()
+        try #require(screen.refreshFailedTitle == "Couldn't refresh")
+        let message = screen.lastAppendError
+
+        screen.loadPage(2)
+        try await becomes { requests == 3 }
+        router.selection = .home
+        try await becomes { screen.phase != .loading }
+        #expect(screen.currentPage == 1)
+        #expect(screen.refreshFailedTitle == "Couldn't refresh")
+        #expect(screen.lastAppendError == message)
+        #expect(screen.nextPageError == nil)
     }
 
     /// Pulling on a failed search keeps its message, with Try Again, while AO3
