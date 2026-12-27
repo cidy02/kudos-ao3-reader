@@ -1261,6 +1261,7 @@ struct GlassCircleButton<Label: View>: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.accentFill) private var fill
     @Environment(\.accentInk) private var ink
+    @Environment(\.isEnabled) private var isEnabled
     @ScaledMetric(relativeTo: .caption2) private var badgeFontSize: CGFloat = 9.5
 
     var body: some View {
@@ -1296,6 +1297,9 @@ struct GlassCircleButton<Label: View>: View {
                 }
         }
         .buttonStyle(.plain)
+        // `.plain` does not fade. A disabled Go stays the accent disc at full strength
+        // unless this applies the same opacity as every other disabled control.
+        .opacity(KudosButtonStyle.disabledOpacity(isEnabled: isEnabled, theme: themeManager.appTheme))
         .minimumHitTarget()
         .accessibilityLabel(accessibilityName)
     }
