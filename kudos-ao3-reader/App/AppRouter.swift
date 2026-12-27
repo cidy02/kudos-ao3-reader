@@ -366,6 +366,15 @@ final class AppRouter {
     @ObservationIgnored private var activeAuthenticationScope: String?
     @ObservationIgnored private var restoredWritingSelection = false
     @ObservationIgnored private var didRestoreStoredTab = false
+    /// Where a link that is not AO3's goes: the system browser. A test replaces it, or
+    /// Safari comes to the front and the windows of later tests cannot be drawn.
+    @ObservationIgnored var openOutside: (URL) -> Void = { url in
+        #if os(macOS)
+        NSWorkspace.shared.open(url)
+        #else
+        UIApplication.shared.open(url)
+        #endif
+    }
     @ObservationIgnored private var writingTabObserver: NSObjectProtocol?
 
     init(
@@ -517,11 +526,7 @@ final class AppRouter {
         }
         let destination = Self.canonicalAO3URL(url)
         if !AO3AuthorRoute.isAO3URL(destination) {
-            #if os(macOS)
-            NSWorkspace.shared.open(destination)
-            #else
-            UIApplication.shared.open(destination)
-            #endif
+            openOutside(destination)
             return
         }
         pendingURL = destination

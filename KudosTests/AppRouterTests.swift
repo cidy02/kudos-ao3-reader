@@ -645,8 +645,11 @@ struct AppRouterTests {
     @Test func lookalikeTagHostFallsBackToOpenInsteadOfNativeTagWorks() {
         let router = AppRouter(localDocumentsRoot: noLocalDocuments)
         let lookalike = URL(string: "https://archiveofourown.org.evil.example/tags/Fluff/works")!
+        var opened: [URL] = []
+        router.openOutside = { opened.append($0) }
         router.openAO3Link(lookalike)
         #expect(router.pendingTagWorks == nil, "Lookalike host was routed to native tag works")
+        #expect(opened == [lookalike])
     }
 
     @Test func userLinkRoutesToNativeAuthorWithoutChangingTabs() {
@@ -843,7 +846,10 @@ struct AppRouterTests {
     @Test func lookalikeHostIsNotRoutedAsANativeTagPage() {
         let router = AppRouter(localDocumentsRoot: noLocalDocuments)
         let bait = URL(string: "https://archiveofourown.org.evil.com/tags/Fluff/works")!
+        var opened: [URL] = []
+        router.openOutside = { opened.append($0) }
         router.openAO3Link(bait)
+        #expect(opened == [bait])
         // The subject of this test is the native-tag gate, not the sheet.
         #expect(router.pendingTagWorks == nil)
         #expect(router.selection == .home)
