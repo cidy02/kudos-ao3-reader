@@ -95,6 +95,43 @@ struct WorkAvailabilityOneFetchTests {
         #expect(verdict == .present)
         #expect(!work.workTagsFetched)
     }
+
+    /// The page still has a fandom, but its stats and language were not read. What the
+    /// library knows about the work stays.
+    @Test func aHalfReadPageKeepsTheStoredFigures() async throws {
+        let context = try makeContext()
+        let work = sparseWork()
+        work.chapters = "12/20"
+        work.wordCount = 45_000
+        work.language = "Deutsch"
+        work.summary = "Invented summary"
+        work.datePublished = "2020-01-01"
+        work.dateUpdated = "2021-01-01"
+        work.kudos = 10
+        work.comments = 11
+        work.bookmarks = 12
+        work.hits = 13
+        work.workCharacters = ["Character A"]
+        context.insert(work)
+        #expect(work.needsAO3Refresh)
+
+        let verdict = await WorkAvailability.confirm(work, in: context) { id in
+            var metadata = AO3WorkMetadata(id: id, title: "Invented Title")
+            metadata.fandoms = ["Invented Fandom"]
+            return metadata
+        }
+
+        #expect(verdict == .present)
+        #expect(work.workFandoms == ["Invented Fandom"])
+        #expect(work.chapters == "12/20")
+        #expect(work.wordCount == 45_000)
+        #expect(work.language == "Deutsch")
+        #expect(work.summary == "Invented summary")
+        #expect(work.datePublished == "2020-01-01")
+        #expect(work.dateUpdated == "2021-01-01")
+        #expect([work.kudos, work.comments, work.bookmarks, work.hits] == [10, 11, 12, 13])
+        #expect(work.workCharacters == ["Character A"])
+    }
 }
 
 private actor CallCounter {

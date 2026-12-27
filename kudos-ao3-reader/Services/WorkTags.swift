@@ -64,7 +64,10 @@ enum WorkTags {
             work.applyLanguageMetadata(groups.language)
             if let words = groups.words { work.wordCount = words }
             let previous = work.postedChapterCount
-            work.chapters = groups.chapters
+            // AO3 prints a chapter figure on every work page, so an empty one was not read
+            // (half a page, changed markup) and says nothing. Every field here follows that
+            // rule: tags only merge in, language and the numbers are skipped when absent.
+            if !groups.chapters.isEmpty { work.chapters = groups.chapters }
             // Insights D9: the first figures a just-saved work sees are its figures at save.
             work.recordStatsAtSaveIfJustSaved(kudos: groups.kudos, hits: groups.hits, bookmarks: groups.bookmarks)
             if let kudos = groups.kudos { work.kudos = kudos }
