@@ -245,6 +245,8 @@ struct InboxLoadingTests {
         var isDeleted = false
         var isOffline = false
         var isHeld = false
+        /// A replaced request ends as a lost connection, not as a cancellation.
+        var failsWhenReplaced = false
         var whileWriting: () async throws -> Void = {}
         var asked: [Asked] = []
         private let unread: String
@@ -294,7 +296,11 @@ struct InboxLoadingTests {
             asked.append(Asked(
                 page: page, replied: value("filters[replied_to]"), date: value("filters[date]")
             ))
-            while isHeld { try await Task.sleep(for: .milliseconds(10)) }
+            do {
+                while isHeld { try await Task.sleep(for: .milliseconds(10)) }
+            } catch where failsWhenReplaced {
+                throw Offline()
+            }
             if isOffline { throw Offline() }
             if value("filters[replied_to]") == "true" { return .init(html: replied, isStale: false) }
             return .init(html: page == 2 && isDeleted ? emptied : unread, isStale: false)
@@ -419,6 +425,87 @@ struct InboxLoadingTests {
         #expect(inbox.asked == [Asked(page: 1, replied: "true"), Asked(page: 1, replied: "true")])
         #expect(AO3InboxPill.selected(in: model.currentFilterValues) == .replied)
         #expect(!model.isChangingFilter)
+    }
+
+    enum Pending: CaseIterable, Sendable { case filter, failingFilter, refreshedFilter, page }
+
+    /// An action ends before the page the reader chose has landed: its reload asks for
+    /// that page again, now without the message, and the choice is what is left.
+    @Test(arguments: Pending.allCases)
+    func anActionThatEndsFirstLeavesTheReadersChoice(pending: Pending) async throws {
+        let inbox = try await FilteredInbox()
+        let model = inbox.model
+        let item = try #require(model.items.first)
+        let chosen = pending == .page ? Asked(page: 3, replied: "all") : Asked(page: 1, replied: "true")
+        inbox.asked = []
+        inbox.isHeld = true
+        if pending == .page {
+            model.goToPage(3, auth: inbox.auth)
+        } else {
+            model.applyFilters(AO3InboxPill.replied.values, auth: inbox.auth)
+        }
+        for _ in 0..<150 where inbox.asked.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+
+        let action = model.startItemAction(.delete, item: item, auth: inbox.auth)
+        for _ in 0..<150 where inbox.asked.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        // Long enough for the request it replaced to end.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(inbox.asked == [chosen, chosen])
+        #expect(model.isChangingFilter == (pending != .page))
+        #expect(model.filterValues[AO3InboxPill.repliedField] == chosen.replied)
+
+        inbox.isOffline = pending == .failingFilter
+        inbox.isHeld = false
+        await action?.value
+        if pending == .failingFilter {
+            // Try Again is still for the filter that was picked.
+            guard case .paginationFailed(requestedPage: 1, _) = model.phase else {
+                Issue.record("Expected the pick to have failed, got \(model.phase)")
+                return
+            }
+            inbox.isOffline = false
+            model.retry(auth: inbox.auth)
+            try await inbox.settle(after: 3)
+        } else if pending == .refreshedFilter {
+            await model.refresh(auth: inbox.auth)
+        }
+        // Long enough for an old page that should not land.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(inbox.asked.allSatisfy { $0 == chosen })
+        #expect(model.currentPage == chosen.page)
+        #expect(AO3InboxPill.selected(in: model.currentFilterValues) == (pending == .page ? .unread : .replied))
+        #expect(model.phase == .loaded)
+    }
+
+    /// A second pick while the first is on its way, after an action: the last one wins,
+    /// and the request it replaced says nothing when it fails late.
+    @Test func aSecondPickAfterAnActionWins() async throws {
+        let inbox = try await FilteredInbox()
+        let model = inbox.model
+        let item = try #require(model.items.first)
+        inbox.asked = []
+        inbox.isHeld = true
+        model.applyFilters(["filters[date]": "asc"], auth: inbox.auth)
+        for _ in 0..<150 where inbox.asked.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        inbox.failsWhenReplaced = true
+        let action = model.startItemAction(.delete, item: item, auth: inbox.auth)
+        for _ in 0..<150 where inbox.asked.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.phase == .loaded)
+        inbox.isHeld = false
+        await action?.value
+
+        inbox.isHeld = true
+        model.applyFilters(AO3InboxPill.awaitingReply.values, auth: inbox.auth)
+        for _ in 0..<150 where inbox.asked.count < 3 { try await Task.sleep(for: .milliseconds(20)) }
+        model.applyFilters(AO3InboxPill.replied.values, auth: inbox.auth)
+        for _ in 0..<150 where inbox.asked.count < 4 { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.phase == .loaded)
+        inbox.isHeld = false
+        try await inbox.settle(after: 4)
+        #expect(inbox.asked.map(\.replied) == ["all", "all", "false", "true"])
+        #expect(AO3InboxPill.selected(in: model.currentFilterValues) == .replied)
     }
 
     /// Another filter lands while an action is being sent: the reload is of that page.
