@@ -362,7 +362,8 @@ struct SearchResultsChromeHostTests {
         let chip = try await frame(of: "Filter 1", in: host)
         for offset in [0.0, -20, 20] {
             let before = opened
-            let sent = HostedTap.send(at: CGPoint(x: chip.midX, y: chip.midY + offset), in: host.window)
+            let point = CGPoint(x: chip.midX, y: chip.midY + offset)
+            let sent = try await HostedTap.send(at: point, in: host.window)
             #expect(opened == before + 1, "Chip at \(offset): \(sent)")
         }
 
@@ -373,11 +374,12 @@ struct SearchResultsChromeHostTests {
         let clear = try await frame(of: "Clear all filters", in: host)
         for offset in [0.0, -21, 21] {
             let before = cleared
-            let sent = HostedTap.send(at: CGPoint(x: clear.midX, y: clear.midY + offset), in: host.window)
+            let point = CGPoint(x: clear.midX, y: clear.midY + offset)
+            let sent = try await HostedTap.send(at: point, in: host.window)
             #expect(cleared == before + 1, "Clear at \(offset): \(sent)")
         }
         let taps = opened + cleared
-        _ = HostedTap.send(at: CGPoint(x: clear.midX, y: clear.midY + 40), in: host.window)
+        _ = try await HostedTap.send(at: CGPoint(x: clear.midX, y: clear.midY + 40), in: host.window)
         #expect(opened + cleared == taps, "A tap below the row reached it")
     }
 

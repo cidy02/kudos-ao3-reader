@@ -3,70 +3,32 @@ import UIKit
 
 /// A finger tap at a point of a hosted window, so a test can show which control gets it.
 ///
-/// SwiftUI's own gestures ignore a bare `UITouch` (the kind `SweepWindow` sends to an alert
-/// button). They need a digitizer event behind it, as a real finger has. Returns what was
-/// missing when this system cannot build one.
+/// The finger's down and up go in as digitizer events, where the system's own come in, and
+/// UIKit does the hit testing. SwiftUI's gestures ignore a `UITouch` put together by hand
+/// (the kind `SweepWindow` sends to an alert button). Returns what was missing when this
+/// system cannot send one.
 @MainActor
 enum HostedTap {
-    static func send(at point: CGPoint, in window: UIWindow) -> String {
-        guard let view = window.hitTest(point, with: nil) else { return "nothing at \(point)" }
-        let touchesEvent = Selector(("_touchesEvent"))
-        guard UIApplication.shared.responds(to: touchesEvent),
-              let event = UIApplication.shared.perform(touchesEvent)?.takeUnretainedValue() as? UIEvent
-        else { return "no touches event" }
-        clear(event)
-
-        let touch = UITouch()
-        for (name, object) in [("setWindow:", window), ("setView:", view)] {
-            guard touch.responds(to: Selector((name))) else { return "missing \(name)" }
-            _ = touch.perform(Selector((name)), with: object)
+    static func send(at point: CGPoint, in window: UIWindow) async throws -> String {
+        typealias ContextID = @convention(c) (AnyObject, Selector) -> UInt32
+        typealias SetInfo = @convention(c) (AnyObject, UInt32, Bool, Bool, CFString?, Double, Float) -> Void
+        let contextID = Selector(("_contextId"))
+        let enqueue = Selector(("_enqueueHIDEvent:"))
+        guard let readContext = class_getInstanceMethod(object_getClass(window), contextID) else {
+            return "missing _contextId"
         }
-        // Gone from newer systems, which find the view themselves.
-        if touch.responds(to: Selector(("setGestureView:"))) {
-            _ = touch.perform(Selector(("setGestureView:")), with: view)
+        guard UIApplication.shared.responds(to: enqueue) else { return "missing _enqueueHIDEvent:" }
+        guard let setInfo = symbol("BKSHIDEventSetDigitizerInfo", as: SetInfo.self) else {
+            return "missing BKSHIDEventSetDigitizerInfo"
         }
-        typealias SetInt = @convention(c) (AnyObject, Selector, Int) -> Void
-        typealias SetTime = @convention(c) (AnyObject, Selector, Double) -> Void
-        typealias SetLocation = @convention(c) (AnyObject, Selector, CGPoint, Bool) -> Void
-        typealias AddTouch = @convention(c) (AnyObject, Selector, AnyObject, Bool) -> Void
-        let location = Selector(("_setLocationInWindow:resetPrevious:"))
-        let add = Selector(("_addTouch:forDelayedDelivery:"))
-        guard let setPhase = method("setPhase:", of: touch, as: SetInt.self),
-              let setTapCount = method("setTapCount:", of: touch, as: SetInt.self),
-              let setTime = method("setTimestamp:", of: touch, as: SetTime.self),
-              let setLocation = method("_setLocationInWindow:resetPrevious:", of: touch, as: SetLocation.self),
-              let addTouch = method("_addTouch:forDelayedDelivery:", of: event, as: AddTouch.self)
-        else { return "missing a touch setter" }
-
-        setTapCount(touch, Selector(("setTapCount:")), 1)
-        setLocation(touch, location, point, true)
-        for phase in [UITouch.Phase.began, .ended] {
-            setPhase(touch, Selector(("setPhase:")), phase.rawValue)
-            setTime(touch, Selector(("setTimestamp:")), ProcessInfo.processInfo.systemUptime)
-            guard let digitizer = digitizerEvent(at: point, touching: phase == .began) else {
-                return "no digitizer event"
-            }
-            for (target, name) in [(touch as NSObject, "_setHidEvent:"), (event as NSObject, "_setHIDEvent:")] {
-                guard target.responds(to: Selector((name))) else { return "missing \(name)" }
-                _ = target.perform(Selector((name)), with: digitizer)
-            }
-            addTouch(event, add, touch, false)
-            UIApplication.shared.sendEvent(event)
-            // Gesture recognizers answer on the run loop, not inside sendEvent.
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        let context = unsafeBitCast(method_getImplementation(readContext), to: ContextID.self)(window, contextID)
+        for touching in [true, false] {
+            guard let event = digitizerEvent(at: point, touching: touching) else { return "no digitizer event" }
+            setInfo(event, context, false, false, nil, 0, 0)
+            _ = UIApplication.shared.perform(enqueue, with: event)
+            try await Task.sleep(for: .milliseconds(80))
         }
-        clear(event)
         return "sent \(point)"
-    }
-
-    private static func clear(_ event: UIEvent) {
-        let clear = Selector(("_clearTouches"))
-        if event.responds(to: clear) { _ = event.perform(clear) }
-    }
-
-    private static func method<Function>(_ name: String, of object: NSObject, as type: Function.Type) -> Function? {
-        class_getInstanceMethod(object_getClass(object), Selector((name)))
-            .map { unsafeBitCast(method_getImplementation($0), to: type) }
     }
 
     /// A hand event holding one finger, from IOKit's functions, which have no public header.
@@ -92,7 +54,7 @@ enum HostedTap {
         let rangeAndTouchMask: UInt32 = 3
         let isDisplayIntegrated: UInt32 = 0xB0019
         guard let hand = createHand(
-            kCFAllocatorDefault, time, handKind, 0, 0, touchMask, 0, 0, 0, 0, 0, 0, false, true, 0
+            kCFAllocatorDefault, time, handKind, 0, 0, touchMask, 0, 0, 0, 0, 0, 0, false, touching, 0
         ), let finger = createFinger(
             kCFAllocatorDefault, time, 1, 2, rangeAndTouchMask,
             point.x, point.y, 0, 0, 0, 5, 5, 1, 1, 1, touching, touching, 0
