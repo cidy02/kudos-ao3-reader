@@ -238,7 +238,8 @@ struct ReaderChromeAutoHideTests {
             window.rootViewController = previousRoot
             window.isHidden = true
         }
-        for _ in 0 ..< 100 where book.settledLocationCount == 0 {
+        // A hosted Mac can take over ten seconds to start its first web view.
+        for _ in 0 ..< 800 where book.settledLocationCount == 0 {
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         #expect(book.settledLocationCount >= 1)
