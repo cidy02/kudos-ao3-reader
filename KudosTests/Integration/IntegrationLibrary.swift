@@ -9,6 +9,8 @@ nonisolated struct LibraryFacts: Equatable {
         var title: String
         var author: String
         var chapters: String
+        /// Hide Mature goes by it.
+        var rating: String
         var tags: [String]
         var isFavorite: Bool
         var place: String
@@ -36,8 +38,8 @@ extension Phone {
             let id = try #require(work.ao3WorkID)
             #expect(facts.books[id] == nil, "\(work.title) is in the library twice")
             facts.books[id] = LibraryFacts.Book(
-                title: work.title, author: work.author, chapters: work.chapters, tags: work.tags.map(\.name).sorted(),
-                isFavorite: work.isFavorite, place: work.readiumLocator, lastRead: work.lastReadDate,
+                title: work.title, author: work.author, chapters: work.chapters, rating: work.rating,
+                tags: work.tags.map(\.name).sorted(), isFavorite: work.isFavorite, place: work.readiumLocator, lastRead: work.lastReadDate,
                 file: work.hasEPUB ? try Data(contentsOf: work.fileURL) : nil
             )
         }
@@ -63,6 +65,7 @@ extension Phone {
         let long = try work(FakeAO3.Work.threeChapters)
         let short = try work(FakeAO3.Work.short)
         long.isFavorite = true
+        long.rating = "Mature"
         long.tags.append(Kudos.Tag(name: "comfort"))
         long.markModified()
         read(long, toChapter: 2, of: 3)

@@ -8,13 +8,17 @@ extension IntegrationSuites {
     struct SearchJourneyTests {
         private typealias Work = FakeAO3.Work
 
-        /// Every filter reaches AO3 in the field that means it, and only the works that fit come back.
-        @Test func eachFilterFindsTheWorksItNames() async throws {
+        /// These filters reach AO3 in the field that means it, and only the works that fit come back.
+        @Test func aFilterFindsTheWorksItNames() async throws {
             try await journey { phone in
                 try await expect("title", on: phone, finds: [Work.short]) { $0.title = "Ledger" }
                 try await expect("creator", on: phone, finds: [Work.unfinished, Work.adult, Work.moderated]) {
                     $0.creators = "bramblewick"
                 }
+                try await expect("fandom", on: phone, finds: [Work.unrated]) {
+                    $0.fandom = "Tideglass Charts (Invented Series)"
+                }
+                try await expect("character", on: phone, finds: [Work.unrated]) { $0.characters = "Ines Marrow" }
                 try await expect("relationship", on: phone, finds: [Work.threeChapters]) {
                     $0.relationships = "Wren Alder & Captain Osk"
                 }
@@ -22,7 +26,9 @@ extension IntegrationSuites {
                 try await expect("excluded tag", on: phone, finds: [Work.short, Work.unfinished]) {
                     $0.excludedAdditionalTags = "Lighthouses"
                 }
-                try await expect("rating, or not rated", on: phone, finds: [Work.adult]) { $0.rating = .explicit }
+                try await expect("rating, or not rated", on: phone, finds: [Work.adult, Work.unrated]) {
+                    $0.rating = .explicit
+                }
                 try await expect("that rating alone", on: phone, finds: [Work.unfinished]) {
                     $0.rating = .teen
                     $0.includeNotRated = false
@@ -93,7 +99,11 @@ extension IntegrationSuites {
                 filters.query = "submarine accountants"
                 #expect(try await phone.client.search(filters: filters).works.isEmpty)
 
+                // Also when AO3 answered this very question a while ago.
                 filters.query = "harbour"
+                let earlier = try await phone.client.search(filters: filters)
+                #expect(!earlier.works.isEmpty)
+                await phone.client.invalidateCachedResponses()
                 try await FakeAO3.go(wrong: .error, at: "^/works/search", times: 10)
                 await #expect(throws: AO3Error.server(status: 500)) {
                     try await phone.client.search(filters: filters)

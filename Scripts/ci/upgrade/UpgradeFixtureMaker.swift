@@ -60,6 +60,8 @@ struct UpgradeFixtureMaker {
 
         // Finished and not kept, so this version frees the file and keeps the entry: history.
         let door = try await download(910_004, complete: true, chapters: 1)
+        // What Hide Mature, which is on here, goes by.
+        door.rating = "Explicit"
         door.markProgressModified(date("2026-07-11T22:40:00Z"))
         WorkLifecycle.markFinished(door, in: context)
         #expect(!door.hasEPUB)
@@ -187,7 +189,7 @@ struct UpgradeFixtureMaker {
         settings.readerMargin = 36
         settings.readerJustify = true
         settings.confirmBeforeDelete = false
-        settings.hideMatureContent = false
+        settings.hideMatureContent = true
         settings.matureContentMode = MaturePrivacyMode.hide.rawValue
         settings.appTheme = ReaderTheme.sepia.rawValue
         settings.readerTheme = ReaderTheme.dark.rawValue

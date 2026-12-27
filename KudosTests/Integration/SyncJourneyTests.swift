@@ -67,9 +67,7 @@ extension IntegrationSuites {
                 try await sync(tablet)
                 try await nextSecond()
 
-                let short = try phone.work(Work.short)
-                PreservedWorkService.softDelete(short, in: phone.context)
-                PreservedWorkService.deletePermanently(short, in: phone.context)
+                try await delete(Work.short, on: phone)
                 #expect(try phone.works().count == 1)
                 try await sync(phone)
                 try await sync(tablet)
@@ -88,6 +86,27 @@ extension IntegrationSuites {
             }
         }
 
+        /// Whoever can write to the folder can leave a delete in it. Only one from a paired device counts.
+        @Test func aDeleteFromAnUnpairedDeviceTakesNothing() async throws {
+            try await twoDevices { phone, tablet in
+                try await phone.stockLibrary()
+                try await sync(phone)
+                let stranger = try Phone()
+                try FolderSyncService.connect(to: sharedFolder(of: phone), defaults: stranger.defaults)
+                try await sync(stranger)
+                try await nextSecond()
+                try await delete(Work.short, on: stranger)
+                try await sync(stranger)
+                try await sync(phone)
+                try await sync(tablet)
+                for device in [phone, tablet] {
+                    let left = try device.liveWorks().compactMap(\.ao3WorkID)
+                    #expect(left.sorted() == [Work.threeChapters, Work.short])
+                }
+                await stranger.wipe()
+            }
+        }
+
         /// Both devices were used before they shared a folder. Everything of both
         /// is kept, and the work they both had is there once.
         @Test func twoLibrariesBecomeOne() async throws {
@@ -99,11 +118,17 @@ extension IntegrationSuites {
                 try await sync(phone)
 
                 // `facts` also checks that no work is there twice.
-                let all: Set = [Work.short, Work.threeChapters, Work.moderated]
-                #expect(try Set(phone.facts().books.keys) == all)
-                #expect(try Set(tablet.facts().books.keys) == all)
-                #expect(try phone.facts().books.values.allSatisfy { $0.file != nil })
-                #expect(try tablet.facts().books.values.allSatisfy { $0.file != nil })
+                let books = try phone.facts().books
+                #expect(Set(books.keys) == [Work.short, Work.threeChapters, Work.moderated])
+                #expect(try tablet.facts().books == books)
+
+                // A third device has only the folder to get them from.
+                for device in [phone, tablet] { try takeAwayFiles(of: device) }
+                let third = try Phone()
+                try FolderSyncService.connect(to: sharedFolder(of: phone), defaults: third.defaults)
+                try await sync(third)
+                #expect(try third.facts().books == books)
+                await third.wipe()
             }
         }
 
@@ -118,6 +143,8 @@ extension IntegrationSuites {
                     for device in [phone, tablet] {
                         try FolderSyncService.connect(to: folder, defaults: device.defaults)
                     }
+                    phone.pair(with: tablet)
+                    tablet.pair(with: phone)
                     try await steps(phone, tablet)
                 } catch {
                     await tablet.wipe()
@@ -133,13 +160,26 @@ extension IntegrationSuites {
 
         private func sync(_ device: Phone) async throws {
             try device.context.save()
-            _ = try await FolderSyncService.syncNow(in: device.context, defaults: device.defaults)
+            _ = try await device.asItself {
+                try await FolderSyncService.syncNow(in: device.context, defaults: device.defaults)
+            }
+        }
+
+        /// Remove Download and all: gone from the library and from Recently Deleted.
+        private func delete(_ id: Int, on device: Phone) async throws {
+            let work = try device.work(id)
+            await device.asItself {
+                PreservedWorkService.softDelete(work, in: device.context)
+                PreservedWorkService.deletePermanently(work, in: device.context)
+            }
         }
 
         /// Both "devices" are this one simulator and keep a book under the same
         /// name, so a book on the second only proves something if it was gone.
         private func takeAwayFiles(of device: Phone) throws {
-            for work in try device.works() { try FileManager.default.removeItem(at: work.fileURL) }
+            for work in try device.works() where FileManager.default.fileExists(atPath: work.fileURL.path) {
+                try FileManager.default.removeItem(at: work.fileURL)
+            }
         }
 
         /// Two moments of reading that no clock can confuse.

@@ -131,7 +131,7 @@ struct T620DuoFollowUpTests {
 
         let closed = try await host.activate("Close")
         #expect(closed)
-        let popped = try await host.read(until: "Root Shelf", without: "Hidden mature work", attempts: 10)
+        let popped = try await host.read(until: "Root Shelf", without: "Close", attempts: 10)
         #expect(popped.contains("Root Shelf"))
         #expect(!popped.contains("Hidden mature work"))
     }

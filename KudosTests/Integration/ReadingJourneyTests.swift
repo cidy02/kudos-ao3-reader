@@ -32,7 +32,7 @@ extension IntegrationSuites {
                 if !scroll { #expect(await screen.navigator.goForward(options: NavigatorGoOptions())) }
                 let left = try #require(try await screen.settledParagraphs().first)
                 #expect(left.hasPrefix("Chapter 2, paragraph"))
-                await screen.close()
+                try await screen.close()
 
                 for visit in ["first", "second"] {
                     try phone.relaunch()
@@ -44,7 +44,7 @@ extension IntegrationSuites {
                     screen = try await ReaderScreen(work, on: phone)
                     let found = try await screen.settledParagraphs()
                     #expect(found.contains(left), "\(visit) visit: left at \(left), found \(found)")
-                    await screen.close()
+                    try await screen.close()
                 }
             }
         }
@@ -147,11 +147,13 @@ private final class ReaderScreen {
     }
 
     /// Leaves the reader the way going back does, and lets it write its last word.
-    func close() async {
+    func close() async throws {
         window.isHidden = true
         window.rootViewController = nil
-        try? await Task.sleep(for: .seconds(1))
-        try? context.save()
+        try await Task.sleep(for: .seconds(1))
+        try await eventually("the reader never saved the place it was closed at") {
+            !context.hasChanges && !work.readiumLocator.isEmpty
+        }
     }
 }
 #endif

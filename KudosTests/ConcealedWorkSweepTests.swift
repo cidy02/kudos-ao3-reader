@@ -479,7 +479,9 @@ struct ConcealedWorkSweepTests {
         #expect(revealedAgain.values[explicit] == off)
         let returned = try await host.activate("Done")
         try #require(returned)
-        let stillPruned = try await host.read(until: "Rating, General", without: explicit, attempts: 8)
+        let stillPruned = try await host.read(
+            until: "Rating, General", attempts: 8, maximumSheetDepth: relocked.sheetDepth
+        )
         #expect(stillPruned.accessibility.contains("Rating, General"))
         #expect(stillPruned.buttons[explicit] == nil)
     }
@@ -2515,11 +2517,13 @@ final class SweepWindow {
         return try await read(until: chapter, attempts: 2)
     }
 
-    /// Looks until the expected text is there and `gone` no longer is. `attempts` is the least number of looks: a
-    /// slower Mac, such as GitHub's, gets up to ten seconds for a screen that is still opening or closing.
+    /// Looks until the expected text is there. `attempts` is the least number of looks: a slower Mac, such as
+    /// GitHub's, gets up to ten seconds for a screen that is still opening or closing. After closing one, say how to
+    /// tell that it is gone (the control only it has, or the sheets that may be left), never what has to be hidden
+    /// then: waiting for that would let it show for a while.
     func read(
         until expected: String? = nil, alsoContaining receipt: String? = nil, without gone: String? = nil,
-        attempts: Int = 1, minimumSheetDepth: Int = 0, scrolling: Bool = false
+        attempts: Int = 1, minimumSheetDepth: Int = 0, maximumSheetDepth: Int = .max, scrolling: Bool = false
     ) async throws -> SweepSurface {
         let expectedText = [expected, receipt].compactMap { $0 }
         let patience = ContinuousClock.now.advanced(by: .seconds(scrolling || expectedText.isEmpty ? 0 : 10))
@@ -2549,7 +2553,7 @@ final class SweepWindow {
             }
 
             captured = surface
-            let isGone = gone.map { !surface.contains($0) } ?? true
+            let isGone = depth <= maximumSheetDepth && gone.map { !surface.contains($0) } ?? true
             if depth >= minimumSheetDepth, isGone, expectedText.allSatisfy(surface.contains) { break }
             if scrolling { scrollDown(in: view) }
         }
