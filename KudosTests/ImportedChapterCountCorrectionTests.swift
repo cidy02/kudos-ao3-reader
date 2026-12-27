@@ -57,7 +57,8 @@ struct ImportedChapterCountCorrectionTests {
 
     private final class Replacement { var happened = false }
     private final class SaveOrder { var calls = 0; var dirty = false; var recorded = false }
-    private final class Measurement { var happened = false }
+    private final class Measurement { var happened = false; var insideGate = false }
+    private final class Opens { var count = 0 }
 
     private func insert(_ context: ModelContext, chapters: String, data: Data) throws -> SavedWork {
         let work = SavedWork(title: "Invented Old Import", author: "Invented Author", sourceURL: "")
@@ -172,8 +173,8 @@ struct ImportedChapterCountCorrectionTests {
     }
 
     /// Nav titles one chapter and leaves the other spine items untitled. That measures
-    /// as one story chapter; the old spine count stays, and the work is not recorded
-    /// as checked.
+    /// as one story chapter; the old spine count stays, and the file is recorded so
+    /// the next launch does not open it again.
     @Test func oneTitledChapterIsNotRewrittenOrRecorded() async throws {
         let container = try container()
         let context = ModelContext(container)
@@ -196,7 +197,146 @@ struct ImportedChapterCountCorrectionTests {
         let saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
         #expect(saved.first { $0.id == work.id }?.chapters == "5/5")
         let checked = defaults.dictionary(forKey: ImportedChapterCountCorrection.checkedKey)
-        #expect(checked?[work.id.uuidString] == nil)
+        #expect(checked?[work.id.uuidString] != nil)
+        let opens = Opens()
+        ImportedChapterCountCorrection.duringMeasureForTesting = { opens.count += 1 }
+        defer { ImportedChapterCountCorrection.duringMeasureForTesting = nil }
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+        #expect(opens.count == 0)
+    }
+
+    /// A sync that lands after the file is measured and before the gate keeps its date.
+    /// The correction still applies, stepped from that newer date, and the read that
+    /// decides it happens while the gate is held.
+    @Test func aChangeBeforeTheGateKeepsTheNewerDate() async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let work = try savedWork(in: context, chapters: "3/3", preface: true)
+        work.lastModifiedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        try context.save()
+        defer {
+            ImportedChapterCountCorrection.beforeSaveForTesting = nil
+            ImportedChapterCountCorrection.duringRereadForTesting = nil
+            try? FileManager.default.removeItem(at: work.fileURL)
+        }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let newer = Date(timeIntervalSince1970: 1_800_000_000)
+        let seen = Measurement()
+        ImportedChapterCountCorrection.beforeSaveForTesting = { _ in
+            #expect(PersistenceOperationGate.active == nil)
+            let edit = ModelContext(container)
+            let row = try? edit.fetch(FetchDescriptor<SavedWork>()).first { $0.id == work.id }
+            row?.title = "Synced Title"
+            row?.lastModifiedAt = newer
+            try? edit.save()
+            seen.happened = true
+        }
+        ImportedChapterCountCorrection.duringRereadForTesting = {
+            seen.insideGate = PersistenceOperationGate.active == .migration
+        }
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+
+        #expect(seen.happened)
+        #expect(seen.insideGate)
+        let saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        let row = saved.first { $0.id == work.id }
+        #expect(row?.chapters == "2/2")
+        #expect(row?.title == "Synced Title")
+        #expect(row?.lastModifiedAt == newer.addingTimeInterval(ImportedChapterCountCorrection.clockStep))
+    }
+
+    /// Thirty one-chapter files sit in front of a correctable one. They are recorded
+    /// on the first launch, so the next launch reaches the correctable file.
+    @Test func oneChapterBooksDoNotStarveTheNext() async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let oneChapter = try oneTitledChapterEPUB(spineCount: 5)
+        let preface = try epub(withPreface: true)
+        var files: [URL] = []
+        for index in 0..<ImportedChapterCountCorrection.filesPerPass {
+            let work = try insert(context, chapters: "5/5", data: oneChapter)
+            work.dateAdded = Date(timeIntervalSince1970: Double(index))
+            files.append(work.fileURL)
+        }
+        let fix = try insert(context, chapters: "3/3", data: preface)
+        fix.dateAdded = Date(timeIntervalSince1970: 10_000)
+        files.append(fix.fileURL)
+        try context.save()
+        defer { for url in files { try? FileManager.default.removeItem(at: url) } }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let actor = ImportedChapterCountCorrection(modelContainer: container)
+
+        try await actor.run(defaults: defaults)
+        var saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(saved.first { $0.id == fix.id }?.chapters == "3/3")
+
+        try await actor.run(defaults: defaults)
+        saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(saved.first { $0.id == fix.id }?.chapters == "2/2")
+    }
+
+    /// Thirty files that fail to open sit in front of a correctable one. Each is
+    /// tried three times, and the launch after that reaches the correctable file.
+    @Test func unreadableBooksDoNotStarveTheNext() async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let preface = try epub(withPreface: true)
+        var files: [URL] = []
+        for index in 0..<ImportedChapterCountCorrection.filesPerPass {
+            let work = try insert(context, chapters: "3/3", data: Data("not an epub \(index)".utf8))
+            work.dateAdded = Date(timeIntervalSince1970: Double(index))
+            files.append(work.fileURL)
+        }
+        let fix = try insert(context, chapters: "3/3", data: preface)
+        fix.dateAdded = Date(timeIntervalSince1970: 10_000)
+        files.append(fix.fileURL)
+        try context.save()
+        defer { for url in files { try? FileManager.default.removeItem(at: url) } }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let actor = ImportedChapterCountCorrection(modelContainer: container)
+
+        for _ in 0..<ImportedChapterCountCorrection.failedOpenLimit {
+            try await actor.run(defaults: defaults)
+            let saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+            #expect(saved.first { $0.id == fix.id }?.chapters == "3/3")
+        }
+        try await actor.run(defaults: defaults)
+        let saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(saved.first { $0.id == fix.id }?.chapters == "2/2")
+    }
+
+    /// An unreadable file is opened three times, then left. A new size opens it again.
+    @Test func anUnreadableFileStopsAfterThreeTries() async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let work = try insert(context, chapters: "3/3", data: Data("not an epub".utf8))
+        try context.save()
+        defer {
+            ImportedChapterCountCorrection.duringMeasureForTesting = nil
+            try? FileManager.default.removeItem(at: work.fileURL)
+        }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let opens = Opens()
+        ImportedChapterCountCorrection.duringMeasureForTesting = { opens.count += 1 }
+        let actor = ImportedChapterCountCorrection(modelContainer: container)
+
+        for _ in 0..<4 { try await actor.run(defaults: defaults) }
+        #expect(opens.count == ImportedChapterCountCorrection.failedOpenLimit)
+
+        try Data("not an epub, and longer now".utf8).write(to: work.fileURL)
+        try await actor.run(defaults: defaults)
+        #expect(opens.count == ImportedChapterCountCorrection.failedOpenLimit + 1)
+        let saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(saved.first { $0.id == work.id }?.chapters == "3/3")
     }
 
     @Test func anOldStringIsNotACheck() throws {
@@ -219,8 +359,8 @@ struct ImportedChapterCountCorrectionTests {
         )
     }
 
-    /// A plain string remembered by an older build does not stop the pass, and a
-    /// file that is present but cannot be opened is not remembered either.
+    /// A plain string remembered by an older build does not stop the pass. A file
+    /// that fails to open is counted once, and the real file is corrected once it is readable.
     @Test func aFailedOpenIsRetriedAndAnOldStringDoesNotCount() async throws {
         let container = try container()
         let context = ModelContext(container)
@@ -237,7 +377,10 @@ struct ImportedChapterCountCorrectionTests {
         try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
         var saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
         #expect(saved.first { $0.id == work.id }?.chapters == "3/3")
-        #expect(defaults.dictionary(forKey: ImportedChapterCountCorrection.checkedKey)?[work.id.uuidString] == nil)
+        let stored = try #require(
+            defaults.dictionary(forKey: ImportedChapterCountCorrection.checkedKey)?[work.id.uuidString]
+        )
+        #expect(ImportedChapterCountCorrection.checkedFile(stored: stored)?.failures == 1)
 
         try readable.write(to: work.fileURL)
         try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
