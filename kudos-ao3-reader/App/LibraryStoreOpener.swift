@@ -1,16 +1,18 @@
 import CoreData
 import Foundation
 import OSLog
+import os
 import SQLite3
 import SwiftData
 import SwiftUI
 
 /// What `MyApp` does with the on-disk library. `.newerVersion` is a store a newer
 /// Kudos wrote. `.notOpened` says nothing about who wrote it: the check or the open
-/// failed (no space, a copy that failed, a file that cannot be read), and trying
-/// again can work. An older store opens, and SwiftData may lightweight-migrate it.
+/// failed. Why, and whether trying again can work, is `LibraryStoreOpener.notOpenedReason`:
+/// a short disk, a saved search this version cannot move, or a failure another try
+/// might clear. An older store opens, and SwiftData may lightweight-migrate it.
 /// A store that was not checked is never handed to the migrator.
-enum LibraryStoreOpenOutcome {
+nonisolated enum LibraryStoreOpenOutcome: Sendable {
     case opened(ModelContainer)
     case newerVersion
     case notOpened
@@ -28,9 +30,46 @@ enum LibraryStoreOpenOutcome {
     }
 }
 
+/// Why `.notOpened` was returned. The screen says this and nothing else: free space
+/// only when the disk is short, and no Try Again when another try cannot open it.
+enum LibraryNotOpenedReason: Equatable, Sendable {
+    /// The check could not copy or write because the disk is short. Freeing space
+    /// can make Try Again work.
+    case storageFull
+    /// A saved search from before `filters` had a title. This version cannot fill
+    /// that mandatory column. T-691 moves the row; Try Again here cannot.
+    case savedSearch
+    /// The check failed, and it was not the disk and not that search. Another try
+    /// might work. The screen does not guess that storage is the cause.
+    case unavailable
+
+    var explanation: String {
+        switch self {
+        case .storageFull:
+            return """
+            Nothing you saved in Kudos was changed. This device is out of space. \
+            Free up some space, then try again.
+            """
+        case .savedSearch:
+            return """
+            Nothing you saved in Kudos was changed. A saved search from an earlier \
+            version of Kudos is keeping this library closed. This version of Kudos \
+            cannot open it.
+            """
+        case .unavailable:
+            return "Nothing you saved in Kudos was changed. Try again."
+        }
+    }
+
+    /// A saved search this version cannot move stays closed. The button would
+    /// promise a try that cannot succeed.
+    var offersRetry: Bool { self != .savedSearch }
+}
+
 /// The one store open. `MyApp`, the SwiftUI preview, and tests all call `open`
 /// so a second `ModelContainer` construction cannot skip the downgrade refusal.
-enum LibraryStoreOpener {
+/// The check itself is `nonisolated`: launch runs it off the main thread.
+nonisolated enum LibraryStoreOpener {
     static let modelTypes: [any PersistentModel.Type] = [
         SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
         WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
@@ -41,6 +80,29 @@ enum LibraryStoreOpener {
     ]
 
     static let schema = Schema(modelTypes)
+
+    /// Set before `open` returns `.notOpened`, read by `root` on the main thread
+    /// after that return. The lock is the only shared mutable state in the check.
+    private static let notOpenedReasonLock = OSAllocatedUnfairLock(
+        initialState: LibraryNotOpenedReason.unavailable
+    )
+
+    /// Whether the last `open` ran on the main thread. `MyApp.loadLaunchStore`
+    /// is what launch calls, and it must be false there.
+    private static let openThreadLock = OSAllocatedUnfairLock(initialState: true)
+
+    static var openRanOnMainThread: Bool {
+        openThreadLock.withLock { $0 }
+    }
+
+    static var notOpenedReason: LibraryNotOpenedReason {
+        get { notOpenedReasonLock.withLock { $0 } }
+        set { notOpenedReasonLock.withLock { $0 = newValue } }
+    }
+
+    private struct CouldNotOpen: Error {
+        var reason: LibraryNotOpenedReason
+    }
 
     /// `storeURL == nil` is the app's default library file. `inMemory` is the
     /// preview and any caller that must not touch a file. A newer store returns
@@ -53,6 +115,7 @@ enum LibraryStoreOpener {
         inMemory: Bool = false,
         copyStore: ((URL, URL) throws -> Void)? = nil
     ) -> LibraryStoreOpenOutcome {
+        openThreadLock.withLock { $0 = Thread.isMainThread }
         let configuration = configuration(storeURL: storeURL, inMemory: inMemory)
         do {
             if try refusesExistingStore(configuration, copyStore: copyStore ?? copyStoreFiles) {
@@ -61,14 +124,37 @@ enum LibraryStoreOpener {
             let container = try ModelContainer(for: schema, configurations: [configuration])
             return .opened(container)
         } catch {
+            let reason: LibraryNotOpenedReason
+            if let couldNot = error as? CouldNotOpen {
+                reason = couldNot.reason
+            } else if isOutOfSpace(error) {
+                reason = .storageFull
+            } else {
+                reason = .unavailable
+            }
+            notOpenedReason = reason
             Log.library.error("Library store could not be checked or opened.")
             return .notOpened
         }
     }
 
+    /// A full disk, as `FileManager`, POSIX or SQLite reports it, here or underneath.
+    static func isOutOfSpace(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        switch (nsError.domain, nsError.code) {
+        case (NSCocoaErrorDomain, CocoaError.Code.fileWriteOutOfSpace.rawValue),
+             (NSPOSIXErrorDomain, Int(ENOSPC)),
+             (NSSQLiteErrorDomain, Int(SQLITE_FULL)):
+            return true
+        default:
+            guard let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError else { return false }
+            return isOutOfSpace(underlying)
+        }
+    }
+
     /// The window contents for `outcome`. The two closed screens are not given
     /// a container, so they cannot read or write the library.
-    @ViewBuilder
+    @MainActor @ViewBuilder
     static func root(_ outcome: LibraryStoreOpenOutcome, retry: @escaping () -> Void = {}) -> some View {
         switch outcome {
         case .opened(let container):
@@ -77,7 +163,7 @@ enum LibraryStoreOpener {
         case .newerVersion:
             LibraryNewerVersionScreen()
         case .notOpened:
-            LibraryNotOpenedScreen(retry: retry)
+            LibraryNotOpenedScreen(reason: notOpenedReason, retry: retry)
         }
     }
 
@@ -164,7 +250,45 @@ enum LibraryStoreOpener {
         // migrate that copy only when every table and column is already here or
         // is one an older Kudos is known to have written.
         if uncopied != nil { try makeCopy() }
-        return try !copyKeepsRows(copyURL, in: directory)
+        let keeps: Bool
+        do {
+            keeps = try copyKeepsRows(copyURL, in: directory)
+        } catch {
+            // Out of space first: freeing it can let the next try reach the search.
+            if isOutOfSpace(error) { throw CouldNotOpen(reason: .storageFull) }
+            if savedSearchFromBeforeTitle(at: copyURL) { throw CouldNotOpen(reason: .savedSearch) }
+            throw error
+        }
+        return !keeps
+    }
+
+    /// A row saved before `filters.title` existed. That column is mandatory now, so
+    /// the migration cannot fill it, and Try Again runs the same migration. T-691
+    /// moves the row. No title here, and no name: a search can name a concealed work.
+    private static func savedSearchFromBeforeTitle(at url: URL) -> Bool {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            return false
+        }
+        var master: OpaquePointer?
+        defer { sqlite3_finalize(master) }
+        guard sqlite3_prepare_v2(
+            db,
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'ZSAVEDSEARCH'",
+            -1, &master, nil
+        ) == SQLITE_OK, sqlite3_step(master) == SQLITE_ROW, sqlite3_column_int(master, 0) == 1 else {
+            return false
+        }
+        guard let rows = sqliteRowCount(db, table: "ZSAVEDSEARCH"), rows > 0,
+              let columns = sqliteTableInfo(db, table: "ZSAVEDSEARCH") else { return false }
+        guard columns.contains(where: { $0.name == "ZTITLE" }) else { return true }
+        var filled: OpaquePointer?
+        defer { sqlite3_finalize(filled) }
+        guard sqlite3_prepare_v2(
+            db, "SELECT count(*) FROM ZSAVEDSEARCH WHERE ZTITLE IS NOT NULL", -1, &filled, nil
+        ) == SQLITE_OK, sqlite3_step(filled) == SQLITE_ROW else { return false }
+        return sqlite3_column_int(filled, 0) == 0
     }
 
     /// What Core Data wrote about the store, read without copying the library and
@@ -211,9 +335,35 @@ enum LibraryStoreOpener {
     }
 
     /// Core Data makes the tables under a rollback journal and only then turns the
-    /// WAL on, so a WAL that is not empty means there was a library.
+    /// WAL on. A WAL holds a library only when a frame committed one. A first launch
+    /// that is stopped, started and stopped again rewrites the header salt before
+    /// that commit, and the old frames no longer match it. SQLite ignores those
+    /// frames. They are not a library. A commit mark is, even when the salt does
+    /// not match: that WAL may be the only copy of a damaged library, and opening
+    /// would write over it.
     private static func sidecarsHoldNoLibrary(_ storeURL: URL) -> Bool {
-        isMissingOrEmpty(storeURL.path + "-wal") && journalIsFromCreation(storeURL.path + "-journal")
+        walHoldsNoCommit(storeURL.path + "-wal") && journalIsFromCreation(storeURL.path + "-journal")
+    }
+
+    /// True when nothing SQLite would keep was committed. An empty file, a header
+    /// with no commit frame, and frames whose commit size is 0 (the salt may
+    /// already be the next generation's). False when a frame's commit size is not
+    /// 0, or the header is not a WAL: a damaged file stays unopened.
+    /// Format: sqlite.org/fileformat2.html#walformat
+    private static func walHoldsNoCommit(_ path: String) -> Bool {
+        if isMissingOrEmpty(path) { return true }
+        guard let wal = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe),
+              wal.count >= 32, bigEndian(wal, 0) & ~1 == 0x377F_0682 else { return false }
+        let pageSize = Int(bigEndian(wal, 8))
+        guard pageSize >= 512, pageSize <= 65536, pageSize & (pageSize - 1) == 0 else { return false }
+        var frame = 32
+        while frame + 24 <= wal.count {
+            if bigEndian(wal, frame + 4) != 0 { return false }
+            let next = frame + 24 + pageSize
+            if next > wal.count { break }
+            frame = next
+        }
+        return true
     }
 
     /// A rollback journal records how many pages the database had before the unfinished
@@ -544,22 +694,49 @@ struct LibraryNewerVersionScreen: View {
     }
 }
 
+/// Shown while `open` runs off the main thread. It does not read the library:
+/// there is no container yet, and the text names nothing that was saved.
+struct LibraryOpeningScreen: View {
+    static let title = "Opening your library"
+
+    @State private var theme = ThemeManager()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            ProgressView()
+                .accessibilityHidden(true)
+            Text(Self.title)
+                .font(.title2.bold())
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(24)
+        .accentTint(theme.effectiveTint, on: theme.appTheme)
+        .preferredColorScheme(theme.appTheme.colorScheme)
+        .appScreenSurface(.content)
+        .environment(theme)
+    }
+}
+
 /// The library could not be checked or opened, which says nothing about its
-/// version. `retry` runs the whole launch check again. The text must hold on a
+/// version. `reason` is what `open` decided. `retry` runs the whole launch check
+/// again, and is omitted when that cannot succeed. The text must hold on a
 /// first launch too: there is no library yet, and the failed attempt may leave an
 /// empty file, so it does not say that nothing on the device changed.
 struct LibraryNotOpenedScreen: View {
     static let title = "Kudos couldn’t open your library"
-    static let explanation = """
-    Nothing you saved in Kudos was changed. If storage is almost full, \
-    free up some space, then try again.
-    """
     static let retryTitle = "Try Again"
 
+    var reason: LibraryNotOpenedReason
     var retry: () -> Void
 
     var body: some View {
-        LibraryClosedScreen(title: Self.title, explanation: Self.explanation, retry: retry)
+        LibraryClosedScreen(
+            title: Self.title,
+            explanation: reason.explanation,
+            retry: reason.offersRetry ? retry : nil
+        )
     }
 }
 

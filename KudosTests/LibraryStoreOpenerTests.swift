@@ -574,6 +574,7 @@ extension LibraryStoreOpenerTests {
             $0.insert(LanguageEnumStoreSchema.SavedSearch(name: "Mine", filters: filters))
         }
         try expectNotOpenedUnchanged(enumURL, in: directory)
+        try expectNotOpened(.savedSearch)
         let titleURL = directory.appendingPathComponent("TitleOnly.store")
         try writeFixture(types: [LanguageTitleOnlyStoreSchema.SavedSearch.self], at: titleURL) {
             var filters = LanguageTitleOnlyStoreSchema.Filters()
@@ -581,6 +582,7 @@ extension LibraryStoreOpenerTests {
             $0.insert(LanguageTitleOnlyStoreSchema.SavedSearch(name: "Mine", filters: filters))
         }
         try expectNotOpenedUnchanged(titleURL, in: directory)
+        try expectNotOpened(.savedSearch)
     }
 
     /// `true` is 67850e414, whose encoder left the language title NULL.
@@ -755,6 +757,7 @@ extension LibraryStoreOpenerTests {
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeOlderAttributeStore(at: storeURL)
         try expectNotOpenedUnchanged(storeURL, in: directory, copyStore: fullDisk)
+        try expectNotOpened(.storageFull)
         let context = try ModelContext(openedContainer(storeURL))
         #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["Kept"])
         #expect(try context.fetch(FetchDescriptor<ReadingSession>()).map(\.durationSeconds) == [600])
@@ -766,6 +769,7 @@ extension LibraryStoreOpenerTests {
         let storeURL = directory.appendingPathComponent("Library.store")
         try Data(repeating: 7, count: 8192).write(to: storeURL)
         try expectNotOpenedUnchanged(storeURL, in: directory)
+        try expectNotOpened(.unavailable)
     }
 
     /// No library exists and none can be made: the folder's path is a file.
@@ -843,6 +847,38 @@ extension LibraryStoreOpenerTests {
         }
         #expect(try !Data(contentsOf: URL(fileURLWithPath: url.path + "-journal")).isEmpty)
         try writeCurrentStore(at: url)
+    }
+
+    /// Stop a first launch, start it, stop it again. The second stop leaves a WAL
+    /// whose frames never committed. A kill between the new salt and that commit
+    /// makes the salts disagree. SQLite ignores those frames. Try Again must open.
+    /// A commit mark is a library even then: opening would throw that WAL away.
+    @Test(arguments: [false, true])
+    func firstLaunchStoppedTwiceOpens(saltMismatches: Bool) throws {
+        let (url, directory) = try twiceStoppedFirstLaunch(saltMismatches: saltMismatches)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        #expect(try tableCount(url) == 0)
+        try writeCurrentStore(at: url)
+    }
+
+    @Test func twiceStoppedLaunchWithACommitMarkIsNotOpenedAndKeepsBytes() throws {
+        let (url, directory) = try twiceStoppedFirstLaunch(saltMismatches: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try markFirstWALFrameCommitted(at: url)
+        try expectNotOpenedUnchanged(url, in: directory)
+    }
+
+    /// What launch calls (`MyApp.loadLaunchStore`). On the main thread this fails.
+    @Test func launchCheckLeavesTheMainThread() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        let outcome = await MyApp.loadLaunchStore(storeURL: storeURL)
+        guard case .opened = outcome else {
+            Issue.record("the launch check did not open a new library")
+            return
+        }
+        #expect(!LibraryStoreOpener.openRanOnMainThread)
     }
 
     /// The tables are in neither file as SQLite reads them, but the WAL holds saves.
@@ -972,17 +1008,45 @@ extension LibraryStoreOpenerTests {
     /// The window `MyApp` shows for each closed outcome, and a press on Try Again.
     @Test func onlyTheNotOpenedScreenOffersToTryAgain() async throws {
         var retries = 0
+        LibraryStoreOpener.notOpenedReason = .unavailable
         let failed = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.notOpened) { retries += 1 }))
         do {
             defer { failed.close() }
             let screen = try await failed.read(until: LibraryNotOpenedScreen.title, attempts: 20)
             #expect(screen.contains(LibraryNotOpenedScreen.title))
-            #expect(screen.contains(
-                "Nothing you saved in Kudos was changed. If storage is almost full, free up some space, then try again."
-            ))
+            #expect(screen.contains(LibraryNotOpenedReason.unavailable.explanation))
+            #expect(!screen.contains("free"))
+            #expect(!screen.contains("space"))
             #expect(!screen.contains(LibraryNewerVersionScreen.title))
             #expect(try await failed.activate(LibraryNotOpenedScreen.retryTitle))
             #expect(retries == 1)
+        }
+        LibraryStoreOpener.notOpenedReason = .storageFull
+        let full = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.notOpened) { retries += 1 }))
+        do {
+            defer { full.close() }
+            let screen = try await full.read(until: "out of space", attempts: 20)
+            #expect(screen.contains(LibraryNotOpenedReason.storageFull.explanation))
+            #expect(try await full.activate(LibraryNotOpenedScreen.retryTitle))
+            #expect(retries == 2)
+        }
+        LibraryStoreOpener.notOpenedReason = .savedSearch
+        let search = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.notOpened) { retries += 1 }))
+        do {
+            defer { search.close() }
+            let screen = try await search.read(until: "saved search", attempts: 20)
+            #expect(screen.contains(LibraryNotOpenedReason.savedSearch.explanation))
+            #expect(!screen.contains("free"))
+            #expect(!screen.contains("space"))
+            #expect(!screen.contains("Mine"))
+            #expect(!screen.contains(LibraryNotOpenedScreen.retryTitle))
+            #expect(retries == 2)
+        }
+        let opening = try SweepWindow(root: AnyView(LibraryOpeningScreen()))
+        do {
+            defer { opening.close() }
+            let screen = try await opening.read(until: LibraryOpeningScreen.title, attempts: 20)
+            #expect(screen.contains(LibraryOpeningScreen.title))
         }
         let newer = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.newerVersion)))
         defer { newer.close() }
@@ -1085,6 +1149,114 @@ extension LibraryStoreOpenerTests {
             Issue.record("\(url.lastPathComponent) was not refused as newer")
             return
         }
+    }
+
+    /// A first launch stopped during its rollback journal, started again, and stopped
+    /// once more while a WAL transaction had not committed. SQLite keeps none of
+    /// those frames. `saltMismatches` is the kill that rewrites the header salt first.
+    private func twiceStoppedFirstLaunch(saltMismatches: Bool) throws -> (URL, URL) {
+        let directory = try makeDirectory()
+        let liveURL = directory.appendingPathComponent("Library.store")
+        try Data().write(to: liveURL)
+        let db = try openSQLite(liveURL)
+        defer { sqlite3_close(db) }
+        guard sqlite3_exec(db, "BEGIN; CREATE TABLE T(A);", nil, nil, nil) == SQLITE_OK else {
+            throw StoreFixtureError(String(cString: sqlite3_errmsg(db)))
+        }
+        let first = directory.appendingPathComponent("first", isDirectory: true)
+        try copyFixtureStore(from: liveURL, to: first)
+        let restarted = first.appendingPathComponent("Library.store")
+        let db2 = try openSQLite(restarted)
+        defer { sqlite3_close(db2) }
+        func exec(_ sql: String) throws {
+            guard sqlite3_exec(db2, sql, nil, nil, nil) == SQLITE_OK else {
+                throw StoreFixtureError("\(String(cString: sqlite3_errmsg(db2))): \(sql)")
+            }
+        }
+        try exec("PRAGMA journal_mode=WAL;")
+        try exec("PRAGMA cache_size=1;")
+        try exec("PRAGMA wal_autocheckpoint=0;")
+        try exec("BEGIN;")
+        for index in 0 ..< 8 {
+            try exec("CREATE TABLE U\(index)(A);")
+            try exec("INSERT INTO U\(index) VALUES (zeroblob(20000));")
+        }
+        let second = directory.appendingPathComponent("second", isDirectory: true)
+        try copyFixtureStore(from: restarted, to: second)
+        let url = second.appendingPathComponent("Library.store")
+        let commits = try walCommitSizes(url)
+        guard commits.allSatisfy({ $0 == 0 }) else {
+            throw StoreFixtureError("second stop already committed \(commits)")
+        }
+        if saltMismatches { try mismatchWALSalt(at: url) }
+        return (url, directory)
+    }
+
+    private func walCommitSizes(_ url: URL) throws -> [UInt32] {
+        let wal = try Data(contentsOf: URL(fileURLWithPath: url.path + "-wal"))
+        guard wal.count >= 32 else { throw StoreFixtureError("wal is \(wal.count) bytes") }
+        let magic = bigEndian(wal, 0) & ~1
+        guard magic == 0x377F_0682 else { throw StoreFixtureError("wal magic \(magic)") }
+        let pageSize = Int(bigEndian(wal, 8))
+        guard pageSize >= 512, pageSize <= 65536, pageSize & (pageSize - 1) == 0 else {
+            throw StoreFixtureError("wal page \(pageSize)")
+        }
+        var sizes: [UInt32] = []
+        var frame = 32
+        while frame + 24 + pageSize <= wal.count {
+            sizes.append(bigEndian(wal, frame + 4))
+            frame += 24 + pageSize
+        }
+        guard !sizes.isEmpty else { throw StoreFixtureError("wal has no full frame (\(wal.count) bytes)") }
+        return sizes
+    }
+
+    private func bigEndian(_ data: Data, _ offset: Int) -> UInt32 {
+        data[offset ..< offset + 4].reduce(0) { $0 << 8 | UInt32($1) }
+    }
+
+    private func mismatchWALSalt(at url: URL) throws {
+        let walURL = URL(fileURLWithPath: url.path + "-wal")
+        var wal = try Data(contentsOf: walURL)
+        wal[16] ^= 0xFF
+        try wal.write(to: walURL)
+    }
+
+    private func markFirstWALFrameCommitted(at url: URL) throws {
+        let walURL = URL(fileURLWithPath: url.path + "-wal")
+        var wal = try Data(contentsOf: walURL)
+        wal.replaceSubrange(36 ..< 40, with: [0, 0, 0, 1])
+        try wal.write(to: walURL)
+    }
+
+    private func tableCount(_ url: URL) throws -> Int {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            if db != nil { sqlite3_close(db) }
+            throw StoreFixtureError("readonly open \(url.lastPathComponent)")
+        }
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(
+            db, "SELECT count(*) FROM sqlite_master WHERE type = 'table'", -1, &statement, nil
+        ) == SQLITE_OK, let statement, sqlite3_step(statement) == SQLITE_ROW else {
+            throw StoreFixtureError(String(cString: sqlite3_errmsg(db)))
+        }
+        return Int(sqlite3_column_int(statement, 0))
+    }
+
+    private func expectNotOpened(_ reason: LibraryNotOpenedReason) throws {
+        #expect(LibraryStoreOpener.notOpenedReason == reason)
+        let text = reason.explanation
+        switch reason {
+        case .storageFull:
+            #expect(text.contains("Free"))
+            #expect(text.contains("space"))
+        case .savedSearch, .unavailable:
+            #expect(!text.contains("free") && !text.contains("Free") && !text.contains("space"))
+        }
+        #expect(reason.offersRetry == (reason != .savedSearch))
     }
 
     private func expectNotOpenedUnchanged(

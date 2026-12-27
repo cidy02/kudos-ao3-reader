@@ -17,21 +17,57 @@ import SwiftUI
     /// `libraryLaunch` is `openLaunchStore()` on the default file. Tests call
     /// `openLaunchStore` with a temporary URL, so putting `fatalError` back
     /// in that function traps them.
-    static func openLaunchStore(
+    /// Synchronous, so a test can open one file on the calling thread. Launch uses
+    /// `loadLaunchStore`, which runs this off the main thread.
+    nonisolated static func openLaunchStore(
         storeURL: URL? = nil,
         inMemory: Bool = false
     ) -> LibraryStoreOpenOutcome {
         LibraryStoreOpener.open(storeURL: storeURL, inMemory: inMemory)
     }
 
-    private static var libraryLaunch = openLaunchStore()
+    /// One check for the real library. A second call waits for it instead of
+    /// opening the file again.
+    private static var firstLaunch: Task<LibraryStoreOpenOutcome, Never>?
 
-    /// What the windows show. Changes only when a failed open is tried again.
-    @State private var launch: LibraryStoreOpenOutcome
+    static func loadLaunchStore(
+        storeURL: URL? = nil,
+        inMemory: Bool = false
+    ) async -> LibraryStoreOpenOutcome {
+        // Only the real library is single-flight. A test passes its own file.
+        if storeURL == nil, !inMemory, let firstLaunch { return await firstLaunch.value }
+        let task = Task.detached {
+            openLaunchStore(storeURL: storeURL, inMemory: inMemory)
+        }
+        if storeURL == nil, !inMemory { firstLaunch = task }
+        return await task.value
+    }
+
+    /// Placeholder until `loadLaunchStore` finishes. `.container` is nil, so a
+    /// background task that runs meanwhile does not read the store.
+    private static var libraryLaunch: LibraryStoreOpenOutcome = .notOpened
+
+    /// What the windows show. Nil, and `isOpening`, while the check runs.
+    @State private var launch: LibraryStoreOpenOutcome?
+    @State private var isOpening = true
 
     private func retryLaunch() {
-        Self.libraryLaunch = Self.libraryLaunch.retried { Self.openLaunchStore() }
-        launch = Self.libraryLaunch
+        isOpening = true
+    }
+
+    private func finishOpening() async {
+        let outcome: LibraryStoreOpenOutcome
+        if launch == nil {
+            outcome = await Self.loadLaunchStore()
+        } else {
+            let previous = Self.libraryLaunch
+            outcome = await Task.detached {
+                previous.retried { Self.openLaunchStore() }
+            }.value
+        }
+        Self.libraryLaunch = outcome
+        launch = outcome
+        isOpening = false
     }
 
     init() {
@@ -47,12 +83,17 @@ import SwiftUI
         // Keychain access in-process — see `TombstoneTrustStore.iCloudStore`.
         TombstoneTrustStore.iCloudStore = NSUbiquitousKeyValueStore.default
         #endif
-        _launch = State(initialValue: Self.libraryLaunch)
+        _launch = State(initialValue: nil)
     }
 
     var body: some Scene {
         WindowGroup {
-            LibraryStoreOpener.root(launch, retry: retryLaunch)
+            if isOpening {
+                LibraryOpeningScreen()
+                    .task { await finishOpening() }
+            } else if let launch {
+                LibraryStoreOpener.root(launch, retry: retryLaunch)
+            }
         }
     }
 }
