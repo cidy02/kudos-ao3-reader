@@ -2,56 +2,13 @@ import SwiftUI
 import SwiftData
 
 // swiftlint:disable file_length
-/// Where one of the form's questions is shown. The row while that row is in the list; the screen
-/// once the list has let the row go. A question that has moved to the screen stays there, so the
-/// two presentations are never both up and the reader is not asked twice.
-private struct WorkEditAsk {
-    var rowShown = false
-    var site: WorkEditView.QuestionSite?
-    var asked = false
-    var answered = false
-
-    mutating func ask() {
-        site = WorkEditView.questionSite(current: site, rowIsShown: rowShown, asked: true)
-        asked = true
-    }
-
-    mutating func row(_ shown: Bool) {
-        rowShown = shown
-        guard asked else { return }
-        site = WorkEditView.questionSite(current: site, rowIsShown: shown, asked: true)
-    }
-
-    mutating func cancel() {
-        asked = false
-        site = nil
-        answered = false
-    }
-
-    /// The dialog on `expecting` was dismissed. Returns whether that dismissal may have been the
-    /// list releasing the row rather than an answer, so the question can move to the screen.
-    mutating func noteDismissed(from expecting: WorkEditView.QuestionSite) -> Bool {
-        guard asked, site == expecting else { return false }
-        let wasAnswered = answered
-        answered = false
-        asked = false
-        site = nil
-        return expecting == .row && !wasAnswered
-    }
-
-    mutating func restoreOnScreen() {
-        guard !asked, !rowShown else { return }
-        site = .screen
-        asked = true
-    }
-
-    func isPresented(on expecting: WorkEditView.QuestionSite) -> Bool {
-        asked && site == expecting
-    }
-}
-
 /// A question one of the form's rows asks: a value, so the row can be in either of the form's panels.
 private struct WorkEditRowQuestion: ViewModifier {
+    enum Kind { case removeMe, delete }
+
+    /// The panel that holds both rows, to scroll to.
+    static let panelID = "WorkEditRowQuestion.panel"
+
     let isPresented: Binding<Bool>
     let title: String
     let confirmLabel: String
@@ -62,21 +19,6 @@ private struct WorkEditRowQuestion: ViewModifier {
         content.destructiveConfirmation(
             isPresented: isPresented, title: title, confirmLabel: confirmLabel, message: message, perform: perform
         )
-    }
-}
-
-extension WorkEditView {
-    /// The row's dialog, or the screen's once that row is gone. Never both: a question already
-    /// on the screen stays there even if the row comes back.
-    enum QuestionSite: Equatable {
-        case row
-        case screen
-    }
-
-    static func questionSite(current: QuestionSite?, rowIsShown: Bool, asked: Bool) -> QuestionSite? {
-        guard asked else { return nil }
-        if current == .screen { return .screen }
-        return rowIsShown ? .row : .screen
     }
 }
 
@@ -106,8 +48,10 @@ struct WorkEditView: View {
     @State private var postFixRow: WorkPostRefusal.Field?
     @State private var postFixAfterPreview: WorkPostRefusal.Field.Destination?
     @FocusState private var titleFocused: Bool
-    @State private var deleteAsk = WorkEditAsk()
-    @State private var removeAsk = WorkEditAsk()
+    /// A question to ask once its row is on screen: `showDeleteConfirmation` or `showRemoveMeConfirmation`.
+    @State private var rowQuestion: WorkEditRowQuestion.Kind?
+    @State private var showDeleteConfirmation = false
+    @State private var showRemoveMeConfirmation = false
     @State private var showingOrphan = false
     @State private var didOrphan = false
     @State private var showOrphanedNotice = false
@@ -178,6 +122,17 @@ struct WorkEditView: View {
                 scroll.scrollTo(field, anchor: .center)
                 if field == .title { titleFocused = true }
                 postFixRow = nil
+            }
+            // The list lets go of a row that is scrolled away, and its question would never open.
+            .onChange(of: rowQuestion) { _, question in
+                guard let question else { return }
+                rowQuestion = nil
+                guard privacy.allows(privacyTarget) else { return }
+                scroll.scrollTo(WorkEditRowQuestion.panelID)
+                switch question {
+                case .removeMe: showRemoveMeConfirmation = true
+                case .delete: showDeleteConfirmation = true
+                }
             }
         }
         // Form rows at their own 11–12pt padding; the List's minimum row
@@ -282,10 +237,6 @@ struct WorkEditView: View {
         .alert("Orphaned.", isPresented: $showOrphanedNotice) {
             Button("OK") { dismiss() }
         }
-        // The row's own dialog while that row is on screen. The list drops a row it has
-        // scrolled away, and a dialog attached only to that row never appears.
-        .modifier(deleteQuestion(on: .screen))
-        .modifier(removeMeQuestion(on: .screen))
     }
 
     var body: some View {
@@ -293,8 +244,9 @@ struct WorkEditView: View {
     }
 
     private func clearWorkConfirmations() {
-        deleteAsk.cancel()
-        removeAsk.cancel()
+        rowQuestion = nil
+        showDeleteConfirmation = false
+        showRemoveMeConfirmation = false
         showPostConfirmation = false
         postFixRow = nil
         postFixTagEditor = nil
@@ -899,11 +851,9 @@ struct WorkEditView: View {
                     value: "",
                     isDestructive: true
                 ) {
-                    removeAsk.ask()
+                    rowQuestion = .removeMe
                 }
-                .modifier(removeMeQuestion(on: .row))
-                .onAppear { removeAsk.row(true) }
-                .onDisappear { removeAsk.row(false) }
+                .modifier(removeMeQuestion)
                 SubjectRowSeparator()
             }
             if form.canOrphan {
@@ -918,59 +868,30 @@ struct WorkEditView: View {
                 SubjectRowSeparator()
             }
             SubjectFormRow(label: "Delete Work on AO3", value: "", isDestructive: true) { confirmDelete() }
-                .modifier(deleteQuestion(on: .row))
-                .onAppear { deleteAsk.row(true) }
-                .onDisappear { deleteAsk.row(false) }
+                .modifier(deleteQuestion)
         }
         .subjectPanel()
     }
 
     // Both questions open from the row that asks. `deletePanel` and `postPanel` each have the rows,
     // but only one of the two panels is ever on the page.
-    private func removeMeQuestion(on site: QuestionSite) -> WorkEditRowQuestion {
+    private var removeMeQuestion: WorkEditRowQuestion {
         WorkEditRowQuestion(
-            isPresented: presented(isRemove: true, on: site),
+            isPresented: $showRemoveMeConfirmation,
             title: "Remove yourself as co-creator?",
             confirmLabel: "Remove Me as Co-Creator",
             message: "AO3 removes you from every chapter of this work as well.",
-            perform: {
-                removeAsk.answered = true
-                removeMeAsCoCreator()
-            }
+            perform: removeMeAsCoCreator
         )
     }
 
-    private func deleteQuestion(on site: QuestionSite) -> WorkEditRowQuestion {
+    private var deleteQuestion: WorkEditRowQuestion {
         WorkEditRowQuestion(
-            isPresented: presented(isRemove: false, on: site),
+            isPresented: $showDeleteConfirmation,
             title: form.isDraft ? "Delete this draft?" : "Delete this work?",
             confirmLabel: form.isDraft ? "Delete" : "Delete on AO3",
             message: deleteImplications?.cautionText ?? "",
-            perform: {
-                deleteAsk.answered = true
-                deleteWork()
-            }
-        )
-    }
-
-    /// One binding per site. Dismissing the row's dialog because the list released the row
-    /// does not count as an answer: the question opens from the screen instead, still once.
-    private func presented(isRemove: Bool, on site: QuestionSite) -> Binding<Bool> {
-        Binding(
-            get: { (isRemove ? removeAsk : deleteAsk).isPresented(on: site) },
-            set: { shown in
-                guard !shown else { return }
-                let restore: Bool
-                if isRemove {
-                    restore = removeAsk.noteDismissed(from: site)
-                } else {
-                    restore = deleteAsk.noteDismissed(from: site)
-                }
-                guard restore else { return }
-                Task { @MainActor in
-                    if isRemove { removeAsk.restoreOnScreen() } else { deleteAsk.restoreOnScreen() }
-                }
-            }
+            perform: deleteWork
         )
     }
 
@@ -1141,14 +1062,14 @@ private extension WorkEditView {
             // the toolbar keeps only Save, as the board draws it.
             if !form.isPosted {
                 Section {
-                    postPanel.pageBodyRow(top: 14, gutter: gutter)
+                    postPanel.pageBodyRow(top: 14, gutter: gutter).id(WorkEditRowQuestion.panelID)
                     if form.workID != nil {
                         footnote("AO3 deletes an unposted draft 30 days after it is created.")
                     }
                 }
             } else if form.workID != nil {
                 Section {
-                    deletePanel.pageBodyRow(top: 14, gutter: gutter)
+                    deletePanel.pageBodyRow(top: 14, gutter: gutter).id(WorkEditRowQuestion.panelID)
                 }
             }
         }
@@ -1399,18 +1320,14 @@ extension WorkEditView {
             if form.workID != nil, form.canRemoveMe {
                 SubjectRowSeparator()
                 postPanelRow("Remove Me as Co-Creator", icon: "person.badge.minus", color: .red) {
-                    removeAsk.ask()
+                    rowQuestion = .removeMe
                 }
-                .modifier(removeMeQuestion(on: .row))
-                .onAppear { removeAsk.row(true) }
-                .onDisappear { removeAsk.row(false) }
+                .modifier(removeMeQuestion)
             }
             if form.workID != nil {
                 SubjectRowSeparator()
                 postPanelRow("Delete Draft", icon: "trash.fill", color: .red) { confirmDelete() }
-                    .modifier(deleteQuestion(on: .row))
-                    .onAppear { deleteAsk.row(true) }
-                    .onDisappear { deleteAsk.row(false) }
+                    .modifier(deleteQuestion)
             }
         }
         .subjectPanel()
@@ -1734,21 +1651,21 @@ extension WorkEditView {
         Task {
             guard let workID = form.workID else { return }
             isCheckingDelete = true
-            defer { isCheckingDelete = false }
             do {
                 let implications = if let loadDeleteImplications {
                     try await loadDeleteImplications(workID)
                 } else {
                     try await auth.loadDeleteImplications(workID: workID)
                 }
-                // The check outlives the tap. A lock in that gap must not then ask, and the
-                // caution names the work.
-                guard privacy.allows(privacyTarget) else { return }
-                deleteImplications = implications
-                deleteAsk.ask()
+                // The caution names the work, and the app may have locked since the tap.
+                if privacy.allows(privacyTarget) {
+                    deleteImplications = implications
+                    rowQuestion = .delete
+                }
             } catch {
                 errorMessage = UserFacingError.message(for: error)
             }
+            isCheckingDelete = false
         }
     }
 }

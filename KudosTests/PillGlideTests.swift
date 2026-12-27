@@ -96,6 +96,33 @@ struct PillGlideTests {
         #expect(gapCrossings >= 2, "The highlight never showed beside the narrow pill")
     }
 
+    /// Reduce Motion: the first frame that changes has the new pill filled and the old one at rest,
+    /// and nothing is ever drawn on the way.
+    @Test(arguments: [(0, 2), (2, 0)])
+    func reduceMotionSelectsTheNewPillAtOnce(_ from: Int, _ to: Int) async throws {
+        let stage = try Stage(selection: from, reduceMotion: true)
+        defer { stage.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try #require(stage.frame().fill(from) == .highlight)
+        var (start, end) = (from, to)
+        for _ in 0..<6 {
+            stage.model.selection = end
+            let deadline = ContinuousClock.now + .milliseconds(400)
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(4))
+                let frame = try stage.frame()
+                let fills = [frame.fill(start), frame.fill(1), frame.fill(end)]
+                #expect(
+                    fills == [.highlight, .resting, .resting] || fills == [.resting, .resting, .highlight],
+                    "The highlight was between two pills"
+                )
+                #expect([frame.gapAfter(0), frame.gapAfter(1)] == [.page, .page])
+            }
+            #expect(try stage.frame().fill(end) == .highlight)
+            swap(&start, &end)
+        }
+    }
+
     @Observable
     final class Model {
         var selection: Int?
@@ -172,7 +199,7 @@ struct PillGlideTests {
         private let window: UIWindow
         private let widths: [Int]
 
-        init(selection: Int?, widths: [Int] = [60, 60, 60]) throws {
+        init(selection: Int?, widths: [Int] = [60, 60, 60], reduceMotion: Bool = false) throws {
             model = Model(selection: selection)
             self.widths = widths
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -180,7 +207,7 @@ struct PillGlideTests {
             window.frame = CGRect(x: 0, y: 0, width: widths.reduce(0, +) + 40, height: 60)
             window.rootViewController = UIHostingController(
                 rootView: Pills(model: model, widths: widths.map { CGFloat($0) })
-                    .environment(\.motionReduceMotionOverride, false)
+                    .environment(\.motionReduceMotionOverride, reduceMotion)
             )
             window.isHidden = false
             window.layoutIfNeeded()
