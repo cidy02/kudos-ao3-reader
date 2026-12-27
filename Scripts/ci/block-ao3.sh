@@ -5,6 +5,7 @@
 # AO3 of the integration tests has been started on it (Scripts/ci/fake-ao3).
 #
 # Fails when a name still resolves anywhere else, so a job never goes on unprotected.
+# With --check it changes nothing and only looks.
 set -eu
 
 NAMES="archiveofourown.org www.archiveofourown.org download.archiveofourown.org \
@@ -13,22 +14,24 @@ insecure.archiveofourown.org test.archiveofourown.org archiveofourown.com www.ar
 archiveofourown.net www.archiveofourown.net archiveofourown.gay ao3.org www.ao3.org \
 transformativeworks.org www.transformativeworks.org"
 
-if [ -z "${CI:-}" ]; then
-  echo "block-ao3: this changes /etc/hosts, so it only runs on a CI runner." >&2
-  exit 64
-fi
+if [ "${1:-}" != --check ]; then
+  if [ -z "${CI:-}" ]; then
+    echo "block-ao3: this changes /etc/hosts, so it only runs on a CI runner." >&2
+    exit 64
+  fi
 
-{
-  echo "# Kudos CI: AO3 is never contacted from a runner"
-  for name in $NAMES; do
-    echo "127.0.0.1 $name"
-    echo "::1 $name"
-  done
-} | sudo tee -a /etc/hosts > /dev/null
+  {
+    echo "# Kudos CI: AO3 is never contacted from a runner"
+    for name in $NAMES; do
+      echo "127.0.0.1 $name"
+      echo "::1 $name"
+    done
+  } | sudo tee -a /etc/hosts > /dev/null
 
-if command -v dscacheutil > /dev/null 2>&1; then
-  sudo dscacheutil -flushcache
-  sudo killall -HUP mDNSResponder 2> /dev/null || true
+  if command -v dscacheutil > /dev/null 2>&1; then
+    sudo dscacheutil -flushcache
+    sudo killall -HUP mDNSResponder 2> /dev/null || true
+  fi
 fi
 
 for name in $NAMES; do

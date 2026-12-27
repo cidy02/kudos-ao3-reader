@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A made-up AO3 for the integration tests: the app's own code talks to it over HTTPS under AO3's name.
 
-  server.py --cert leaf.pem --key leaf.key [--port 443]
+  server.py --cert leaf.pem --key leaf.key [--port 443] [--marker <word>]
 
 Scripts/ci/run-integration.sh points AO3's names at this machine, makes a certificate the simulator trusts, and
 starts this. So the app runs unchanged: its real sessions, cookies, redirects, pacing and parsers, none stubbed.
@@ -13,10 +13,12 @@ It holds the app to what AO3 does, as otwarchive's code has it, where a lenient 
   - adult works answer with a notice until asked with view_adult=true, members' works send guests to the sign-in page;
   - a second kudos is refused, and an address that isn't part of AO3 here answers 404 and is put on record.
 
-Tests steer it under /__fake__/ (reset, requests, fail, change). Those are the only addresses AO3 doesn't have.
+Tests steer it under /__fake__/ (hello, reset, requests, summary, world, fail, recover, change). Only those
+addresses are not AO3's. `hello` answers with the run's own marker, so a test knows it talks to this server and no other.
 """
 
 import argparse
+import collections
 import datetime
 import json
 import re
@@ -41,6 +43,8 @@ class Archive:
 
     def __init__(self):
         self.lock = threading.RLock()
+        self.marker = "made-up"
+        self.tally = collections.Counter()  # of the whole run: (method, address without numbers, status) -> times
         self.reset()
 
     def reset(self):
@@ -63,7 +67,7 @@ class Archive:
             work = works[what["add_chapter"]]
             number = len(work["chapters"]) + 1
             work["chapters"].append(world.chapter(number, f"Added {number}", 22))
-            work["updated"] = "2026-12-20"
+            work["updated"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         elif "delete_work" in what:
             del works[what["delete_work"]]
         elif what.get("end_sessions"):
@@ -101,6 +105,7 @@ class Handler(BaseHTTPRequestHandler):
         except cookies.CookieError:
             pass
         self.cookies = {name: morsel.value for name, morsel in jar.items()}
+        self.loses_answer = False
         with ARCHIVE.lock:
             if url.path.startswith("/__fake__/"):
                 return self.control(url.path, body)
@@ -112,11 +117,15 @@ class Handler(BaseHTTPRequestHandler):
                 "at": datetime.datetime.now().timestamp(), "status": 0, "signedInAs": None,
             }
             ARCHIVE.requests.append(self.record)
-            if self.fault(method, url.path):
-                return None
-            self.open_session()
-            self.record["signedInAs"] = self.session["reader"]
-            return self.route(method, url.path, form)
+            try:
+                if self.fault(method, url.path):
+                    return None
+                self.open_session()
+                self.record["signedInAs"] = self.session["reader"]
+                return self.route(method, url.path, form)
+            finally:
+                note = " " + self.record["fault"] if "fault" in self.record else " unknown" if self.record.get("unknown") else ""
+                ARCHIVE.tally[method, re.sub(r"\d+", "N", url.path), f"{self.record['status']}{note}"] += 1
 
     # Sessions
 
@@ -148,6 +157,8 @@ class Handler(BaseHTTPRequestHandler):
     def send(self, status, body, kind="text/html; charset=utf-8", headers=()):
         data = body if isinstance(body, bytes) else body.encode()
         self.record["status"] = status
+        if self.loses_answer:
+            return self.hang_up()
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
@@ -157,6 +168,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
+        return None
+
+    def hang_up(self):
+        self.close_connection = True
+        self.connection.shutdown(socket.SHUT_RDWR)
 
     def page(self, body, status=200, main_class="", title="Made-up Archive", cacheable=False):
         notice = self.session["flash"] or (None, None)
@@ -187,8 +203,11 @@ class Handler(BaseHTTPRequestHandler):
         else:
             return False
         kind = fault["kind"]
-        self.record["status"] = -1
         self.record["fault"] = kind
+        if kind == "lose-answer":  # AO3 does what was asked, and the line goes dead before it can say so
+            self.loses_answer = True
+            return False
+        self.record["status"] = -1
         if kind == "maintenance":
             self.send(503, pages.MAINTENANCE)
         elif kind == "rate-limit":
@@ -202,8 +221,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"PK" + b"\0" * 5000)
             self.wfile.flush()
-            self.close_connection = True
-            self.connection.shutdown(socket.SHUT_RDWR)
+            self.hang_up()
         else:
             raise ValueError(f"unknown fault: {kind}")
         return True
@@ -230,7 +248,8 @@ class Handler(BaseHTTPRequestHandler):
             if match and wanted == method:
                 arguments = [int(group) for group in match.groups()]
                 return getattr(self, name)(*arguments, **({"form": form} if method == "POST" else {}))
-        self.record["unknown"] = True
+        # A web view may look for the site's icon by itself; nothing of the app's asked for it.
+        self.record["unknown"] = not re.match(r"/(favicon\.ico|apple-touch-icon)", path)
         return self.missing()
 
     def home(self):
@@ -261,17 +280,22 @@ class Handler(BaseHTTPRequestHandler):
         return self.session["reader"] or not work["restricted"]
 
     def search(self):
-        query = " ".join(self.query.get(k, "") for k in ("work_search[query]", "work_search[title]")).strip()
-        author = self.query.get("work_search[creators]", "").strip().lower()
-        terms = [t.lower() for t in re.findall(r"[\w'-]+", query)]
-        found = []
-        for work in ARCHIVE.world["works"].values():
-            text = " ".join([work["title"], work["author"], work["summary"], *work["fandoms"], *work["characters"],
-                             *work["freeforms"]]).lower()
-            if self.visible(work) and all(term in text for term in terms) and author in work["author"].lower():
-                found.append(work)
+        """AO3's search form: every field the app sends has to be one this understands, or it goes on record."""
+        asked = {k[len("work_search["):-1]: v for k, v in self.query.items() if k.startswith("work_search[")}
+        column, direction = asked.pop("sort_column", None), asked.pop("sort_direction", "desc")
+        unknown = sorted(set(asked) - set(world.SEARCH_FIELDS))
+        guesses = world.unknown_syntax(asked.get("query", ""))
+        if column and column not in world.SORTS:
+            guesses.append(f"sort_column={column}")
+        if unknown or guesses:
+            self.record["ignoredFields"] = unknown + guesses
+        found = [w for w in ARCHIVE.world["works"].values() if self.visible(w)
+                 and all(world.SEARCH_FIELDS[field](w, value) for field, value in asked.items() if field not in unknown)]
+        if column in world.SORTS:
+            found.sort(key=world.SORTS[column], reverse=direction == "desc")
         page = int(self.query.get("page") or 1)
-        return self.page(pages.search_results(found, query, page, 3), main_class="works-search",
+        said = " ".join(asked.get(k, "") for k in ("query", "title")).strip()
+        return self.page(pages.search_results(found, said, page, 3), main_class="works-search",
                          title="Search Results", cacheable=True)
 
     def find(self, identifier):
@@ -349,8 +373,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.page(f'<div id="error" class="error"><h4>Sorry! We couldn\'t save this comment because:</h4><ul><li>{why}</li></ul></div>')
         number = ARCHIVE.world["next_comment"]
         ARCHIVE.world["next_comment"] += 1
-        work["comments"].append({"id": number, "author": reader, "pseud": pseud, "text": text, "parent": None})
-        self.replace_session(reader, ("comment_notice", "Comment created!"))
+        work["comments"].append({"id": number, "author": reader, "pseud": pseud, "text": text, "parent": None,
+                                 "at": datetime.datetime.now(datetime.timezone.utc).timestamp()})
+        later = " It will appear once the work's creator has approved it." if work["moderated"] else ""
+        self.replace_session(reader, ("comment_notice", "Comment created!" + later))
         return self.redirect(f"/works/{identifier}?show_comments=true&view_adult=true&view_full_work=true")
 
     def dispense_token(self):
@@ -370,14 +396,22 @@ class Handler(BaseHTTPRequestHandler):
     def control(self, path, body):
         self.record = {}
         answer = {}
-        if path == "/__fake__/reset":
+        if path == "/__fake__/hello":
+            answer = {"marker": ARCHIVE.marker}
+        elif path == "/__fake__/reset":
             ARCHIVE.reset()
         elif path == "/__fake__/requests":
             answer = {"requests": ARCHIVE.requests}
         elif path == "/__fake__/world":
             answer = {"works": list(ARCHIVE.world["works"].values())}
+        elif path == "/__fake__/summary":  # for a person to read, over the whole run
+            lines = [f"{times:5} {method:4} {where} {status}\n"
+                     for (method, where, status), times in sorted(ARCHIVE.tally.items(), key=lambda i: (i[0][1], i[0]))]
+            return self.send(200, "".join(lines), "text/plain; charset=utf-8")
         elif path == "/__fake__/fail":
             ARCHIVE.faults.append({"times": 1, **json.loads(body)})
+        elif path == "/__fake__/recover":
+            ARCHIVE.faults.clear()
         elif path == "/__fake__/change":
             ARCHIVE.change(json.loads(body))
         else:
@@ -423,7 +457,9 @@ if __name__ == "__main__":
     parser.add_argument("--cert", required=True)
     parser.add_argument("--key", required=True)
     parser.add_argument("--port", type=int, default=443)
+    parser.add_argument("--marker", default="made-up", help="what /__fake__/hello answers")
     options = parser.parse_args()
+    ARCHIVE.marker = options.marker
     serve(options.cert, options.key, options.port)
     print(f"made-up archive on port {options.port}", flush=True)
     threading.Event().wait()

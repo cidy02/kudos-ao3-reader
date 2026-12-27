@@ -1,7 +1,9 @@
 """The made-up archive's pages: AO3's structure, as otwarchive's templates lay it out, with our own words."""
 
+import datetime
 import html
 import io
+import re
 import zipfile
 
 e = html.escape
@@ -106,7 +108,7 @@ def blurb(work):
 <li><a class="help symbol question modal" href="/help/symbols-key.html"><span class="category" title="{e(', '.join(work['categories']))}"><span class="text">{e(', '.join(work['categories']))}</span></span></a></li>
 <li><a class="help symbol question modal" href="/help/symbols-key.html"><span class="{done[0]} iswip" title="{done[1]}"><span class="text">{done[1]}</span></span></a></li>
 </ul>
-<p class="datetime">05 Dec 2026</p>
+<p class="datetime">{datetime.date.fromisoformat(work["updated"]):%d %b %Y}</p>
 </div>
 <h6 class="landmark heading">Tags</h6>
 <ul class="tags commas">{warnings}{kinds}</ul>
@@ -205,16 +207,27 @@ def comment_form(work, token, pseuds):
 <p class="submit actions"><input type="submit" name="commit" value="Comment"></p></fieldset></form></div></div></div>"""
 
 
+def posted(at):
+    when = datetime.datetime.fromtimestamp(at, datetime.timezone.utc)
+    return (f'<span class="posted datetime"><abbr class="day" title="{when:%A}">{when:%a}</abbr> '
+            f'<span class="date">{when:%d}</span> <abbr class="month" title="{when:%B}">{when:%b}</abbr> '
+            f'<span class="year">{when:%Y}</span> <span class="time">{when:%I:%M%p}</span> '
+            '<abbr class="timezone" title="UTC">UTC</abbr></span>')
+
+
+def paragraphs(text):
+    return "".join(f"<p>{e(part)}</p>" for part in re.split(r"(?:\r?\n){2,}", text))
+
+
 def comments(work, page, per_page):
-    roots = [c for c in work["comments"] if c["parent"] is None]
+    # A comment that waits for the creator's review is in nobody else's thread.
+    roots = [c for c in work["comments"] if c["parent"] is None and not work["moderated"]]
     shown = roots[(page - 1) * per_page:page * per_page]
     listing = "".join(
         f"""<li class="{'odd' if i % 2 else 'even'} comment group" id="comment_{c['id']}" role="article">
 <h4 class="heading byline"><a href="/users/{e(c['author'])}/pseuds/{e(c['pseud'])}">{e(c['pseud'])}</a>
-<span class="parent"> on Chapter 1</span> <span class="posted datetime"><abbr class="day" title="Saturday">Sat</abbr>
-<span class="date">26</span> <abbr class="month" title="December">Dec</abbr> <span class="year">2026</span>
-<span class="time">09:00PM</span> <abbr class="timezone" title="UTC">UTC</abbr></span></h4>
-<div class="icon"></div><blockquote class="userstuff"><p>{e(c['text'])}</p></blockquote>
+<span class="parent"> on Chapter 1</span> {posted(c['at'])}</h4>
+<div class="icon"></div><blockquote class="userstuff">{paragraphs(c['text'])}</blockquote>
 <h5 class="landmark heading">Comment Actions</h5>
 <ul class="actions" id="navigation_for_comment_{c['id']}"><li><a href="/comments/{c['id']}">Thread</a></li></ul></li>"""
         for i, c in enumerate(shown)

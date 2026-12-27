@@ -121,6 +121,52 @@ class FakeAO3(unittest.TestCase):
         self.assertEqual((first.count('role="article"'), second.count('role="article"')), (3, 2))
         self.assertNotIn(" Found", self.browser.ask("GET", "/works/search?work_search%5Bquery%5D=zeppelin")[1])
 
+    def find(self, **fields):
+        query = urllib.parse.urlencode({f"work_search[{k}]": v for k, v in fields.items()})
+        page = self.browser.ask("GET", f"/works/search?{query}")[1]
+        return [int(n) for n in re.findall(r'<li id="work_(\d+)"', page)]
+
+    def test_search_answers_the_fields_of_the_form(self):
+        self.assertEqual(self.find(rating_ids="13"), [910004])
+        self.assertEqual(self.find(complete="F"), [910003])
+        self.assertEqual(self.find(creators="saltmarsh"), [910001, 910002])
+        self.assertEqual(self.find(creators="saltmarsh", excluded_tag_names="Ledgers,Tea"), [910001])
+        self.assertEqual(self.find(freeform_names="ledgers, found family"), [910002])
+        self.assertEqual(self.find(word_count="> 6000"), [910001])
+        self.assertEqual(self.find(word_count="nonsense"), [])
+        self.assertNotIn("ignoredFields", server.ARCHIVE.requests[-1])
+
+    def test_the_update_check_asks_for_several_works_at_once(self):
+        ask = "/works/search?" + urllib.parse.urlencode({
+            "work_search[query]": "(id:910002 OR id:910003) AND revised_at:>=2026-12-01",
+            "work_search[sort_column]": "revised_at", "work_search[sort_direction]": "desc"})
+        server.ARCHIVE.change({"add_chapter": 910003})
+        _, page = self.browser.ask("GET", ask)
+        self.assertEqual(re.findall(r'<li id="work_(\d+)"', page), ["910003", "910002"])
+        self.assertIn('<dd class="chapters">3/?</dd>', page)
+        self.assertNotIn("ignoredFields", server.ARCHIVE.requests[-1])
+        _, page = self.browser.ask("GET", ask.replace("2026-12-01", "2026-12-06"))
+        self.assertEqual(re.findall(r'<li id="work_(\d+)"', page), ["910003"])
+
+    def test_a_search_may_ask_for_one_rating_or_another(self):
+        for query, expected in (("(rating_ids:13 OR rating_ids:9)", ["910004"]),
+                                ("harbour (rating_ids:11 OR rating_ids:9)", ["910003"]),
+                                ("bramblewick -rating_ids:13", ["910003", "910006"])):
+            _, page = self.browser.ask("GET", "/works/search?" + urllib.parse.urlencode({"work_search[query]": query}))
+            self.assertEqual(re.findall(r'<li id="work_(\d+)"', page), expected, query)
+            self.assertNotIn("ignoredFields", server.ARCHIVE.requests[-1])
+        self.browser.ask("GET", "/works/search?" + urllib.parse.urlencode({"work_search[query]": "tea -category_ids:21"}))
+        self.assertEqual(server.ARCHIVE.requests[-1]["ignoredFields"], ["-category_ids:21"])
+
+    def test_a_search_field_this_archive_does_not_know_goes_on_record(self):
+        self.find(title="ledger", moon_phase="full")
+        self.assertEqual(server.ARCHIVE.requests[-1]["ignoredFields"], ["moon_phase"])
+
+    def test_it_says_which_run_it_belongs_to(self):
+        server.ARCHIVE.marker = "run-12"
+        self.assertEqual(json.loads(self.browser.ask("GET", "/__fake__/hello")[1]), {"marker": "run-12"})
+        self.assertEqual(server.ARCHIVE.requests, [])
+
     def test_adult_and_members_works_are_kept_back(self):
         self.assertIn("could have adult content", self.browser.ask("GET", "/works/910004")[1])
         self.assertIn('id="workskin"', self.browser.ask("GET", "/works/910004?view_adult=true")[1])
@@ -158,6 +204,30 @@ class FakeAO3(unittest.TestCase):
         self.assertIn("Lovely tally.", page)
         self.assertNotIn("comment_notice", self.browser.ask("GET", path)[1])
 
+    def test_a_comment_that_waits_for_review_is_not_in_the_thread(self):
+        self.browser.sign_in()
+        for work, shown in ((910002, True), (910006, False)):
+            _, page = self.browser.ask("GET", f"/works/{work}")
+            self.browser.ask("POST", f"/works/{work}/comments", {
+                "authenticity_token": self.browser.token(page), "comment[pseud_id]": "7001",
+                "comment[comment_content]": "One.\r\n\r\nTwo."})
+            self.assertEqual(server.ARCHIVE.world["works"][work]["comments"][0]["author"], "quill_tester")
+            _, page = self.browser.ask("GET", f"/works/{work}?show_comments=true")
+            self.assertEqual("<p>One.</p><p>Two.</p>" in page, shown)
+
+    def test_a_lost_answer_still_leaves_the_comment(self):
+        self.browser.sign_in()
+        _, page = self.browser.ask("GET", "/works/910001")
+        server.ARCHIVE.faults.append({"method": "POST", "path": "/comments$", "kind": "lose-answer", "times": 1})
+        with self.assertRaises((http.client.HTTPException, ConnectionError, ssl.SSLError)):
+            self.browser.ask("POST", "/works/910001/comments", {
+                "authenticity_token": self.browser.token(page), "comment[comment_content]": "Heard you.",
+                "comment[pseud_id]": "7001"})
+        self.assertEqual([c["text"] for c in server.ARCHIVE.world["works"][910001]["comments"]], ["Heard you."])
+        page = self.browser.ask("GET", "/works/910001?show_comments=true")[1]
+        self.assertIn("Heard you.", page)
+        self.assertRegex(page, r'<span class="time">\d\d:\d\d[AP]M</span>')
+
     def test_a_comment_under_someone_elses_pseud_is_refused(self):
         self.browser.sign_in()
         _, page = self.browser.ask("GET", "/works/910001")
@@ -183,6 +253,9 @@ class FakeAO3(unittest.TestCase):
             server.ARCHIVE.faults.append({"path": "^/works/", "kind": kind, "times": 1})
         got = [self.browser.ask("GET", "/works/910001")[0] for _ in range(4)]
         self.assertEqual(got, [503, 429, 500, 200])
+        server.ARCHIVE.faults.append({"path": "^/works/", "kind": "error", "times": 9})
+        self.browser.ask("GET", "/__fake__/recover")
+        self.assertEqual(self.browser.ask("GET", "/works/910001")[0], 200)
 
     def test_a_dropped_download_is_short(self):
         server.ARCHIVE.faults.append({"path": "epub$", "kind": "drop", "times": 1})
@@ -193,6 +266,19 @@ class FakeAO3(unittest.TestCase):
         self.assertEqual(self.browser.ask("GET", "/works/910001/secret")[0], 404)
         self.assertTrue(server.ARCHIVE.requests[-1]["unknown"])
         self.assertEqual(self.browser.ask("POST", "/works/910001")[0], 404)
+        self.browser.ask("GET", "/favicon.ico")
+        self.assertFalse(server.ARCHIVE.requests[-1]["unknown"])
+
+    def test_the_summary_covers_the_whole_run(self):
+        server.ARCHIVE.tally.clear()
+        for work in (910001, 910002):
+            self.browser.ask("GET", f"/works/{work}")
+        server.ARCHIVE.reset()
+        self.browser.ask("GET", "/secret")
+        server.ARCHIVE.faults.append({"path": "^/works/", "kind": "maintenance", "times": 1})
+        self.browser.ask("GET", "/works/910001")
+        self.assertEqual(self.browser.ask("GET", "/__fake__/summary")[1].splitlines(), [
+            "    1 GET  /secret 404 unknown", "    2 GET  /works/N 200", "    1 GET  /works/N 503 maintenance"])
 
     def test_changes_between_visits(self):
         server.ARCHIVE.change({"add_chapter": 910003})

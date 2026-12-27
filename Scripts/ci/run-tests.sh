@@ -16,31 +16,30 @@ SHARE="$3"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="${RUNNER_TEMP:-/tmp}/kudos-tests"
 INTEGRATION=IntegrationSuites
-DEVICE="${KUDOS_CI_DEVICE:-iPhone 17}"
 cd "$ROOT"
 mkdir -p "$OUT" "$WORK"
 
 zstd -q -d -c "$PRODUCTS" | tar -C "$WORK" -xf -
 xctestrun="$(ls "$WORK"/Products/*.xctestrun)"
 
-if [ -z "${KUDOS_CI_UDID:-}" ]; then
-  runtime="$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable and (.name | startswith("iOS")))]
-    | max_by([(.version | split(".") | map(tonumber)), -(.identifier | length)]) | .identifier')"
-  KUDOS_CI_UDID="$(xcrun simctl create "Kudos CI $SHARE" "$DEVICE" "$runtime")"
-  echo "$DEVICE on $runtime"
-  xcrun simctl bootstatus "$KUDOS_CI_UDID" -b > /dev/null
+udid="${KUDOS_CI_UDID:-}"
+if [ -z "$udid" ]; then
+  # shellcheck source=Scripts/ci/simulator.sh
+  . Scripts/ci/simulator.sh
+  new_simulator "Kudos CI $SHARE"
 fi
-udid="$KUDOS_CI_UDID"
 
-# The case-fold tests need a case-sensitive volume inside the app's container (Scripts/test-casefold-fonts.sh).
-app="$(ls -d "$WORK"/Products/Debug-iphonesimulator/Kudos.app)"
-xcrun simctl install "$udid" "$app"
-container="$(xcrun simctl get_app_container "$udid" com.cidy02.Kudos data)"
-mount="$container/Library/Application Support/KudosCaseSensitiveFonts"
-mkdir -p "$mount"
-hdiutil create -quiet -size 64m -fs 'Case-sensitive APFS' -volname KudosCaseSensitiveFonts -type UDIF "$WORK/fonts.dmg"
-hdiutil attach -quiet -noverify -nobrowse -mountpoint "$mount" "$WORK/fonts.dmg"
-touch "$mount/.kudos-case-sensitive-fonts"
+if [ "$SHARE" != integration ]; then
+  # The case-fold tests need a case-sensitive volume inside the app's container (Scripts/test-casefold-fonts.sh).
+  app="$(ls -d "$WORK"/Products/Debug-iphonesimulator/Kudos.app)"
+  xcrun simctl install "$udid" "$app"
+  container="$(xcrun simctl get_app_container "$udid" com.cidy02.Kudos data)"
+  mount="$container/Library/Application Support/KudosCaseSensitiveFonts"
+  mkdir -p "$mount"
+  hdiutil create -quiet -size 64m -fs 'Case-sensitive APFS' -volname KudosCaseSensitiveFonts -type UDIF "$WORK/fonts.dmg"
+  hdiutil attach -quiet -noverify -nobrowse -mountpoint "$mount" "$WORK/fonts.dmg"
+  touch "$mount/.kudos-case-sensitive-fonts"
+fi
 
 select=()
 others="$(grep -vE '^(#|$)' Scripts/ci/shares.txt | awk '{print $2}')"
@@ -74,8 +73,4 @@ if ! xcrun xcresulttool get test-results tests --path "$OUT/$SHARE.xcresult" --f
   exit 1
 fi
 python3 Scripts/ci/results.py collect --job "$SHARE" --commit "$(git rev-parse HEAD)" --tests "$WORK/tests.json" \
-  --log "$OUT/test-$SHARE.log" --exit "$status" ${listed[@]+"${listed[@]}"} --out "$OUT/results-$SHARE.json" || bad=1
-head -c 1500 "$OUT/listed.json" 2>/dev/null || true # BOOTSTRAP
-jq -c '.testNodes[0]' "$WORK/tests.json" | head -c 2500 # BOOTSTRAP
-echo TIMES-START; jq -r '.tests | to_entries[] | "\(.value.seconds) \(.value.result) \(.key)"' "$OUT/results-$SHARE.json" | gzip -9 | base64 -b 4000; echo TIMES-END # BOOTSTRAP
-exit ${bad:-0} # BOOTSTRAP
+  --log "$OUT/test-$SHARE.log" --exit "$status" ${listed[@]+"${listed[@]}"} --out "$OUT/results-$SHARE.json"
