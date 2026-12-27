@@ -1269,6 +1269,111 @@ series copies before orphaning fail for restricted works with a plain message; a
 accessory bar after Cancel during a 429 wait; Retry shown for Want to Read with Keep offline
 off; plus the earlier P2 lists above and the macOS HTML reader.
 
+## Round 32 (2026-12-26)
+
+Started from the Mac's notes on merging every branch for the code audit.
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| The audit merge's notes | 1 (wait to Int) | 1 (file path shown) | 1 (gate) |
+| Compile check of the fixes | 0 | 0 | 2 |
+| Crashes and traps across the branch | 1 (sweep force unwrap) | 0 | 0 |
+
+Fixed in c0c14d7 and eead463: a huge, infinite or non-numeric Retry-After trapped converting to
+Int in the rate-limit message and the queue line (test added); a failed HTML write showed
+the system's text with file paths; the availability sweep crashed on a work deleted for
+good mid-run. `docs/html-library/before-landing.md` says what has to be true before the
+gate lands as true.
+
+The merge dropped `install`'s `seedingFromChapters`: a first HTML copy from an Update then
+opens at the end of the EPUB's last chapter instead of the top of the first new one. No
+place is lost; it costs one Next tap.
+
+## Round 33 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| The reader's journey, first launch to Recently Deleted | 0 | 1 | 8 |
+| Security, request pacing, personal data, races | 0 | 0 | 6 |
+
+Fixed in e5c7ea6: after an Update switched a work to HTML, the older EPUB chosen under
+Opens ended a complete work as "The End" and moved it to Finished, without the new
+chapters. It now ends as "End of this copy", and the switch's notice no longer steers to it.
+
+New P2s kept for later: the resume card names the old last chapter after a place moves to
+a new one; Update on an HTML copy that gets an EPUB back looks like it did nothing; search
+results' bulk Download has no progress bar or Cancel and doesn't put a revived work back
+on failure; Cancel during a 429 wait doesn't end the run until the wait ends; the cookie
+purge after an anonymous HTML download isn't in a `defer`.
+
+## Round 34 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile and logic of round 33's fix | 0 | 0 | 5 |
+| The HTML reader on an iPhone (VoiceOver, sizes, themes, navigation, place) | 0 | 1 | 9 |
+
+Fixed in b73550e: the HTML reader ignored Bold Text (the app's setting and iOS's); plain
+text is now semibold when either is on. Round 33's EPUB end still lets a work in progress
+learn its chapter count. The chosen Reading font stays a known gap for the parity work.
+
+New P2s kept for later: a one-chapter work has no title in the reader; the end of a part
+gives no cue; tapping the ticked chapter in Contents moves the place to its top; Larger
+Text stops changing at 64 pt without saying so; an unreadable copy offers no download
+again; an EPUB arriving while the HTML reader is open swaps the reader; links look
+tappable but aren't; the HTML reader can still finish a complete work whose HTML copy
+trails AO3's chapter count.
+
+## Round 35 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile check of round 34's fixes | 0 | 0 | 3 |
+| State that outlives a session (files, keys, sync, restore, sweep) | 0 | 1 | 5 |
+
+Fixed in c79502c: an older EPUB arriving by Folder Sync or a restored backup took over
+Read from a work's HTML copy, and the shelves showed its place. An HTML download for a
+work with no EPUB now marks the HTML copy as the one that opens, and both backup install
+sites keep that. Bold Text follows only the app's setting, since iOS's own already
+thickens the system font.
+
+New P2s kept for later: Privacy's Free Up Space counts HTML copies of works being read
+under Downloaded Works; Library size counts only the copy that opens; Update on an HTML
+copy that gets an EPUB keeps showing; rereading a finished work whose EPUB was freed opens
+its new HTML copy at the end; italic plain text may draw lighter under Bold Text.
+
+## Round 36 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile and behaviour of round 35's fixes | 0 | 0 | 3 |
+| Errors and what the reader is told | 0 | 1 | 12 |
+
+Fixed: Cancel during AO3's 429 wait couldn't reach the wait, so the run and an empty bottom
+bar stayed up until the hold ended. The wait is now a task Cancel stops.
+
+New P2s kept for later: an EPUB the reader imports for a work read as HTML shows under
+Opens instead of opening; a newer EPUB from sync can sit behind an older HTML copy with no
+Update shown; Keep offline and many-work Add to Queue stop quietly on a 429; the queue's
+end notice names one cause for every failure; a permanent cause (too long, no readable
+chapters) is shown as "try again later"; a download-guard failure always says the
+download didn't look like this work.
+
+## Round 37 (2026-12-26)
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Compile and behaviour of round 36's queue fix | 0 | 0 | 3 |
+| Parser and sanitizer against hostile download bytes | 0 | 0 | 6 |
+
+No P0 or P1. Two of the queue P2s were fixed in 06d38c6 (a Cancel while the run reads the
+hold, and cancelling the run itself). P2s kept for later: a chapter with thousands of
+images is slow to check; one odd attribute byte can refuse a whole download; a paragraph
+or `<pre>` of hundreds of thousands of characters lays out in one go; art-only chapters
+show only a heading; the region cap could be lower; a 429 on a download already running
+when Cancel is tapped puts it back in line; the hold's "Until" time isn't refreshed when
+the hold grows.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
