@@ -132,6 +132,9 @@ nonisolated enum AO3HTMLDownloadCommit {
         static let folderDefault = FileAttributes(isExcludedFromBackup: false, fileProtection: nil)
 
         static func read(_ url: URL) -> FileAttributes? {
+            // A URL keeps the values it read before, also after another file took its place.
+            var url = url
+            url.removeAllCachedResourceValues()
             guard let values = try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]) else { return nil }
             let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
             return FileAttributes(
@@ -227,8 +230,7 @@ nonisolated enum AO3HTMLDownloadCommit {
     }
 
     private static func confirmBackupChoice(_ url: URL, _ attributes: FileAttributes) throws {
-        let values = try url.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        guard values.isExcludedFromBackup == attributes.isExcludedFromBackup else {
+        guard FileAttributes.read(url)?.isExcludedFromBackup == attributes.isExcludedFromBackup else {
             throw CocoaError(.fileWriteUnknown)
         }
     }
