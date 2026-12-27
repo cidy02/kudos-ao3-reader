@@ -1302,7 +1302,6 @@ struct CommentsView: View {
             .padding(.leading, 18)
             .padding(.trailing, 8)
             .frame(height: 52)
-            .glassEffect(.regular.interactive(), in: .capsule)
         }
         .buttonStyle(.plain)
         .disabled(model.isOffline)
