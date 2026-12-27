@@ -40,3 +40,30 @@ Round 42 (five fresh agents) found one serious and about nine ordinary problems,
 - A copy that lacks AO3's newest chapters marked the work Finished.
 
 Left: a clean test run, the lint baseline, round 43 and on until nothing serious turns up, then the reader branch.
+
+## Job 3: the CI/CD pipeline
+
+`claude/ci-pipeline` is the clean version (base 8999ca50e). `claude/ci-pipeline-lab2` is the lab: the same files plus extra
+log output. Test runs happen there; never merge it.
+
+| Branch | Commit | Compiles | Full run | Review |
+|---|---|---|---|---|
+| claude/ci-pipeline | see its tip, [skip ci] | not yet proven | not yet | round 1 done and fixed |
+| claude/ci-pipeline-lab2 | 722e43a5 | queued for the Mac | queued | |
+
+Run 52074701726, read: the iPhone build stopped at three integration tests that didn't compile (a closure whose only `try`
+is inside `#expect` counts as one that can't throw). The other red jobs were already fixed on the clean branch.
+
+Round 1 (three fresh agents), all fixed unless listed as left:
+
+- A branch that passed could be merged into the redesign branch without the Mac app ever being built.
+- "Installable build" was skipped on nearly every push, because Android was.
+- With nothing to compare, Android wasn't looked at, and that counted as passed from then on.
+- The mail core's licence check left out the part that is linked into the app.
+- MuPDF was fetched by a tag that can move. It's checked by commit now.
+- A test that fails as a "known issue" counted as passed. It needs a reason in the list now.
+- Tests that couldn't fail: sync deletes between devices with one shared key, a book lost in sync, a place or a download the
+  app forgot to save, a made-up AO3 that took a session real AO3 ends, an update that switches Hide Mature off.
+
+Left: a compiled and green full run, the allowed skips and the test floor, every check proven by a deliberate break, then
+review until a round is clean.
