@@ -24,8 +24,19 @@ jobs:
   test:
     runs-on: xcode-27
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        # This commit, and the branch's base for comparison: a test that fails on both
+        # fails because of the hosted Mac, not this branch.
+        ref: ['${{ github.sha }}', '152fe51a']
+    name: Test ${{ matrix.ref }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_27.?.app | sort -V | tail -1)"; xcodebuild -version
 
       - uses: actions/cache@v4
@@ -59,6 +70,7 @@ jobs:
           test -n "$udid" && test "$udid" != null
           xcrun simctl boot "$udid" || true
           xcrun simctl bootstatus "$udid" -b
+          xcrun simctl list devices | grep "$udid"
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
 
       - name: Build and run every test
@@ -66,8 +78,10 @@ jobs:
           KUDOS_TEST_RESULT_BUNDLE: ${{ runner.temp }}/kudos-tests.xcresult
         run: |
           set -o pipefail
-          Scripts/test.sh "${{ steps.sim.outputs.udid }}" 2>&1 | tee test.log | grep -E "error:|✘|Test run with|Tests: total" || true
-          exit "${PIPESTATUS[0]}"
+          status=0
+          Scripts/test.sh "${{ steps.sim.outputs.udid }}" > test.log 2>&1 || status=$?
+          grep -E "error:|✘|Test run with|Tests: total" test.log || true
+          exit "$status"
 
       - name: Failed tests and build errors
         if: always()
@@ -85,7 +99,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: html-phone-build-tests
+          name: html-phone-build-tests-${{ strategy.job-index }}
           path: |
             ${{ runner.temp }}/kudos-tests.xcresult
             test.log

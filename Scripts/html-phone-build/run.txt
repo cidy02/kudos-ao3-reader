@@ -1,2 +1,2 @@
 # Changing this file runs .github/workflows/html-phone-build.yml (build and full test suite).
-run 1
+run 2: this commit and the base, with a real exit status
