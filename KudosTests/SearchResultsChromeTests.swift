@@ -94,8 +94,6 @@ struct SearchResultsChromeTests {
             == "Naruto, 1 to 20 of 40 works")
         #expect(SearchResultsChrome.insightsTitle(hasFacets: true) == "Insights")
         #expect(SearchResultsChrome.insightsTitle(hasFacets: false) == nil)
-        #expect(SearchResultsChrome.saveSearchMenuTitle(usesCompactTop: true) == "Save Search")
-        #expect(SearchResultsChrome.saveSearchMenuTitle(usesCompactTop: false) == nil)
     }
 }
 
@@ -118,7 +116,7 @@ struct SearchResultsChromeHostTests {
     }
 
     @Test func resultsHideTheTabBarAndLeavingBringsItBack() async throws {
-        try await withSearch(fetch: { _, _, _ in page }) { search, _, task in
+        try await withSearch(fetch: { _, _, _ in page }) { search, _, task, _, _ in
             await task.value
             try #require(search.phase == .loaded)
             #expect(search.hidesSearchTabBar == SearchResultsChrome.hidesTabBar(
@@ -141,10 +139,6 @@ struct SearchResultsChromeHostTests {
             #expect(search.compactResultsHeading.title == "Time Travel")
             #expect(search.compactResultsHeading.count == "1–20 of 40 works")
             #expect(search.compactResultsHeading.spoken == "Time Travel, 1 to 20 of 40 works")
-            #expect(search.saveSearchMenuTitle == SearchResultsChrome.saveSearchMenuTitle(
-                usesCompactTop: search.showsCompactResultsChrome
-            ))
-
             search.bulkSelection.isSelecting = true
             #expect(search.hidesSearchTabBar)
             search.bulkSelection.isSelecting = false
@@ -160,7 +154,7 @@ struct SearchResultsChromeHostTests {
     }
 
     @Test func chipsFollowTheFiltersAndClearKeepsTheSubject() async throws {
-        try await withSearch(fetch: { _, _, _ in page }) { search, _, task in
+        try await withSearch(fetch: { _, _, _ in page }) { search, _, task, _, _ in
             await task.value
             var edited = search.filters
             edited.query = "rain"
@@ -184,7 +178,7 @@ struct SearchResultsChromeHostTests {
     }
 
     @Test func longPressClearStillDropsTheTagAndKeepsTheTypedWords() async throws {
-        try await withSearch(fetch: { _, _, _ in page }) { search, _, task in
+        try await withSearch(fetch: { _, _, _ in page }) { search, _, task, _, _ in
             await task.value
             var edited = search.filters
             edited.query = "rain"
@@ -203,7 +197,7 @@ struct SearchResultsChromeHostTests {
             works: works, currentPage: 1, totalPages: 1,
             summary: .init(total: 40, scope: nil, range: 1 ... 20)
         )
-        try await withSearch(fetch: { _, _, _ in longPage }) { search, _, task in
+        try await withSearch(fetch: { _, _, _ in longPage }) { search, _, task, _, _ in
             await task.value
             let window = try #require(keyWindow())
             window.layoutIfNeeded()
@@ -236,7 +230,7 @@ struct SearchResultsChromeHostTests {
     /// The open Duo keeps the in-list heading, also while a page is pushed or works are
     /// being selected: both hide the docked pane.
     @Test func theOpenDuoNeverTakesTheCompactTop() async throws {
-        try await withSearch(layout: openDuo, fetch: { _, _, _ in page }) { search, _, task in
+        try await withSearch(layout: openDuo, fetch: { _, _, _ in page }) { search, _, task, _, _ in
             await task.value
             try #require(search.isFiltersDocked)
             #expect(!search.showsCompactResultsChrome)
@@ -259,7 +253,7 @@ struct SearchResultsChromeHostTests {
         try await withSearch(seed: { $0.insert(WorkCollection(name: "rain")) }, fetch: { _, number, _ in
             if number == 2 { await gate.pause() }
             return page
-        }) { search, _, task in
+        }) { search, _, task, _, _ in
             await task.value
             var typed = AO3SearchFilters(query: "rain")
             typed.completion = .complete
@@ -305,7 +299,7 @@ struct SearchResultsChromeHostTests {
             layout: docked ? openDuo : DuoLayoutSignal(),
             seed: { $0.insert(SavedSearch(name: "Rain", filters: AO3SearchFilters(query: "rain"))) },
             fetch: { _, _, _ in page }
-        ) { search, _, task in
+        ) { search, _, task, _, _ in
             await task.value
             if !docked { search.goBack() }
             try #require(!search.showsCompactResultsChrome)
@@ -336,12 +330,14 @@ struct SearchResultsChromeHostTests {
     func everyPinnedControlTakesATallTap(chipCount: Int) async throws {
         var opened = 0
         var cleared = 0
+        var saved = 0
         var below = 0
         let chips = (1 ... chipCount).map { AO3SearchFilters.SummaryLabel(text: "Filter \($0)", symbol: nil) }
         let row = VStack(spacing: 0) {
             SearchResultsControlRow(
                 sort: .constant(.relevance), sortOptions: AO3SearchFilters.Sort.allCases,
                 chips: chips, showsClear: true,
+                onSaveSearch: { saved += 1 },
                 onOpenFilters: { opened += 1 }, onClear: { cleared += 1 }
             )
             Color.clear.contentShape(Rectangle()).onTapGesture { below += 1 }
@@ -361,6 +357,13 @@ struct SearchResultsChromeHostTests {
             // Not `hit === menu` in the macro: a failure would print the whole view graph.
             let isMenu = hit === menu
             #expect(isMenu, "Sort is not hit \(offset)pt from its middle")
+        }
+
+        let save = try await frame(of: "Save Search", in: host)
+        for offset in [0.0, -21, 21] {
+            let before = saved
+            let sent = try await HostedTap.send(at: CGPoint(x: save.midX, y: save.midY + offset), in: host.window)
+            #expect(saved == before + 1, "Save Search at \(offset): \(sent)")
         }
 
         let chip = try await frame(of: "Filter 1", in: host)
@@ -390,6 +393,27 @@ struct SearchResultsChromeHostTests {
         #expect(opened + cleared == taps, "A tap below the row reached it")
     }
 
+    @Test func accessibilitySizeKeepsSortAndSaveReachable() async throws {
+        var saved = 0
+        let row = SearchResultsControlRow(
+            sort: .constant(.relevance), sortOptions: AO3SearchFilters.Sort.allCases,
+            chips: [], showsClear: false, onSaveSearch: { saved += 1 },
+            onOpenFilters: {}, onClear: {}
+        )
+        .environment(ThemeManager())
+        .environment(\.dynamicTypeSize, .accessibility5)
+        let host = try SweepWindow(root: AnyView(row), size: CGSize(width: 320, height: 700))
+        defer { host.close() }
+        try await settle()
+        let sort = try await frame(of: "Sort by: \(AO3SearchFilters.Sort.relevance.title)", in: host)
+        let save = try await frame(of: "Save Search", in: host)
+        #expect(host.bounds.contains(sort))
+        #expect(host.bounds.contains(save))
+        #expect(save.minY >= sort.minY)
+        let sent = try await HostedTap.send(at: CGPoint(x: save.midX, y: save.midY), in: host.window)
+        #expect(saved == 1, "Accessibility Save Search: \(sent)")
+    }
+
     @Test func insightsComeFromTheLoadedPageAndBackRestoresThem() async throws {
         try await withSearch(fetch: { filters, _, _ in
             filters.characters == "Harry"
@@ -399,7 +423,7 @@ struct SearchResultsChromeHostTests {
                     summary: .init(total: 1, scope: nil, range: nil)
                 )
                 : page
-        }) { search, router, task in
+        }) { search, router, task, _, _ in
             await task.value
             #expect(search.insightsMenuTitle == "Insights")
 
@@ -418,11 +442,46 @@ struct SearchResultsChromeHostTests {
     }
 
     @Test func anInsightChipBecomesThatIncludeFilter() async throws {
-        try await withSearch(fetch: { _, _, _ in page }) { search, _, task in
+        try await withSearch(fetch: { _, _, _ in page }) { search, _, task, _, _ in
             await task.value
             search.addInsightFilter(AO3FacetEntry(name: "A/B", count: 3, id: 9), .relationships)
             #expect(search.filters.relationships == "A/B")
             #expect(search.filters.additionalTags == "Time Travel")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func saveSearchSitsBesideSortAndOpensOneSheet(docked: Bool) async throws {
+        try await withSearch(layout: docked ? openDuo : DuoLayoutSignal(), fetch: { _, _, _ in page }) {
+            search, _, task, host, menus in
+            await task.value
+            try await settle()
+            #expect(search.showsCompactResultsChrome != docked)
+            let surface = try await host.read(until: "Save Search", attempts: 12)
+            let save = try #require(surface.named["Save Search"]?.first?.accessibilityFrame)
+            let sort = try #require(surface.named["Sort by: \(AO3SearchFilters.Sort.relevance.title)"]?
+                .first?.accessibilityFrame)
+            #expect(save.minX >= sort.maxX)
+            #expect(abs(save.midY - sort.midY) < 10)
+
+            for _ in 0 ..< 12 where menus.items(of: "More") == nil {
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            let items = try #require(menus.items(of: "More"))
+            menus.hosted = try #require(AnyView(_fromValue: items))
+            let menuSurface = try await host.read(until: "Select", attempts: 12)
+            let menuFrame = try #require(menus.frame)
+            let menuSaves = (menuSurface.buttons["Save Search"] ?? []).filter {
+                menuFrame.contains(CGPoint(x: $0.accessibilityFrame.midX, y: $0.accessibilityFrame.midY))
+            }
+            #expect(menuSaves.isEmpty)
+            menus.hosted = nil
+            try await settle()
+
+            let tapped = try await HostedTap.send(at: CGPoint(x: save.midX, y: save.midY), in: host.window)
+            let sheet = try await host.read(until: "Search name", attempts: 20, minimumSheetDepth: 1)
+            #expect(sheet.sheetDepth == 1, "Save Search tap: \(tapped)")
+            #expect(sheet.accessibility.contains("Search name"))
         }
     }
 
@@ -437,7 +496,7 @@ struct SearchResultsChromeHostTests {
         layout: DuoLayoutSignal = DuoLayoutSignal(),
         seed: (ModelContext) -> Void = { _ in },
         fetch: @escaping SearchView.PageFetch,
-        _ test: (SearchView, AppRouter, Task<Void, Never>) async throws -> Void
+        _ test: (SearchView, AppRouter, Task<Void, Never>, SweepWindow, SweepMenuItems) async throws -> Void
     ) async throws {
         let schema = Schema([SavedWork.self, Tag.self, WorkCollection.self, SavedSearch.self])
         let container = try ModelContainer(
@@ -451,7 +510,11 @@ struct SearchResultsChromeHostTests {
         var search = SearchView()
         search.fetchSearchPage = fetch
         search.didMountForTests = { mounted = $0 }
-        let root = search
+        let menus = SweepMenuItems()
+        let root = VStack(spacing: 0) {
+            search.environment(\.observeToolbarMenu) { menus.observe($0) }
+            SweepMenuShelf(menus: menus)
+        }
             .environment(router)
             .environment(AO3AuthService())
             .environment(ThemeManager())
@@ -470,7 +533,7 @@ struct SearchResultsChromeHostTests {
         }
         let screen = try #require(mounted, "Search did not mount")
         let task = try #require(screen.loadTask, "Search did not start the tag request")
-        try await test(screen, router, task)
+        try await test(screen, router, task, host, menus)
     }
 
     private func keyWindow() -> UIWindow? {

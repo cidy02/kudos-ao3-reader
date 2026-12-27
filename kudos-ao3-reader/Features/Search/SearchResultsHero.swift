@@ -119,6 +119,7 @@ struct SearchResultsHero: View {
     /// The orders the menu offers. A tag listing has no relevance order, so
     /// Browse's pages leave Best Match out.
     var sortOptions: [AO3SearchFilters.Sort] = AO3SearchFilters.Sort.allCases
+    var onSaveSearch: (() -> Void)?
     /// Query string for search results title display.
     var query: String?
     /// Redesigned header variant: when library sections are shown above on the combined
@@ -184,12 +185,21 @@ struct SearchResultsHero: View {
                         onAO3TitleBlock(title: displayTitle, count: countFact)
                         Spacer(minLength: 0)
                         sortControl
+                        saveSearchControl(showsTitle: true)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
+                    HStack(spacing: 8) {
+                        onAO3TitleBlock(title: displayTitle, count: countFact)
+                        Spacer(minLength: 0)
+                        sortControl
+                        saveSearchControl(showsTitle: false)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
                     VStack(alignment: .leading, spacing: 10) {
                         onAO3TitleBlock(title: displayTitle, count: countFact)
-                        HStack(spacing: 8) {
+                        FlowLayout(spacing: 8, rowSpacing: 8) {
                             sortControl
-                            Spacer(minLength: 0)
+                            saveSearchControl(showsTitle: true)
                         }
                     }
                 }
@@ -215,11 +225,21 @@ struct SearchResultsHero: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         sortControl
+                        saveSearchControl(showsTitle: true)
                         followTagControl
                         Spacer(minLength: 0)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
+                    HStack(spacing: 8) {
+                        sortControl
+                        saveSearchControl(showsTitle: false)
+                        followTagControl
+                        Spacer(minLength: 0)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
                     FlowLayout(spacing: 8, rowSpacing: 8) {
                         sortControl
+                        saveSearchControl(showsTitle: true)
                         followTagControl
                     }
                 }
@@ -280,6 +300,13 @@ struct SearchResultsHero: View {
         if let sortSelection { return sortSelection.wrappedValue.title }
         return filterLabels.first { $0.text.hasPrefix("Sort: ") }?
             .text.replacingOccurrences(of: "Sort: ", with: "") ?? ""
+    }
+
+    @ViewBuilder
+    private func saveSearchControl(showsTitle: Bool) -> some View {
+        if let onSaveSearch {
+            SearchResultsSaveButton(showsTitle: showsTitle, action: onSaveSearch)
+        }
     }
 
     @ViewBuilder

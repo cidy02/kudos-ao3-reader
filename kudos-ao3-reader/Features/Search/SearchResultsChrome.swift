@@ -114,11 +114,6 @@ enum SearchResultsChrome {
     static func insightsTitle(hasFacets: Bool) -> String? {
         hasFacets ? "Insights" : nil
     }
-
-    /// Compact results only. Docked / iPad / Mac keep the toolbar bookmark.
-    static func saveSearchMenuTitle(usesCompactTop: Bool) -> String? {
-        usesCompactTop ? "Save Search" : nil
-    }
 }
 
 /// The sort menu beside a results heading and in the pinned filter row.
@@ -145,7 +140,8 @@ struct SearchResultsSortMenu: View {
             HStack(spacing: 4) {
                 Text(title)
                     .font(.subheadline)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondaryInk)
@@ -168,6 +164,39 @@ struct SearchResultsSortMenu: View {
     }
 }
 
+/// Matches the Sort control's glass and 44-point target in both results layouts.
+struct SearchResultsSaveButton: View {
+    var showsTitle: Bool
+    var action: () -> Void
+
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "bookmark")
+                if showsTitle {
+                    Text("Save Search")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minWidth: 44, minHeight: 32)
+            .background(themeManager.appTheme.glassFill(0.12))
+            .foregroundStyle(.accentInk)
+            .clipShape(SubjectMetrics.controlShape(dynamicTypeSize))
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -6)
+        .accessibilityLabel("Save Search")
+    }
+}
+
 /// Sort, the active-filter chips, and Clear, pinned under the top bar.
 /// Grouped grey, with a hairline where the white results begin.
 struct SearchResultsControlRow: View {
@@ -175,6 +204,7 @@ struct SearchResultsControlRow: View {
     var sortOptions: [AO3SearchFilters.Sort]
     var chips: [AO3SearchFilters.SummaryLabel]
     var showsClear: Bool
+    var onSaveSearch: () -> Void
     var onOpenFilters: () -> Void
     var onClear: () -> Void
 
@@ -193,6 +223,7 @@ struct SearchResultsControlRow: View {
                     // is a direct child: one opaque view would not wrap.
                     FlowLayout(spacing: 8, rowSpacing: 8) {
                         sortMenu
+                        saveButton(showsTitle: true)
                         ForEach(chips, id: \.self) { chip($0) }
                         clearButton
                     }
@@ -200,6 +231,14 @@ struct SearchResultsControlRow: View {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
                             sortMenu
+                            saveButton(showsTitle: true)
+                            ForEach(chips, id: \.self) { chip($0) }
+                            clearButton
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        HStack(spacing: 8) {
+                            sortMenu
+                            saveButton(showsTitle: false)
                             ForEach(chips, id: \.self) { chip($0) }
                             clearButton
                         }
@@ -207,6 +246,7 @@ struct SearchResultsControlRow: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 sortMenu
+                                saveButton(showsTitle: false)
                                 ForEach(chips, id: \.self) { chip($0) }
                                 clearButton
                             }
@@ -230,6 +270,10 @@ struct SearchResultsControlRow: View {
 
     private var sortMenu: some View {
         SearchResultsSortMenu(selection: $sort, options: sortOptions, title: sort.title)
+    }
+
+    private func saveButton(showsTitle: Bool) -> some View {
+        SearchResultsSaveButton(showsTitle: showsTitle, action: onSaveSearch)
     }
 
     private func chip(_ label: AO3SearchFilters.SummaryLabel) -> some View {
