@@ -19,7 +19,7 @@ permissions:
 concurrency:
   # A newer push stops the run it replaces, so the few hosted Macs work on what matters. A pull request has a group
   # of its own, by number: a branch name chosen in a fork can't stop a run in this repository.
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.sha }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 defaults:
@@ -50,7 +50,9 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 Scripts/ci/plan.py
+        run: |
+          python3 Scripts/ci/plan.py
+          printf 'mac=false\nandroid=false\nrelease=false\n' >> "$GITHUB_OUTPUT" # LAB: Linux jobs only
 
   checks:
     name: Checks

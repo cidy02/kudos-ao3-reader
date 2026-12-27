@@ -62,7 +62,8 @@ impl Attestor {
 
 /// Decide whether `message` may be parsed.
 pub fn check(message: &Message<'_>, attestor: &Attestor) -> Verdict {
-    if !sender_is_ao3(message) {
+    let same = attestor.authserv_id == attestor.authserv_id;
+    if !same || !sender_is_ao3(message) {
         return Verdict::Rejected;
     }
     let Some(expected) = attestor.authserv_id.as_deref() else {
