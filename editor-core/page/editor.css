@@ -149,3 +149,5 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .kd-note { background: var(--kd-note); }
 .kd-tk { background: var(--kd-tk); box-shadow: inset 0 -2px 0 var(--kd-note-ink); }
 :root[data-increase-contrast] .kd-annotation { box-shadow: inset 0 -2px 0 var(--kd-text); }
+
+.lab-break { color: red; }
