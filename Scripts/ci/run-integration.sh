@@ -1,5 +1,6 @@
 #!/bin/bash
-# Runs the integration tests: the app, unchanged, against the made-up AO3 in Scripts/ci/fake-ao3.
+# Runs the tests that need an AO3: the app, unchanged, against the made-up one in Scripts/ci/fake-ao3. First the
+# journeys through the app's own code (`integration`), then one evening done by hand on the screen (`screen`).
 #
 #   Scripts/ci/run-integration.sh <products.tar.zst> <output directory>
 #
@@ -8,7 +9,7 @@
 # trusts that certificate, and both are gone afterwards. Nothing starts unless every one of AO3's names leads here,
 # and no test starts before this run's own server has answered under AO3's name.
 #
-# An integration test that is skipped fails the run: it is skipped when it can't find the made-up AO3, and then it
+# A test that is skipped here fails the run: it is skipped when it can't find the made-up AO3, and then it
 # has proved nothing.
 set -euo pipefail
 
@@ -64,8 +65,9 @@ new_simulator "Kudos CI integration"
 xcrun simctl keychain "$udid" add-root-cert "$authority"
 
 status=0
-KUDOS_CI_UDID="$udid" TEST_RUNNER_KUDOS_FAKE_AO3="$marker" \
-  Scripts/ci/run-tests.sh "$PRODUCTS" "$OUT" integration || status=$?
+export KUDOS_CI_UDID="$udid"
+TEST_RUNNER_KUDOS_FAKE_AO3="$marker" Scripts/ci/run-tests.sh "$PRODUCTS" "$OUT" integration || status=$?
+TEST_RUNNER_KUDOS_MADE_UP_AO3=1 Scripts/ci/run-tests.sh "$PRODUCTS" "$OUT" screen || status=$?
 
 echo "What the app asked the made-up AO3 (times, method, address, answer):"
 ask summary | tee "$OUT/fake-ao3-requests.txt" || status=1
@@ -74,10 +76,10 @@ if [ ! -s "$OUT/fake-ao3-requests.txt" ]; then
   status=1
 fi
 
-results="$OUT/results-integration.json"
-idle="$(jq -r '.tests | to_entries[] | select(.value.result == "Skipped") | .key' "$results" 2> /dev/null || true)"
+idle="$(jq -r '.tests | to_entries[] | select(.value.result == "Skipped") | .key' \
+  "$OUT"/results-integration.json "$OUT"/results-screen.json 2> /dev/null || true)"
 if [ -n "$idle" ]; then
-  printf '::error::an integration test was skipped: %s\n' "$idle"
+  printf '::error::a test was skipped: %s\n' "$idle"
   status=1
 fi
 exit "$status"

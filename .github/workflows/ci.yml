@@ -74,16 +74,12 @@ jobs:
           path: out/build.log
           retention-days: 7
 
-  test:
-    name: Tests (${{ matrix.share }})
+  integration:
+    name: Integration tests
     needs: [plan, build]
     if: needs.plan.outputs.mac == 'true'
     runs-on: xcode-27
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        share: ['1', 'rest']
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,22 +91,11 @@ jobs:
         with:
           name: products
           path: in
-      - name: Run the tests
-        env:
-          SHARE: ${{ matrix.share }}
-        run: Scripts/ci/run-tests.sh in/products.tar.zst out "$SHARE"
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: results-${{ matrix.share }}
-          path: out/results-*.json
-          retention-days: 30
-      # The whole record (screens, logs, crash reports) only when something went wrong: it is large.
+      - name: The app against a made-up AO3
+        run: Scripts/ci/run-integration.sh in/products.tar.zst out
       - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: failed-${{ matrix.share }}
-          path: |
-            out/*.xcresult
-            out/*.log
-          retention-days: 7
+        name: LAB only
+        run: |
+          grep -vE "^(t = |    t = )" out/test-integration.log | tail -150 || true
+          tail -400 out/test-screen.log || true
+          tail -60 out/fake-ao3.log || true

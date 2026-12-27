@@ -12,16 +12,20 @@ DERIVED="${RUNNER_TEMP:-/tmp}/derived"
 PACKAGES="${RUNNER_TEMP:-/tmp}/packages"
 mkdir -p "$OUT"
 cd "$ROOT"
+: > "$OUT/build.log"
 
 # Package versions come from Package.resolved and nowhere else: a build that wants another version fails.
+# The test that taps through the app has a scheme of its own, which finds the app already built.
 status=0
-xcodebuild build-for-testing \
-  -project AO3_App_OpenSource.xcodeproj -scheme AO3_App_OpenSource \
-  -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath "$DERIVED" -clonedSourcePackagesDirPath "$PACKAGES" \
-  -onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation -skipMacroValidation \
-  ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO \
-  > "$OUT/build.log" 2>&1 || status=$?
+for scheme in AO3_App_OpenSource KudosUITests; do
+  [ "$status" -ne 0 ] || xcodebuild build-for-testing \
+    -project AO3_App_OpenSource.xcodeproj -scheme "$scheme" \
+    -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath "$DERIVED" -clonedSourcePackagesDirPath "$PACKAGES" \
+    -onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation -skipMacroValidation \
+    ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO \
+    >> "$OUT/build.log" 2>&1 || status=$?
+done
 if [ "$status" -ne 0 ]; then
   grep -E "(error|fatal error): " "$OUT/build.log" | sort -u | head -80 | sed 's/^/::error::/' || true
   tail -25 "$OUT/build.log"

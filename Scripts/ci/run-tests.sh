@@ -4,7 +4,8 @@
 #   Scripts/ci/run-tests.sh <products.tar.zst> <output directory> <share>
 #
 # A share is a number from Scripts/ci/shares.txt, `rest` (every suite no share names, so a new suite always runs
-# somewhere), or `integration` (Scripts/ci/run-integration.sh starts the made-up AO3 first).
+# somewhere), or one of the two that Scripts/ci/run-integration.sh starts, once its made-up AO3 answers:
+# `integration` and `screen` (KudosUITests, which taps through the finished app).
 #
 # The simulator is new for every run (lesson O66: a store left by an earlier run once broke the next one), tests
 # run one at a time (Scripts/test.sh says why), and the verdict comes from the result bundle (results.py).
@@ -19,8 +20,10 @@ INTEGRATION=IntegrationSuites
 cd "$ROOT"
 mkdir -p "$OUT" "$WORK"
 
-zstd -q -d -c "$PRODUCTS" | tar -C "$WORK" -xf -
-xctestrun="$(ls "$WORK"/Products/*.xctestrun)"
+[ -d "$WORK/Products" ] || zstd -q -d -c "$PRODUCTS" | tar -C "$WORK" -xf -
+scheme=AO3_App_OpenSource
+[ "$SHARE" != screen ] || scheme=KudosUITests
+xctestrun="$(ls "$WORK"/Products/"$scheme"_*.xctestrun)"
 
 udid="${KUDOS_CI_UDID:-}"
 if [ -z "$udid" ]; then
@@ -29,7 +32,7 @@ if [ -z "$udid" ]; then
   new_simulator "Kudos CI $SHARE"
 fi
 
-if [ "$SHARE" != integration ]; then
+if [ "$SHARE" != integration ] && [ "$SHARE" != screen ]; then
   # The case-fold tests need a case-sensitive volume inside the app's container (Scripts/test-casefold-fonts.sh).
   app="$(ls -d "$WORK"/Products/Debug-iphonesimulator/Kudos.app)"
   xcrun simctl install "$udid" "$app"
@@ -45,6 +48,7 @@ select=()
 others="$(grep -vE '^(#|$)' Scripts/ci/shares.txt | awk '{print $2}')"
 case "$SHARE" in
   integration) select+=("-only-testing:KudosTests/$INTEGRATION") ;;
+  screen) select+=("-only-testing:KudosUITests") ;;
   rest)
     select+=("-skip-testing:KudosTests/$INTEGRATION")
     for suite in $others; do select+=("-skip-testing:KudosTests/$suite"); done ;;
@@ -58,7 +62,7 @@ esac
 run() { xcodebuild test-without-building -xctestrun "$xctestrun" -destination "id=$udid" "$@"; }
 
 listed=()
-if [ "$SHARE" = rest ]; then
+if [ "$SHARE" = rest ] || [ "$SHARE" = screen ]; then
   run -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
     -test-enumeration-output-path "$OUT/listed.json" > "$OUT/list.log" 2>&1 || { tail -30 "$OUT/list.log"; exit 1; }
   listed=(--listed "$OUT/listed.json")

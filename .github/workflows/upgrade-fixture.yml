@@ -5,7 +5,7 @@ name: Upgrade fixture
 
 on:
   push:
-    branches: [claude/ci-pipeline-lab]
+    branches: [claude/ci-pipeline-lab, claude/ci-pipeline-lab2]
     paths: [.github/workflows/upgrade-fixture.yml]
 
 permissions:

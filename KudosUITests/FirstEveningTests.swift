@@ -156,7 +156,9 @@ final class FirstEveningTests: XCTestCase {
     /// Taps where the element is, as a finger does.
     private func tap(_ element: XCUIElement, _ what: String, timeout: TimeInterval = 30) {
         let element = element.firstMatch
-        XCTAssertTrue(element.waitForExistence(timeout: timeout), "Never saw \(what).")
+        let isThere = element.waitForExistence(timeout: timeout)
+        if !isThere { print("On screen instead of \(what):\n\(XCUIApplication().debugDescription)") }
+        XCTAssertTrue(isThere, "Never saw \(what).")
         _ = wait(upTo: 5) { element.isHittable }
         element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
