@@ -178,10 +178,11 @@ struct ImportedChapterCountCorrectionTests {
         #expect(works.first { $0.id == pending.id }?.chapters == "2/2")
     }
 
-    /// Nav titles one chapter and leaves the other spine items untitled. That measures
-    /// as one story chapter; the old spine count stays, and the file is recorded so
-    /// the next launch does not open it again.
-    @Test func oneTitledChapterIsNotRewrittenOrRecorded() async throws {
+    /// Five chapters, of which the contents list names one or two. The others may be
+    /// chapters too, so the old spine count stays, and the file is recorded so the next
+    /// launch does not open it again.
+    @Test(arguments: [1, 2])
+    func anIncompleteContentsListIsNotACount(listed: Int) async throws {
         let container = try container()
         let context = ModelContext(container)
         let work = SavedWork(title: "Invented One Title", author: "Invented Author", sourceURL: "")
@@ -190,7 +191,7 @@ struct ImportedChapterCountCorrectionTests {
         try FileManager.default.createDirectory(
             at: work.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
         )
-        try oneTitledChapterEPUB(spineCount: 5).write(to: work.fileURL)
+        try Self.partlyListedEPUB(spineCount: 5, listed: listed).write(to: work.fileURL)
         context.insert(work)
         try context.save()
         defer { try? FileManager.default.removeItem(at: work.fileURL) }
@@ -381,7 +382,7 @@ struct ImportedChapterCountCorrectionTests {
     @Test func oneChapterBooksDoNotStarveTheNext() async throws {
         let container = try container()
         let context = ModelContext(container)
-        let oneChapter = try oneTitledChapterEPUB(spineCount: 5)
+        let oneChapter = try Self.partlyListedEPUB(spineCount: 5, listed: 1)
         let preface = try epub(withPreface: true)
         var files: [URL] = []
         for index in 0..<ImportedChapterCountCorrection.filesPerPass {
@@ -643,8 +644,8 @@ struct ImportedChapterCountCorrectionTests {
         #expect(blockedDefaults.dictionary(forKey: ImportedChapterCountCorrection.checkedKey)?[blocked.id.uuidString] == nil)
     }
 
-    /// Five spine items, and a nav document that names only the first.
-    private func oneTitledChapterEPUB(spineCount: Int) throws -> Data {
+    /// `spineCount` chapter files, and a nav document that names only the first `listed`.
+    static func partlyListedEPUB(spineCount: Int, listed: Int) throws -> Data {
         let names = (1...spineCount).map { "chapter-\($0).xhtml" }
         let manifest = names.enumerated().map { index, name in
             "    <item id=\"chapter-\(index + 1)\" href=\"\(name)\" media-type=\"application/xhtml+xml\"/>"
@@ -668,6 +669,9 @@ struct ImportedChapterCountCorrectionTests {
           </spine>
         </package>
         """
+        let links = names.prefix(listed).enumerated().map { index, name in
+            "<li><a href=\"\(name)\">Chapter \(index + 1)</a></li>"
+        }.joined()
         let nav = """
         <?xml version="1.0" encoding="UTF-8"?>
         <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en">
@@ -675,7 +679,7 @@ struct ImportedChapterCountCorrectionTests {
           <body>
             <nav epub:type="toc" id="toc">
               <ol>
-                <li><a href="chapter-1.xhtml">Chapter 1</a></li>
+                \(links)
               </ol>
             </nav>
           </body>

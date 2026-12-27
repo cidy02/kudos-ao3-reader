@@ -43,4 +43,22 @@ struct ImportedChapterCountTests {
         #expect(work.chapters == "\(lengths.words.count)/\(lengths.words.count)")
         #expect(work.chapters == "2/2")
     }
+
+    /// Five chapters, of which the file's contents list names one or two: the import
+    /// counts all five. With the list complete it counts the same five.
+    @Test(arguments: [1, 2, 5])
+    func anIncompleteContentsListCountsEveryPart(listed: Int) async throws {
+        let source = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chapter-count-\(UUID().uuidString).epub")
+        try PersistenceGateSuites.ImportedChapterCountCorrectionTests
+            .partlyListedEPUB(spineCount: 5, listed: listed).write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+
+        let context = try makeContext()
+        let result = try await UserDocumentImport.perform(source, verifyAvailability: false, into: context)
+        let work = result.outcome.work
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
+
+        #expect(work.chapters == "5/5")
+    }
 }

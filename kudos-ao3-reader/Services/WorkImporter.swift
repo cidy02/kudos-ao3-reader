@@ -263,8 +263,8 @@ private nonisolated struct UserEPUBInspection {
     let package: EPUBPackageInspection
     let extracted: ExtractedAO3EPUBMetadata
     let chapterAnalysis: AO3EPUBChapterWordCounter.Analysis?
-    /// Story chapters as `EPUBDocument.storyChapterLengths` finds them, which is what
-    /// the chapter bars measure. Nil when the chapters couldn't be measured.
+    /// Story chapters as `ImportedStoryChapters` counts them. Nil when they couldn't be
+    /// measured or the file's contents list is incomplete.
     var storyChapterCount: Int?
 
     var metadata: EPUBMetadata {
@@ -299,12 +299,12 @@ private nonisolated struct UserEPUBInspection {
         firstNonEmpty(extracted.updatedDate, metadata.updatedDate)
     }
 
-    /// Story chapters, counted by the same function the chapter bars measure with, so
-    /// the two always agree: front matter (a converted PDF's "Preface", a title page)
-    /// is left out. The spine count included it, so an import without AO3's own
-    /// chapter figure read one chapter more than the bars measured, and the mismatch
-    /// drew every bar one height. Falls back to the spine count when the chapters
-    /// couldn't be measured.
+    /// Story chapters, counted the way the chapter bars measure them: front matter the
+    /// contents list names (a converted PDF's "Preface") is left out. The spine count
+    /// included it, so an import without AO3's own chapter figure read one chapter more
+    /// than the bars measured, and the mismatch drew every bar one height. Falls back to
+    /// the spine count when the chapters couldn't be measured, or when the contents list
+    /// leaves out part of the book: two listed chapters of five are not a two-chapter work.
     var localChapterCount: Int {
         let measured = storyChapterCount ?? 0
         return measured > 0 ? measured : package.readableItemCount
@@ -317,7 +317,7 @@ private nonisolated struct UserEPUBInspection {
             epubURL: url,
             language: extracted.groups.language.isEmpty ? package.metadata.language : extracted.groups.language
         )
-        let storyChapters = (try? EPUBDocument.storyChapterLengths(ofEPUBAt: url))?.words.count
+        let storyChapters = try? ImportedStoryChapters.count(inEPUBAt: url)
         return Self(
             package: package, extracted: extracted, chapterAnalysis: analysis, storyChapterCount: storyChapters
         )
@@ -1011,5 +1011,28 @@ func existingWork(forSource source: URL, in context: ModelContext) -> SavedWork?
 nonisolated enum ImportedEPUBStatedChapters {
     static func chapters(inEPUBAt url: URL) -> String {
         AO3EPUBMetadataScanner.scan(url).groups.chapters
+    }
+}
+
+/// How many story chapters an EPUB holds, for a work whose file states no figure of its
+/// own: the one measurement a new import and `ImportedChapterCountCorrection` both use.
+nonisolated enum ImportedStoryChapters {
+    /// Nil when the file's contents list leaves out any part of the book: an unlisted
+    /// part may be a chapter, so the count can't be trusted. When every part is listed
+    /// this is what the chapter bars measure (`EPUBDocument.storyChapterLengths`).
+    static func count(inEPUBAt url: URL) throws -> Int? {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("story-chapters-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let document = try EPUBDocument.open(epubURL: url, into: directory)
+        let listed = Set(document.chapters.map(\.spineIndex))
+        guard document.spineURLs.indices.allSatisfy({ listed.contains($0) }) else { return nil }
+        return ReaderSectionBuilder.build(
+            tocEntries: document.chapters.map {
+                ReaderSectionBuilder.RawTOCEntry(title: $0.title, spineIndex: $0.spineIndex)
+            },
+            spineHrefs: document.spineURLs.map(\.lastPathComponent)
+        ).filter { $0.kind == .chapter }.count
     }
 }

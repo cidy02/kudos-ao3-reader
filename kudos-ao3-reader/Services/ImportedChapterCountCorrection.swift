@@ -14,9 +14,11 @@ import SwiftData
 /// A work changes only when all of these hold, which is exactly what an older import
 /// wrote: it isn't an AO3 work (AO3 sets its own count), its file states no chapter
 /// figure of its own, its count is "N/N" with N the spine's length, and the measured
-/// story chapters are fewer but more than one. One titled chapter against untitled
-/// spine items is a failed split, not a correction. It is recorded like any other
-/// look that changed nothing, so it does not take a slot at every later launch.
+/// story chapters are fewer but more than one. A part of the book is known not to be
+/// story only when the file's own contents list names it Preface, Summary or Afterword;
+/// if that list leaves out any part (it may be a chapter), the count stays as it is. So
+/// does a single measured chapter, which is a failed split. Both are recorded like any
+/// other look that changed nothing, so they do not take a slot at every later launch.
 ///
 /// It runs at each launch. A work is opened again until the file that was measured
 /// (its size and modification date) is recorded against the count it had then, so a
@@ -298,13 +300,14 @@ actor ImportedChapterCountCorrection {
                 remember(measured, checked: &checked, defaults: defaults)
                 continue
             }
-            let story = (try? EPUBDocument.storyChapterLengths(ofEPUBAt: fileURL))?.words.count
-            // One titled chapter and untitled spine items measure as 1. That is the
-            // failed split the chapter bars already refuse, not a real single-chapter
-            // book, so the count stays. Record the look: the size and date mean a
-            // file that changes later is opened again. A measurement that didn't
-            // finish is a failed open, counted like one.
-            guard let story else {
+            // An incomplete contents list measures as nil, and a single story chapter is
+            // a failed split the chapter bars already refuse, so the count stays. Record
+            // the look: the size and date mean a file that changes later is opened again.
+            // A measurement that didn't finish is a failed open, counted like one.
+            let story: Int?
+            do {
+                story = try ImportedStoryChapters.count(inEPUBAt: fileURL)
+            } catch {
                 rememberFailure(measured, now: now, checked: &checked, defaults: defaults)
                 continue
             }
