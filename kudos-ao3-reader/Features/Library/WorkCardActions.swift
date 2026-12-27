@@ -1583,7 +1583,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
             // and a work from Recently Deleted goes back there.
             var recordUndo: DownloadRecordUndo?
             var localized: SavedWork?
-            func takeBack() {
+            @MainActor func takeBack() {
                 if let recordUndo, let localized { recordUndo.undo(localized, in: context) }
             }
             do {
