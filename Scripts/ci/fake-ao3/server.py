@@ -8,6 +8,7 @@ starts this. So the app runs unchanged: its real sessions, cookies, redirects, p
 
 It holds the app to what AO3 does, as otwarchive's code has it, where a lenient stand-in would hide a bug:
   - a write needs the session's own authenticity token, or it is refused (422);
+  - a signed-in session that comes without the cookie `user_credentials` is ended and sent to /lost_cookie;
   - signing in and commenting replace the session cookie, and the notice about a comment is only on the page fetched
     with the new cookie, so a client that drops cookies on a redirect never sees it;
   - adult works answer with a notice until asked with view_adult=true, members' works send guests to the sign-in page;
@@ -35,7 +36,8 @@ import pages
 import world
 
 SESSION = "_otwarchive_session"
-REMEMBER = "user_credentials"
+CREDENTIALS = "user_credentials"  # says only that someone is signed in: its value is 1
+REMEMBER = "remember_user_token"  # brings back a reader whose session is gone
 
 
 class Archive:
@@ -106,6 +108,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
         self.cookies = {name: morsel.value for name, morsel in jar.items()}
         self.loses_answer = False
+        self.session, self.set_cookies = None, []  # one connection may carry several requests
         with ARCHIVE.lock:
             if url.path.startswith("/__fake__/"):
                 return self.control(url.path, body)
@@ -121,6 +124,9 @@ class Handler(BaseHTTPRequestHandler):
                 if self.fault(method, url.path):
                     return None
                 self.open_session()
+                if self.lost_its_cookie(url.path):
+                    self.replace_session(None)
+                    return self.redirect("/lost_cookie")
                 self.record["signedInAs"] = self.session["reader"]
                 return self.route(method, url.path, form)
             finally:
@@ -131,13 +137,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def open_session(self):
         """The session this cookie belongs to; a remembered reader gets a new one, everybody else a guest's."""
-        self.set_cookies = []
         value = self.cookies.get(SESSION)
         if value not in ARCHIVE.sessions:
             value = ARCHIVE.new_session(ARCHIVE.remembered.get(self.cookies.get(REMEMBER)))
             self.give_session(value)
         self.session_value = value
         self.session = ARCHIVE.sessions[value]
+
+    def lost_its_cookie(self, path):
+        """`logout_if_not_user_credentials`, which the sign-in pages and the hit counter don't have."""
+        return (self.session["reader"] and CREDENTIALS not in self.cookies
+                and path != "/users/login" and not path.endswith("/hit_count.json"))
+
+    def name_reader(self):
+        """`ensure_user_credentials`, after every answer."""
+        if self.session["reader"] and CREDENTIALS not in self.cookies:
+            self.set_cookies.append(f"{CREDENTIALS}=1; path=/; max-age=31536000")
+        elif not self.session["reader"] and CREDENTIALS in self.cookies:
+            self.set_cookies.append(f"{CREDENTIALS}=; path=/; max-age=0")
 
     def give_session(self, value):
         self.set_cookies.append(f"{SESSION}={value}; path=/; secure; HttpOnly; SameSite=Lax")
@@ -159,10 +176,12 @@ class Handler(BaseHTTPRequestHandler):
         self.record["status"] = status
         if self.loses_answer:
             return self.hang_up()
+        if self.session:
+            self.name_reader()
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
-        for cookie in getattr(self, "set_cookies", []):
+        for cookie in self.set_cookies:
             self.send_header("Set-Cookie", cookie)
         for name, value in headers:
             self.send_header(name, value)
@@ -230,6 +249,7 @@ class Handler(BaseHTTPRequestHandler):
 
     ROUTES = [
         ("GET", r"/", "home"),
+        ("GET", r"/lost_cookie", "lost_cookie"),
         ("GET", r"/users/login", "login_form"),
         ("POST", r"/users/login", "log_in"),
         ("GET", r"/works/search", "search"),
@@ -254,6 +274,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def home(self):
         self.page('<h2 class="heading">A made-up archive</h2>', main_class="home")
+
+    def lost_cookie(self):
+        self.page('<h2 class="heading">Your cookie went missing</h2><p>Please sign in again.</p>', main_class="home-lost_cookie")
 
     def login_form(self):
         if self.session["reader"]:

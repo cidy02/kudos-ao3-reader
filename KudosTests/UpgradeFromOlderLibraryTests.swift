@@ -45,8 +45,10 @@ struct UpgradeFromOlderLibraryTests {
                 expectSame(old, new, in: "\(kind) \(label)")
             }
         }
-        expectSame(try #require(before["settings"] as? [String: Any]),
-                   try #require(after["settings"] as? [String: Any]), in: "settings")
+        let settings = try #require(before["settings"] as? [String: Any])
+        // Or an update that switches Hide Mature off would go unseen.
+        #expect(settings["hideMatureContent"] as? Bool == true)
+        expectSame(settings, try #require(after["settings"] as? [String: Any]), in: "settings")
     }
 
     @Test(arguments: olderLibraries)
@@ -83,6 +85,7 @@ struct UpgradeFromOlderLibraryTests {
         let door = try work(910_004)
         #expect(door.isFinished && !door.hasEPUB)
         #expect(door.readingState == .finished)
+        #expect(door.rating == "Explicit", "Hide Mature goes by the rating")
 
         let letters = try work(910_006)
         #expect(letters.isPendingDeletion)

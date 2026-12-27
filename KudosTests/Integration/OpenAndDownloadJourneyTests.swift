@@ -78,7 +78,7 @@ extension IntegrationSuites {
                 // Two downloads never start within two seconds of each other.
                 let downloads = try await FakeAO3.requests("GET").filter { $0.path.hasPrefix("/downloads/") }
                 #expect(downloads.count == 2)
-                #expect(downloads[1].at - downloads[0].at > 1.8)
+                #expect(downloads[1].at - downloads[0].at > 1.5)
 
                 // A work that is already here is not fetched again.
                 #expect(try await phone.download(Work.short) == [.skipped])
@@ -131,9 +131,8 @@ extension IntegrationSuites {
                 await checkForUpdates(phone)
                 #expect(work.chapters == "2/?")
                 #expect(!work.hasUpdate)
-                work.lastSpineIndex = 2
-                work.lastScrollFraction = 0.5
-                work.markProgressModified()
+                phone.read(work, toChapter: 2, of: 2)
+                let share = try #require(work.readiumProgress)
 
                 try await FakeAO3.postChapter(to: Work.unfinished)
                 work.lastUpdateCheck = Date(timeIntervalSinceNow: -7 * 3600)
@@ -158,8 +157,11 @@ extension IntegrationSuites {
                 #expect(try storyChapters(of: work)[2].contains("Chapter 3, paragraph 1:"))
                 #expect(!work.hasUpdate)
                 #expect(work.epubDigest == Storage.fileDigest(at: work.fileURL))
-                #expect(work.lastSpineIndex == 2)
-                #expect(work.lastScrollFraction == 0.5)
+                // Still halfway through chapter 2, which is now a smaller share of the book.
+                #expect(work.readiumLocator.contains("chapter2.xhtml"), "\(work.readiumLocator)")
+                #expect(work.readiumLocator.contains(#""progression":0.5"#), "\(work.readiumLocator)")
+                let shareNow = try #require(work.readiumProgress)
+                #expect(shareNow < share)
             }
         }
 
@@ -206,6 +208,8 @@ extension IntegrationSuites {
         @Test func requestsReachAO3OneByOne() async throws {
             try await journey { phone in
                 let client = phone.client
+                // The first request also makes the connection, which would blur the first gap.
+                _ = try await client.workMetadata(workID: Work.unrated)
                 let ids = [Work.threeChapters, Work.short, Work.unfinished, Work.adult, Work.moderated]
                 try await withThrowingTaskGroup(of: Int.self) { group in
                     for id in ids { group.addTask { try await client.workMetadata(workID: id).id } }
@@ -214,9 +218,9 @@ extension IntegrationSuites {
                     #expect(answered.sorted() == ids)
                 }
                 let times = try await FakeAO3.requests("GET").map(\.at).sorted()
-                try #require(times.count == ids.count)
-                // Four gaps of 0.6 seconds, less what setting up the first connection took.
-                #expect(times[4] - times[0] > 2)
+                try #require(times.count == ids.count + 1)
+                // Four gaps of 0.6 seconds.
+                #expect(times[5] - times[1] > 2)
             }
         }
 

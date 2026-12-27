@@ -5,6 +5,7 @@ edition = "2021"
 rust-version = "1.87"
 license = "AGPL-3.0-or-later"
 description = "UniFFI boundary for kudos-mail-core."
+publish = false
 
 [lib]
 crate-type = ["lib", "staticlib", "cdylib"]

@@ -70,6 +70,8 @@ WORKS = [
     _work(910004, "Behind the Storm Door", "bramblewick", rating="Explicit", adult=True),
     _work(910005, "Members of the Lamp Guild", "saltmarsh", restricted=True),
     _work(910006, "Letters Held for Review", "bramblewick", moderated=True),
+    _work(910008, "Uncharted Shoal", "tideglass", rating="Not Rated",
+          fandoms=["Tideglass Charts (Invented Series)"], characters=["Ines Marrow"]),
 ]
 
 

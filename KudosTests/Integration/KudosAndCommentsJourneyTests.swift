@@ -137,7 +137,7 @@ extension IntegrationSuites {
                 #expect(try await FakeAO3.work(Work.moderated).comments.count == 1)
                 let verdict = try await auth.verifyCommentPosted(
                     context: AO3CommentContext(workID: Work.moderated), body: Self.text, submittedAt: sentAt,
-                    commentMayBeHidden: true, expectedGeneration: auth.sessionGeneration
+                    commentMayBeHidden: mayBeHidden == true, expectedGeneration: auth.sessionGeneration
                 )
                 #expect(verdict != .absent)
             }

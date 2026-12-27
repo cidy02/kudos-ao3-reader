@@ -71,6 +71,7 @@ enum FakeAO3 {
         static let adult = 910_004
         static let membersOnly = 910_005
         static let moderated = 910_006
+        static let unrated = 910_008
     }
 
     enum Trouble: String {
@@ -212,6 +213,8 @@ final class Phone {
     let client = AO3Client()
     let vault: CascadingAO3SessionVault
     let folder: URL
+    /// What this phone signs its deletes with, so that another one can tell whose they are.
+    let signingKey = TombstoneSigning.makePrivateKey()
     private let name: String
     /// Every library this phone opened. SwiftData objects outlive a "relaunch",
     /// and touching one whose container is gone is a crash.
@@ -233,10 +236,20 @@ final class Phone {
         try openLibrary()
     }
 
-    /// The app is closed and opened again: everything comes back from the disk.
-    func relaunch() throws {
-        try context.save()
-        try openLibrary()
+    /// The app is closed and opened again: everything comes back from the disk, so what the app didn't save is lost.
+    func relaunch() throws { try openLibrary() }
+
+    /// Runs the steps as this phone. All "phones" are one process with one signing key, which changes hands here.
+    func asItself<Answer>(_ steps: () async throws -> Answer) async rethrows -> Answer {
+        let before = TombstoneSigning.keyOverride
+        TombstoneSigning.keyOverride = signingKey
+        defer { TombstoneSigning.keyOverride = before }
+        return try await steps()
+    }
+
+    /// What scanning the other phone's code does.
+    func pair(with other: Phone) {
+        #expect(TombstoneTrustStore.add(TombstoneSigning.publicKeyHex(of: other.signingKey), defaults: defaults))
     }
 
     private func openLibrary() throws {

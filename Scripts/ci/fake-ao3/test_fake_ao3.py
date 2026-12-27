@@ -38,6 +38,8 @@ class Browser:
         for value in answer.headers.get_all("Set-Cookie") or []:
             name, _, rest = value.partition("=")
             self.jar[name] = rest.partition(";")[0]
+            if "max-age=0" in rest:
+                del self.jar[name]
         line.close()
         self.location = answer.headers.get("Location")
         return answer.status, data if answer.headers.get("Content-Type") == "application/epub+zip" else data.decode()
@@ -102,10 +104,25 @@ class FakeAO3(unittest.TestCase):
 
     def test_a_remembered_reader_survives_a_lost_session_and_not_an_ended_one(self):
         self.browser.sign_in()
+        self.assertEqual(self.browser.jar["user_credentials"], "1")
         del self.browser.jar["_otwarchive_session"]
         self.assertIn("logged-in", self.browser.ask("GET", "/")[1])
         server.ARCHIVE.change({"end_sessions": True})
         self.assertIn("logged-out", self.browser.ask("GET", "/")[1])
+        self.assertNotIn("user_credentials", self.browser.jar)
+
+    def test_only_the_remember_me_cookie_brings_a_reader_back(self):
+        self.browser.sign_in()
+        del self.browser.jar["_otwarchive_session"], self.browser.jar["remember_user_token"]
+        self.assertIn("logged-out", self.browser.ask("GET", "/")[1])
+
+    def test_a_session_without_its_second_cookie_is_ended(self):
+        self.browser.sign_in()
+        del self.browser.jar["user_credentials"], self.browser.jar["remember_user_token"]
+        self.assertEqual(self.browser.ask("GET", "/works/910005")[0], 302)
+        self.assertEqual(self.browser.location, f"https://{NAME}/lost_cookie")
+        self.assertIn("logged-out", self.browser.ask("GET", "/lost_cookie")[1])
+        self.assertFalse(server.ARCHIVE.requests[-1].get("unknown"))
 
     def test_search_hides_members_works_from_guests(self):
         _, page = self.browser.ask("GET", "/works/search?work_search%5Bquery%5D=lamp")
@@ -149,7 +166,7 @@ class FakeAO3(unittest.TestCase):
         self.assertEqual(re.findall(r'<li id="work_(\d+)"', page), ["910003"])
 
     def test_a_search_may_ask_for_one_rating_or_another(self):
-        for query, expected in (("(rating_ids:13 OR rating_ids:9)", ["910004"]),
+        for query, expected in (("(rating_ids:13 OR rating_ids:9)", ["910004", "910008"]),
                                 ("harbour (rating_ids:11 OR rating_ids:9)", ["910003"]),
                                 ("bramblewick -rating_ids:13", ["910003", "910006"])):
             _, page = self.browser.ask("GET", "/works/search?" + urllib.parse.urlencode({"work_search[query]": query}))
