@@ -259,11 +259,10 @@ actor ImportedChapterCountCorrection {
         Self.store(checked, defaults: defaults)
     }
 
-    /// The work as the store holds it now, in a context of its own.
+    /// The work as the store holds it now, fetched in `context`.
     private nonisolated static func storedWork(
-        id: UUID, in container: ModelContainer
+        id: UUID, in context: ModelContext
     ) throws -> (work: SavedWork, context: ModelContext)? {
-        let context = ModelContext(container)
         var descriptor = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         guard let work = try context.fetch(descriptor).first else { return nil }
@@ -373,10 +372,10 @@ actor ImportedChapterCountCorrection {
             // An unsaved change of this work in the app's own context would write its old
             // count back when it is saved (a save stores every field), and may be the
             // reader's new place. Leave the work for a later launch.
-            guard !container.mainContext.changedModelsArray.contains(where: {
-                ($0 as? SavedWork)?.id == measured.id
-            }) else { return nil }
-            guard let live = try? Self.storedWork(id: measured.id, in: container),
+            let appContext = container.mainContext
+            guard !appContext.changedModelsArray.contains(where: { ($0 as? SavedWork)?.id == measured.id })
+            else { return nil }
+            guard let live = try? Self.storedWork(id: measured.id, in: ModelContext(container)),
                   Self.stillMeasured(
                     WorkFacts(live.work), stamp: Self.fileStamp(at: live.work.fileURL), measured
                   )
@@ -395,6 +394,9 @@ actor ImportedChapterCountCorrection {
             } catch {
                 return nil
             }
+            // A copy the app already has loaded keeps the old count until it is fetched
+            // again, and the next edit of it would store that count.
+            _ = try? Self.storedWork(id: measured.id, in: appContext)
             let record = CheckedFile(
                 chapters: measured.corrected, bytes: measured.stamp.bytes, modified: measured.stamp.modified
             )
