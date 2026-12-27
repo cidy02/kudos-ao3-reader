@@ -59,6 +59,7 @@ struct ImportedChapterCountCorrectionTests {
     private final class SaveOrder { var calls = 0; var dirty = false; var recorded = false }
     private final class Measurement { var happened = false; var insideGate = false }
     private final class Opens { var count = 0 }
+    private final class GateWatch { var scheduled = 0; var ran = 0; var sawHeld = false }
 
     private func insert(_ context: ModelContext, chapters: String, data: Data) throws -> SavedWork {
         let work = SavedWork(title: "Invented Old Import", author: "Invented Author", sourceURL: "")
@@ -246,6 +247,125 @@ struct ImportedChapterCountCorrectionTests {
         #expect(row?.chapters == "2/2")
         #expect(row?.title == "Synced Title")
         #expect(row?.lastModifiedAt == newer.addingTimeInterval(ImportedChapterCountCorrection.clockStep))
+    }
+
+    /// An AO3 identity merged in after the file was measured is no longer this pass's to change.
+    @Test func anAO3IdentityArrivedBeforeTheSaveIsLeftAlone() async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let work = try savedWork(in: context, chapters: "3/3", preface: true)
+        try context.save()
+        defer {
+            ImportedChapterCountCorrection.beforeSaveForTesting = nil
+            try? FileManager.default.removeItem(at: work.fileURL)
+        }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        ImportedChapterCountCorrection.beforeSaveForTesting = { _ in
+            let edit = ModelContext(container)
+            let row = try? edit.fetch(FetchDescriptor<SavedWork>()).first { $0.id == work.id }
+            row?.ao3WorkID = 900000123
+            try? edit.save()
+        }
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+
+        let saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(saved.first { $0.id == work.id }?.chapters == "3/3")
+        #expect(defaults.dictionary(forKey: ImportedChapterCountCorrection.checkedKey)?[work.id.uuidString] == nil)
+    }
+
+    /// Other main-actor work never observes the gate during a pass that corrects two works.
+    /// The probe is queued from inside the final block; it runs only once that block has returned.
+    @Test func theGateIsNotHeldAcrossOtherMainActorWork() async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let first = try savedWork(in: context, chapters: "3/3", preface: true)
+        let second = try savedWork(in: context, chapters: "3/3", preface: true)
+        try context.save()
+        defer {
+            ImportedChapterCountCorrection.duringRereadForTesting = nil
+            for work in [first, second] { try? FileManager.default.removeItem(at: work.fileURL) }
+        }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let watch = GateWatch()
+        ImportedChapterCountCorrection.duringRereadForTesting = {
+            watch.scheduled += 1
+            DispatchQueue.main.async {
+                watch.ran += 1
+                if PersistenceOperationGate.active != nil { watch.sawHeld = true }
+            }
+        }
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+
+        let saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(saved.first { $0.id == first.id }?.chapters == "2/2")
+        #expect(saved.first { $0.id == second.id }?.chapters == "2/2")
+        #expect(watch.scheduled == 2)
+        #expect(watch.ran == 2)
+        #expect(watch.sawHeld == false)
+    }
+
+    /// The upload is requested before the save, so a save that fails still leaves Folder Sync dirty.
+    @Test func aFailedSaveStillMarksSyncDirty() async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let work = try savedWork(in: context, chapters: "3/3", preface: true)
+        try context.save()
+        defer {
+            ImportedChapterCountCorrection.saveForTesting = nil
+            try? FileManager.default.removeItem(at: work.fileURL)
+        }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        ImportedChapterCountCorrection.saveForTesting = { _ in throw CocoaError(.fileWriteUnknown) }
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+
+        let saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(saved.first { $0.id == work.id }?.chapters == "3/3")
+        #expect(FolderSyncService.snapshot(defaults: defaults).isDirty)
+        #expect(defaults.dictionary(forKey: ImportedChapterCountCorrection.checkedKey)?[work.id.uuidString] == nil)
+    }
+
+    /// Three failures of one stamp rest for seven days. The same stamp, once readable, is corrected then and not before.
+    @Test func aRestedFileIsCorrectedAfterSevenDays() async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let readable = try epub(withPreface: true)
+        let work = try insert(context, chapters: "3/3", data: Data(count: readable.count))
+        let stamp = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: work.fileURL.path)
+        try context.save()
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let actor = ImportedChapterCountCorrection(modelContainer: container)
+
+        for _ in 0..<ImportedChapterCountCorrection.failedOpenLimit {
+            try await actor.run(defaults: defaults, now: stamp)
+        }
+        try readable.write(to: work.fileURL)
+        try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: work.fileURL.path)
+
+        let early = stamp.addingTimeInterval(ImportedChapterCountCorrection.failureRest - 1)
+        try await actor.run(defaults: defaults, now: early)
+        var saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(saved.first { $0.id == work.id }?.chapters == "3/3")
+
+        let due = stamp.addingTimeInterval(ImportedChapterCountCorrection.failureRest)
+        try await actor.run(defaults: defaults, now: due)
+        saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(saved.first { $0.id == work.id }?.chapters == "2/2")
     }
 
     /// Thirty one-chapter files sit in front of a correctable one. They are recorded

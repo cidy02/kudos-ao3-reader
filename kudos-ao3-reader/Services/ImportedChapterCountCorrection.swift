@@ -23,14 +23,21 @@ import SwiftData
 /// replaced EPUB with the same "N/N" is not skipped. The record is written only after
 /// a package that parsed, saved after each work, and pruned of works that are gone.
 /// A plain string left by an older build is not a check. A file that fails to open
-/// or to measure is tried again, and after three failures of that same size and date
-/// it waits until the file changes. A file that changes between the measurement and
-/// the save is left for a later launch. A correction moves the work's clock just past
-/// its own last change (`clockStep`), so Folder Sync carries the corrected count
-/// instead of bringing the old, equally dated one back, while a real edit made on
-/// another device since still wins. The files are opened outside the migration gate.
-/// The gate is taken before the fresh read, held through the save, and released on
-/// every way out, so a sync that finishes in between cannot be overwritten.
+/// or to measure is tried again. After three failures of that same size and date it
+/// rests for seven days (`failureRest`), then takes a slot again; a changed size or
+/// date is tried at once. A file that changes between the measurement and the save,
+/// or a work that has become an AO3 work, is left for a later launch.
+///
+/// The files are opened outside the migration gate. The correction itself is one
+/// synchronous block on the main actor, with no await in it: take the gate, read the
+/// work again, apply the same eligibility rule, mark Folder Sync dirty, save, write
+/// the record, and let go of the gate. Reconversion, import and backup restore write
+/// the library EPUB on the main actor, so none of them can replace the file or change
+/// the work inside that block, and a sync or backup cannot see the gate held. A
+/// correction moves the work's clock just past its own last change (`clockStep`), so
+/// Folder Sync carries the corrected count instead of bringing the old, equally dated
+/// one back, while a real edit made on another device since still wins. Dirty is set
+/// before the save, so a kill between them still asks for the upload.
 @ModelActor
 actor ImportedChapterCountCorrection {
     /// Work id → the file (chapter string, size, modification date) last measured.
@@ -40,8 +47,47 @@ actor ImportedChapterCountCorrection {
     /// Runs after a file is measured and before the migration gate is taken, so a
     /// test can change the work or the file in that window. Nil except in tests.
     nonisolated(unsafe) static var beforeSaveForTesting: (@MainActor (URL) -> Void)?
-    /// Runs inside the migration gate, immediately before the fresh read. Nil except in tests.
+    /// Runs inside the final block, after the gate is taken and before the fresh read.
+    /// Nil except in tests.
     nonisolated(unsafe) static var duringRereadForTesting: (@MainActor () -> Void)?
+    /// Replaces the context save inside the final block. Nil except in tests.
+    nonisolated(unsafe) static var saveForTesting: (@MainActor (ModelContext) throws -> Void)?
+
+    /// Size and modification date of the file that was opened.
+    nonisolated struct FileStamp: Equatable {
+        var bytes: Int
+        var modified: TimeInterval
+    }
+
+    /// One measured file: the count it had, where it was, and what it measured as.
+    private nonisolated struct Measured {
+        var id: UUID
+        var chapters: String
+        var corrected: String
+        var stamp: FileStamp
+        var fileURL: URL
+        var key: String
+    }
+
+    /// The fields the eligibility rule reads. One value, so the first filter and the
+    /// fresh read call the same function.
+    private nonisolated struct WorkFacts {
+        var hasEPUB: Bool
+        var isPendingDeletion: Bool
+        var ao3WorkID: Int?
+        var origin: WorkOrigin
+        var chapters: String
+        var fileURL: URL
+
+        init(_ work: SavedWork) {
+            hasEPUB = work.hasEPUB
+            isPendingDeletion = work.isPendingDeletion
+            ao3WorkID = work.ao3WorkID
+            origin = work.origin
+            chapters = work.chapters
+            fileURL = work.fileURL
+        }
+    }
 
     /// What was measured. An older entry is a plain string; that is not a check.
     nonisolated struct CheckedFile: Equatable {
@@ -50,17 +96,25 @@ actor ImportedChapterCountCorrection {
         var modified: TimeInterval
         /// Failed opens of this same file. Zero means the file was read.
         var failures: Int = 0
+        /// When this file was last tried. Absent on a record written before rests existed.
+        var tried: TimeInterval?
 
-        /// A finished look, or three failed opens of this file, is not opened again.
-        func alreadyChecked(chapters: String, bytes: Int, modified: TimeInterval) -> Bool {
+        /// A finished look is not opened again. Three failures of this same file rest
+        /// until `failureRest` has passed since the last try; without a try date, or
+        /// before the third failure, it is opened.
+        func skipsOpen(chapters: String, bytes: Int, modified: TimeInterval, now: Date) -> Bool {
             guard self.chapters == chapters, self.bytes == bytes, self.modified == modified else { return false }
-            return failures == 0 || failures >= ImportedChapterCountCorrection.failedOpenLimit
+            if failures == 0 { return true }
+            guard failures >= ImportedChapterCountCorrection.failedOpenLimit, let tried else { return false }
+            return now.timeIntervalSince1970 < tried + ImportedChapterCountCorrection.failureRest
         }
     }
     /// Files opened per launch at most, so a large library spreads the cost.
     static let filesPerPass = 30
-    /// Failed opens of one unchanged file before it waits for the file to change.
+    /// Failed opens of one unchanged file before it rests.
     static let failedOpenLimit = 3
+    /// How long a file that failed `failedOpenLimit` times waits before the next try.
+    static let failureRest: TimeInterval = 7 * 24 * 60 * 60
     /// How far a correction moves the work's clock: past an equal copy in the sync
     /// folder (stamps travel with millisecond precision), never past a real later edit.
     nonisolated static let clockStep: TimeInterval = 0.01
@@ -92,6 +146,20 @@ actor ImportedChapterCountCorrection {
         origin == .archiveOfOurOwn || origin == .archiveOfOurOwnMirror
     }
 
+    /// The works this pass may change. The first filter and the fresh read both use it.
+    nonisolated static func canCorrect(_ work: WorkFacts) -> Bool {
+        work.hasEPUB && !work.isPendingDeletion && work.ao3WorkID == nil
+            && !isAO3(work.origin) && spineShapedCount(work.chapters) != nil
+    }
+
+    /// The measured work is still that work: eligible, same count, same file.
+    private nonisolated static func stillMeasured(
+        _ work: WorkFacts, stamp: FileStamp?, _ measured: Measured
+    ) -> Bool {
+        canCorrect(work) && work.chapters == measured.chapters
+            && work.fileURL == measured.fileURL && stamp == measured.stamp
+    }
+
     /// A stored check, or nil. A plain string (the record an older build wrote) and
     /// anything else that is not a measurement read as "not checked", and do not crash.
     nonisolated static func checkedFile(stored value: Any) -> CheckedFile? {
@@ -101,7 +169,8 @@ actor ImportedChapterCountCorrection {
               let modified = fields["modified"] as? Double
         else { return nil }
         return CheckedFile(
-            chapters: chapters, bytes: bytes, modified: modified, failures: fields["failures"] as? Int ?? 0
+            chapters: chapters, bytes: bytes, modified: modified,
+            failures: fields["failures"] as? Int ?? 0, tried: fields["tried"] as? Double
         )
     }
 
@@ -109,12 +178,12 @@ actor ImportedChapterCountCorrection {
     /// `URL.resourceValues` keeps the first answer on the URL value, so a second
     /// call after the file is replaced still reports the old size. Read the
     /// attributes directly.
-    nonisolated static func fileStamp(at url: URL) -> (bytes: Int, modified: TimeInterval)? {
+    nonisolated static func fileStamp(at url: URL) -> FileStamp? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
               let bytes = (attributes[.size] as? NSNumber)?.intValue,
               let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970
         else { return nil }
-        return (bytes, modified)
+        return FileStamp(bytes: bytes, modified: modified)
     }
 
     private nonisolated static func loadChecked(_ defaults: UserDefaults) -> [String: CheckedFile] {
@@ -129,62 +198,69 @@ actor ImportedChapterCountCorrection {
     private nonisolated static func store(_ checked: [String: CheckedFile], defaults: UserDefaults) {
         var raw: [String: [String: Any]] = [:]
         for (id, file) in checked {
-            raw[id] = [
-                "chapters": file.chapters, "bytes": file.bytes, "modified": file.modified, "failures": file.failures
-            ]
+            raw[id] = Self.fields(for: file)
         }
         defaults.set(raw, forKey: checkedKey)
     }
 
+    private nonisolated static func fields(for file: CheckedFile) -> [String: Any] {
+        var fields: [String: Any] = [
+            "chapters": file.chapters, "bytes": file.bytes,
+            "modified": file.modified, "failures": file.failures
+        ]
+        if let tried = file.tried { fields["tried"] = tried }
+        return fields
+    }
+
     /// Records the file just measured, unless it changed while it was being read.
     private func remember(
-        _ key: String,
-        chapters: String,
-        stamp: (bytes: Int, modified: TimeInterval),
-        fileURL: URL,
+        _ measured: Measured,
         checked: inout [String: CheckedFile],
         defaults: UserDefaults
     ) {
-        guard let now = Self.fileStamp(at: fileURL), now.bytes == stamp.bytes, now.modified == stamp.modified else { return }
-        checked[key] = CheckedFile(chapters: chapters, bytes: stamp.bytes, modified: stamp.modified)
+        guard let now = Self.fileStamp(at: measured.fileURL), now == measured.stamp else { return }
+        checked[measured.key] = CheckedFile(
+            chapters: measured.chapters, bytes: measured.stamp.bytes, modified: measured.stamp.modified
+        )
         Self.store(checked, defaults: defaults)
     }
 
     /// Counts a failed open of this file. A different size or date starts again at one.
     private func rememberFailure(
-        _ key: String,
-        chapters: String,
-        stamp: (bytes: Int, modified: TimeInterval),
+        _ measured: Measured,
+        now: Date,
         checked: inout [String: CheckedFile],
         defaults: UserDefaults
     ) {
-        let previous = checked[key]
-        let sameFile = previous?.chapters == chapters && previous?.bytes == stamp.bytes
-            && previous?.modified == stamp.modified
+        let previous = checked[measured.key]
+        let sameFile = previous?.chapters == measured.chapters && previous?.bytes == measured.stamp.bytes
+            && previous?.modified == measured.stamp.modified
         let count = sameFile ? (previous?.failures ?? 0) + 1 : 1
-        checked[key] = CheckedFile(
-            chapters: chapters, bytes: stamp.bytes, modified: stamp.modified, failures: count
+        checked[measured.key] = CheckedFile(
+            chapters: measured.chapters, bytes: measured.stamp.bytes, modified: measured.stamp.modified,
+            failures: count, tried: now.timeIntervalSince1970
         )
         Self.store(checked, defaults: defaults)
     }
 
-    /// The work as the store holds it now, in a context of its own, so nothing read
-    /// earlier in the pass stands in for it.
-    private func currentWork(id: UUID) throws -> (work: SavedWork, context: ModelContext)? {
-        let context = ModelContext(modelContainer)
+    /// The work as the store holds it now, in a context of its own.
+    private nonisolated static func storedWork(
+        id: UUID, in container: ModelContainer
+    ) throws -> (work: SavedWork, context: ModelContext)? {
+        let context = ModelContext(container)
         var descriptor = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         guard let work = try context.fetch(descriptor).first else { return nil }
         return (work, context)
     }
 
-    func run(defaults: UserDefaults = .standard) async throws {
+    func run(defaults: UserDefaults = .standard, now: Date = Date()) async throws {
         var checked = Self.loadChecked(defaults)
         let descriptor = FetchDescriptor<SavedWork>(
             predicate: #Predicate { $0.hasEPUB && !$0.isPendingDeletion && $0.ao3WorkID == nil }
         )
         let candidates = try modelContext.fetch(descriptor).filter { work in
-            !Self.isAO3(work.origin) && Self.spineShapedCount(work.chapters) != nil
+            Self.canCorrect(WorkFacts(work))
         }.sorted { $0.dateAdded < $1.dateAdded }
         var opened = 0
         for work in candidates {
@@ -196,31 +272,30 @@ actor ImportedChapterCountCorrection {
             // Captured before the read. A replace during the read, or a later replace
             // that leaves the chapter string alone, does not match this and is opened again.
             guard let stamp = Self.fileStamp(at: fileURL) else { continue }
-            let key = work.id.uuidString
-            if checked[key]?.alreadyChecked(
-                chapters: work.chapters, bytes: stamp.bytes, modified: stamp.modified
+            var measured = Measured(
+                id: work.id, chapters: work.chapters, corrected: "", stamp: stamp,
+                fileURL: fileURL, key: work.id.uuidString
+            )
+            if checked[measured.key]?.skipsOpen(
+                chapters: measured.chapters, bytes: stamp.bytes, modified: stamp.modified, now: now
             ) == true {
                 continue
             }
             opened += 1
             // The file is opened outside the migration gate, so a launch sync is not
-            // turned away for the length of these reads. The gate is taken later,
-            // around the fresh read and the save.
+            // turned away for the length of these reads.
             await MainActor.run { Self.duringMeasureForTesting?() }
             // A file that is present but fails to open is counted against this size
-            // and date. The same file is tried three times, then left until it changes.
+            // and date. Three failures, then it rests for seven days.
             guard let package = try? EPUBDocument.inspectPackage(ofEPUBAt: fileURL) else {
-                rememberFailure(key, chapters: work.chapters, stamp: stamp, checked: &checked, defaults: defaults)
+                rememberFailure(measured, now: now, checked: &checked, defaults: defaults)
                 continue
             }
             let spine = package.readableItemCount
             guard Self.spineShapedCount(work.chapters) == spine,
                   ImportedEPUBStatedChapters.chapters(inEPUBAt: fileURL).isEmpty
             else {
-                remember(
-                    key, chapters: work.chapters, stamp: stamp, fileURL: fileURL,
-                    checked: &checked, defaults: defaults
-                )
+                remember(measured, checked: &checked, defaults: defaults)
                 continue
             }
             let story = (try? EPUBDocument.storyChapterLengths(ofEPUBAt: fileURL))?.words.count
@@ -230,23 +305,20 @@ actor ImportedChapterCountCorrection {
             // file that changes later is opened again. A measurement that didn't
             // finish is a failed open, counted like one.
             guard let story else {
-                rememberFailure(key, chapters: work.chapters, stamp: stamp, checked: &checked, defaults: defaults)
+                rememberFailure(measured, now: now, checked: &checked, defaults: defaults)
                 continue
             }
             guard let corrected = Self.correctedChapters(
                 current: work.chapters, spineCount: spine, storyCount: story
             ) else {
-                remember(
-                    key, chapters: work.chapters, stamp: stamp, fileURL: fileURL,
-                    checked: &checked, defaults: defaults
-                )
+                remember(measured, checked: &checked, defaults: defaults)
                 continue
             }
             await MainActor.run { Self.beforeSaveForTesting?(fileURL) }
-            await saveMeasured(
-                id: work.id, chapters: work.chapters, corrected: corrected, stamp: stamp,
-                fileURL: fileURL, key: key, checked: &checked, defaults: defaults
-            )
+            measured.corrected = corrected
+            if let record = await commit(measured, defaults: defaults) {
+                checked[measured.key] = record
+            }
         }
         let libraryIDs = Set(try modelContext.fetch(FetchDescriptor<SavedWork>()).map(\.id.uuidString))
         let pruned = checked.filter { libraryIDs.contains($0.key) }
@@ -256,57 +328,47 @@ actor ImportedChapterCountCorrection {
         }
     }
 
-    /// The gate is held from the fresh read through the save, and released on every
-    /// way out. A sync that already holds the gate leaves this work for a later launch.
-    private func saveMeasured(
-        id: UUID,
-        chapters: String,
-        corrected: String,
-        stamp: (bytes: Int, modified: TimeInterval),
-        fileURL: URL,
-        key: String,
-        checked: inout [String: CheckedFile],
-        defaults: UserDefaults
-    ) async {
-        guard await MainActor.run(body: { PersistenceOperationGate.begin(.migration) }) else { return }
-        do {
-            try await writeMeasured(
-                id: id, chapters: chapters, corrected: corrected, stamp: stamp,
-                fileURL: fileURL, key: key, checked: &checked, defaults: defaults
+    /// Gate, fresh read, dirty flag, save and record, with no await between them.
+    /// A sync that already holds the gate leaves this work for a later launch.
+    /// Reconversion, import and restore write the library EPUB on the main actor
+    /// (`ReadingQueueService.replaceEPUB`, `copyImportedEPUB`), so they cannot run
+    /// during this block. Folder sync's off-actor write goes to the sync folder.
+    private func commit(_ measured: Measured, defaults: UserDefaults) async -> CheckedFile? {
+        let container = modelContainer
+        return await MainActor.run {
+            guard PersistenceOperationGate.begin(.migration) else { return nil }
+            defer { PersistenceOperationGate.end(.migration) }
+            Self.duringRereadForTesting?()
+            guard let live = try? Self.storedWork(id: measured.id, in: container),
+                  Self.stillMeasured(
+                    WorkFacts(live.work), stamp: Self.fileStamp(at: live.work.fileURL), measured
+                  )
+            else { return nil }
+            // Before the save: a kill after the save still has the upload requested.
+            // A failed save costs one needless sync.
+            FolderSyncService.markDirty(defaults: defaults)
+            live.work.chapters = measured.corrected
+            live.work.markModified(live.work.lastModifiedAt.addingTimeInterval(Self.clockStep))
+            do {
+                if let saveForTesting {
+                    try saveForTesting(live.context)
+                } else {
+                    try live.context.save()
+                }
+            } catch {
+                return nil
+            }
+            let record = CheckedFile(
+                chapters: measured.corrected, bytes: measured.stamp.bytes, modified: measured.stamp.modified
             )
-        } catch {
-            // The gate is released below, whether the save landed or not.
+            Self.writeRecord(measured.key, record, defaults: defaults)
+            return record
         }
-        await MainActor.run { PersistenceOperationGate.end(.migration) }
     }
 
-    /// Reads the work now and writes the correction from that read. Caller holds the gate.
-    private func writeMeasured(
-        id: UUID,
-        chapters: String,
-        corrected: String,
-        stamp: (bytes: Int, modified: TimeInterval),
-        fileURL: URL,
-        key: String,
-        checked: inout [String: CheckedFile],
-        defaults: UserDefaults
-    ) async throws {
-        await MainActor.run { Self.duringRereadForTesting?() }
-        // A file replaced since the measurement, or a count changed since, is not
-        // this measurement. Leave it unchecked so the next launch reads it again.
-        guard let live = try currentWork(id: id), !live.work.isPendingDeletion,
-              live.work.chapters == chapters,
-              let now = Self.fileStamp(at: fileURL),
-              now.bytes == stamp.bytes, now.modified == stamp.modified
-        else { return }
-        live.work.chapters = corrected
-        live.work.markModified(live.work.lastModifiedAt.addingTimeInterval(Self.clockStep))
-        try live.context.save()
-        // Dirty and the check are stored before the gate is released. Dirty is set
-        // first: a kill after that still has the upload requested.
-        nonisolated(unsafe) let syncDefaults = defaults
-        await MainActor.run { FolderSyncService.markDirty(defaults: syncDefaults) }
-        checked[key] = CheckedFile(chapters: corrected, bytes: stamp.bytes, modified: stamp.modified)
-        Self.store(checked, defaults: defaults)
+    private nonisolated static func writeRecord(_ key: String, _ file: CheckedFile, defaults: UserDefaults) {
+        var raw = defaults.dictionary(forKey: checkedKey) ?? [:]
+        raw[key] = fields(for: file)
+        defaults.set(raw, forKey: checkedKey)
     }
 }
