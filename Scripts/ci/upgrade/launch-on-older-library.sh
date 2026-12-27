@@ -23,8 +23,9 @@ if [ $# -gt 1 ]; then libraries=("$2"); else
   libraries=()
   for zip in "$FIXTURES"/*.zip; do libraries+=("$(basename "$zip" .zip)"); done
 fi
-runtime="$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable and (.name | startswith("iOS")))]
-  | max_by([(.version | split(".") | map(tonumber)), -(.identifier | length)]) | .identifier')"
+# shellcheck source=Scripts/ci/simulator.sh
+. "$ROOT/Scripts/ci/simulator.sh"
+runtime="$(newest_ios identifier)"
 
 count() { sqlite3 -readonly "$store" "SELECT count(*) FROM ZSAVEDWORK $1;" 2> /dev/null || echo "?"; }
 
