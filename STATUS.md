@@ -25,21 +25,27 @@ contains the tip, 8999ca50e. Test runs live on `claude/html-phone-build-ci` and 
 
 | Branch | Commit | Compiles | Full tests | Review |
 |---|---|---|---|---|
-| claude/html-phone-build | 520f3016 | running | running | round 42 done, round 43 next |
-| claude/html-reader-parity | a978c8f1 | its test copy 7506660c did | 5,399 of 5,417 passed there | round 5 waits for the phone build |
+| claude/html-phone-build | b1cd02f4 | waiting for a Mac | waiting for a Mac | round 43 fixed, round 44 under way |
+| claude/html-reader-parity | 28d16e89 | waiting for a Mac | waiting for a Mac | phone build merged in, round 5 under way |
 
 Run 52076022488 never got a Mac for the branch itself, so it tested nothing new. The 18 tests that failed in it are the
 older base's own.
 
-Round 42 (five fresh agents) found one serious and about nine ordinary problems, all fixed in 520f3016 with about 30 new tests:
+Round 42 (520f3016): one serious and about nine ordinary problems, all fixed. Its test run (52122420182) stopped at one compile
+error, fixed in 77378c18, so its tests haven't run yet.
 
-- Hidden works: Queue Storage listed them by name; subscription rows and the download bar could name a work AO3 had rated up.
-- Deletes that sync: clearing history on one device could delete a work another device reads as HTML; a failed download could
-  delete a work the reader had just kept.
-- Failed loads: while AO3 had paused requests, three background checks marked works as checked, which hid new chapters.
-- A copy that lacks AO3's newest chapters marked the work Finished.
+Round 43 (b1cd02f4): one narrow serious and about seven ordinary problems, all fixed, with about 20 new tests:
 
-Left: a clean test run, the lint baseline, round 43 and on until nothing serious turns up, then the reader branch.
+- "New chapters" now counts from the copy on this device. The old count syncs, so an Update on one device hid the badge on others.
+- Hidden works: a rating AO3 raised only now counts at once in lists, subscription rows and the Following count.
+- Failed loads: the background check no longer marks works as checked after a network or AO3 error.
+- A chapter link to a chapter the copy doesn't have no longer blocks Read.
+- A full disk stops a bulk download instead of asking AO3 for every work.
+
+The merge into the reader branch had seven conflicts. Its own end-of-copy card now goes by the copy's count too, and the project
+check for network sessions passes again.
+
+Left: clean test runs on both, the lint baseline, and review rounds until nothing serious turns up.
 
 ## Job 3: the CI/CD pipeline
 
