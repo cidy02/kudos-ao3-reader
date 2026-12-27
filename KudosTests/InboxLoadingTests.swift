@@ -224,6 +224,99 @@ struct InboxLoadingTests {
         #expect(pages == [1, 2, 2, 1, 1])
     }
 
+    private struct Asked: Equatable {
+        let page: Int
+        let replied: String?
+    }
+
+    /// After a failed filter change the page controls still count the last filter's
+    /// pages, so they turn those. Try Again asks for the filter that failed. From a
+    /// page the last delete emptied, and from one with its messages still on it.
+    @Test(arguments: [true, false])
+    func thePagerTurnsThePagesItCountsAfterAFailedFilter(fromAnEmptiedPage: Bool) async throws {
+        struct Offline: Error {}
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "alice", password: "password")
+        let fixture = try #require(
+            Bundle(for: BundleAnchor.self).url(forResource: "ao3_inbox_manage", withExtension: "html")
+        )
+        // The page as it opens: unread messages, replied to or not.
+        let unread = try String(contentsOf: fixture, encoding: .utf8)
+        let list = try #require(unread.range(
+            of: "<ol class=\"comment index group\">[\\s\\S]*?</ol>", options: .regularExpression
+        ))
+        let emptied = unread.replacingCharacters(in: list, with: "<ol class=\"comment index group\"></ol>")
+        // AO3 checks the filters it was asked for.
+        let checked = " checked=\"checked\""
+        var replied = unread
+        for (off, on) in [("read_false", "read_all"), ("replied_to_all", "replied_to_true")] {
+            replied = replied
+                .replacingOccurrences(of: "id=\"filters_\(off)\"" + checked, with: "id=\"filters_\(off)\"")
+                .replacingOccurrences(of: "id=\"filters_\(on)\"", with: "id=\"filters_\(on)\"" + checked)
+        }
+        var isDeleted = false
+        var isOffline = false
+        var asked: [Asked] = []
+        let model = AO3InboxModel(
+            pageLoader: { url, _, _, _, _ in
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+                let page = value("page").flatMap { Int($0) } ?? 1
+                asked.append(Asked(page: page, replied: value("filters[replied_to]")))
+                if isOffline { throw Offline() }
+                if value("filters[replied_to]") == "true" { return .init(html: replied, isStale: false) }
+                return .init(html: page == 2 && isDeleted ? emptied : unread, isStale: false)
+            },
+            bulkActionSubmitter: { action, _, _, _, _ in
+                isDeleted = true
+                return action.successMessage
+            }
+        )
+        func settle(after count: Int) async throws {
+            for _ in 0..<150 where asked.count < count || model.isChangingFilter || model.phase == .loading {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        model.syncAuthenticationContext(auth: auth)
+        await model.refresh(auth: auth)
+        model.goToPage(2, auth: auth)
+        for _ in 0..<150 where model.currentPage != 2 { try await Task.sleep(for: .milliseconds(20)) }
+        let host = try window(model, auth: auth)
+        defer { host.close() }
+        if fromAnEmptiedPage {
+            let item = try #require(model.items.first)
+            await model.startItemAction(.delete, item: item, auth: auth)?.value
+        }
+        #expect(model.items.isEmpty == fromAnEmptiedPage)
+        #expect(AO3InboxPill.selected(in: model.currentFilterValues) == .unread)
+
+        isOffline = true
+        asked = []
+        model.applyFilters(AO3InboxPill.replied.values, auth: auth)
+        try await settle(after: 1)
+        #expect(try await host.read(until: "Try Again", attempts: 40).contains("Try Again"))
+        #expect(try await host.activate("Try Again"))
+        try await settle(after: 2)
+        #expect(asked == [Asked(page: 1, replied: "true"), Asked(page: 1, replied: "true")])
+
+        isOffline = false
+        #expect(try await host.activate("Previous page"))
+        for _ in 0..<150 where model.currentPage != 1 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(asked.dropFirst(2) == [Asked(page: 1, replied: "all")])
+        #expect(model.currentPage == 1)
+        #expect(!model.items.isEmpty)
+        #expect(try await host.read(until: "showing Unread", attempts: 40).contains("showing Unread"))
+        #expect(AO3InboxPill.selected(in: model.currentFilterValues) == .unread)
+        // The page that landed is what the next request starts from.
+        #expect(model.filterValues == model.currentFilterValues)
+    }
+
     /// While another filter loads its old rows are hidden, so Select, Select All
     /// and the bulk actions cannot reach them; a retry of a failed filter hides
     /// them again and ends a selection made over them.

@@ -325,6 +325,9 @@ final class AO3InboxModel {
     func goToPage(_ page: Int, auth: AO3AuthService) {
         guard isCurrent(authContext, auth), !isPerformingBulkAction else { return }
         let expected = authContext
+        // The pager counts the pages of the filter on screen. After a failed change
+        // `filterValues` still names the other one, for `retry()`.
+        filterValues = currentFilterValues
         launch { await self.load(auth: auth, expected: expected, page: page) }
     }
 
