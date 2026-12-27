@@ -34,6 +34,13 @@
 			remoteGlobalIDString = 0000000000000000000A0100;
 			remoteInfo = KudosWidgets;
 		};
+		0000000000000000000A0290 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000100000000;
+			remoteInfo = AO3_App_OpenSource;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -56,6 +63,7 @@
 		000000000000000000000901 /* Kudos-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "kudos-ao3-reader/Kudos-iOS.entitlements"; sourceTree = "<group>"; };
 		000000000000000590000000 /* KudosMail.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = KudosMail.xcframework; path = build/KudosMail.xcframework; sourceTree = SOURCE_ROOT; };
 		0000000000000000000A0150 /* KudosWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KudosWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		0000000000000000000A0250 /* KudosUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KudosUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -77,6 +85,11 @@
 		0000000000000000000A0160 /* KudosWidgets */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = KudosWidgets;
+			sourceTree = "<group>";
+		};
+		0000000000000000000A0260 /* KudosUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = KudosUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -106,6 +119,11 @@
 			files = (
 			);
 		};
+		0000000000000000000A0230 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -114,6 +132,7 @@
 			children = (
 				000000000000000000000010 /* kudos-ao3-reader */,
 				000000000000000000000510 /* KudosTests */,
+				0000000000000000000A0260 /* KudosUITests */,
 				0000000000000000000A0170 /* KudosShared */,
 				0000000000000000000A0160 /* KudosWidgets */,
 				000000000000000592000000 /* Frameworks */,
@@ -128,6 +147,7 @@
 			children = (
 				000000000000000000000120 /* Kudos.app */,
 				000000000000000000000520 /* KudosTests.xctest */,
+				0000000000000000000A0250 /* KudosUITests.xctest */,
 				0000000000000000000A0150 /* KudosWidgets.appex */,
 			);
 			name = Products;
@@ -218,6 +238,27 @@
 			productReference = 0000000000000000000A0150 /* KudosWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		0000000000000000000A0200 /* KudosUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0000000000000000000A0210 /* Build configuration list for PBXNativeTarget "KudosUITests" */;
+			buildPhases = (
+				0000000000000000000A0220 /* Sources */,
+				0000000000000000000A0230 /* Frameworks */,
+				0000000000000000000A0240 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0000000000000000000A0291 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				0000000000000000000A0260 /* KudosUITests */,
+			);
+			name = KudosUITests;
+			productName = KudosUITests;
+			productReference = 0000000000000000000A0250 /* KudosUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -237,6 +278,10 @@
 					};
 					0000000000000000000A0100 = {
 						CreatedOnToolsVersion = 27.2;
+					};
+					0000000000000000000A0200 = {
+						CreatedOnToolsVersion = 27.3;
+						TestTargetID = 000000000000000100000000;
 					};
 				};
 			};
@@ -264,6 +309,7 @@
 				000000000000000100000000 /* AO3_App_OpenSource */,
 				000000000000000500000000 /* KudosTests */,
 				0000000000000000000A0100 /* KudosWidgets */,
+				0000000000000000000A0200 /* KudosUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -280,6 +326,11 @@
 			);
 		};
 		0000000000000000000A0140 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		0000000000000000000A0240 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
 			);
@@ -502,6 +553,11 @@
 			files = (
 			);
 		};
+		0000000000000000000A0220 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -515,6 +571,11 @@
 			platformFilter = ios;
 			target = 0000000000000000000A0100 /* KudosWidgets */;
 			targetProxy = 0000000000000000000A0190 /* PBXContainerItemProxy */;
+		};
+		0000000000000000000A0291 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000100000000 /* AO3_App_OpenSource */;
+			targetProxy = 0000000000000000000A0290 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -883,6 +944,44 @@
 			};
 			name = Release;
 		};
+		0000000000000000000A0211 /* Debug configuration for PBXNativeTarget "KudosUITests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cidy02.Kudos.KudosUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = AO3_App_OpenSource;
+			};
+			name = Debug;
+		};
+		0000000000000000000A0212 /* Release configuration for PBXNativeTarget "KudosUITests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cidy02.Kudos.KudosUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = AO3_App_OpenSource;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -915,6 +1014,14 @@
 			buildConfigurations = (
 				0000000000000000000A0111 /* Debug configuration for PBXNativeTarget "KudosWidgets" */,
 				0000000000000000000A0112 /* Release configuration for PBXNativeTarget "KudosWidgets" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		0000000000000000000A0210 /* Build configuration list for PBXNativeTarget "KudosUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0000000000000000000A0211 /* Debug configuration for PBXNativeTarget "KudosUITests" */,
+				0000000000000000000A0212 /* Release configuration for PBXNativeTarget "KudosUITests" */,
 			);
 			defaultConfigurationName = Release;
 		};
