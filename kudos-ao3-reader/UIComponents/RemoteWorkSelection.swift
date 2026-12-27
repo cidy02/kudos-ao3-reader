@@ -187,9 +187,9 @@ struct RevivedWorkBaseline: Equatable {
         }
         if let downloadedAt {
             if work.downloadedAt != downloadedAt { return true }
-        } else if work.downloadedAt != nil, !work.hasEPUB {
-            // `importEPUB` sets `downloadedAt` only alongside `hasEPUB = true`;
-            // a date appearing without an EPUB came from a user edit or sync.
+        } else if work.downloadedAt != nil, !work.hasLocalCopy {
+            // A download sets `downloadedAt` only alongside its copy (an EPUB, or HTML);
+            // a date appearing without one came from a user edit or sync.
             return true
         }
         return false
@@ -309,7 +309,7 @@ final class RemoteWorkSelectionController {
     /// Nil stays nil: `sweepExpired` treats a missing date as not due
     /// (`scheduledAt.map { $0 <= now } ?? false`), so a legacy row is never purged.
     /// A date that is already due is lifted to now + 7 days; a later date is kept.
-    private static func revivedUndoSchedule(_ prior: Date?, now: Date = Date()) -> Date? {
+    static func revivedUndoSchedule(_ prior: Date?, now: Date = Date()) -> Date? {
         guard let prior else { return nil }
         return max(prior, now.addingTimeInterval(7 * 86_400))
     }
@@ -501,20 +501,22 @@ final class RemoteWorkSelectionController {
 
     /// Phone test build: each work's copy from its download menu (EPUB or HTML), as
     /// the library's bulk Download does: anonymous, 2 s apart, stopping when AO3
-    /// pushes back. A record this made that got no copy is removed again.
+    /// pushes back. A record this made that got no copy is removed again, and one from
+    /// Recently Deleted goes back there.
     private func bulkDownloadFromMenus(_ selected: [AO3WorkSummary], in context: ModelContext) async -> String? {
         guard !WorkDownload.isRunningBulkDownloads else {
             return "Downloads are already running. They go one work at a time, so try again when they finish."
         }
         var works: [SavedWork] = []
-        var created: [SavedWork] = []
+        var undos: [(work: SavedWork, undo: DownloadRecordUndo)] = []
         for summary in selected {
-            let isNew = ReadingQueueService.existingWork(for: summary, in: context) == nil
+            var undo = DownloadRecordUndo(existing: ReadingQueueService.existingWork(for: summary, in: context))
             guard let work = try? ReadingQueueService.ensureLocalMetadata(
                 for: summary, importSource: WorkImportSource(origin: origin), origin: origin, in: context
             ) else { continue }
             works.append(work)
-            if isNew { created.append(work) }
+            undo.begin(work, in: context)
+            undos.append((work, undo))
         }
         let alreadyHave = works.filter { WorkReaderPreparation.hasReadableCopy(for: $0) }
         for work in alreadyHave { WorkLifecycle.setSaved(work, true, in: context) }
@@ -522,12 +524,10 @@ final class RemoteWorkSelectionController {
         let outcome = await WorkDownload.downloadCopies(
             toFetch, in: context, queue: nil, marksSaved: true, allowsWork: { _ in true }
         )
-        for work in created where work.modelContext != nil && !WorkReaderPreparation.hasReadableCopy(for: work) {
-            ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context)
-        }
         // Works with no copy at the end, however the others got theirs.
         let missed = toFetch.count(where: { $0.modelContext == nil || !WorkReaderPreparation.hasReadableCopy(for: $0) })
             + (selected.count - works.count)
+        for (work, undo) in undos { undo.undo(work, in: context) }
         if let stop = outcome.stoppedBy, !(stop is CancellationError) {
             return WorkDownload.stoppedNotice(
                 saved: outcome.saved, total: toFetch.count, reason: WorkDownload.runStopReason(stop)

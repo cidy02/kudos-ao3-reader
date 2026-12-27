@@ -95,6 +95,9 @@ struct SubscriptionLibraryFacts: Equatable {
     /// An adult rating from any saved copy of this work: privacy's, kept apart from the
     /// symbols, which describe the copy read last.
     var adultRating: String?
+    /// The library knows only the work's rating here (its copy is on another device, say):
+    /// it covers the row, and says nothing about the reader. Rows take `forRows`.
+    var isPrivacyOnly = false
     var categories: [String]
     var warnings: [String]
     var completion: WorkCompletionStatus
@@ -132,6 +135,9 @@ struct SubscriptionLibraryFacts: Equatable {
         self.fandom = fandom
     }
 
+    /// What a row may say about the reader's copy: nothing when there is none.
+    var forRows: SubscriptionLibraryFacts? { isPrivacyOnly ? nil : self }
+
     /// One saved copy per AO3 work, for `ids` only: the one read most recently, then
     /// a finished one, then one with any reading at all, then a fixed order, so the
     /// pick never depends on fetch order.
@@ -149,12 +155,21 @@ struct SubscriptionLibraryFacts: Equatable {
             if let kept = best[id], !isBetter(work, than: kept) { continue }
             best[id] = work
         }
-        // Progress from the copy read last; privacy from any copy that is adult.
-        return best.reduce(into: [:]) { result, entry in
-            var facts = SubscriptionLibraryFacts(work: entry.value)
-            facts.adultRating = adult[entry.key]
-            result[entry.key] = facts
+        // Progress from the copy read last; privacy from any record that is adult, one
+        // with no copy here included.
+        var result: [Int: SubscriptionLibraryFacts] = [:]
+        for (id, work) in best {
+            var facts = SubscriptionLibraryFacts(work: work)
+            facts.adultRating = adult[id]
+            result[id] = facts
         }
+        for (id, rating) in adult where result[id] == nil {
+            var facts = SubscriptionLibraryFacts(hasStarted: false, readFraction: nil)
+            facts.adultRating = rating
+            facts.isPrivacyOnly = true
+            result[id] = facts
+        }
+        return result
     }
 
     @MainActor private static func isBetter(_ work: SavedWork, than kept: SavedWork) -> Bool {

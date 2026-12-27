@@ -37,9 +37,12 @@ final class DownloadQueue {
     /// accessory too, with its count and Cancel.
     private(set) var bulkRun: (done: Int, total: Int)?
     @ObservationIgnored private var bulkCancel: (() -> Void)?
+    /// How many of the bulk run's works privacy hides now: they leave its count.
+    @ObservationIgnored private var bulkHiddenCount: (() -> Int)?
 
-    func beginBulkRun(total: Int, cancel: @escaping () -> Void) {
+    func beginBulkRun(total: Int, hiddenCount: (() -> Int)? = nil, cancel: @escaping () -> Void) {
         bulkRun = (0, total)
+        bulkHiddenCount = hiddenCount
         bulkCancel = cancel
     }
 
@@ -50,6 +53,7 @@ final class DownloadQueue {
     func endBulkRun() {
         bulkRun = nil
         bulkCancel = nil
+        bulkHiddenCount = nil
     }
 
     var showsAccessory: Bool { isRunning || (bulkRun.map { $0.done < $0.total } ?? false) }
@@ -107,6 +111,8 @@ final class DownloadQueue {
     /// library is fetched through AO3's download menu (EPUB, or HTML), since the EPUB
     /// link alone answers /404.
     @ObservationIgnored private let usesDownloadMenu: Bool
+    /// The menu path's GETs (tests give their own).
+    @ObservationIgnored private let menuRequests: AO3DownloadPlan.Requests
     @ObservationIgnored private let verifyAvailability: AvailabilityVerifier
     @ObservationIgnored private let now: Clock
     @ObservationIgnored private let sleep: Sleeper
@@ -116,6 +122,9 @@ final class DownloadQueue {
     /// The wait for AO3's 429 hold to end, so Cancel can stop it at once instead of
     /// leaving the run (and the accessory) up until the hold ends.
     @ObservationIgnored private var holdTask: Task<Void, Error>?
+    /// Cancel was tapped while the current item was downloading: a 429 on it doesn't put
+    /// it back in line, or the run would come back after the hold.
+    @ObservationIgnored private var cancelledDuringItem = false
 
     init(
         downloadEPUB: EPUBDownload? = nil,
@@ -127,9 +136,11 @@ final class DownloadQueue {
         sleep: @escaping Sleeper = { seconds in
             try await Task.sleep(for: .seconds(seconds))
         },
-        rateLimitHold: RateLimitHold? = nil
+        rateLimitHold: RateLimitHold? = nil,
+        menuRequests: AO3DownloadPlan.Requests? = nil
     ) {
-        self.rateLimitHold = rateLimitHold ?? (downloadEPUB == nil ? .live : .none)
+        self.rateLimitHold = rateLimitHold ?? (downloadEPUB == nil && menuRequests == nil ? .live : .none)
+        self.menuRequests = menuRequests ?? .live
         self.usesDownloadMenu = downloadEPUB == nil && AO3HTMLLibraryGate.isEnabled
         self.downloadEPUB = downloadEPUB ?? { workID, onProgress in
             try await AO3Client.shared.downloadEPUB(workID: workID, onProgress: onProgress)
@@ -200,11 +211,14 @@ final class DownloadQueue {
     func feedback(gate: PrivacyGate, privacyEnabled: Bool) -> Feedback? {
         if let queued = queueFeedback(gate: gate, privacyEnabled: privacyEnabled) { return queued }
         guard let bulkRun, bulkRun.done < bulkRun.total else { return nil }
+        // As the queue's own count does: works hidden since the run started aren't told.
+        let total = bulkRun.total - (bulkHiddenCount?() ?? 0)
+        let done = min(bulkRun.done, total - 1)
         return Feedback(
-            title: "Downloading \(bulkRun.done + 1) of \(bulkRun.total)",
+            title: total > 0 ? "Downloading \(done + 1) of \(total)" : "Downloading",
             subtitle: "Paced for AO3",
-            finishedCount: bulkRun.done,
-            totalCount: bulkRun.total,
+            finishedCount: max(done, 0),
+            totalCount: max(total, 1),
             hasVisibleTransfer: false
         )
     }
@@ -403,6 +417,7 @@ final class DownloadQueue {
         spacingTask = nil
         holdTask?.cancel()
         holdTask = nil
+        cancelledDuringItem = true
     }
 
     /// What an already-existing match means for a queued item — separated from
@@ -451,6 +466,7 @@ final class DownloadQueue {
         // For the end notice: works that failed without stopping the run.
         var savedThisRun = 0
         var failedThisRun = 0
+        var signInFailuresThisRun = 0
         while items.contains(where: { $0.status == .queued }) {
             // A 429 holds every request for a while. Wait it out rather than fail
             // each item that is left. The list can change while waiting (a cancel),
@@ -472,6 +488,7 @@ final class DownloadQueue {
             let startedAt = now()
             lastDownloadStartedAt = startedAt
             transferToken = token
+            cancelledDuringItem = false
             currentPrivacyTarget = .ao3Work(id: id, rating: item.rating ?? "", in: context)
             items[activeIndex].status = .downloading
             items[activeIndex].startedAt = startedAt
@@ -544,48 +561,51 @@ final class DownloadQueue {
                     // Back in line once; the loop waits out the hold before trying
                     // again. A second 429 on the same item fails that item.
                     requeuedAfterHold.insert(id)
-                    items[current].status = .queued
+                    items[current].status = cancelledDuringItem ? .skipped : .queued
                     continue
                 }
-                if let current = self.index(of: id) {
-                    items[current].status = error is CancellationError ? .skipped : .failed
-                }
-                if !(error is CancellationError) { failedThisRun += 1 }
+                // Hidden by the rating its page just showed is a skip, not a failure.
+                let isSkip = error is CancellationError || error is WorkDownloadHiddenError
+                if let current = self.index(of: id) { items[current].status = isSkip ? .skipped : .failed }
+                if isSkip { continue }
+                failedThisRun += 1
+                if WorkDownload.needsSignIn(error) { signInFailuresThisRun += 1 }
                 // The download-menu path stops the run when AO3 pushes back or the phone
                 // is offline, as every run over many works does (DESIGN.md).
                 if case .refused? = error as? AO3DownloadPlan.PlanError {
                     refusalsInARow += 1
-                } else if !(error is CancellationError) {
+                } else {
                     refusalsInARow = 0
                 }
                 let tooManyRefusals = refusalsInARow >= WorkDownload.bulkRefusalsInARowLimit
-                if usesDownloadMenu, !(error is CancellationError),
-                   tooManyRefusals || !WorkDownload.bulkDownloadContinues(after: error) {
-                    // The work that stopped the run, and every work still waiting.
+                if usesDownloadMenu, tooManyRefusals || !WorkDownload.bulkDownloadContinues(after: error) {
+                    // The work that stopped the run, and every work still waiting that
+                    // privacy still shows: a count must not tell how many are hidden.
                     var left = 1
                     for index in items.indices where items[index].status == .queued {
+                        if allowsItem(items[index]) { left += 1 }
                         items[index].status = .skipped
-                        left += 1
                     }
                     let reason = WorkDownload.runStopReason(error)
                     let rest = left == 1 ? "1 work wasn't downloaded." : "\(left) works weren't downloaded."
                     stopNotice = "Downloads stopped. \(rest) \(reason)"
                     break
                 }
-                if !(error is CancellationError) {
-                    let reason = error.localizedDescription
-                    Log.library.error(
-                        "Queue download \(id, privacy: .private(mask: .hash)) failed: \(reason, privacy: .private)"
-                    )
-                }
+                let reason = error.localizedDescription
+                Log.library.error(
+                    "Queue download \(id, privacy: .private(mask: .hash)) failed: \(reason, privacy: .private)"
+                )
             }
         }
         // A run that didn't stop still says which works didn't come (they leave no
         // record behind, so nothing else would show it).
         if usesDownloadMenu, stopNotice == nil, failedThisRun > 0, !Task.isCancelled {
             stopNotice = WorkDownload.failedNotice(saved: savedThisRun, failed: failedThisRun)
-                + " Works for registered users, or with downloads off, can be downloaded one at a time "
-                + "from Work Details."
+            if signInFailuresThisRun == failedThisRun {
+                stopNotice?.append(" " + WorkDownload.registeredWorksHint(
+                    signedIn: AO3AuthWindows.shared.anySignedIn() != nil, count: failedThisRun
+                ))
+            }
         }
         Log.library.info("Download queue finished: \(self.finishedCount) processed, \(self.failedCount) failed")
     }
@@ -606,7 +626,9 @@ final class DownloadQueue {
             work.knownChapterCount = SavedWork.postedChapterCount(from: summary.chapters)
             ReadingQueueService.applyRemoteMetadata(summary, to: work)
         }
-        if let rating = item.rating, !rating.isEmpty { work.rating = rating }
+        if let rating = item.rating, !rating.isEmpty {
+            work.rating = AO3LearnedRatings.shared.current(rating, forWorkID: item.id)
+        }
         work.recordImportSource(item.importSource, at: Date())
         context.insert(work)
         context.saveBestEffort(reason: "Saving a queued work's record failed")
@@ -655,12 +677,12 @@ private extension DownloadQueue {
     func downloadFromMenu(_ existing: SavedWork, for id: Int, in context: ModelContext) async throws {
         // A match in Recently Deleted comes back, as the EPUB import does,
         // rather than getting a second record beside it.
-        let priorDeletion: (Date?, Date?)? = existing.isPendingDeletion
-            ? (existing.deletedAt, existing.permanentDeletionScheduledAt) : nil
-        if priorDeletion != nil { PreservedWorkService.restore(existing, in: context) }
+        var recordUndo = DownloadRecordUndo(existing: existing)
+        if existing.isPendingDeletion { PreservedWorkService.restore(existing, in: context) }
+        recordUndo.begin(existing, in: context)
         do {
             try await WorkReaderPreparation.restoreReadableEPUB(
-                for: existing, in: context, signedIn: false, forReading: false,
+                for: existing, in: context, signedIn: false, forReading: false, requests: menuRequests,
                 allowsWork: { [weak self] work in
                     guard let self, let live = self.index(of: id) else { return false }
                     // Moved out of a keep-offline queue meanwhile: skip it.
@@ -670,12 +692,7 @@ private extension DownloadQueue {
             )
         } catch {
             // Back to Recently Deleted, with its own dates, if no copy came.
-            if let priorDeletion, existing.modelContext != nil, !existing.isPendingDeletion,
-               !WorkReaderPreparation.hasReadableCopy(for: existing) {
-                PreservedWorkService.softDelete(
-                    existing, priorDates: (priorDeletion.0, priorDeletion.1), in: context
-                )
-            }
+            recordUndo.undo(existing, in: context)
             throw error
         }
     }
@@ -684,20 +701,23 @@ private extension DownloadQueue {
     /// menu path, since the EPUB link alone answers /404.
     func downloadNewWorkFromMenu(_ item: Item, source: URL, in context: ModelContext) async throws {
         let id = item.id
+        let recordUndo = DownloadRecordUndo(existing: nil)
         let saved = Self.newRecord(for: item, source: source, in: context)
+        // Its page may show a newer rating than the listing: the accessory asks the record.
+        let listed = AO3WorkSummary.subscription(id: id, title: "", authors: [])
+        currentPrivacyTarget = .work(CanonicalWork(local: saved, remote: item.summary ?? listed))
         do {
             try await WorkReaderPreparation.restoreReadableEPUB(
-                for: saved, in: context, signedIn: false, forReading: false,
+                for: saved, in: context, signedIn: false, forReading: false, requests: menuRequests,
                 allowsWork: { [weak self] _ in
                     guard let self, let live = self.index(of: id) else { return false }
                     return self.allowsItem(self.items[live])
                 }
             )
         } catch {
-            if saved.modelContext != nil {
-                ReadingQueueService.discardUnattachedMetadataIfNeeded(saved, in: context)
-                context.saveBestEffort(reason: "Dropping an empty queued record failed")
-            }
+            // The accessory must not ask a record that is about to go.
+            currentPrivacyTarget = nil
+            recordUndo.undo(saved, in: context)
             throw error
         }
         guard let current = index(of: id), allowsItem(items[current]),

@@ -397,6 +397,18 @@ struct HTMLReaderView: View {
         let atEnd = movingPastEnd || (place.endArmed && isOnLastPart(sections) && fraction >= 0.98)
         guard atEnd else { return }
         place.reachedEnd = true
+        // AO3 has chapters this copy lacks: its end isn't the end of the work.
+        let copyChapters = sections.count(where: \.isChapter)
+        if work.isComplete, !work.isFinished, ReaderChapterEndFacts.isCopyBehind(
+            postedChapters: work.postedChapterCount, epubStoryChapters: copyChapters
+        ) {
+            let missing = work.postedChapterCount - copyChapters
+            toastCenter?.showNotice(
+                "This copy ends here. AO3 has \(missing) more \(missing == 1 ? "chapter" : "chapters")."
+                    + (work.hasUpdate ? " Tap Update in Work Details." : "")
+            )
+            return
+        }
         guard ReaderEndOfWorkFacts.shouldAutoFinish(isComplete: work.isComplete, isFinished: work.isFinished) else {
             // A work in progress stays Reading; a never-seen chapter count is learned.
             if !work.isComplete, work.knownChapterCount == 0, work.postedChapterCount > 0 {
@@ -551,6 +563,10 @@ struct HTMLReaderView: View {
                 for: work, in: context, forReading: false, replacesHTMLCopy: true
             )
         } catch is CancellationError {
+            // Not the reader leaving (this runs on): a sign-out, or the work was removed.
+            if work.modelContext != nil, !work.isPendingDeletion {
+                toastCenter?.showNotice("The download stopped before it finished. Try again.")
+            }
             return
         } catch {
             // AO3's network errors read better through the app's own wording.

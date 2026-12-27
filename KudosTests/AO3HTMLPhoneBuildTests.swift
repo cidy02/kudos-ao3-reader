@@ -59,6 +59,26 @@ struct AO3HTMLPhoneBuildTests {
         #expect(menu == .noDownloads)
     }
 
+    /// With the page's own blocks gone, what a chapter's text copies of them says is
+    /// still nothing: neither its menu nor its rating is read.
+    @Test func blocksInsideTheChapterTextAreNeverReadForThePagesOwn() throws {
+        func withoutOwn(_ block: String, _ plain: String, in name: String) throws -> String {
+            let page = try Self.fixture(name)
+            let own = try #require(page.range(of: block))
+            let copy = try #require(page.range(of: block, options: .backwards))
+            try #require(own != copy)
+            return page.replacingCharacters(in: own, with: plain)
+        }
+        let menuPage = try withoutOwn(
+            "<ul class=\"work navigation actions\">", "<ul>", in: "ao3_download_work_menu_html_only"
+        )
+        #expect(AO3DownloadPlan.readMenu(html: menuPage, workID: 900_000_001) == .notAMenu)
+        let ratingPage = try withoutOwn(
+            "<dl class=\"work meta group\">", "<dl>", in: "ao3_download_metadata_decoy"
+        )
+        #expect(AO3DownloadPlan.readTrustedRating(html: ratingPage).isEmpty)
+    }
+
     @Test func adultInterstitialIsNotAMenu() throws {
         let menu = AO3DownloadPlan.readMenu(
             html: try Self.fixture("ao3_download_adult_interstitial"), workID: 900_000_001
@@ -376,6 +396,8 @@ struct AO3HTMLPhoneBuildTests {
         #expect(chapters.count == 2)
         #expect(chapters.first?.title == "Chapter 1: The First Night")
         #expect(sections.first?.isChapter == false)
+        #expect(sections.last?.isChapter == false)
+        #expect(sections.last?.title == "Afterword")
         let chapterOneText = chapters.first?.blocks.flatMap(\.runs).map(\.text).joined() ?? ""
         #expect(chapterOneText.contains("the lamp hummed"))
         #expect(chapterOneText.contains("The step was still there in the morning."))
@@ -422,8 +444,9 @@ struct AO3HTMLPhoneBuildTests {
 
     private func chapterBlocks(_ inner: String) throws -> [HTMLReaderDocument.Block] {
         let html = """
-        <html><body><div id="chapters" class="userstuff"><h2 class="toc-heading">One</h2>
-        <div class="userstuff">\(inner)</div></div></body></html>
+        <html><body><div id="preface"></div>
+        <div id="chapters" class="userstuff"><h2 class="toc-heading">One</h2>
+        <div class="userstuff">\(inner)</div></div><div id="afterword"></div></body></html>
         """
         let sections = try HTMLReaderDocument.sections(fromHTML: html)
         let chapter = try #require(sections.first { $0.isChapter })
@@ -544,11 +567,20 @@ struct AO3HTMLPhoneBuildTests {
     /// Unrun (no Swift toolchain where it was written). A sitting in the HTML reader
     /// starts from the HTML place's chapter, not the EPUB field the HTML reader never
     /// writes, so Insights counts the chapters it read.
-    @Test func aSittingInTheHTMLReaderStartsAtTheHTMLPlace() {
+    @Test func aSittingInTheHTMLReaderStartsAtTheHTMLPlace() async throws {
         let work = SavedWork(title: "The Lighthouse Almanac", author: "Riley Harbor")
+        work.hasEPUB = false
         work.lastSpineIndex = 7
         // No HTML copy: the EPUB field.
         #expect(ReadingLogService.spineIndex(for: work) == 7)
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        _ = try await AO3HTMLLibraryStore.install(
+            Self.fixtureData("ao3_download_multi_chapter"), updatedAt: 1, for: work
+        )
+        AO3HTMLLibraryStore.setProgress(
+            .init(chapter: 2, fraction: 0.5, readAt: Date(), chapterNumber: 2, chapterCount: 2), forWorkID: work.id
+        )
+        #expect(ReadingLogService.spineIndex(for: work) == 2)
     }
 
     /// Unrun (no Swift toolchain where it was written). An unopened HTML download, which
@@ -559,6 +591,7 @@ struct AO3HTMLPhoneBuildTests {
         work.ao3WorkID = 424_242
         work.rating = "Explicit"
         work.chapters = "6/12"
+        work.hasEPUB = false
         defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
         _ = try await AO3HTMLLibraryStore.install(
             Self.fixtureData("ao3_download_one_chapter"), updatedAt: 1, for: work

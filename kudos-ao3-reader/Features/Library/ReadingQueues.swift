@@ -245,6 +245,8 @@ struct ReadingQueueStorageView: View {
                                         Label("Remove from Reading Queues", systemImage: "minus.circle")
                                     }
                                 }
+                                // Outside the row's actions: a hidden work offers only its reveal.
+                                .workPrivacyBoundary(.work(CanonicalWork(local: work, remote: nil)), asRow: true)
                         }
                     }
                 } header: {

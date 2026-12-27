@@ -741,7 +741,7 @@ struct MediaBrowserView: View {
         parts.append("rev:\(catalog.revision)")
         let changed = library.map(\.lastModifiedAt).max()?.timeIntervalSince1970 ?? 0
         let lastRead = library.compactMap(\.lastReadDate).max()?.timeIntervalSince1970 ?? 0
-        parts.append("lib:\(library.count):\(changed):\(lastRead)")
+        parts.append("lib:\(library.count):\(changed):\(lastRead):\(AO3HTMLLibraryActivity.shared.revision)")
         let lastVisit = fandomVisits.map(\.lastVisitedAt).max()?.timeIntervalSince1970 ?? 0
         parts.append("visits:\(fandomVisits.count):\(lastVisit)")
         parts.append(
@@ -762,7 +762,7 @@ struct MediaBrowserView: View {
                 fandomsDisplay: work.workFandoms,
                 hasBeenRead: work.hasBeenRead,
                 dateAdded: work.dateAdded,
-                lastReadDate: work.lastReadDate,
+                lastReadDate: work.shelfLastReadDate,
                 isOnDevice: work.isDownloaded,
                 isFavorite: work.isFavorite
             )

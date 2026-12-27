@@ -441,7 +441,9 @@ struct AO3MarkedForLaterWorksBrowser: View {
         guard let work = entry.local else { return nil }
         return AO3MarkedForLaterDownloadLine.text(
             hasEPUB: work.isDownloaded,
-            byteLabel: WorkDetailPresentation.fileSizeLabel(forFileAt: work.fileURL)
+            byteLabel: WorkDetailPresentation.fileSizeLabel(
+                forFileAt: WorkDetailPresentation.localCopy(for: work)?.url ?? work.fileURL
+            )
         )
     }
 

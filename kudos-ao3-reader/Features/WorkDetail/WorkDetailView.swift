@@ -63,7 +63,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         self.linkedChapterID = linkedChapterID
         self.isLibraryPane = isLibraryPane
         self.showsToolbarActions = showsToolbarActions
-        if isLibraryPane { _localWork = State(initialValue: work) }
+        if isLibraryPane {
+            _storedLocalWork = State(initialValue: work)
+            _localWorkWasStored = State(initialValue: work.modelContext != nil)
+        }
     }
 
     init(remote: AO3WorkSummary, linkedChapterID: Int? = nil) {
@@ -108,7 +111,17 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     /// The resolved local record: the saved work itself, an existing library match for
     /// a remote summary, or the record created when a remote work is imported on tap.
-    @State var localWork: SavedWork?
+    @State private var storedLocalWork: SavedWork?
+    @State private var localWorkWasStored = false
+    /// The library record on show. Nil once something else dropped it (a series download
+    /// that got no copy for a work opened meanwhile): reading a deleted model is a crash.
+    var localWork: SavedWork? {
+        get { localWorkWasStored && storedLocalWork?.modelContext == nil ? nil : storedLocalWork }
+        nonmutating set {
+            storedLocalWork = newValue
+            localWorkWasStored = newValue?.modelContext != nil
+        }
+    }
     /// Own taps only: opening a favorite, or a sync changing it, plays no haptic.
     @State private var favoriteToggles = 0
     @State private var refreshedRemote: AO3WorkSummary?
@@ -1421,29 +1434,17 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             }
             // Phone test build: save the metadata now, then fetch EPUB or HTML from
             // the work's download menu (the EPUB-only path fails while AO3 has EPUB off).
-            // Only a record this tap made is dropped on failure; one revived from
-            // Recently Deleted is not deleted for good.
-            let existing = remote.flatMap { ReadingQueueService.existingWork(for: $0, in: context) }
-            let isNew = remote != nil && existing == nil
-            // One in Recently Deleted goes back there, with its own dates, if no copy comes.
-            let priorDeletion: (Date?, Date?)? = existing.flatMap {
-                $0.isPendingDeletion ? ($0.deletedAt, $0.permanentDeletionScheduledAt) : nil
-            }
+            // When no copy comes, a record this tap made is dropped, and one it brought
+            // back from Recently Deleted goes back there, unless the reader has kept it.
+            guard let remote else { return }
+            var recordUndo = DownloadRecordUndo(existing: ReadingQueueService.existingWork(for: remote, in: context))
             withLocalWork(requireEPUB: false) { saved in
+                recordUndo.begin(saved, in: context)
+                let started = recordUndo
                 Task {
                     guard !(await performDownload(.download, on: saved)) else { return }
-                    if let priorDeletion, saved.modelContext != nil, !saved.isPendingDeletion,
-                       !WorkReaderPreparation.hasReadableCopy(for: saved) {
-                        PreservedWorkService.softDelete(
-                            saved, priorDates: (priorDeletion.0, priorDeletion.1), in: context
-                        )
-                        return
-                    }
-                    guard isNew else { return }
-                    // The stub made just now for this tap is not saved; don't leave
-                    // it behind when nothing was downloaded.
-                    ReadingQueueService.discardUnattachedMetadataIfNeeded(saved, in: context)
-                    if saved.modelContext == nil, localWork === saved { localWork = nil }
+                    started.undo(saved, in: context)
+                    if saved.modelContext == nil, storedLocalWork === saved { localWork = nil }
                 }
             }
             return

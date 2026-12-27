@@ -304,7 +304,7 @@ struct FollowingListView: View {
         let row = FollowedWorkRow(
             work: work,
             snapshot: snapshots[work.id],
-            library: library,
+            library: library?.forRows,
             state: .stillGoing,
             isUnfollowing: unfollowingID == work.id
         )
@@ -346,7 +346,7 @@ struct FollowingListView: View {
         let row = FollowedWorkRow(
             work: work,
             snapshot: snapshots[work.id],
-            library: library,
+            library: library?.forRows,
             state: isDeleted(work) ? .gone : .finished,
             isUnfollowing: unfollowingID == work.id,
             // shortcut: a deleted work cannot be unfollowed here, because the unsubscribe

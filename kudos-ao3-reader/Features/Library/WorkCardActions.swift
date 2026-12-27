@@ -98,7 +98,10 @@ private struct LocalWorkReaderDestination: View {
     }
 
     var body: some View {
-        Group {
+        // A copy that arrived elsewhere (from Work Details, after this open failed) takes
+        // over the failure page; HTML copies live outside the model, so ask for them.
+        _ = AO3HTMLLibraryActivity.shared.revision
+        return Group {
             if WorkReaderPreparation.hasReadableEPUB(for: work) {
                 BookReaderView(work: work, startsReadAloud: startsReadAloud, remote: remote)
                     .onAppear { onOpen(work) }
@@ -209,6 +212,13 @@ struct RemoteWorkReaderDestination: View {
                         Label("Work Details", systemImage: "info.circle")
                     }
                 }
+                // Back from Work Details, where the work may have been downloaded.
+                .onAppear {
+                    guard mayResolve, let work = existingWork(forSource: summary.workURL, in: context),
+                          !work.isPendingDeletion, WorkReaderPreparation.hasReadableCopy(for: work) else { return }
+                    self.failure = nil
+                    resolved = work
+                }
             } else {
                 // Same themed skeleton a local open / restore shows, so import,
                 // restore, and Readium open hand off without a theme flash.
@@ -238,28 +248,21 @@ struct RemoteWorkReaderDestination: View {
             if AO3HTMLLibraryGate.isEnabled {
                 // Phone test build: make the library record from the listing, then let
                 // the reader destination read AO3's download menu and save EPUB or HTML.
-                let existing = ReadingQueueService.existingWork(for: summary, in: context)
-                let prior: (deletedAt: Date?, scheduledAt: Date?)? = existing.flatMap {
-                    $0.isPendingDeletion ? (deletedAt: $0.deletedAt, scheduledAt: $0.permanentDeletionScheduledAt) : nil
-                }
+                var recordUndo = DownloadRecordUndo(
+                    existing: ReadingQueueService.existingWork(for: summary, in: context)
+                )
                 let work = try ReadingQueueService.ensureLocalMetadata(
                     for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
                 )
+                recordUndo.begin(work, in: context)
                 // A record this open made, or brought back from Recently Deleted, gets its
                 // copy here first, so a failed or abandoned download leaves no record
                 // behind (one from Recently Deleted goes back there with its own dates).
-                if existing == nil || prior != nil, !WorkReaderPreparation.hasReadableCopy(for: work) {
+                if recordUndo.changedLibrary, !WorkReaderPreparation.hasReadableCopy(for: work) {
                     do {
                         try await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context)
                     } catch {
-                        if work.modelContext != nil, !work.isPendingDeletion,
-                           !WorkReaderPreparation.hasReadableCopy(for: work) {
-                            if let prior {
-                                PreservedWorkService.softDelete(work, priorDates: prior, in: context)
-                            } else {
-                                ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context)
-                            }
-                        }
+                        recordUndo.undo(work, in: context)
                         throw error
                     }
                 }
@@ -361,6 +364,7 @@ enum WorkReaderPreparation {
     /// A second tap (Home and Work Details, or a bulk run) waits for the first
     /// instead of sending a second request for the same work.
     @MainActor private static var restoresInFlight: [UUID: [CheckedContinuation<Void, Never>]] = [:]
+    @MainActor static func isFetchingCopy(forWorkID id: UUID) -> Bool { restoresInFlight[id] != nil }
 
     @MainActor
     static func restoreReadableEPUB(
@@ -370,6 +374,7 @@ enum WorkReaderPreparation {
         signedIn: Bool = true,
         forReading: Bool = true,
         replacesHTMLCopy: Bool = false,
+        requests: AO3DownloadPlan.Requests = .live,
         allowsWork: (SavedWork) -> Bool = { _ in true }
     ) async throws {
         guard allowsWork(work) else { throw CancellationError() }
@@ -409,24 +414,14 @@ enum WorkReaderPreparation {
             restoresInFlight[workUUID] = []
             defer { restoresInFlight.removeValue(forKey: workUUID)?.forEach { $0.resume() } }
             // `signedIn: false` (bulk) keeps a run of many works off the account.
-            // DESIGN.md: the rating comes from the page just verified, not the row, so a
-            // work rated up on AO3 is hidden before its copy can open. Written as soon as
-            // the page is read, so a download that then fails still keeps it. A blank
-            // rating is never written: this build has no unverified-rating flag, and
-            // blank would hide less than a known adult rating.
             let ratingBefore = work.rating
             let acquired: AO3DownloadPlan.Acquired
             do {
                 acquired = try await AO3DownloadPlan.acquire(
                     workID: id, auth: signedIn ? AO3AuthWindows.shared.anySignedIn() : nil,
+                    fetchWorkPage: requests.workPage, downloadHTML: requests.html, downloadEPUB: requests.epub,
                     prefersHTML: replacing,
-                    onTrustedRating: { rating in
-                        guard work.modelContext != nil, !work.isPendingDeletion,
-                              !rating.isEmpty, work.rating != rating else { return }
-                        work.rating = rating
-                        work.markModified()
-                        context.saveBestEffort(reason: "Saving a work's rating from AO3 failed")
-                    },
+                    onTrustedRating: { saveTrustedRating($0, for: work, ao3ID: id, in: context) },
                     stillAllowed: { allowsWork(work) }
                 )
             } catch is CancellationError where work.modelContext != nil && !allowsWork(work) {
@@ -493,6 +488,30 @@ enum WorkReaderPreparation {
         try await installRestoredEPUB(temp, for: work, in: context, forReading: forReading)
     }
 
+    /// DESIGN.md: the rating comes from the page just verified, not the row, so a work
+    /// rated up on AO3 is hidden before its copy can open. Written as soon as the page is
+    /// read, so a download that then fails still keeps it, and to every record of the
+    /// work, so a second copy doesn't go on showing it. A blank rating is never written:
+    /// this build has no unverified-rating flag, and blank would hide less than a known
+    /// adult rating.
+    @MainActor
+    private static func saveTrustedRating(
+        _ rating: String, for work: SavedWork, ao3ID id: Int, in context: ModelContext
+    ) {
+        guard !rating.isEmpty else { return }
+        let target: Int? = id
+        let sameWork = FetchDescriptor<SavedWork>(predicate: #Predicate<SavedWork> { $0.ao3WorkID == target })
+        let twins = (try? context.fetch(sameWork)) ?? []
+        var changed = false
+        for record in [work] + twins
+            where record.modelContext != nil && !record.isPendingDeletion && record.rating != rating {
+            record.rating = rating
+            record.markModified()
+            changed = true
+        }
+        if changed { context.saveBestEffort(reason: "Saving a work's rating from AO3 failed") }
+    }
+
     @MainActor
     private static func installRestoredEPUB(
         _ temp: URL, for work: SavedWork, in context: ModelContext, forReading: Bool = true
@@ -539,6 +558,7 @@ enum WorkReaderPreparation {
         for work: SavedWork,
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil,
+        requests: AO3DownloadPlan.Requests = .live,
         onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> Bool {
         guard work.modelContext != nil, work.hasUpdate, hasReadableEPUB(for: work) else { return false }
@@ -551,7 +571,12 @@ enum WorkReaderPreparation {
             // Phone test build: the EPUB link alone answers /404, so read the menu.
             // An HTML-only answer brings the new chapters as an HTML copy, which the
             // reader opens from then on; the EPUB and its highlights stay (owner, Dec 25).
-            switch try await AO3DownloadPlan.acquire(workID: id, auth: AO3AuthWindows.shared.anySignedIn()) {
+            let acquired = try await AO3DownloadPlan.acquire(
+                workID: id, auth: AO3AuthWindows.shared.anySignedIn(),
+                fetchWorkPage: requests.workPage, downloadHTML: requests.html, downloadEPUB: requests.epub,
+                onTrustedRating: { saveTrustedRating($0, for: work, ao3ID: id, in: context) }
+            )
+            switch acquired {
             case let .epub(url): temp = url
             case let .html(data, updatedAt):
                 onProgress?(1)
@@ -1553,9 +1578,14 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
             actionError = nil
             defer { working = false }
 
-            // Phone test build: a record this tap made is dropped again when the action
-            // fails, so a failed Read or Download leaves no stub to sync or back up.
-            var insertedStub: SavedWork?
+            // Phone test build: what this tap did to the library is taken back when the
+            // action fails, so a failed Read or Download leaves no stub to sync or back up,
+            // and a work from Recently Deleted goes back there.
+            var recordUndo: DownloadRecordUndo?
+            var localized: SavedWork?
+            func takeBack() {
+                if let recordUndo, let localized { recordUndo.undo(localized, in: context) }
+            }
             do {
                 let saved: SavedWork
                 // Phone test build: AO3's EPUB downloads are off, so the copy comes from
@@ -1566,24 +1596,26 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                         in: context, allowsWork: allowsAction(on:)
                     )
                 } else {
-                    let isNew = ReadingQueueService.existingWork(for: work, in: context) == nil
+                    var undo = DownloadRecordUndo(
+                        existing: ReadingQueueService.existingWork(for: work, in: context)
+                    )
                     saved = try ReadingQueueService.ensureLocalMetadata(
                         for: work, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
                     )
-                    if isNew { insertedStub = saved }
+                    undo.begin(saved, in: context)
+                    recordUndo = undo
+                    localized = saved
                 }
                 guard privacy.allows(.work(CanonicalWork(local: saved, remote: work))) else {
-                    if let insertedStub {
-                        ReadingQueueService.discardUnattachedMetadataIfNeeded(insertedStub, in: context)
-                    }
+                    takeBack()
                     return
                 }
                 try await action(saved)
             } catch is CancellationError {
-                if let insertedStub { ReadingQueueService.discardUnattachedMetadataIfNeeded(insertedStub, in: context) }
+                takeBack()
                 return
             } catch {
-                if let insertedStub { ReadingQueueService.discardUnattachedMetadataIfNeeded(insertedStub, in: context) }
+                takeBack()
                 actionError = WorkCardActionError.message(for: error)
             }
         }
