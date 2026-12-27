@@ -203,23 +203,30 @@ private struct AuthorAboutSkeleton: View {
     }
 }
 
+/// Covers have no line as wide as "Waiting on AO3…", so it takes their whole place.
+private struct CoverWaitingSlot: ViewModifier {
+    @Environment(\.skeletonWaitingLine) private var line
+
+    func body(content: Content) -> some View {
+        let opacity = line?.opacity ?? 0
+        let fade = line?.fadeDuration.map { Animation.easeOut(duration: $0) }
+        content
+            .animation(fade) { $0.opacity(1 - opacity) }
+            // Around nothing: the covers shimmer themselves.
+            .overlay { SkeletonWaitingSlot { Color.clear } }
+    }
+}
+
 /// The Most Kudos shelf while its page is read.
 struct AuthorPopularShelfSkeleton: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.skeletonWaitingLine) private var line
 
     var body: some View {
-        // The covers have no line as wide as "Waiting on AO3…", so it takes a whole
-        // cover's place, and two at the accessibility sizes.
+        // One cover's place, and two at the accessibility sizes.
         let waiting = dynamicTypeSize.isAccessibilitySize ? 2 : 1
-        let opacity = line?.opacity ?? 0
-        let fade = line?.fadeDuration.map { Animation.easeOut(duration: $0) }
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 12) {
-                covers(waiting)
-                    .animation(fade) { $0.opacity(1 - opacity) }
-                    // Around nothing: the covers shimmer themselves.
-                    .overlay { SkeletonWaitingSlot { Color.clear } }
+                covers(waiting).modifier(CoverWaitingSlot())
                 covers(4 - waiting)
             }
             .padding(.horizontal, SubjectMetrics.accountGutter)
@@ -311,7 +318,11 @@ struct AuthorBookmarkCardsSkeleton: View {
 struct AuthorWorksGridSkeleton: View {
     var body: some View {
         CarouselCardGrid(uniformHeights: true) {
-            ForEach(0..<6, id: \.self) { _ in WorkCoverCardSkeleton() }
+            // The first column's width: the columns grow with the text, the cover does not.
+            WorkCoverCardSkeleton()
+                .frame(maxWidth: .infinity)
+                .modifier(CoverWaitingSlot())
+            ForEach(1..<6, id: \.self) { _ in WorkCoverCardSkeleton() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)

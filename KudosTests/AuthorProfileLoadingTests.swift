@@ -269,6 +269,42 @@ struct AuthorProfileLoadingTests {
         #expect(page.paint.contains { $0.contains("Waiting on") }, "\(page.paint)")
     }
 
+    /// Your own Works as Grid have covers for a skeleton: the line takes the first
+    /// one's place, whole at every text size.
+    @Test(arguments: [DynamicTypeSize.large, .accessibility5])
+    func yourWorksGridShowsItsWait(size: DynamicTypeSize) async throws {
+        let key = WorkListKeys.yourWorksArrangement
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        UserDefaults.standard.set(WorkListArrangement.grid.rawValue, forKey: key)
+
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "Avery_Archive", password: "password")
+        let dashboard = try fixture("ao3_author_dashboard")
+        var isHeld = true
+        defer { isHeld = false }
+        let host = try window(tab: .works, height: 2_600, auth: auth, size: size, loader: { url, _, _ in
+            if url.lastPathComponent == "works" {
+                try await Self.paced { while isHeld { try await Task.sleep(for: .milliseconds(10)) } }
+            }
+            return .init(html: dashboard, isStale: false)
+        })
+        defer { host.close() }
+
+        let waiting = "Loading Works. Waiting on AO3."
+        #expect(try await host.read(until: waiting, attempts: 40).contains(waiting))
+        try await Task.sleep(for: .milliseconds(300))
+        let page = try await host.read(until: "Waiting on AO3…")
+        let isDrawn = page.paint.contains { $0.range(of: "Waiting on A[O0]3", options: .regularExpression) != nil }
+        #expect(isDrawn, "\(page.paint)")
+    }
+
     /// What `AO3Client.pace()` does with the token its request carries.
     private static func paced(_ hold: () async throws -> Void) async throws {
         let token = AO3PacingWaitScope.tokenID
@@ -282,7 +318,8 @@ struct AuthorProfileLoadingTests {
     }
 
     private func window(
-        tab: AO3AuthorProfileTab?, height: CGFloat = 800, hears: @escaping (String) -> Void = { _ in },
+        tab: AO3AuthorProfileTab?, height: CGFloat = 800, auth: AO3AuthService? = nil,
+        size: DynamicTypeSize = .large, hears: @escaping (String) -> Void = { _ in },
         loader: @escaping AO3AuthorProfileModel.PageLoader
     ) throws -> SweepWindow {
         let schema = Schema([SavedWork.self, Tag.self, WorkCollection.self, SavedSearch.self])
@@ -294,12 +331,13 @@ struct AuthorProfileLoadingTests {
             NavigationStack { AuthorProfileView(route: route, initialTab: tab, pageLoader: loader) }
                 .environment(\.loadingHandoffAnnouncer, hears)
                 .environment(AppRouter())
-                .environment(AO3AuthService())
+                .environment(auth ?? AO3AuthService())
                 .environment(ThemeManager())
                 .environment(PrivacyGate())
                 .environment(DownloadQueue())
                 .environment(ActionToastCenter())
                 .modelContainer(container)
+                .dynamicTypeSize(size)
         ), size: CGSize(width: 393, height: height))
     }
     #endif
