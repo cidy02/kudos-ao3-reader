@@ -4,6 +4,11 @@ import SwiftData
 // swiftlint:disable file_length
 /// A question one of the form's rows asks: a value, so the row can be in either of the form's panels.
 private struct WorkEditRowQuestion: ViewModifier {
+    enum Kind { case removeMe, delete }
+
+    /// The panel that holds both rows, to scroll to.
+    static let panelID = "WorkEditRowQuestion.panel"
+
     let isPresented: Binding<Bool>
     let title: String
     let confirmLabel: String
@@ -43,6 +48,8 @@ struct WorkEditView: View {
     @State private var postFixRow: WorkPostRefusal.Field?
     @State private var postFixAfterPreview: WorkPostRefusal.Field.Destination?
     @FocusState private var titleFocused: Bool
+    /// A question to ask once its row is on screen: `showDeleteConfirmation` or `showRemoveMeConfirmation`.
+    @State private var rowQuestion: WorkEditRowQuestion.Kind?
     @State private var showDeleteConfirmation = false
     @State private var showRemoveMeConfirmation = false
     @State private var showingOrphan = false
@@ -79,14 +86,18 @@ struct WorkEditView: View {
     let onChanged: () -> Void
     private let originalRating: String
     private let submitWork: (@MainActor (AO3WorkForm, AO3WorkSubmitAction) async throws -> Void)?
+    /// Tests pass a stub. Nil reads AO3, the same call the form has always made.
+    private let loadDeleteImplications: (@MainActor (Int) async throws -> AO3DeleteImplications)?
 
     init(
         form: AO3WorkForm,
         submitWork: (@MainActor (AO3WorkForm, AO3WorkSubmitAction) async throws -> Void)? = nil,
-        onChanged: @escaping () -> Void = {}
+        onChanged: @escaping () -> Void = {},
+        loadDeleteImplications: (@MainActor (Int) async throws -> AO3DeleteImplications)? = nil
     ) {
         self.onChanged = onChanged
         self.submitWork = submitWork
+        self.loadDeleteImplications = loadDeleteImplications
         self.originalRating = form.ratingOptions.first { $0.value == form.rating }?.title ?? form.rating
         self._form = State(initialValue: form)
         self._loadedChapter = State(initialValue: form.chapter)
@@ -111,6 +122,17 @@ struct WorkEditView: View {
                 scroll.scrollTo(field, anchor: .center)
                 if field == .title { titleFocused = true }
                 postFixRow = nil
+            }
+            // The list lets go of a row that is scrolled away, and its question would never open.
+            .onChange(of: rowQuestion) { _, question in
+                guard let question else { return }
+                rowQuestion = nil
+                guard privacy.allows(privacyTarget) else { return }
+                scroll.scrollTo(WorkEditRowQuestion.panelID)
+                switch question {
+                case .removeMe: showRemoveMeConfirmation = true
+                case .delete: showDeleteConfirmation = true
+                }
             }
         }
         // Form rows at their own 11–12pt padding; the List's minimum row
@@ -222,6 +244,7 @@ struct WorkEditView: View {
     }
 
     private func clearWorkConfirmations() {
+        rowQuestion = nil
         showDeleteConfirmation = false
         showRemoveMeConfirmation = false
         showPostConfirmation = false
@@ -828,7 +851,7 @@ struct WorkEditView: View {
                     value: "",
                     isDestructive: true
                 ) {
-                    showRemoveMeConfirmation = true
+                    rowQuestion = .removeMe
                 }
                 .modifier(removeMeQuestion)
                 SubjectRowSeparator()
@@ -1039,14 +1062,14 @@ private extension WorkEditView {
             // the toolbar keeps only Save, as the board draws it.
             if !form.isPosted {
                 Section {
-                    postPanel.pageBodyRow(top: 14, gutter: gutter)
+                    postPanel.pageBodyRow(top: 14, gutter: gutter).id(WorkEditRowQuestion.panelID)
                     if form.workID != nil {
                         footnote("AO3 deletes an unposted draft 30 days after it is created.")
                     }
                 }
             } else if form.workID != nil {
                 Section {
-                    deletePanel.pageBodyRow(top: 14, gutter: gutter)
+                    deletePanel.pageBodyRow(top: 14, gutter: gutter).id(WorkEditRowQuestion.panelID)
                 }
             }
         }
@@ -1297,7 +1320,7 @@ extension WorkEditView {
             if form.workID != nil, form.canRemoveMe {
                 SubjectRowSeparator()
                 postPanelRow("Remove Me as Co-Creator", icon: "person.badge.minus", color: .red) {
-                    showRemoveMeConfirmation = true
+                    rowQuestion = .removeMe
                 }
                 .modifier(removeMeQuestion)
             }
@@ -1629,8 +1652,16 @@ extension WorkEditView {
             guard let workID = form.workID else { return }
             isCheckingDelete = true
             do {
-                deleteImplications = try await auth.loadDeleteImplications(workID: workID)
-                showDeleteConfirmation = true
+                let implications = if let loadDeleteImplications {
+                    try await loadDeleteImplications(workID)
+                } else {
+                    try await auth.loadDeleteImplications(workID: workID)
+                }
+                // The caution names the work, and the app may have locked since the tap.
+                if privacy.allows(privacyTarget) {
+                    deleteImplications = implications
+                    rowQuestion = .delete
+                }
             } catch {
                 errorMessage = UserFacingError.message(for: error)
             }

@@ -45,7 +45,6 @@ struct PillGlideTests {
     /// Both ways past the middle pill: the highlight shows over its resting fill, never over its label.
     @Test(arguments: [(0, 2), (2, 0)])
     func theSlidePassesBetweenTheMiddlePillsFillAndLabel(_ from: Int, _ to: Int) async throws {
-        try #require(!UIAccessibility.isReduceMotionEnabled)
         let stage = try Stage(selection: from)
         defer { stage.close() }
         try await Task.sleep(for: .milliseconds(300))
@@ -73,22 +72,75 @@ struct PillGlideTests {
         #expect(gapCrossings >= 1, "The highlight never showed between two pills")
     }
 
+    /// A pill narrower than the selected one masks only its own bounds, so the highlight still
+    /// shows in the gaps on either side of it.
+    @Test func theSlideShowsInTheGapsBesideANarrowerPill() async throws {
+        let stage = try Stage(selection: 0, widths: [100, 40, 100])
+        defer { stage.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        var gapCrossings = 0
+        var end = 2
+        // A busy machine can miss the few frames in the middle, so slide until some were seen.
+        for _ in 0..<40 where gapCrossings < 2 {
+            stage.model.selection = end
+            let deadline = ContinuousClock.now + .milliseconds(600)
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(4))
+                let frame = try stage.frame()
+                #expect(frame.label(1) == .label, "The highlight covered the narrow pill's label")
+                if frame.gapAfter(0) == .highlight || frame.gapAfter(1) == .highlight { gapCrossings += 1 }
+            }
+            #expect(try stage.frame().fill(end) == .highlight)
+            end = 2 - end
+        }
+        #expect(gapCrossings >= 2, "The highlight never showed beside the narrow pill")
+    }
+
+    /// Reduce Motion: the first frame that changes has the new pill filled and the old one at rest,
+    /// and nothing is ever drawn on the way.
+    @Test(arguments: [(0, 2), (2, 0)])
+    func reduceMotionSelectsTheNewPillAtOnce(_ from: Int, _ to: Int) async throws {
+        let stage = try Stage(selection: from, reduceMotion: true)
+        defer { stage.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try #require(stage.frame().fill(from) == .highlight)
+        var (start, end) = (from, to)
+        for _ in 0..<6 {
+            stage.model.selection = end
+            let deadline = ContinuousClock.now + .milliseconds(400)
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(4))
+                let frame = try stage.frame()
+                let fills = [frame.fill(start), frame.fill(1), frame.fill(end)]
+                #expect(
+                    fills == [.highlight, .resting, .resting] || fills == [.resting, .resting, .highlight],
+                    "The highlight was between two pills"
+                )
+                #expect([frame.gapAfter(0), frame.gapAfter(1)] == [.page, .page])
+            }
+            #expect(try stage.frame().fill(end) == .highlight)
+            swap(&start, &end)
+        }
+    }
+
     @Observable
     final class Model {
         var selection: Int?
         init(selection: Int?) { self.selection = selection }
     }
 
-    /// Three 60×40 pills, 10 apart, with an opaque resting fill; the label is a 10-point block.
+    /// Three pills 40 high (60 wide unless given), 10 apart, with an opaque resting fill; the label
+    /// is a 10-point block.
     private struct Pills: View {
         let model: Model
+        let widths: [CGFloat]
 
         var body: some View {
             HStack(spacing: 10) {
                 ForEach(0..<3, id: \.self) { index in
                     Button { model.selection = index } label: {
                         Color.black.frame(width: 10, height: 10)
-                            .frame(width: 60, height: 40)
+                            .frame(width: widths[index], height: 40)
                             .pillGlideSelection(isSelected: model.selection == index) {
                                 Rectangle().fill(Color.red)
                             }
@@ -109,9 +161,11 @@ struct PillGlideTests {
     private struct Frame {
         let image: CGImage
         let bytes: [UInt8]
+        let widths: [Int]
 
-        init(_ image: CGImage) throws {
+        init(_ image: CGImage, widths: [Int]) throws {
             self.image = image
+            self.widths = widths
             var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
             let context = try #require(CGContext(
                 data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
@@ -122,10 +176,12 @@ struct PillGlideTests {
             self.bytes = bytes
         }
 
-        func label(_ pill: Int) -> Ink { ink(x: pill * 70 + 30) }
+        func label(_ pill: Int) -> Ink { ink(x: origin(pill) + widths[pill] / 2) }
         /// Just beside the label, in the pill's middle.
-        func fill(_ pill: Int) -> Ink { ink(x: pill * 70 + 18) }
-        func gapAfter(_ pill: Int) -> Ink { ink(x: pill * 70 + 65) }
+        func fill(_ pill: Int) -> Ink { ink(x: origin(pill) + widths[pill] / 2 - 12) }
+        func gapAfter(_ pill: Int) -> Ink { ink(x: origin(pill) + widths[pill] + 5) }
+
+        private func origin(_ pill: Int) -> Int { widths.prefix(pill).reduce(0, +) + pill * 10 }
 
         private func ink(x: Int) -> Ink {
             let index = (20 * image.width + x) * 4
@@ -141,13 +197,18 @@ struct PillGlideTests {
     private final class Stage {
         let model: Model
         private let window: UIWindow
+        private let widths: [Int]
 
-        init(selection: Int?) throws {
+        init(selection: Int?, widths: [Int] = [60, 60, 60], reduceMotion: Bool = false) throws {
             model = Model(selection: selection)
+            self.widths = widths
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             window = UIWindow(windowScene: scene)
-            window.frame = CGRect(x: 0, y: 0, width: 220, height: 60)
-            window.rootViewController = UIHostingController(rootView: Pills(model: model))
+            window.frame = CGRect(x: 0, y: 0, width: widths.reduce(0, +) + 40, height: 60)
+            window.rootViewController = UIHostingController(
+                rootView: Pills(model: model, widths: widths.map { CGFloat($0) })
+                    .environment(\.motionReduceMotionOverride, reduceMotion)
+            )
             window.isHidden = false
             window.layoutIfNeeded()
         }
@@ -164,7 +225,7 @@ struct PillGlideTests {
             let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
                 window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
             }
-            return try Frame(#require(image.cgImage))
+            return try Frame(#require(image.cgImage), widths: widths)
         }
     }
     #endif

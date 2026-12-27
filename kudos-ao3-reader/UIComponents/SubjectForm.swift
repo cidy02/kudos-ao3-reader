@@ -482,11 +482,14 @@ private struct PillGlideSelection<Fill: View>: ViewModifier {
                         }
                         .clipped()
                         .modifier(PillGlideVisibility(slide: slide, isShown: { $0 }))
+                    // The pill's own bounds. Not the ZStack's: its first child takes the selected
+                    // pill's size, which beside a narrower pill would mask the gaps around it.
+                    Color.clear
+                        .anchorPreference(key: PillGlidePills.self, value: .bounds) {
+                            PillGlidePills.Value(bounds: [$0], fill: isSelected ? AnyView(fill) : nil)
+                        }
                 }
                 .preference(key: PillGlideSelectedPill.self, value: isSelected ? pill : nil)
-                .anchorPreference(key: PillGlidePills.self, value: .bounds) {
-                    PillGlidePills.Value(bounds: [$0], fill: isSelected ? AnyView(fill) : nil)
-                }
             } else if isSelected {
                 fill
             }
