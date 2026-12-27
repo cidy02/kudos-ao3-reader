@@ -1374,6 +1374,25 @@ show only a heading; the region cap could be lower; a 429 on a download already 
 when Cancel is tapped puts it back in line; the hold's "Until" time isn't refreshed when
 the hold grows.
 
+## Rounds 38 and 39 (2026-12-27)
+
+Attack rounds: fresh agents told to break the feature, not confirm it.
+
+| Round | Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- |
+| 38 | Damaged files, lost text, accounts, cut-off downloads, full disk | 0 | 1 | 8 |
+| 39 | Compile check of 38's fix | 0 | 1 | 5 |
+| 39 | Privacy, backups and sync, the copy menu, counts | 0 | 1 | 9 |
+
+Fixed in fa28808 and 9002699: a damaged copy left the reader stuck and told them to delete the
+work (now an empty file counts as no copy and the reader offers Download Again, keeping the
+place); Download Again could outlive the reader and start a reading session nobody ended;
+Reading Insights counted every HTML sitting as one chapter; an unreadable chosen HTML copy
+made Read download again on every tap instead of opening the EPUB.
+
+The first GitHub run (9ee50a9) built the branch and ran 5,150 tests: 20 failed, though the run
+showed green (fixed in 381e354). A rerun compares the branch with its base.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
