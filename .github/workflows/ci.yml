@@ -3,7 +3,7 @@ name: CI
 # Everything a change to Kudos has to get past, on every push and pull request. docs/CI.md explains each job, how to
 # add a check, and what is left for the owner to decide.
 #
-# - Nothing here contacts AO3: its names point at the runner itself (Scripts/ci/block-ao3.sh).
+# - Nothing here contacts AO3: on every runner its names point at the runner itself (Scripts/ci/block-ao3.sh).
 # - Jobs can read the repository and nothing else, hold no secrets, and use only actions pinned to a commit.
 # - "CI passed" is the one result to look at. It fails when any job failed, was skipped without the plan saying so,
 #   or left a test unaccounted for (Scripts/ci/gate.py, Scripts/ci/results.py).
@@ -26,6 +26,9 @@ defaults:
   run:
     shell: bash
 
+env:
+  TOOLS: ${{ github.workspace }}/.build/ci-tools
+
 jobs:
   plan:
     name: What this change needs
@@ -37,6 +40,7 @@ jobs:
     outputs:
       mac: ${{ steps.plan.outputs.mac }}
       android: ${{ steps.plan.outputs.android }}
+      release: ${{ steps.plan.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,6 +51,138 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 Scripts/ci/plan.py
+
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # secrets are looked for in every commit
+          persist-credentials: false
+      - run: Scripts/ci/block-ao3.sh
+      - run: Scripts/ci/tools.sh "$TOOLS" swiftlint actionlint zizmor gitleaks shellcheck
+      - name: The CI's own scripts
+        if: success() || failure()
+        run: |
+          python3 -m unittest discover -s Scripts/ci/tests
+          cd Scripts/ci/fake-ao3 && python3 -m unittest test_fake_ao3
+      - name: Repeat mistakes (Scripts/checks)
+        if: success() || failure()
+        run: |
+          Scripts/checks/run.sh --self-test
+          Scripts/checks/run.sh
+      - name: Invariants
+        if: success() || failure()
+        run: |
+          Scripts/check-invariants.sh
+          Scripts/pre-push.sh
+          Scripts/test-binding-drift.sh
+          Scripts/check-otwarchive-drift.sh --self-test
+      - name: The Mac app's entitlements
+        if: success() || failure()
+        run: Scripts/check-macos-release-entitlements.sh
+      # The baseline holds what was there on 2026-12-02; only a new error fails. When a long file shrinks but stays
+      # too long, its message changes: write the baseline anew in the same commit and say so.
+      - name: SwiftLint
+        if: success() || failure()
+        run: '"$TOOLS/swiftlint" lint kudos-ao3-reader --baseline .swiftlint-baseline.json --reporter github-actions-logging'
+      - name: Scripts and workflows
+        if: success() || failure()
+        run: |
+          git ls-files -z '*.sh' 'Scripts/checks/*/check' | xargs -0 grep -lZE '^#!.*[/ ](sh|bash)$' \
+            | xargs -0 "$TOOLS/shellcheck" --severity=error
+          "$TOOLS/shellcheck" --severity=warning Scripts/ci/*.sh Scripts/ci/upgrade/*.sh Scripts/checks/run.sh
+          "$TOOLS/actionlint" -shellcheck "$TOOLS/shellcheck"
+          "$TOOLS/zizmor" --offline --min-severity=low .github
+      - name: Committed secrets
+        if: success() || failure()
+        run: |
+          # First the proof that it still finds one: a made-up GitHub token.
+          mkdir -p "$RUNNER_TEMP/planted"
+          printf 'token = "ghp_%s"\n' "$(head -c 200 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 36)" > "$RUNNER_TEMP/planted/a.txt"
+          if "$TOOLS/gitleaks" dir "$RUNNER_TEMP/planted" --config .gitleaks.toml --no-banner --redact 2> /dev/null; then
+            echo "::error::gitleaks no longer finds a planted token"; exit 1
+          fi
+          "$TOOLS/gitleaks" dir . --config .gitleaks.toml --no-banner --redact --verbose
+          "$TOOLS/gitleaks" git . --config .gitleaks.toml --no-banner --redact --verbose
+
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      advisories: ${{ steps.advisories.outputs.advisories }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: Scripts/ci/block-ao3.sh
+      - run: |
+          Scripts/ci/tools.sh "$TOOLS" cargo-deny osv-scanner
+          echo "$TOOLS" >> "$GITHUB_PATH"
+      # Swift and npm packages: Scripts/checks/dependency-licences.
+      - name: Licences and origins of the mail core's crates
+        run: cd kudos-mail-core && cargo deny --locked check licenses bans sources
+      - name: Known vulnerabilities
+        id: advisories
+        run: Scripts/ci/advisories.sh
+
+  mail-core:
+    name: Mail core
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: kudos-mail-core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ../Scripts/ci/block-ao3.sh
+      - id: rust
+        run: |
+          rustc --version
+          echo "version=$(rustc --version | tr -c 'A-Za-z0-9.\n' -)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            kudos-mail-core/target
+          key: ci-mail-core-${{ steps.rust.outputs.version }}-${{ hashFiles('kudos-mail-core/Cargo.lock') }}
+      - run: cargo clippy --locked --workspace
+      - run: cargo test --locked --workspace
+
+  editor-core:
+    name: Editor core
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: editor-core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ../Scripts/ci/block-ao3.sh
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      # No package gets to run a script of its own.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - name: The editor in the app is this one
+        run: |
+          npm run bundle
+          git diff --exit-code -- .. || {
+            echo "::error::kudos-ao3-reader/Resources/EditorCore isn't what editor-core builds. Run npm run bundle and commit it."
+            exit 1
+          }
 
   build:
     name: Build for iPhone
@@ -66,12 +202,55 @@ jobs:
           name: products
           path: out/products.tar.zst
           compression-level: 0
+          overwrite: true
           retention-days: 1
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-log
           path: out/build.log
+          retention-days: 7
+
+  test:
+    name: Tests (${{ matrix.share }})
+    needs: [plan, build]
+    if: needs.plan.outputs.mac == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        share: ['1', 'rest']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mac-setup
+        with:
+          prerequisites: 'false'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: products
+          path: in
+      - name: Run the tests
+        env:
+          SHARE: ${{ matrix.share }}
+        run: Scripts/ci/run-tests.sh in/products.tar.zst out "$SHARE"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-${{ matrix.share }}
+          path: out/results-*.json
+          overwrite: true # when the job is run again
+          retention-days: 30
+      # The whole record (screens, logs, crash reports) only when something went wrong: it is large.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-${{ matrix.share }}
+          path: |
+            out/*.xcresult
+            out/*.log
           retention-days: 7
 
   integration:
@@ -96,6 +275,131 @@ jobs:
       - if: failure()
         name: LAB only
         run: |
-          grep -vE "^(t = |    t = )" out/test-integration.log | tail -150 || true
-          tail -400 out/test-screen.log || true
-          tail -60 out/fake-ao3.log || true
+          grep -E "error:|failed|Fatal|issue" out/test-integration.log | cut -c1-600 | sort -u | head -80 || true
+          tail -260 out/test-screen.log | cut -c1-400 || true
+          tail -40 out/fake-ao3.log || true
+      - name: The app after an update from an older version
+        if: success() || failure()
+        run: Scripts/ci/upgrade/launch-on-older-library.sh in/products.tar.zst
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-integration
+          path: out/results-*.json
+          overwrite: true # when the job is run again
+          retention-days: 30
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-integration
+          path: |
+            out/*.xcresult
+            out/*.log
+            out/fake-ao3-requests.txt
+          retention-days: 7
+
+  mac-app:
+    name: Build for Mac
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mac-setup
+      - name: Build the Mac app as it is released, and look at what it may do
+        run: Scripts/ci/build-mac-app.sh out
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-build-log
+          path: out/*.log
+          retention-days: 7
+
+  android:
+    name: Android
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ../Scripts/ci/block-ao3.sh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ci-gradle-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/**') }}
+      - run: sh Scripts/fetch-sherpa-onnx.sh
+      - run: sh Scripts/check-invariants.sh
+      - name: Build, unit tests and lint
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew build --continue --console=plain --no-daemon
+
+  passed:
+    name: CI passed
+    needs: [plan, checks, dependencies, mail-core, editor-core, build, test, integration, mac-app, android]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: needs.plan.outputs.mac != 'false'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: results-*
+          path: results
+      - name: Every test is accounted for
+        if: needs.plan.outputs.mac != 'false'
+        run: |
+          python3 Scripts/ci/results.py verify --reports results --jobs 1 rest integration screen \
+            --commit "$(git rev-parse HEAD)" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Every job that had to run did, and succeeded
+        if: always()
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 Scripts/ci/gate.py
+
+  deliver:
+    name: Installable build
+    needs: [plan, dependencies, passed]
+    if: github.event_name == 'push' && needs.plan.outputs.release == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: No known vulnerability in what it's built from
+        env:
+          ADVISORIES: ${{ needs.dependencies.outputs.advisories }}
+        run: |
+          if [ "$ADVISORIES" != none ]; then
+            echo "::error::Known vulnerabilities: ${ADVISORIES:-not checked}. See the job Dependencies and docs/CI.md."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the build number is the number of commits
+          persist-credentials: false
+      # Everything from its pinned source: what is handed out doesn't pass through a cache.
+      - uses: ./.github/actions/mac-setup
+        with:
+          cache: 'false'
+      - run: Scripts/ci/deliver.sh out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Kudos-${{ github.sha }}
+          path: |
+            out/*.ipa
+            out/build.json
+            out/SHA256SUMS
+          compression-level: 0
+          retention-days: 90
