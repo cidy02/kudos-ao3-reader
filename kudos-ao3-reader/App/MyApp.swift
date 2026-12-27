@@ -43,17 +43,24 @@ enum LaunchIncomingURL {
         LibraryStoreOpener.open(storeURL: storeURL, inMemory: inMemory)
     }
 
-    /// The one open of the real library. A second caller, first launch or retry,
-    /// waits for it. A `storeURL` is a test file and does not join this.
-    @MainActor private static var generation: Task<LibraryStoreOpenOutcome, Never>?
+    /// The one open of the real library. `done` is set on the main thread when
+    /// `task` finishes. A caller joins a task that is still running. A retry
+    /// starts the next one only when the last one has finished, and the second
+    /// retry joins that. A `storeURL` is a test file and does not join this.
+    @MainActor private struct Flight {
+        var id: UUID
+        var task: Task<LibraryStoreOpenOutcome, Never>
+        var done = false
+    }
+
+    @MainActor private static var flight: Flight?
 
     /// Placeholder until the launch open finishes. `.container` is nil.
     @MainActor private static var libraryLaunch: LibraryStoreOpenOutcome = .notOpened
 
     /// The real library, off the main thread. `open` defaults to `openLaunchStore`.
-    /// `retrying` starts another open only after the one already running finishes,
-    /// and two retries share that next open. A caller that is not retrying joins
-    /// the open already started, including one that has already finished.
+    /// `retrying` shares an open that is still running, and starts the next one
+    /// only after that has finished. Two retries share that next open.
     @MainActor static func loadLaunchStore(
         storeURL: URL? = nil,
         inMemory: Bool = false,
@@ -66,15 +73,8 @@ enum LaunchIncomingURL {
         if storeURL != nil || inMemory {
             return await Task.detached { opener() }.value
         }
-        if let current = generation {
-            if !retrying { return await current.value }
-            _ = await current.value
-            if generation == current {
-                return await start(opener, publish: open == nil)
-            }
-            // The other window already started this retry. Joining it is the one open.
-            if let next = generation { return await next.value }
-            return await loadLaunchStore(retrying: true, open: open)
+        if let flight, !retrying || !flight.done {
+            return await flight.task.value
         }
         return await start(opener, publish: open == nil)
     }
@@ -88,23 +88,35 @@ enum LaunchIncomingURL {
         _ open: @escaping @Sendable () -> LibraryStoreOpenOutcome,
         publish: Bool
     ) async -> LibraryStoreOpenOutcome {
+        let id = UUID()
         let task = Task.detached { open() }
-        generation = task
+        flight = Flight(id: id, task: task)
         let outcome = await task.value
-        if publish, generation == task { libraryLaunch = outcome }
+        if var current = flight, current.id == id {
+            current.done = true
+            flight = current
+            if publish { libraryLaunch = outcome }
+        }
         return outcome
     }
 
     /// Starts the one open. A test process does not: its own files must not join
     /// the library on this Mac, and `XCTestConfigurationFilePath` is set only then.
     @MainActor private static func startLaunch() {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
-        guard generation == nil else { return }
+        let testing = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+        guard !testing else { return }
+        guard flight == nil else { return }
+        let id = UUID()
         let task = Task.detached { openLaunchStore() }
-        generation = task
+        flight = Flight(id: id, task: task)
         Task { @MainActor in
             let outcome = await task.value
-            if Self.generation == task { Self.libraryLaunch = outcome }
+            if var current = Self.flight, current.id == id {
+                current.done = true
+                Self.flight = current
+                Self.libraryLaunch = outcome
+            }
         }
     }
 
@@ -118,9 +130,10 @@ enum LaunchIncomingURL {
 
     private func finishOpening() async {
         let retrying = launch != nil
+        let previous = Self.libraryLaunch
         let outcome = await Self.loadLaunchStore(retrying: retrying) {
             if retrying {
-                return Self.libraryLaunch.retried { Self.openLaunchStore() }
+                return previous.retried { Self.openLaunchStore() }
             }
             return Self.openLaunchStore()
         }

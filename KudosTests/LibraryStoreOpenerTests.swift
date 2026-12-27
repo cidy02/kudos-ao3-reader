@@ -1,6 +1,7 @@
 import CoreData
 import CryptoKit
 import Foundation
+import os
 import SQLite3
 import SwiftData
 import SwiftUI
@@ -120,7 +121,7 @@ struct LibraryStoreOpenerTests {
         switch outcome {
         case .newerVersion:
             break
-        case .opened, .notOpened:
+        case .opened, .notOpened, .outOfSpace, .cannotMoveSavedSearch:
             Issue.record("opened a newer store that still had a WAL frame")
         }
     }
@@ -135,7 +136,7 @@ struct LibraryStoreOpenerTests {
         try writeOlderAttributeStore(at: storeURL)
         try leaveUncheckpointedFrame(at: storeURL)
         switch MyApp.openLaunchStore(storeURL: storeURL) {
-        case .newerVersion, .notOpened:
+        case .newerVersion, .notOpened, .outOfSpace, .cannotMoveSavedSearch:
             Issue.record("refused an older store because it had a WAL frame")
         case .opened(let container):
             let context = ModelContext(container)
@@ -152,7 +153,7 @@ struct LibraryStoreOpenerTests {
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeCurrentStore(at: storeURL)
         switch MyApp.openLaunchStore(storeURL: storeURL) {
-        case .newerVersion, .notOpened:
+        case .newerVersion, .notOpened, .outOfSpace, .cannotMoveSavedSearch:
             Issue.record("refused a store this schema just wrote")
         case .opened(let container):
             let titles = try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).map(\.title)
@@ -167,7 +168,7 @@ struct LibraryStoreOpenerTests {
         try writeOlderAttributeStore(at: storeURL)
         try expectIncompatible(storeURL)
         switch MyApp.openLaunchStore(storeURL: storeURL) {
-        case .newerVersion, .notOpened:
+        case .newerVersion, .notOpened, .outOfSpace, .cannotMoveSavedSearch:
             Issue.record("refused a store whose ReadingSession lacks a later attribute")
         case .opened(let container):
             let context = ModelContext(container)
@@ -185,7 +186,7 @@ struct LibraryStoreOpenerTests {
         try writeStoreMissingSeries(at: storeURL)
         try expectIncompatible(storeURL)
         switch MyApp.openLaunchStore(storeURL: storeURL) {
-        case .newerVersion, .notOpened:
+        case .newerVersion, .notOpened, .outOfSpace, .cannotMoveSavedSearch:
             Issue.record("refused a store that only lacks an entity this schema adds")
         case .opened(let container):
             let titles = try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).map(\.title)
@@ -573,16 +574,14 @@ extension LibraryStoreOpenerTests {
             filters.language = .french
             $0.insert(LanguageEnumStoreSchema.SavedSearch(name: "Mine", filters: filters))
         }
-        try expectNotOpenedUnchanged(enumURL, in: directory)
-        try expectNotOpened(.savedSearch)
+        try expectClosed(.cannotMoveSavedSearch, try expectNotOpenedUnchanged(enumURL, in: directory))
         let titleURL = directory.appendingPathComponent("TitleOnly.store")
         try writeFixture(types: [LanguageTitleOnlyStoreSchema.SavedSearch.self], at: titleURL) {
             var filters = LanguageTitleOnlyStoreSchema.Filters()
             filters.query = "slow burn"
             $0.insert(LanguageTitleOnlyStoreSchema.SavedSearch(name: "Mine", filters: filters))
         }
-        try expectNotOpenedUnchanged(titleURL, in: directory)
-        try expectNotOpened(.savedSearch)
+        try expectClosed(.cannotMoveSavedSearch, try expectNotOpenedUnchanged(titleURL, in: directory))
     }
 
     /// `true` is 67850e414, whose encoder left the language title NULL.
@@ -756,8 +755,9 @@ extension LibraryStoreOpenerTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeOlderAttributeStore(at: storeURL)
-        try expectNotOpenedUnchanged(storeURL, in: directory, copyStore: fullDisk)
-        try expectNotOpened(.storageFull)
+        try expectClosed(
+            .outOfSpace, try expectNotOpenedUnchanged(storeURL, in: directory, copyStore: fullDisk)
+        )
         let context = try ModelContext(openedContainer(storeURL))
         #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["Kept"])
         #expect(try context.fetch(FetchDescriptor<ReadingSession>()).map(\.durationSeconds) == [600])
@@ -768,8 +768,7 @@ extension LibraryStoreOpenerTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         try Data(repeating: 7, count: 8192).write(to: storeURL)
-        try expectNotOpenedUnchanged(storeURL, in: directory)
-        try expectNotOpened(.unavailable)
+        try expectClosed(.notOpened, try expectNotOpenedUnchanged(storeURL, in: directory))
     }
 
     /// No library exists and none can be made: the folder's path is a file.
@@ -868,17 +867,57 @@ extension LibraryStoreOpenerTests {
         try expectNotOpenedUnchanged(url, in: directory)
     }
 
-    /// What launch calls (`MyApp.loadLaunchStore`). On the main thread this fails.
+    /// What launch calls (`MyApp.loadLaunchStore`). The closure is today's open.
+    /// On the main thread this fails.
     @Test func launchCheckLeavesTheMainThread() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
-        let outcome = await MyApp.loadLaunchStore(storeURL: storeURL)
+        let onMain = OSAllocatedUnfairLock(initialState: true)
+        let outcome = await MyApp.loadLaunchStore(storeURL: storeURL) {
+            onMain.withLock { $0 = Thread.isMainThread }
+            return MyApp.openLaunchStore(storeURL: storeURL)
+        }
         guard case .opened = outcome else {
             Issue.record("the launch check did not open a new library")
             return
         }
-        #expect(!LibraryStoreOpener.openRanOnMainThread)
+        #expect(!onMain.withLock { $0 })
+    }
+
+    /// Two windows, and two Try Again presses, share the open that is running.
+    @Test func oneOpenServesTheFirstLaunchAndTheRetry() async {
+        let opens = OSAllocatedUnfairLock(initialState: 0)
+        let release = OSAllocatedUnfairLock(initialState: false)
+        let openOnce: @Sendable () -> LibraryStoreOpenOutcome = {
+            opens.withLock { $0 += 1 }
+            while !release.withLock({ $0 }) {
+                Thread.sleep(for: .milliseconds(5))
+            }
+            return .notOpened
+        }
+        async let first = MyApp.loadLaunchStore(open: openOnce)
+        while opens.withLock({ $0 }) == 0 { await Task.yield() }
+        async let second = MyApp.loadLaunchStore(open: openOnce)
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(opens.withLock { $0 } == 1)
+        release.withLock { $0 = true }
+        let (openedFirst, openedSecond) = await (first, second)
+        #expect(openedFirst.failure == .notOpened)
+        #expect(openedSecond.failure == .notOpened)
+        #expect(opens.withLock { $0 } == 1)
+
+        release.withLock { $0 = false }
+        async let retryA = MyApp.loadLaunchStore(retrying: true, open: openOnce)
+        while opens.withLock({ $0 }) == 1 { await Task.yield() }
+        async let retryB = MyApp.loadLaunchStore(retrying: true, open: openOnce)
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(opens.withLock { $0 } == 2)
+        release.withLock { $0 = true }
+        let (retriedA, retriedB) = await (retryA, retryB)
+        #expect(retriedA.failure == .notOpened)
+        #expect(retriedB.failure == .notOpened)
+        #expect(opens.withLock { $0 } == 2)
     }
 
     /// The tables are in neither file as SQLite reads them, but the WAL holds saves.
@@ -977,23 +1016,25 @@ extension LibraryStoreOpenerTests {
     #if os(iOS)
     /// Folder Sync's background task is registered before a retry can happen, so it
     /// asks for the library when it runs.
-    @Test func backgroundSyncFindsTheLibraryOnlyOnceARetryOpensIt() throws {
+    @Test func backgroundSyncFindsTheLibraryOnlyOnceARetryOpensIt() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeOlderAttributeStore(at: storeURL)
         var launch = LibraryStoreOpener.open(storeURL: storeURL, copyStore: fullDisk)
         var scheduled = 0
-        func run() -> ModelContext? {
-            FolderSyncBackgroundTask.begin(library: { launch.container }, scheduleNext: { scheduled += 1 })
+        func run() async -> ModelContext? {
+            await FolderSyncBackgroundTask.begin(
+                library: { launch.container }, scheduleNext: { scheduled += 1 }
+            )
         }
         let closed = try digest(directory)
-        #expect(run() == nil)
+        #expect(await run() == nil)
         #expect(scheduled == 0)
         #expect(try digest(directory) == closed)
 
         launch = launch.retried { MyApp.openLaunchStore(storeURL: storeURL) }
-        let context = try #require(run())
+        let context = try #require(await run())
         #expect(scheduled == 1)
         #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["Kept"])
 
@@ -1003,39 +1044,39 @@ extension LibraryStoreOpenerTests {
         }
         #expect(again.container === launch.container)
         #expect(LibraryStoreOpenOutcome.newerVersion.container == nil)
+        #expect(LibraryStoreOpenOutcome.notOpened.container == nil)
+        #expect(LibraryStoreOpenOutcome.outOfSpace.container == nil)
+        #expect(LibraryStoreOpenOutcome.cannotMoveSavedSearch.container == nil)
     }
 
     /// The window `MyApp` shows for each closed outcome, and a press on Try Again.
     @Test func onlyTheNotOpenedScreenOffersToTryAgain() async throws {
         var retries = 0
-        LibraryStoreOpener.notOpenedReason = .unavailable
         let failed = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.notOpened) { retries += 1 }))
         do {
             defer { failed.close() }
             let screen = try await failed.read(until: LibraryNotOpenedScreen.title, attempts: 20)
             #expect(screen.contains(LibraryNotOpenedScreen.title))
-            #expect(screen.contains(LibraryNotOpenedReason.unavailable.explanation))
+            #expect(screen.contains(LibraryStoreOpenOutcome.notOpened.closedExplanation ?? ""))
             #expect(!screen.contains("free"))
             #expect(!screen.contains("space"))
             #expect(!screen.contains(LibraryNewerVersionScreen.title))
             #expect(try await failed.activate(LibraryNotOpenedScreen.retryTitle))
             #expect(retries == 1)
         }
-        LibraryStoreOpener.notOpenedReason = .storageFull
-        let full = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.notOpened) { retries += 1 }))
+        let full = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.outOfSpace) { retries += 1 }))
         do {
             defer { full.close() }
             let screen = try await full.read(until: "out of space", attempts: 20)
-            #expect(screen.contains(LibraryNotOpenedReason.storageFull.explanation))
+            #expect(screen.contains(LibraryStoreOpenOutcome.outOfSpace.closedExplanation ?? ""))
             #expect(try await full.activate(LibraryNotOpenedScreen.retryTitle))
             #expect(retries == 2)
         }
-        LibraryStoreOpener.notOpenedReason = .savedSearch
-        let search = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.notOpened) { retries += 1 }))
+        let search = try SweepWindow(root: AnyView(LibraryStoreOpener.root(.cannotMoveSavedSearch) { retries += 1 }))
         do {
             defer { search.close() }
             let screen = try await search.read(until: "saved search", attempts: 20)
-            #expect(screen.contains(LibraryNotOpenedReason.savedSearch.explanation))
+            #expect(screen.contains(LibraryStoreOpenOutcome.cannotMoveSavedSearch.closedExplanation ?? ""))
             #expect(!screen.contains("free"))
             #expect(!screen.contains("space"))
             #expect(!screen.contains("Mine"))
@@ -1290,30 +1331,44 @@ extension LibraryStoreOpenerTests {
         return Int(sqlite3_column_int(statement, 0))
     }
 
-    private func expectNotOpened(_ reason: LibraryNotOpenedReason) throws {
-        #expect(LibraryStoreOpener.notOpenedReason == reason)
-        let text = reason.explanation
-        switch reason {
-        case .storageFull:
+    private func expectClosed(
+        _ failure: LibraryStoreOpenOutcome.Failure,
+        _ outcome: LibraryStoreOpenOutcome
+    ) {
+        #expect(outcome.failure == failure)
+        #expect(outcome.container == nil)
+        let text = outcome.closedExplanation ?? ""
+        switch failure {
+        case .outOfSpace:
             #expect(text.contains("Free"))
             #expect(text.contains("space"))
-        case .savedSearch, .unavailable:
+            #expect(outcome.offersRetry)
+        case .cannotMoveSavedSearch:
             #expect(!text.contains("free") && !text.contains("Free") && !text.contains("space"))
+            #expect(!outcome.offersRetry)
+            let again = outcome.retried {
+                Issue.record("tried a search this version cannot move")
+                return .notOpened
+            }
+            #expect(again.failure == .cannotMoveSavedSearch)
+        case .notOpened:
+            #expect(!text.contains("free") && !text.contains("Free") && !text.contains("space"))
+            #expect(outcome.offersRetry)
         }
-        #expect(reason.offersRetry == (reason != .savedSearch))
     }
 
+    @discardableResult
     private func expectNotOpenedUnchanged(
         _ url: URL, in directory: URL, copyStore: ((URL, URL) throws -> Void)? = nil
-    ) throws {
+    ) throws -> LibraryStoreOpenOutcome {
         let before = try digest(directory)
         let outcome = LibraryStoreOpener.open(storeURL: url, copyStore: copyStore)
         let after = try digest(directory)
         #expect(before == after)
-        guard case .notOpened = outcome else {
+        if outcome.failure == nil {
             Issue.record("\(url.lastPathComponent) was opened, or called newer")
-            return
         }
+        return outcome
     }
 
     private func expectColumn(_ name: String, type: String, in table: String, at url: URL) throws {

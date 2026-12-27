@@ -80,6 +80,9 @@ enum FolderSyncBackgroundTask {
         _ task: BGAppRefreshTask,
         library: @escaping @MainActor () async -> ModelContainer?
     ) {
+        // `BGTask` is not `Sendable`. `setTaskCompleted` is what the expiration
+        // handler has to call, on the thread the system uses for that handler.
+        nonisolated(unsafe) let refreshTask = task
         let expire = handleRefresh(
             library: library,
             scheduleNext: { scheduleNext() },
@@ -94,7 +97,7 @@ enum FolderSyncBackgroundTask {
                 // no reason to wait for the next launch if the app is already awake.
                 PreservedWorkService.sweepExpired(in: context)
             },
-            complete: { success in task.setTaskCompleted(success: success) }
+            complete: { success in refreshTask.setTaskCompleted(success: success) }
         )
         task.expirationHandler = expire
     }
