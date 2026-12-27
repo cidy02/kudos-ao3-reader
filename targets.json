@@ -1,11 +1,11 @@
 [
- {"kind": "ios", "name": "ui-lists", "ref": "760af7ab4358cf35e6f695364a99ae27fc89cab8"},
- {"kind": "ios", "name": "ui-reader", "ref": "fc64588d203f0981ed5e7d5b36ec3c7f9d65c8bb"},
- {"kind": "ios", "name": "ui-shell", "ref": "8d7b207f41aa7c26c074e2463861f5e24aed1933"},
- {"kind": "ios", "name": "ios-target-latest", "ref": "5890a58219873dbf0b8a6843abb0c32088032257", "minimum": "27.2", "runtime": "27.3"},
- {"kind": "ios", "name": "base", "ref": "8999ca50e2603248556df4b2d97437daec507e10", "devices": ["iPhone 17", "iPhone Duo"], "lint": false},
- {"kind": "mac", "name": "ui-reader", "ref": "fc64588d203f0981ed5e7d5b36ec3c7f9d65c8bb"},
- {"kind": "mac", "name": "ui-lists", "ref": "760af7ab4358cf35e6f695364a99ae27fc89cab8"},
- {"kind": "mac", "name": "ui-shell", "ref": "8d7b207f41aa7c26c074e2463861f5e24aed1933"},
- {"kind": "mac", "name": "ios-target-latest", "ref": "5890a58219873dbf0b8a6843abb0c32088032257"}
+ {"kind": "ios", "name": "ui-reader", "ref": "cbbc72365c1ee27a7cf56e1c2a81651114a40c28"},
+ {"kind": "ios", "name": "ui-shell", "ref": "820f4c7827b5ed024eeb2fa99e5a0472cd52e8e8"},
+ {"kind": "ios", "name": "ui-lists", "ref": "aa987a2551b4601d3ce6b1ee927fbcca39a03b95"},
+ {"kind": "ios", "name": "ios-target-latest", "ref": "f852aba6e4f0113f052eb647188ce26c09f2f2cb", "minimum": "27.2", "runtime": "27.3"},
+ {"kind": "mactest", "name": "ui-reader", "ref": "cbbc72365c1ee27a7cf56e1c2a81651114a40c28", "suites": ["ReaderControllerSkeletonTests", "ReaderControllerM8Tests", "ReaderOpeningFadeTests"]},
+ {"kind": "mac", "name": "ui-shell", "ref": "820f4c7827b5ed024eeb2fa99e5a0472cd52e8e8"},
+ {"kind": "mac", "name": "ui-lists", "ref": "aa987a2551b4601d3ce6b1ee927fbcca39a03b95"},
+ {"kind": "mac", "name": "ios-target-latest", "ref": "f852aba6e4f0113f052eb647188ce26c09f2f2cb"},
+ {"kind": "ios", "name": "base", "ref": "8999ca50e2603248556df4b2d97437daec507e10", "lint": false}
 ]
