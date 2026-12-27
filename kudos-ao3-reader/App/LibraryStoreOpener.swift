@@ -71,16 +71,6 @@ nonisolated enum LibraryStoreOpenOutcome: Sendable {
         case .opened, .newerVersion, .cannotMoveSavedSearch: return false
         }
     }
-
-    /// `open` runs only after a failed open that another try might clear, so an
-    /// open library is never opened twice and a search this version cannot move
-    /// is never tried again.
-    func retried(_ open: () -> LibraryStoreOpenOutcome) -> LibraryStoreOpenOutcome {
-        switch self {
-        case .notOpened, .outOfSpace: return open()
-        case .opened, .newerVersion, .cannotMoveSavedSearch: return self
-        }
-    }
 }
 
 /// The one store open. `MyApp`, the SwiftUI preview, and tests all call `open`

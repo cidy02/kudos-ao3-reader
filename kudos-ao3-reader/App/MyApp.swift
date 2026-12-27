@@ -21,32 +21,31 @@ enum LaunchIncomingURL {
     }
 }
 
-/// The one open of a library, off the main thread. The windows, Try Again and the
-/// background sync all wait for the same one. The app has `shared`; a test makes its own.
-@MainActor final class LibraryLaunch {
+/// The one open of a library, off the main thread. Every window shows `outcome`; the
+/// background sync waits for it. The app has `shared`; a test makes its own.
+@MainActor @Observable final class LibraryLaunch {
     static let shared = LibraryLaunch { MyApp.openLaunchStore() }
 
     private let open: @Sendable () -> LibraryStoreOpenOutcome
-    private var flight: Task<LibraryStoreOpenOutcome, Never>?
+    @ObservationIgnored private var flight: Task<LibraryStoreOpenOutcome, Never>?
     /// What the last open found. Nil while `flight` runs, and set in the step that
     /// ends it, before anyone who waits for it goes on.
-    private var outcome: LibraryStoreOpenOutcome?
+    private(set) var outcome: LibraryStoreOpenOutcome?
 
     init(open: @escaping @Sendable () -> LibraryStoreOpenOutcome) {
         self.open = open
     }
 
-    /// Joins the open that is running, or the one that is done. `retrying` tries a
-    /// finished one again; `retried` decides whether that opens anything, so an open
-    /// library is never opened twice. `flight` is set before anything is awaited.
+    /// Joins the open that is running, or the one that is done. `retrying` opens again
+    /// only after one that another try might clear, so an open library is never opened
+    /// twice and stays on screen. `flight` is set before anything is awaited.
     @discardableResult
     func start(retrying: Bool = false) -> Task<LibraryStoreOpenOutcome, Never> {
-        if let flight, !retrying || outcome == nil { return flight }
-        let previous = outcome
+        if let flight, !retrying || outcome?.offersRetry != true { return flight }
         let open = open
         outcome = nil
         let task = Task {
-            let found = await Task.detached { previous?.retried(open) ?? open() }.value
+            let found = await Task.detached { open() }.value
             outcome = found
             return found
         }
@@ -54,13 +53,23 @@ enum LaunchIncomingURL {
         return task
     }
 
-    func load(retrying: Bool = false) async -> LibraryStoreOpenOutcome {
-        await start(retrying: retrying).value
-    }
-
     /// What a background task waits for. Nil when the library stayed closed.
     func container() async -> ModelContainer? {
-        await load().container
+        await start().value.container
+    }
+}
+
+/// One window. It keeps no copy of what `launch` found, so no window can be behind.
+struct LibraryWindow: View {
+    let launch: LibraryLaunch
+
+    var body: some View {
+        if let outcome = launch.outcome {
+            LibraryStoreOpener.root(outcome, retry: { launch.start(retrying: true) })
+        } else {
+            LibraryOpeningScreen()
+                .onOpenURL { LaunchIncomingURL.hold($0) }
+        }
     }
 }
 
@@ -86,20 +95,6 @@ enum LaunchIncomingURL {
         LibraryStoreOpener.open(storeURL: storeURL, inMemory: inMemory)
     }
 
-    /// What the windows show. Nil, and `isOpening`, while the check runs.
-    @State private var launch: LibraryStoreOpenOutcome?
-    @State private var isOpening = true
-
-    private func retryLaunch() {
-        isOpening = true
-    }
-
-    /// Tries again only after an open that ended: `launch` is nil until the first is in.
-    private func finishOpening() async {
-        launch = await LibraryLaunch.shared.load(retrying: launch != nil)
-        isOpening = false
-    }
-
     init() {
         #if DEBUG
         // First thing: nothing may reach AO3 in a demo-library run.
@@ -114,18 +109,11 @@ enum LaunchIncomingURL {
         // Keychain access in-process — see `TombstoneTrustStore.iCloudStore`.
         TombstoneTrustStore.iCloudStore = NSUbiquitousKeyValueStore.default
         #endif
-        _launch = State(initialValue: nil)
     }
 
     var body: some Scene {
         WindowGroup {
-            if isOpening {
-                LibraryOpeningScreen()
-                    .task { await finishOpening() }
-                    .onOpenURL { LaunchIncomingURL.hold($0) }
-            } else if let launch {
-                LibraryStoreOpener.root(launch, retry: retryLaunch)
-            }
+            LibraryWindow(launch: .shared)
         }
     }
 }

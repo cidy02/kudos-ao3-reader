@@ -877,7 +877,7 @@ extension LibraryStoreOpenerTests {
             onMain.withLock { $0 = Thread.isMainThread }
             return MyApp.openLaunchStore(storeURL: storeURL)
         }
-        guard case .opened = await launch.load() else {
+        guard case .opened = await launch.start().value else {
             Issue.record("the launch check did not open a new library")
             return
         }
@@ -923,9 +923,11 @@ extension LibraryStoreOpenerTests {
             }
             return count == 1 ? .notOpened : MyApp.openLaunchStore(storeURL: storeURL)
         }
-        #expect(await launch.load().failure == .notOpened)
-        let first = try #require(await launch.load(retrying: true).container)
-        let second = try #require(await launch.load(retrying: true).container)
+        #expect(await launch.start().value.failure == .notOpened)
+        let first = try #require(await launch.start(retrying: true).value.container)
+        let again = launch.start(retrying: true)
+        #expect(launch.outcome?.container === first, "the open library left the screen")
+        let second = try #require(await again.value.container)
         #expect(second === first)
         #expect(await launch.container() === first)
         #expect(opens.withLock { $0 } == 2)
@@ -1033,32 +1035,71 @@ extension LibraryStoreOpenerTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         try writeOlderAttributeStore(at: storeURL)
-        var launch = LibraryStoreOpener.open(storeURL: storeURL, copyStore: fullDisk)
+        let diskIsFull = OSAllocatedUnfairLock(initialState: true)
+        let launch = LibraryLaunch {
+            guard diskIsFull.withLock({ $0 }) else { return MyApp.openLaunchStore(storeURL: storeURL) }
+            return LibraryStoreOpener.open(storeURL: storeURL) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        }
         var scheduled = 0
         func run() async -> ModelContext? {
             await FolderSyncBackgroundTask.begin(
-                library: { launch.container }, scheduleNext: { scheduled += 1 }
+                library: { await launch.container() }, scheduleNext: { scheduled += 1 }
             )
         }
+        #expect(await launch.start().value.failure == .outOfSpace)
         let closed = try digest(directory)
         #expect(await run() == nil)
         #expect(scheduled == 0)
         #expect(try digest(directory) == closed)
 
-        launch = launch.retried { MyApp.openLaunchStore(storeURL: storeURL) }
+        diskIsFull.withLock { $0 = false }
+        launch.start(retrying: true)
         let context = try #require(await run())
         #expect(scheduled == 1)
         #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["Kept"])
 
-        let again = launch.retried {
-            Issue.record("opened an open library again")
-            return .notOpened
-        }
-        #expect(again.container === launch.container)
         #expect(LibraryStoreOpenOutcome.newerVersion.container == nil)
         #expect(LibraryStoreOpenOutcome.notOpened.container == nil)
         #expect(LibraryStoreOpenOutcome.outOfSpace.container == nil)
         #expect(LibraryStoreOpenOutcome.cannotMoveSavedSearch.container == nil)
+    }
+
+    /// Two of `MyApp`'s windows. Someone who still waits for the first open goes on
+    /// after Try Again began: both windows keep saying the library is opening.
+    @Test func aLateWaiterOfTheFirstOpenDoesNotEndTheRetryOnScreen() async throws {
+        let opens = OSAllocatedUnfairLock(initialState: 0)
+        let release = DispatchSemaphore(value: 0)
+        let launch = LibraryLaunch {
+            let count = opens.withLock { count -> Int in
+                count += 1
+                return count
+            }
+            guard count > 1 else { return .notOpened }
+            _ = release.wait(timeout: .now() + 20)
+            return .outOfSpace
+        }
+        let firstOpen = launch.start()
+        let one = try SweepWindow(root: AnyView(LibraryWindow(launch: launch)))
+        defer { one.close() }
+        let other = try SweepWindow(root: AnyView(LibraryWindow(launch: launch)))
+        defer { other.close() }
+        for window in [one, other] {
+            let closed = try await window.read(until: LibraryNotOpenedScreen.title, attempts: 20)
+            #expect(closed.contains(LibraryNotOpenedScreen.title))
+        }
+        #expect(try await other.activate(LibraryNotOpenedScreen.retryTitle))
+        #expect(await firstOpen.value.failure == .notOpened)
+        for window in [one, other] {
+            let opening = try await window.read(until: LibraryOpeningScreen.title, attempts: 20)
+            #expect(opening.contains(LibraryOpeningScreen.title))
+            #expect(!opening.contains(LibraryNotOpenedScreen.title))
+        }
+        release.signal()
+        for window in [one, other] {
+            let full = try await window.read(until: "out of space", attempts: 20)
+            #expect(full.contains("out of space"))
+        }
+        #expect(opens.withLock { $0 } == 2)
     }
 
     /// The window `MyApp` shows for each closed outcome, and a press on Try Again.
@@ -1358,11 +1399,6 @@ extension LibraryStoreOpenerTests {
         case .cannotMoveSavedSearch:
             #expect(!text.contains("free") && !text.contains("Free") && !text.contains("space"))
             #expect(!outcome.offersRetry)
-            let again = outcome.retried {
-                Issue.record("tried a search this version cannot move")
-                return .notOpened
-            }
-            #expect(again.failure == .cannotMoveSavedSearch)
         case .notOpened:
             #expect(!text.contains("free") && !text.contains("Free") && !text.contains("space"))
             #expect(outcome.offersRetry)

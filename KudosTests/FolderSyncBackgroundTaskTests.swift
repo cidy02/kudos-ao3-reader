@@ -54,7 +54,7 @@ struct FolderSyncBackgroundTaskTests {
         await log.wait(for: 2)
         #expect(log.lines() == ["schedule", "fail"])
         release.signal()
-        _ = await launch.load()
+        _ = await launch.start().value
         try await Task.sleep(for: .milliseconds(40))
         #expect(log.lines() == ["schedule", "fail"])
     }
