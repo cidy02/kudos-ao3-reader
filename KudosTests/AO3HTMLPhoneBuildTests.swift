@@ -551,7 +551,7 @@ struct AO3HTMLPhoneBuildTests {
         #expect(ReadingLogService.spineIndex(for: work) == 7)
     }
 
-    /// Unrun (no Swift toolchain where it was written). An unopened HTML download, which
+    /// An unopened HTML download, which
     /// has no EPUB, still lends its adult rating to the work's subscription rows, and an
     /// HTML place names its own chapter in Stopped Reading?. Invented work.
     @Test func anUnopenedHTMLCopyKeepsPrivacyAndNamesItsChapter() async throws {
@@ -559,6 +559,7 @@ struct AO3HTMLPhoneBuildTests {
         work.ao3WorkID = 424_242
         work.rating = "Explicit"
         work.chapters = "6/12"
+        work.hasEPUB = false
         defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
         _ = try await AO3HTMLLibraryStore.install(
             Self.fixtureData("ao3_download_one_chapter"), updatedAt: 1, for: work
