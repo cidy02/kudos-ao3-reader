@@ -19,7 +19,7 @@ final class LibraryStoreFutureEntity {
     }
 }
 
-/// Calls `MyApp.openLaunchStore`, which `MyApp.libraryLaunch` calls
+/// Calls `MyApp.openLaunchStore`, which `LibraryLaunch.shared` calls
 /// (`MyApp.swift`). Restoring `fatalError` in that function traps these tests.
 /// They are not run by `build-check.sh`.
 @MainActor
@@ -867,57 +867,69 @@ extension LibraryStoreOpenerTests {
         try expectNotOpenedUnchanged(url, in: directory)
     }
 
-    /// What launch calls (`MyApp.loadLaunchStore`). The closure is today's open.
-    /// On the main thread this fails.
+    /// `LibraryLaunch` is what `MyApp` opens with. On the main thread this fails.
     @Test func launchCheckLeavesTheMainThread() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storeURL = directory.appendingPathComponent("Library.store")
         let onMain = OSAllocatedUnfairLock(initialState: true)
-        let outcome = await MyApp.loadLaunchStore(storeURL: storeURL) {
+        let launch = LibraryLaunch {
             onMain.withLock { $0 = Thread.isMainThread }
             return MyApp.openLaunchStore(storeURL: storeURL)
         }
-        guard case .opened = outcome else {
+        guard case .opened = await launch.load() else {
             Issue.record("the launch check did not open a new library")
             return
         }
         #expect(!onMain.withLock { $0 })
     }
 
-    /// Two windows, and two Try Again presses, share the open that is running.
+    /// `init`, a window and the background sync, then two Try Again presses: one
+    /// open each time. An open that is never let go gives up after ten seconds.
     @Test func oneOpenServesTheFirstLaunchAndTheRetry() async {
         let opens = OSAllocatedUnfairLock(initialState: 0)
-        let release = OSAllocatedUnfairLock(initialState: false)
-        let openOnce: @Sendable () -> LibraryStoreOpenOutcome = {
+        let release = DispatchSemaphore(value: 0)
+        let launch = LibraryLaunch {
             opens.withLock { $0 += 1 }
-            while !release.withLock({ $0 }) {
-                Thread.sleep(for: .milliseconds(5))
-            }
+            _ = release.wait(timeout: .now() + 10)
             return .notOpened
         }
-        async let first = MyApp.loadLaunchStore(open: openOnce)
-        while opens.withLock({ $0 }) == 0 { await Task.yield() }
-        async let second = MyApp.loadLaunchStore(open: openOnce)
-        try? await Task.sleep(for: .milliseconds(40))
-        #expect(opens.withLock { $0 } == 1)
-        release.withLock { $0 = true }
-        let (openedFirst, openedSecond) = await (first, second)
-        #expect(openedFirst.failure == .notOpened)
-        #expect(openedSecond.failure == .notOpened)
-        #expect(opens.withLock { $0 } == 1)
+        for round in 1 ... 2 {
+            let first = launch.start(retrying: round == 2)
+            let second = launch.start(retrying: round == 2)
+            let background = launch.start()
+            release.signal()
+            #expect(await first.value.failure == .notOpened)
+            #expect(await second.value.failure == .notOpened)
+            #expect(await background.value.failure == .notOpened)
+            #expect(opens.withLock { $0 } == round)
+        }
+        #expect(await launch.container() == nil)
+        #expect(opens.withLock { $0 } == 2)
+    }
 
-        release.withLock { $0 = false }
-        async let retryA = MyApp.loadLaunchStore(retrying: true, open: openOnce)
-        while opens.withLock({ $0 }) == 1 { await Task.yield() }
-        async let retryB = MyApp.loadLaunchStore(retrying: true, open: openOnce)
-        try? await Task.sleep(for: .milliseconds(40))
+    /// Two windows show the closed screen and one Try Again opens the library. The
+    /// other window's Try Again gets that library: no second open, no second migration.
+    @Test func aSecondTryAgainShowsTheLibraryTheFirstOneOpened() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("Library.store")
+        try writeOlderAttributeStore(at: storeURL)
+        let opens = OSAllocatedUnfairLock(initialState: 0)
+        let launch = LibraryLaunch {
+            let count = opens.withLock { count -> Int in
+                count += 1
+                return count
+            }
+            return count == 1 ? .notOpened : MyApp.openLaunchStore(storeURL: storeURL)
+        }
+        #expect(await launch.load().failure == .notOpened)
+        let first = try #require(await launch.load(retrying: true).container)
+        let second = try #require(await launch.load(retrying: true).container)
+        #expect(second === first)
+        #expect(await launch.container() === first)
         #expect(opens.withLock { $0 } == 2)
-        release.withLock { $0 = true }
-        let (retriedA, retriedB) = await (retryA, retryB)
-        #expect(retriedA.failure == .notOpened)
-        #expect(retriedB.failure == .notOpened)
-        #expect(opens.withLock { $0 } == 2)
+        #expect(try ModelContext(second).fetch(FetchDescriptor<SavedWork>()).map(\.title) == ["Kept"])
     }
 
     /// The tables are in neither file as SQLite reads them, but the WAL holds saves.

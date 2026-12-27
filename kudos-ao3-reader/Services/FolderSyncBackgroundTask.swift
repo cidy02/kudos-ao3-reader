@@ -39,14 +39,12 @@ enum FolderSyncBackgroundTask {
 
     /// The context one run syncs in, or nil when the library stayed closed.
     /// Nothing is scheduled then. When the library is there, the next refresh is
-    /// scheduled before the caller syncs. A cancel while `library` is still
-    /// waiting schedules nothing.
+    /// scheduled before the caller syncs.
     static func begin(
         library: () async -> ModelContainer?,
         scheduleNext: () -> Void
     ) async -> ModelContext? {
         guard let container = await library() else { return nil }
-        if Task.isCancelled { return nil }
         // Re-arm first, per Apple's documented pattern — a BGAppRefreshTask is
         // one-shot per submission, so the next opportunity must be requested now,
         // not only after this run finishes.
@@ -104,24 +102,34 @@ enum FolderSyncBackgroundTask {
 
     /// Runs one refresh. The returned function is the expiration handler: it
     /// cancels the wait and completes the task. `complete` runs once, including
-    /// when expiry wins the race with the refresh finishing.
+    /// when expiry wins the race with the refresh finishing. `scheduleNext` runs at
+    /// most once: when the library is there, or when the task expires while it is
+    /// still opening. Otherwise one slow open would end background sync for good.
     static func handleRefresh(
         library: @escaping @MainActor () async -> ModelContainer?,
-        scheduleNext: @escaping () -> Void,
+        scheduleNext: @escaping @MainActor @Sendable () -> Void,
         sync: @escaping @MainActor (ModelContext) async -> Void,
         complete: @escaping @Sendable (Bool) -> Void
     ) -> @Sendable () -> Void {
-        let once = OSAllocatedUnfairLock(initialState: false)
+        let state = OSAllocatedUnfairLock(initialState: (scheduled: false, completed: false))
         let finish: @Sendable (Bool) -> Void = { success in
-            let first = once.withLock { done -> Bool in
-                if done { return false }
-                done = true
+            let first = state.withLock { state -> Bool in
+                if state.completed { return false }
+                state.completed = true
                 return true
             }
             if first { complete(success) }
         }
+        let scheduleOnce: @MainActor @Sendable () -> Void = {
+            let first = state.withLock { state -> Bool in
+                if state.scheduled || state.completed { return false }
+                state.scheduled = true
+                return true
+            }
+            if first { scheduleNext() }
+        }
         let work = Task { @MainActor in
-            guard let context = await begin(library: library, scheduleNext: scheduleNext) else {
+            guard let context = await begin(library: library, scheduleNext: scheduleOnce) else {
                 finish(false)
                 return
             }
@@ -134,7 +142,16 @@ enum FolderSyncBackgroundTask {
         }
         return {
             work.cancel()
-            finish(false)
+            if state.withLock({ $0.scheduled || $0.completed }) {
+                finish(false)
+                return
+            }
+            // Still waiting for the library. Schedule before completing: once the
+            // task is complete, iOS may suspend the app before the open ends.
+            Task { @MainActor in
+                scheduleOnce()
+                finish(false)
+            }
         }
     }
 }

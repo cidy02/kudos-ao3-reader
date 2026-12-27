@@ -21,6 +21,49 @@ enum LaunchIncomingURL {
     }
 }
 
+/// The one open of a library, off the main thread. The windows, Try Again and the
+/// background sync all wait for the same one. The app has `shared`; a test makes its own.
+@MainActor final class LibraryLaunch {
+    static let shared = LibraryLaunch { MyApp.openLaunchStore() }
+
+    private let open: @Sendable () -> LibraryStoreOpenOutcome
+    private var flight: Task<LibraryStoreOpenOutcome, Never>?
+    /// What the last open found. Nil while `flight` runs, and set in the step that
+    /// ends it, before anyone who waits for it goes on.
+    private var outcome: LibraryStoreOpenOutcome?
+
+    init(open: @escaping @Sendable () -> LibraryStoreOpenOutcome) {
+        self.open = open
+    }
+
+    /// Joins the open that is running, or the one that is done. `retrying` tries a
+    /// finished one again; `retried` decides whether that opens anything, so an open
+    /// library is never opened twice. `flight` is set before anything is awaited.
+    @discardableResult
+    func start(retrying: Bool = false) -> Task<LibraryStoreOpenOutcome, Never> {
+        if let flight, !retrying || outcome == nil { return flight }
+        let previous = outcome
+        let open = open
+        outcome = nil
+        let task = Task {
+            let found = await Task.detached { previous?.retried(open) ?? open() }.value
+            outcome = found
+            return found
+        }
+        flight = task
+        return task
+    }
+
+    func load(retrying: Bool = false) async -> LibraryStoreOpenOutcome {
+        await start(retrying: retrying).value
+    }
+
+    /// What a background task waits for. Nil when the library stayed closed.
+    func container() async -> ModelContainer? {
+        await load().container
+    }
+}
+
 @main struct MyApp: App {
     #if os(iOS)
     /// Only reason for a delegate: iOS asks it which interface orientations are
@@ -35,89 +78,12 @@ enum LaunchIncomingURL {
     /// task that runs meanwhile waits for this open and then finds no container.
     ///
     /// Synchronous, so a test can open one file on the calling thread. Launch uses
-    /// `loadLaunchStore`, which runs the check off the main thread.
+    /// `LibraryLaunch`, which runs the check off the main thread.
     nonisolated static func openLaunchStore(
         storeURL: URL? = nil,
         inMemory: Bool = false
     ) -> LibraryStoreOpenOutcome {
         LibraryStoreOpener.open(storeURL: storeURL, inMemory: inMemory)
-    }
-
-    /// The one open of the real library. `done` is set on the main thread when
-    /// `task` finishes. A caller joins a task that is still running. A retry
-    /// starts the next one only when the last one has finished, and the second
-    /// retry joins that. A `storeURL` is a test file and does not join this.
-    @MainActor private struct Flight {
-        var id: UUID
-        var task: Task<LibraryStoreOpenOutcome, Never>
-        var done = false
-    }
-
-    @MainActor private static var flight: Flight?
-
-    /// Placeholder until the launch open finishes. `.container` is nil.
-    @MainActor private static var libraryLaunch: LibraryStoreOpenOutcome = .notOpened
-
-    /// The real library, off the main thread. `open` defaults to `openLaunchStore`.
-    /// `retrying` shares an open that is still running, and starts the next one
-    /// only after that has finished. Two retries share that next open.
-    @MainActor static func loadLaunchStore(
-        storeURL: URL? = nil,
-        inMemory: Bool = false,
-        retrying: Bool = false,
-        open: (@Sendable () -> LibraryStoreOpenOutcome)? = nil
-    ) async -> LibraryStoreOpenOutcome {
-        let opener: @Sendable () -> LibraryStoreOpenOutcome = open ?? {
-            openLaunchStore(storeURL: storeURL, inMemory: inMemory)
-        }
-        if storeURL != nil || inMemory {
-            return await Task.detached { opener() }.value
-        }
-        if let flight, !retrying || !flight.done {
-            return await flight.task.value
-        }
-        return await start(opener, publish: open == nil)
-    }
-
-    /// What a background task and a window await. Nil until the library is open.
-    @MainActor static func openedContainer() async -> ModelContainer? {
-        await loadLaunchStore().container
-    }
-
-    @MainActor private static func start(
-        _ open: @escaping @Sendable () -> LibraryStoreOpenOutcome,
-        publish: Bool
-    ) async -> LibraryStoreOpenOutcome {
-        let id = UUID()
-        let task = Task.detached { open() }
-        flight = Flight(id: id, task: task)
-        let outcome = await task.value
-        if var current = flight, current.id == id {
-            current.done = true
-            flight = current
-            if publish { libraryLaunch = outcome }
-        }
-        return outcome
-    }
-
-    /// Starts the one open. A test process does not: its own files must not join
-    /// the library on this Mac, and `XCTestConfigurationFilePath` is set only then.
-    @MainActor private static func startLaunch() {
-        let testing = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || NSClassFromString("XCTestCase") != nil
-        guard !testing else { return }
-        guard flight == nil else { return }
-        let id = UUID()
-        let task = Task.detached { openLaunchStore() }
-        flight = Flight(id: id, task: task)
-        Task { @MainActor in
-            let outcome = await task.value
-            if var current = Self.flight, current.id == id {
-                current.done = true
-                Self.flight = current
-                Self.libraryLaunch = outcome
-            }
-        }
     }
 
     /// What the windows show. Nil, and `isOpening`, while the check runs.
@@ -128,17 +94,9 @@ enum LaunchIncomingURL {
         isOpening = true
     }
 
+    /// Tries again only after an open that ended: `launch` is nil until the first is in.
     private func finishOpening() async {
-        let retrying = launch != nil
-        let previous = Self.libraryLaunch
-        let outcome = await Self.loadLaunchStore(retrying: retrying) {
-            if retrying {
-                return previous.retried { Self.openLaunchStore() }
-            }
-            return Self.openLaunchStore()
-        }
-        Self.libraryLaunch = outcome
-        launch = outcome
+        launch = await LibraryLaunch.shared.load(retrying: launch != nil)
         isOpening = false
     }
 
@@ -147,9 +105,9 @@ enum LaunchIncomingURL {
         // First thing: nothing may reach AO3 in a demo-library run.
         DemoNetworkBlock.installGlobally()
         #endif
-        Self.startLaunch()
+        LibraryLaunch.shared.start()
         #if os(iOS)
-        FolderSyncBackgroundTask.register(library: { await Self.openedContainer() })
+        FolderSyncBackgroundTask.register(library: { await LibraryLaunch.shared.container() })
         // iOS-only: `Kudos-iOS.entitlements` carries the KVS identifier,
         // `Kudos.entitlements` (macOS) does not. Constructing the real store
         // without that entitlement logs "BUG IN CLIENT OF KVS" and breaks

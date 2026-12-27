@@ -18,24 +18,15 @@ struct FolderSyncBackgroundTaskTests {
     /// Asked before the library is open. Schedules only once it is, and before the sync.
     @MainActor
     @Test func refreshWaitsForTheLibraryThenSchedulesBeforeTheSync() async throws {
-        let container = try memoryContainer()
         let log = RefreshLog()
-        let ready = OSAllocatedUnfairLock(initialState: false)
-        let started = OSAllocatedUnfairLock(initialState: false)
-        _ = FolderSyncBackgroundTask.handleRefresh(
-            library: {
-                started.withLock { $0 = true }
-                while !ready.withLock({ $0 }) { await Task.yield() }
-                return container
-            },
-            scheduleNext: { log.note("schedule") },
-            sync: { _ in log.note("sync") },
-            complete: { log.note($0 ? "ok" : "fail") }
-        )
-        for _ in 0 ..< 1000 where !started.withLock({ $0 }) { await Task.yield() }
+        let (launch, release) = slowLaunch(.opened(try memoryContainer()))
+        let expire = refresh(launch, log)
+        try await Task.sleep(for: .milliseconds(40))
         #expect(log.lines().isEmpty)
-        ready.withLock { $0 = true }
-        for _ in 0 ..< 1000 where log.lines().count < 3 { await Task.yield() }
+        release.signal()
+        await log.wait(for: 3)
+        #expect(log.lines() == ["schedule", "sync", "ok"])
+        expire()
         #expect(log.lines() == ["schedule", "sync", "ok"])
     }
 
@@ -43,40 +34,70 @@ struct FolderSyncBackgroundTaskTests {
     @MainActor
     @Test func refreshEndsUnsuccessfulWhenTheLibraryStaysClosed() async {
         let log = RefreshLog()
-        _ = FolderSyncBackgroundTask.handleRefresh(
-            library: { nil },
-            scheduleNext: { log.note("schedule") },
-            sync: { _ in log.note("sync") },
-            complete: { log.note($0 ? "ok" : "fail") }
-        )
-        for _ in 0 ..< 1000 where log.lines().isEmpty { await Task.yield() }
+        _ = refresh(LibraryLaunch { .notOpened }, log)
+        await log.wait(for: 1)
         #expect(log.lines() == ["fail"])
     }
 
-    /// Expiry while the library is still opening completes the task once and does not schedule.
+    /// Expiry while the library is still opening asks for the next refresh and then
+    /// completes the task, each once, whatever the open finds later. As in the app,
+    /// cancelling the task does not end the open.
     @MainActor
-    @Test func refreshExpiryWhileWaitingCompletesOnce() async throws {
-        let container = try memoryContainer()
+    @Test(arguments: [true, false])
+    func refreshExpiryWhileWaitingSchedulesAndCompletesOnce(opens: Bool) async throws {
         let log = RefreshLog()
-        let started = OSAllocatedUnfairLock(initialState: false)
-        let resumed = OSAllocatedUnfairLock(initialState: false)
-        let expire = FolderSyncBackgroundTask.handleRefresh(
-            library: {
-                started.withLock { $0 = true }
-                try? await Task.sleep(for: .seconds(30))
-                resumed.withLock { $0 = true }
-                return container
-            },
+        let (launch, release) = slowLaunch(opens ? .opened(try memoryContainer()) : .notOpened)
+        let expire = refresh(launch, log)
+        try await Task.sleep(for: .milliseconds(40))
+        expire()
+        expire()
+        await log.wait(for: 2)
+        #expect(log.lines() == ["schedule", "fail"])
+        release.signal()
+        _ = await launch.load()
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(log.lines() == ["schedule", "fail"])
+    }
+
+    /// Expiry during the sync: the next refresh was already asked for.
+    @MainActor
+    @Test func refreshExpiryDuringTheSyncDoesNotScheduleAgain() async throws {
+        let log = RefreshLog()
+        let container = try memoryContainer()
+        let expire = refresh(LibraryLaunch { .opened(container) }, log) {
+            try? await Task.sleep(for: .seconds(10))
+            log.note("stopped")
+        }
+        await log.wait(for: 2)
+        expire()
+        await log.wait(for: 4)
+        #expect(log.lines() == ["schedule", "sync", "fail", "stopped"])
+    }
+
+    @MainActor
+    private func refresh(
+        _ launch: LibraryLaunch, _ log: RefreshLog, during: @escaping @MainActor () async -> Void = {}
+    ) -> @Sendable () -> Void {
+        FolderSyncBackgroundTask.handleRefresh(
+            library: { await launch.container() },
             scheduleNext: { log.note("schedule") },
-            sync: { _ in log.note("sync") },
+            sync: { _ in
+                log.note("sync")
+                await during()
+            },
             complete: { log.note($0 ? "ok" : "fail") }
         )
-        for _ in 0 ..< 1000 where !started.withLock({ $0 }) { await Task.yield() }
-        expire()
-        expire()
-        #expect(log.lines() == ["fail"])
-        for _ in 0 ..< 1000 where !resumed.withLock({ $0 }) { await Task.yield() }
-        #expect(log.lines() == ["fail"])
+    }
+
+    /// An open that ends when the semaphore is signalled, or after ten seconds.
+    @MainActor
+    private func slowLaunch(_ outcome: LibraryStoreOpenOutcome) -> (LibraryLaunch, DispatchSemaphore) {
+        let release = DispatchSemaphore(value: 0)
+        let launch = LibraryLaunch {
+            _ = release.wait(timeout: .now() + 10)
+            return outcome
+        }
+        return (launch, release)
     }
 
     private func memoryContainer() throws -> ModelContainer {
@@ -108,6 +129,13 @@ private final class RefreshLog: @unchecked Sendable {
 
     func lines() -> [String] {
         lock.withLock { $0 }
+    }
+
+    /// Until `count` lines are there, or about five seconds have passed.
+    func wait(for count: Int) async {
+        for _ in 0 ..< 1000 where lines().count < count {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
     }
 }
 #endif
