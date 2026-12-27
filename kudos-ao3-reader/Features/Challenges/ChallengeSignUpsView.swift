@@ -11,6 +11,18 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
     var collectionTitle: String = ""
     /// Kind already read from the collection page. Nil keeps the gift-then-meme probe.
     var challengeKind: AO3ChallengeKind?
+    /// Stands in for AO3 in a test. Nil asks the signed-in account.
+    var fetchAnswer: (() async throws -> LoadAnswer)?
+
+    /// What one load reads, held together until the load may store it.
+    struct LoadAnswer {
+        var pages = AO3LoadMorePages<AO3ChallengeSignUp>()
+        var signUpTotal: Int?
+        /// Nil when AO3 did not give the schedule. The dates on screen then stay.
+        var schedule: AO3ChallengeSettings?
+        var assignments: [AO3ChallengeAssignment]?
+        var matchError: String?
+    }
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(ThemeManager.self) private var theme
@@ -27,9 +39,6 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
     @State private var pages = AO3LoadMorePages<AO3ChallengeSignUp>()
     @State private var filterSelection: SignUpFilter = .all
     @State private var board = ChallengeBoardLoad("Sign-ups", style: .list)
-    /// The generation `pages` was loaded for. Nil has loaded none, including a
-    /// failure, until that attempt finishes and binds it.
-    @State private var loadedGeneration: Int?
     @State private var closeDateText: String = ""
     @State private var rawCloseDateText: String?
     @State private var worksDueDateText: String?
@@ -51,22 +60,13 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
         case unmatched = "Unmatched"
     }
 
-    private var phase: ChallengeBoardPhase {
-        get { board.phase }
-        nonmutating set { board.phase = newValue }
-    }
+    private var phase: ChallengeBoardPhase { board.phase }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
 
     /// This pass's rows. False for another generation, including the pass that
     /// sees the sign-out, before the load task has cleared them.
-    private var showsLoadedRows: Bool {
-        ChallengeBoardLoad.showsRows(
-            loadedGeneration: loadedGeneration,
-            sessionGeneration: auth.sessionGeneration,
-            isLoggedIn: auth.isLoggedIn
-        )
-    }
+    private var showsLoadedRows: Bool { board.ownsRows(for: auth) }
 
     private var palette: SubjectPalette {
         theme.appTheme.subjectPalette(
@@ -527,29 +527,10 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
     /// until Try Again. Signed out drops the pages in this task, and the body
     /// already refuses them for the pass before it runs.
     private func loadSignUpsForSession() async {
-        let captured = auth.sessionGeneration
-        switch ChallengeBoardLoad.sessionStep(
-            loadedGeneration: loadedGeneration,
-            sessionGeneration: captured,
-            isLoggedIn: auth.isLoggedIn,
-            signedOutMessage: ChallengeBoardSessionStep.needsSignIn
-        ) {
-        case .keep:
-            return
-        case let .signedOut(message):
-            dropLoadedSignUps()
-            phase = .failed(message)
-        case .reload:
-            dropLoadedSignUps()
-            await loadSignUps(resetPage: true)
-            guard !Task.isCancelled, auth.sessionGeneration == captured, auth.isLoggedIn else { return }
-            loadedGeneration = captured
-        }
+        await board.followSession(of: auth, drop: dropLoadedSignUps) { await loadSignUps(resetPage: true) }
     }
 
     private func dropLoadedSignUps() {
-        loadedGeneration = nil
-        board.forget()
         pages = AO3LoadMorePages()
         assignments = nil
         signUpTotal = nil
@@ -561,84 +542,99 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
         signUpsAreOpen = false
     }
 
-    private func loadSignUps(resetPage: Bool) async {
-        await board.paced { await fetchSignUps(resetPage: resetPage) }
-    }
-
     /// A refresh starts a fresh pager and Load more continues this one; either
-    /// way `pages` only changes once the page arrives, so a failure keeps the
-    /// rows on screen and Load more still offers the same page.
-    private func fetchSignUps(resetPage: Bool) async {
-        phase = .loading
-
-        if resetPage {
-            await loadSchedule()
-            await loadAssignments()
-        }
-
-        var next = resetPage ? AO3LoadMorePages<AO3ChallengeSignUp>() : pages
-        do {
-            try await next.loadNext { number in
-                let request = try auth.authenticatedRequest(
-                    for: AO3ChallengeURL.signUps(slug: collectionSlug, page: number)
-                )
-                let page = try await AO3Client.shared.challengeSignUps(
-                    slug: collectionSlug, page: number, request: request
-                )
-                if number == 1 {
-                    // No total rather than page 1's count passed off as one.
-                    signUpTotal = try? await AO3Client.shared.challengeSignUpTotal(
-                        slug: collectionSlug, firstPage: page, request: request
-                    )
-                }
-                let rows = assignments.map {
-                    AO3ChallengeSignUpMatching.joining(page.signUps, assignments: $0)
-                } ?? page.signUps
-                return (rows, page.totalPages)
-            }
-            pages = next
-            phase = .loaded
-        } catch {
-            phase = .failed(UserFacingError.message(for: error))
+    /// way nothing on screen changes until the page arrives, so a failure keeps
+    /// the rows and Load more still offers the same page.
+    private func loadSignUps(resetPage: Bool) async {
+        await board.load(for: auth) { turn in
+            if let fetchAnswer { return try await fetchAnswer() }
+            return try await fetchSignUps(resetPage: resetPage, turn: turn)
+        } store: { answer in
+            pages = answer.pages
+            signUpTotal = answer.signUpTotal
+            assignments = answer.assignments
+            matchError = answer.matchError
+            if let schedule = answer.schedule { showSchedule(schedule) }
         }
     }
 
-    /// Owner-only edit form, so a moderator just gets no date. AO3's own form
-    /// says its dates do nothing and sign-ups open and close by hand, so the
-    /// switch decides "open", not the close date.
-    private func loadSchedule() async {
+    private func fetchSignUps(resetPage: Bool, turn: ChallengeBoardTurn) async throws -> LoadAnswer {
+        var answer = LoadAnswer()
+        var next = resetPage ? AO3LoadMorePages<AO3ChallengeSignUp>() : pages
+        if resetPage {
+            answer.schedule = await fetchSchedule()
+            try turn.check()
+            do {
+                answer.assignments = try await fetchAssignments()
+            } catch {
+                answer.matchError = UserFacingError.message(for: error)
+            }
+            try turn.check()
+        } else {
+            answer.signUpTotal = signUpTotal
+            answer.assignments = assignments
+            answer.matchError = matchError
+        }
+
+        let joined = answer.assignments
+        var total = answer.signUpTotal
+        try await next.loadNext { number in
+            let request = try auth.authenticatedRequest(
+                for: AO3ChallengeURL.signUps(slug: collectionSlug, page: number)
+            )
+            let page = try await AO3Client.shared.challengeSignUps(
+                slug: collectionSlug, page: number, request: request
+            )
+            if number == 1 {
+                try turn.check()
+                // No total rather than page 1's count passed off as one.
+                total = try? await AO3Client.shared.challengeSignUpTotal(
+                    slug: collectionSlug, firstPage: page, request: request
+                )
+            }
+            let rows = joined.map {
+                AO3ChallengeSignUpMatching.joining(page.signUps, assignments: $0)
+            } ?? page.signUps
+            return (rows, page.totalPages)
+        }
+        answer.pages = next
+        answer.signUpTotal = total
+        return answer
+    }
+
+    /// Owner-only edit form, so a moderator just gets no date.
+    private func fetchSchedule() async -> AO3ChallengeSettings? {
         guard let request = try? auth.authenticatedRequest(
             for: AO3ChallengeURL.giftExchangeEdit(slug: collectionSlug)
-        ), let form = try? await AO3Client.shared.challengeSettings(
+        ) else { return nil }
+        return try? await AO3Client.shared.challengeSettings(
             slug: collectionSlug, request: request, kind: challengeKind
-        )
-        else { return }
-        signUpsAreOpen = form.settings.signupOpen
-        rawCloseDateText = form.settings.signupsCloseAt.dateText
-        worksDueDateText = form.settings.worksDueAt.dateText
-        closeDateInstant = form.settings.signupsCloseAt.instant
-        if !form.settings.signupOpen {
+        ).settings
+    }
+
+    /// AO3's own form says its dates do nothing and sign-ups open and close by
+    /// hand, so the switch decides "open", not the close date.
+    private func showSchedule(_ settings: AO3ChallengeSettings) {
+        signUpsAreOpen = settings.signupOpen
+        rawCloseDateText = settings.signupsCloseAt.dateText
+        worksDueDateText = settings.worksDueAt.dateText
+        closeDateInstant = settings.signupsCloseAt.instant
+        if !settings.signupOpen {
             closeDateText = "Sign-ups closed"
-        } else if let closeDate = form.settings.signupsCloseAt.dateText {
+        } else if let closeDate = settings.signupsCloseAt.dateText {
             closeDateText = "Sign-ups open until \(closeDate)"
         } else {
             closeDateText = "Sign-ups open"
         }
     }
 
-    private func loadAssignments() async {
-        do {
-            let request = try auth.authenticatedRequest(
-                for: AO3ChallengeURL.assignments(slug: collectionSlug, list: .defaults)
-            )
-            assignments = try await AO3Client.shared.allChallengeAssignments(
-                slug: collectionSlug, lists: AO3ChallengeAssignmentList.sent + [.defaults], request: request
-            )
-            matchError = nil
-        } catch {
-            assignments = nil
-            matchError = UserFacingError.message(for: error)
-        }
+    private func fetchAssignments() async throws -> [AO3ChallengeAssignment] {
+        let request = try auth.authenticatedRequest(
+            for: AO3ChallengeURL.assignments(slug: collectionSlug, list: .defaults)
+        )
+        return try await AO3Client.shared.allChallengeAssignments(
+            slug: collectionSlug, lists: AO3ChallengeAssignmentList.sent + [.defaults], request: request
+        )
     }
 
     private func loadNextPage() async {

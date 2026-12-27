@@ -13,6 +13,17 @@ struct ChallengeSettingsView: View {
     var viewerIsOwner: Bool
     /// Kind already read from the collection page. Nil keeps the gift-then-meme probe.
     var challengeKind: AO3ChallengeKind?
+    /// Stands in for AO3 in a test. Nil asks the signed-in account.
+    var fetchAnswer: (() async throws -> LoadAnswer)?
+
+    /// What one load reads, held together until the load may store it.
+    struct LoadAnswer {
+        var form: AO3ChallengeSettingsForm
+        var tagSetLinks: [AO3CollectionTagSetLink] = []
+        var signUpTotal: Int?
+        var matchedCount: Int?
+        var unmatchedCount: Int?
+    }
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(ThemeManager.self) private var theme
@@ -30,27 +41,14 @@ struct ChallengeSettingsView: View {
     @State private var matchedCount: Int?
     @State private var unmatchedCount: Int?
     @State private var board = ChallengeBoardLoad("Challenge", style: .form)
-    /// The generation the hub was loaded for. Nil has loaded none.
-    @State private var loadedGeneration: Int?
     @State private var showingCollectionSettings = false
     #if DEBUG
     @State private var debugPresented: DebugPresented?
     #endif
 
-    private var phase: ChallengeBoardPhase {
-        get { board.phase }
-        nonmutating set { board.phase = newValue }
-    }
-
     /// This pass's hub. False for another generation, including the pass that
     /// sees the sign-out, before the load task has cleared it.
-    private var showsLoadedRows: Bool {
-        ChallengeBoardLoad.showsRows(
-            loadedGeneration: loadedGeneration,
-            sessionGeneration: auth.sessionGeneration,
-            isLoggedIn: auth.isLoggedIn
-        )
-    }
+    private var showsLoadedRows: Bool { board.ownsRows(for: auth) }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
     private var selfGuttered: CGFloat { 0 }
@@ -581,80 +579,65 @@ private extension ChallengeSettingsView {
     /// A reappearance of the same generation does not refetch. Signed out drops
     /// the previous account's settings before the failure card.
     private func loadSettingsForSession() async {
-        let captured = auth.sessionGeneration
-        switch ChallengeBoardLoad.sessionStep(
-            loadedGeneration: loadedGeneration,
-            sessionGeneration: captured,
-            isLoggedIn: auth.isLoggedIn,
-            signedOutMessage: ChallengeBoardSessionStep.needsSignIn
-        ) {
-        case .keep:
-            return
-        case let .signedOut(message):
-            dropLoadedSettings()
-            phase = .failed(message)
-        case .reload:
-            dropLoadedSettings()
-            await loadSettings()
-            guard !Task.isCancelled, auth.sessionGeneration == captured, auth.isLoggedIn else { return }
-            loadedGeneration = captured
-        }
+        await board.followSession(of: auth, drop: dropLoadedSettings, load: loadSettings)
     }
 
     private func dropLoadedSettings() {
-        loadedGeneration = nil
         settingsForm = nil
         tagSetLinks = []
         signUpTotal = nil
         matchedCount = nil
         unmatchedCount = nil
-        board.forget()
     }
 
     private func loadSettings() async {
-        await board.paced { await fetchSettings() }
+        await board.load(for: auth) { turn in
+            if let fetchAnswer { return try await fetchAnswer() }
+            return try await fetchSettings(turn)
+        } store: { answer in
+            settingsForm = answer.form
+            tagSetLinks = answer.tagSetLinks
+            signUpTotal = answer.signUpTotal
+            matchedCount = answer.matchedCount
+            unmatchedCount = answer.unmatchedCount
+        }
     }
 
-    private func fetchSettings() async {
-        phase = .loading
-        do {
-            let request = try auth.authenticatedRequest(
-                for: AO3ChallengeURL.giftExchangeEdit(slug: collectionSlug)
-            )
-            let form = try await AO3Client.shared.challengeSettings(
-                slug: collectionSlug, request: request, kind: challengeKind
-            )
-            settingsForm = form
+    private func fetchSettings(_ turn: ChallengeBoardTurn) async throws -> LoadAnswer {
+        let request = try auth.authenticatedRequest(
+            for: AO3ChallengeURL.giftExchangeEdit(slug: collectionSlug)
+        )
+        let form = try await AO3Client.shared.challengeSettings(
+            slug: collectionSlug, request: request, kind: challengeKind
+        )
+        try turn.check()
+        var answer = LoadAnswer(form: form)
 
-            // Best-effort: a collection with no tag set is the common case, and a
-            // failed profile fetch must not take the whole screen down with it.
-            let profileRequest = try? auth.authenticatedRequest(
-                for: AO3CollectionURL.profile(slug: collectionSlug)
-            )
-            tagSetLinks = (try? await AO3Client.shared.collectionTagSets(
-                slug: collectionSlug, request: profileRequest
-            )) ?? []
+        // Best-effort: a collection with no tag set is the common case, and a
+        // failed profile fetch must not take the whole screen down with it.
+        let profileRequest = try? auth.authenticatedRequest(
+            for: AO3CollectionURL.profile(slug: collectionSlug)
+        )
+        answer.tagSetLinks = (try? await AO3Client.shared.collectionTagSets(
+            slug: collectionSlug, request: profileRequest
+        )) ?? []
 
-            // A prompt meme has no sign-up rows or assignments to count.
-            guard form.settings.kind == .giftExchange else {
-                phase = .loaded
-                return
-            }
+        // A prompt meme has no sign-up rows or assignments to count.
+        guard form.settings.kind == .giftExchange else { return answer }
 
-            signUpTotal = try? await loadSignUpTotal()
+        try turn.check()
+        answer.signUpTotal = try? await loadSignUpTotal()
 
-            // The same lists as 1cb, every page. Matched = Complete + Open;
-            // unmatched = defaulted and uncovered; a covered default reappears in
-            // Open with a pinch hitter, so defaults + covered counts each once.
-            let sent = try? await assignmentRows(AO3ChallengeAssignmentList.sent)
-            let defaults = try? await assignmentRows([.defaults])
-            matchedCount = sent?.count
-            unmatchedCount = defaults?.count
-
-            phase = .loaded
-        } catch {
-            phase = .failed(UserFacingError.message(for: error))
-        }
+        // The same lists as 1cb, every page. Matched = Complete + Open;
+        // unmatched = defaulted and uncovered; a covered default reappears in
+        // Open with a pinch hitter, so defaults + covered counts each once.
+        try turn.check()
+        let sent = try? await assignmentRows(AO3ChallengeAssignmentList.sent)
+        try turn.check()
+        let defaults = try? await assignmentRows([.defaults])
+        answer.matchedCount = sent?.count
+        answer.unmatchedCount = defaults?.count
+        return answer
     }
 
     /// Every page counted, not page 1's twenty.

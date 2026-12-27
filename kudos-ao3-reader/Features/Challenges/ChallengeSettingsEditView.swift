@@ -29,6 +29,17 @@ struct ChallengeSettingsEditView: View {
     var viewerIsOwner: Bool
     /// Kind already read from the collection page. Nil keeps the gift-then-meme probe.
     var challengeKind: AO3ChallengeKind?
+    /// Stands in for AO3 in a test. Nil asks the signed-in account.
+    var fetchAnswer: (() async throws -> LoadAnswer)?
+
+    /// What one load reads, held together until the load may store it.
+    struct LoadAnswer {
+        var form: AO3ChallengeSettingsForm
+        var signUpTotal: Int?
+        var tagSetLinks: [AO3CollectionTagSetLink] = []
+        /// Nil when the collection's own page failed.
+        var collectionForm: AO3CollectionForm?
+    }
 
     @Environment(AO3AuthService.self) private var auth
     /// Not private: the options menu in `ChallengeSettingsEditSections.swift` takes the app colour from it.
@@ -50,33 +61,19 @@ struct ChallengeSettingsEditView: View {
     @State var collectionForm: AO3CollectionForm?
     @State var loadedCollectionForm: AO3CollectionForm?
     @State var collectionLoadFailed = false
-    /// The AO3 session the collection form was read under.
-    @State private var loadedGeneration: Int?
     @State private var confirmReveal = false
     @State private var tagSetLinks: [AO3CollectionTagSetLink] = []
     /// The challenge's total, not page 1's count; `nil` leaves it out.
     @State private var signUpTotal: Int?
     @State private var board = ChallengeBoardLoad("Challenge settings", style: .form)
-    @State private var loadGeneration = 0
     @State private var isSaving: Bool = false
     @State private var saveNotice: String?
-
-    private var phase: ChallengeBoardPhase {
-        get { board.phase }
-        nonmutating set { board.phase = newValue }
-    }
 
     var gutter: CGFloat { SubjectMetrics.accountGutter }
 
     /// This pass's form. False for another generation, including the pass that
     /// sees the sign-out, before the load task has cleared it.
-    private var showsLoadedRows: Bool {
-        ChallengeBoardLoad.showsRows(
-            loadedGeneration: loadedGeneration,
-            sessionGeneration: auth.sessionGeneration,
-            isLoggedIn: auth.isLoggedIn
-        )
-    }
+    private var showsLoadedRows: Bool { board.ownsRows(for: auth) }
     private var selfGuttered: CGFloat { 0 }
 
     var palette: SubjectPalette {
@@ -145,7 +142,7 @@ struct ChallengeSettingsEditView: View {
         }
         .task(id: AO3AccountWorksLoadID.forTask(
             sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
-        )) { await load() }
+        )) { await board.followSession(of: auth, drop: clearLoadedState, load: load) }
         .refreshable { await load() }
         .alert("Reveal now?", isPresented: $confirmReveal) {
             Button("Save and Reveal", role: .destructive) {
@@ -664,82 +661,61 @@ struct ChallengeSettingsEditView: View {
     // MARK: - Loading & Saving
 
     private func load() async {
-        await board.paced { await loadForm() }
+        saveNotice = nil
+        await board.load(for: auth) { turn in
+            if let fetchAnswer { return try await fetchAnswer() }
+            return try await fetchSettings(turn)
+        } store: { answer in
+            form = answer.form
+            signUpTotal = answer.signUpTotal
+            tagSetLinks = answer.tagSetLinks
+            collectionForm = answer.collectionForm
+            loadedCollectionForm = answer.collectionForm
+            collectionLoadFailed = answer.collectionForm == nil
+        }
     }
 
-    private func loadForm() async {
-        loadGeneration = AO3CollectionSessionReload.nextLoadGeneration(loadGeneration)
-        let capturedLoadGeneration = loadGeneration
-        let capturedSessionGeneration = auth.sessionGeneration
-        if loadedGeneration != capturedSessionGeneration {
-            clearLoadedState()
+    private func fetchSettings(_ turn: ChallengeBoardTurn) async throws -> LoadAnswer {
+        let request = try auth.authenticatedRequest(
+            for: AO3ChallengeURL.giftExchangeEdit(slug: collectionSlug)
+        )
+        var answer = LoadAnswer(form: try await AO3Client.shared.challengeSettings(
+            slug: collectionSlug, request: request, kind: challengeKind
+        ))
+        try turn.check()
+
+        if let signUpsRequest = try? auth.authenticatedRequest(
+            for: AO3ChallengeURL.signUps(slug: collectionSlug)
+        ), let firstPage = try? await AO3Client.shared.challengeSignUps(
+            slug: collectionSlug, request: signUpsRequest
+        ) {
+            try turn.check()
+            answer.signUpTotal = try? await AO3Client.shared.challengeSignUpTotal(
+                slug: collectionSlug, firstPage: firstPage, request: signUpsRequest
+            )
         }
-        phase = .loading
-        saveNotice = nil
-        do {
-            let request = try auth.authenticatedRequest(
-                for: AO3ChallengeURL.giftExchangeEdit(slug: collectionSlug)
-            )
-            let loaded = try await AO3Client.shared.challengeSettings(
-                slug: collectionSlug, request: request, kind: challengeKind
-            )
-            try auth.requireSessionGeneration(capturedSessionGeneration)
+        try turn.check()
 
-            var loadedSignUpTotal: Int?
-            if let signUpsRequest = try? auth.authenticatedRequest(
-                for: AO3ChallengeURL.signUps(slug: collectionSlug)
-            ), let firstPage = try? await AO3Client.shared.challengeSignUps(
-                slug: collectionSlug, request: signUpsRequest
-            ) {
-                loadedSignUpTotal = try? await AO3Client.shared.challengeSignUpTotal(
-                    slug: collectionSlug, firstPage: firstPage, request: signUpsRequest
-                )
-            }
-            try auth.requireSessionGeneration(capturedSessionGeneration)
+        // Best-effort: a challenge with no tag set is ordinary, and a failed
+        // profile fetch must not take the whole form down with it.
+        let profileRequest = try? auth.authenticatedRequest(
+            for: AO3CollectionURL.profile(slug: collectionSlug)
+        )
+        answer.tagSetLinks = (try? await AO3Client.shared.collectionTagSets(
+            slug: collectionSlug, request: profileRequest
+        )) ?? []
+        try turn.check()
 
-            // Best-effort: a challenge with no tag set is ordinary, and a failed
-            // profile fetch must not take the whole form down with it.
-            let profileRequest = try? auth.authenticatedRequest(
-                for: AO3CollectionURL.profile(slug: collectionSlug)
-            )
-            let loadedTagSetLinks = (try? await AO3Client.shared.collectionTagSets(
-                slug: collectionSlug, request: profileRequest
-            )) ?? []
-            try auth.requireSessionGeneration(capturedSessionGeneration)
-
-            // Basics and the moderation switches. Best-effort: the challenge
-            // form stays editable if the collection's page fails.
-            let collection = try? await auth.collectionEditForm(slug: collectionSlug)
-            try auth.requireSessionGeneration(capturedSessionGeneration)
-            guard AO3CollectionSessionReload.shouldApplyLoad(
-                capturedLoadGeneration: capturedLoadGeneration,
-                loadGeneration: loadGeneration,
-                capturedSessionGeneration: capturedSessionGeneration,
-                sessionGeneration: auth.sessionGeneration
-            ) else { return }
-            form = loaded
-            signUpTotal = loadedSignUpTotal
-            tagSetLinks = loadedTagSetLinks
-            collectionForm = collection
-            loadedCollectionForm = collection
-            collectionLoadFailed = collection == nil
-            loadedGeneration = capturedSessionGeneration
-            phase = .loaded
-        } catch {
-            guard AO3CollectionSessionReload.shouldApplyLoad(
-                capturedLoadGeneration: capturedLoadGeneration,
-                loadGeneration: loadGeneration,
-                capturedSessionGeneration: capturedSessionGeneration,
-                sessionGeneration: auth.sessionGeneration
-            ) else { return }
-            phase = .failed(UserFacingError.message(for: error))
-        }
+        // Basics and the moderation switches. Best-effort: the challenge
+        // form stays editable if the collection's page fails.
+        answer.collectionForm = try? await auth.collectionEditForm(slug: collectionSlug)
+        return answer
     }
 
     private func save() async {
         guard !isSaving else { return }
         guard AO3CollectionOwnerControls.areVisible(viewerIsOwner: viewerIsOwner) else { return }
-        guard let current = form, let loadedGeneration else { return }
+        guard let current = form, let session = board.loadedSession else { return }
         saveNotice = nil
         let validated = current.validated()
         if !validated.isValid {
@@ -751,9 +727,9 @@ struct ChallengeSettingsEditView: View {
         defer { isSaving = false }
         do {
             let outcome = try await auth.updateChallengeSettings(
-                validated, expectedGeneration: loadedGeneration
+                validated, expectedGeneration: session
             )
-            try auth.requireSessionGeneration(loadedGeneration)
+            try auth.requireSessionGeneration(session)
             switch outcome {
             case let .saved(message, updatedForm):
                 form = updatedForm
@@ -768,7 +744,7 @@ struct ChallengeSettingsEditView: View {
         } catch is CancellationError {
             return
         } catch {
-            guard auth.sessionGeneration == loadedGeneration else { return }
+            guard auth.sessionGeneration == session else { return }
             var updated = current
             updated.generalErrors = [UserFacingError.message(for: error)]
             form = updated
@@ -779,21 +755,20 @@ struct ChallengeSettingsEditView: View {
         form = nil
         collectionForm = nil
         loadedCollectionForm = nil
-        loadedGeneration = nil
         collectionLoadFailed = false
         tagSetLinks = []
         signUpTotal = nil
         saveNotice = nil
-        board.forget()
     }
 
     /// The moderation switches post through the collection's own form, and only
     /// when one changed. The session that loaded that form is re-checked.
     private func saveCollectionSwitches() async {
-        guard collectionFormChanged, let collection = collectionForm, let loadedGeneration else { return }
+        guard collectionFormChanged, let collection = collectionForm,
+              let session = board.loadedSession else { return }
         do {
             switch try await auth.updateCollection(
-                slug: collectionSlug, form: collection, expectedGeneration: loadedGeneration
+                slug: collectionSlug, form: collection, expectedGeneration: session
             ) {
             case let .saved(message, updated):
                 collectionForm = updated
@@ -805,7 +780,7 @@ struct ChallengeSettingsEditView: View {
         } catch is CancellationError {
             return
         } catch {
-            guard auth.sessionGeneration == loadedGeneration else { return }
+            guard auth.sessionGeneration == session else { return }
             appendError("Collection settings: \(UserFacingError.message(for: error))")
         }
     }

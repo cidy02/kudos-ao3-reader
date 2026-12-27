@@ -41,8 +41,28 @@ enum ChallengeBoardPhase: Equatable {
     case failed(String)
 }
 
+/// One read of AO3, from the moment it starts. Its answer counts only while the same
+/// session is signed in and no later read, or another account, has taken its place.
+@MainActor
+struct ChallengeBoardTurn {
+    fileprivate let board: ChallengeBoardLoad
+    fileprivate let auth: AO3AuthService
+    fileprivate let number: Int
+    fileprivate let session: Int
+
+    var isCurrent: Bool {
+        board.loadNumber == number && auth.isLoggedIn && auth.sessionGeneration == session
+    }
+
+    /// Between two requests of one read, so a read that no longer counts asks AO3 for
+    /// nothing more, and never as the next account. Outside `try?`.
+    func check() throws {
+        guard isCurrent else { throw CancellationError() }
+    }
+}
+
 /// One challenge screen's load: its phase, whether it has something to show, and its
-/// skeleton. The screen keeps one in `@State` and sets `phase` as it reads AO3.
+/// skeleton. The screen keeps one in `@State` and reads AO3 through `load(for:read:store:)`.
 @MainActor
 @Observable
 final class ChallengeBoardLoad {
@@ -58,6 +78,9 @@ final class ChallengeBoardLoad {
     /// Something loaded and is on screen. A refresh keeps it there, failed or not.
     private(set) var hasContent = false
     private(set) var handoff = LoadingHandoffModel()
+    /// The session whose answer, or failure, is on screen. Nil has loaded none.
+    private(set) var loadedSession: Int?
+    @ObservationIgnored fileprivate var loadNumber = 0
     /// Where the skeleton row is, in the list. The copy that fades out lies there.
     fileprivate var skeletonFrame: CGRect?
 
@@ -142,9 +165,79 @@ final class ChallengeBoardLoad {
         return presentation
     }
 
+    /// The stored rows are the signed-in session's own.
+    func ownsRows(for auth: AO3AuthService) -> Bool {
+        Self.showsRows(
+            loadedGeneration: loadedSession,
+            sessionGeneration: auth.sessionGeneration,
+            isLoggedIn: auth.isLoggedIn
+        )
+    }
+
+    /// A screen's `.task(id:)`. A reappearance of the same session does not refetch.
+    /// Another session, or none, drops what the previous one loaded before anything else.
+    func followSession(of auth: AO3AuthService, drop: () -> Void, load: () async -> Void) async {
+        switch Self.sessionStep(
+            loadedGeneration: loadedSession,
+            sessionGeneration: auth.sessionGeneration,
+            isLoggedIn: auth.isLoggedIn,
+            signedOutMessage: ChallengeBoardSessionStep.needsSignIn
+        ) {
+        case .keep:
+            return
+        case let .signedOut(message):
+            drop()
+            forget()
+            phase = .failed(message)
+        case .reload:
+            drop()
+            forget()
+            await load()
+        }
+    }
+
+    /// Every way a load starts: the first one, Try Again, pull to refresh, Load more.
+    /// `read` only collects. `store` runs, and the failure shows, only if the session and
+    /// this load are still the ones it started with.
+    func load<Answer>(
+        for auth: AO3AuthService,
+        read: (ChallengeBoardTurn) async throws -> Answer,
+        store: (Answer) -> Void
+    ) async {
+        loadNumber += 1
+        guard auth.isLoggedIn else {
+            phase = .failed(ChallengeBoardSessionStep.needsSignIn)
+            return
+        }
+        let turn = ChallengeBoardTurn(
+            board: self, auth: auth, number: loadNumber, session: auth.sessionGeneration
+        )
+        let before = phase
+        phase = .loading
+        do {
+            let answer = try await pacingWait.scoped { try await read(turn) }
+            guard turn.isCurrent else { return }
+            store(answer)
+            loadedSession = turn.session
+            phase = .loaded
+        } catch {
+            guard turn.isCurrent else { return }
+            let message = UserFacingError.message(for: error)
+            if Task.isCancelled || error is CancellationError {
+                // Left before it answered. Whatever was on screen is still true.
+                phase = before != .loading ? before : hasContent ? .loaded : .failed(message)
+            } else {
+                loadedSession = turn.session
+                phase = .failed(message)
+            }
+        }
+    }
+
     /// For another account: nothing on screen is this one's, and what the last load's
-    /// skeleton did must not make the next one fade or speak.
+    /// skeleton did must not make the next one fade or speak. A read still out is retired.
     func forget() {
+        loadNumber += 1
+        loadedSession = nil
         hasContent = false
         phase = .idle
         handoff = handoff.fresh()

@@ -8,6 +8,8 @@ import SwiftUI
 struct CollectionMaintainersView: View {
     let collectionSlug: String
     var collectionTitle: String = ""
+    /// Stands in for AO3 in a test. Nil asks the signed-in account.
+    var fetchParticipants: (() async throws -> [AO3CollectionParticipant])?
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(ThemeManager.self) private var theme
@@ -23,8 +25,6 @@ struct CollectionMaintainersView: View {
 
     @State private var participants: [AO3CollectionParticipant] = []
     @State private var board = ChallengeBoardLoad("Maintainers", style: .list)
-    /// The generation `participants` was loaded for. Nil has loaded none.
-    @State private var loadedGeneration: Int?
     @State private var showingInviteSheet: Bool = false
     @State private var inviteUsername: String = ""
     @State private var inviteRole: AO3CollectionParticipantRole = .moderator
@@ -36,20 +36,9 @@ struct CollectionMaintainersView: View {
     @State private var isLeaving: Bool = false
     @State private var showLastOwnerAlert: Bool = false
 
-    private var phase: ChallengeBoardPhase {
-        get { board.phase }
-        nonmutating set { board.phase = newValue }
-    }
-
     /// This pass's rows. False for another generation, including the pass that
     /// sees the sign-out, before the load task has cleared them.
-    private var showsLoadedRows: Bool {
-        ChallengeBoardLoad.showsRows(
-            loadedGeneration: loadedGeneration,
-            sessionGeneration: auth.sessionGeneration,
-            isLoggedIn: auth.isLoggedIn
-        )
-    }
+    private var showsLoadedRows: Bool { board.ownsRows(for: auth) }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
     private var selfGuttered: CGFloat { 0 }
@@ -554,46 +543,21 @@ struct CollectionMaintainersView: View {
     /// Same session rule as sign-ups: a reappearance does not refetch, and a
     /// signed-out pass drops the previous account's maintainers.
     private func loadMaintainersForSession() async {
-        let captured = auth.sessionGeneration
-        switch ChallengeBoardLoad.sessionStep(
-            loadedGeneration: loadedGeneration,
-            sessionGeneration: captured,
-            isLoggedIn: auth.isLoggedIn,
-            signedOutMessage: ChallengeBoardSessionStep.needsSignIn
-        ) {
-        case .keep:
-            return
-        case let .signedOut(message):
-            dropLoadedMaintainers()
-            phase = .failed(message)
-        case .reload:
-            dropLoadedMaintainers()
-            await loadMaintainers()
-            guard !Task.isCancelled, auth.sessionGeneration == captured, auth.isLoggedIn else { return }
-            loadedGeneration = captured
-        }
+        await board.followSession(of: auth, drop: dropLoadedMaintainers, load: loadMaintainers)
     }
 
     private func dropLoadedMaintainers() {
-        loadedGeneration = nil
         participants = []
         inviteSuccessNotice = nil
-        board.forget()
     }
 
     private func loadMaintainers() async {
-        await board.paced { await fetchMaintainers() }
-    }
-
-    private func fetchMaintainers() async {
-        phase = .loading
-        do {
+        await board.load(for: auth) { _ in
+            if let fetchParticipants { return try await fetchParticipants() }
             let request = try auth.authenticatedRequest(for: AO3CollectionURL.participants(slug: collectionSlug))
-            let loaded = try await AO3Client.shared.collectionParticipants(slug: collectionSlug, request: request)
+            return try await AO3Client.shared.collectionParticipants(slug: collectionSlug, request: request)
+        } store: { loaded in
             participants = loaded
-            phase = .loaded
-        } catch {
-            phase = .failed(UserFacingError.message(for: error))
         }
     }
 
@@ -603,16 +567,20 @@ struct CollectionMaintainersView: View {
         isInviting = true
         inviteErrorMessage = nil
         inviteSuccessNotice = nil
+        defer { isInviting = false }
+        // The next account's page neither says this was sent nor reloads for it.
+        let session = auth.sessionGeneration
         do {
             try await auth.inviteMaintainer(slug: collectionSlug, byline: username)
+            guard auth.sessionGeneration == session else { return }
             inviteSuccessNotice = "Invitation sent to \(username)."
             inviteUsername = ""
             showingInviteSheet = false
             await loadMaintainers()
         } catch {
+            guard auth.sessionGeneration == session else { return }
             inviteErrorMessage = UserFacingError.message(for: error)
         }
-        isInviting = false
     }
 
     private func handleLeaveTap() {
