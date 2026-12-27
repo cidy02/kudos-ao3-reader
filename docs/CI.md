@@ -30,9 +30,9 @@ public code for that).
 
 | Job | Where | What |
 |---|---|---|
-| What this change needs | Linux | `Scripts/ci/plan.py`. A push that changes only prose since the last commit that passed skips the Macs. Android runs only when `android/` changed. |
+| What this change needs | Linux | `Scripts/ci/plan.py`. A push that changes only prose since an earlier commit that passed skips the Macs. Android runs only when `android/` changed. On `main` and the redesign branch an earlier commit counts only if its run built the Mac app too, so merging a branch that passed still builds it. With nothing to compare, everything runs. |
 | Checks | Linux | the CI's own scripts, small checks, invariants, SwiftLint, scripts and workflows, secrets |
-| Dependencies | Linux | licences and known vulnerabilities. A new vulnerability warns on a branch and stops a build from being handed out. |
+| Dependencies | Linux | licences and known vulnerabilities. A new vulnerability warns on a branch and stops a build from being handed out. The lists don't know the libraries that MuPDF brings along, only MuPDF. |
 | Mail core, Editor core | Linux | their own tests |
 | Build for iPhone | Mac | one build, used by every test job. A compiler warning that isn't in `Scripts/ci/compiler-warnings.json` fails it. |
 | Tests | Mac | shares from `Scripts/ci/shares.txt`; a suite nobody named runs in `rest` |
@@ -46,8 +46,9 @@ public code for that).
 answers with invented works. The app keeps its real addresses. A test that asks for a page the server doesn't know fails.
 
 **How a red run can't look green.** The tests that exist are listed first, and each must have a result for this commit.
-There must be at least as many as `Scripts/ci/tests-floor.txt` says. A skipped test must be in
-`Scripts/ci/skips-allowed.txt` with its reason. A crashed test process fails the run even if Xcode's last line is
+There must be at least as many as `Scripts/ci/tests-floor.txt` says. A test that is skipped, or
+fails as a "known issue", must be in `Scripts/ci/skips-allowed.txt` with its reason, and has to go from there once it
+passes. A crashed test process fails the run even if Xcode's last line is
 cheerful. Failed tests aren't tried again.
 
 ## When something is red
@@ -55,7 +56,10 @@ cheerful. Failed tests aren't tried again.
 - **A test:** the job's log names it with its reason. The whole record is under the run, "failed-…", for 7 days.
 - **New compiler warning:** fix it. If it has to stay, run `compiler_warnings.py write` on the build log and say why.
 - **Fewer tests than before:** if you removed some on purpose, lower the floor in the same commit and say why.
-- **A dependency's licence:** `Scripts/checks/dependency-licences/licences.txt` says what to do.
+- **A dependency's licence:** `Scripts/checks/dependency-licences/licences.txt` says what to do. For a Rust crate it's
+  `kudos-mail-core/deny.toml`.
+- **A known vulnerability:** the log only counts them. Run `Scripts/ci/advisories.sh` for the list, update the package,
+  or write into `osv-scanner.toml` why it doesn't matter here.
 - **A made-up secret in a test:** add its exact words to `.gitleaks.toml`, never a folder.
 
 ## Adding a check
@@ -66,7 +70,7 @@ A mistake that was made twice becomes a small check with a sample of the mistake
 
 "Installable build" leaves `Kudos-<version>-<build>-<commit>.ipa`, `build.json` and `SHA256SUMS` under the run for 90
 days. The workflow "Publish a build", started by hand with the number of that run, puts it on the releases page. It
-refuses a run that didn't pass.
+refuses a run that didn't pass. GitHub shows the button for it only once the workflow is on `main`.
 
 ## Security
 
