@@ -371,6 +371,12 @@ struct HomeResumeHero: View {
     }
 
     private func resumeCard(interactive: Bool, showsContent: Bool = true) -> some View {
+        workResumeCard(interactive: interactive, showsContent: showsContent)
+            .workCardZoomSource(work.zoomKey, in: zoomNamespace)
+    }
+
+    /// The card the hero draws, before its zoom source, so tests read the label it builds.
+    func workResumeCard(interactive: Bool, showsContent: Bool = true) -> WorkResumeCard {
         WorkResumeCard(
             model: ResumeCardModel(work: work),
             localWork: work,
@@ -389,7 +395,6 @@ struct HomeResumeHero: View {
                 onReadAloud?()
             }
         )
-        .workCardZoomSource(work.zoomKey, in: zoomNamespace)
     }
 }
 

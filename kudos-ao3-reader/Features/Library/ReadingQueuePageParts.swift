@@ -46,7 +46,7 @@ enum ReadingQueueFacts {
         let uncovered: [SavedWork]
 
         var showsReadingTime: Bool { counted.count == uncovered.count }
-        var progress: Progress { ReadingQueueFacts.progress(of: uncovered.map(\.readingState)) }
+        var progress: Progress { ReadingQueueFacts.progress(of: uncovered) }
         var progressLegend: String? {
             uncovered.isEmpty ? nil : ReadingQueueFacts.progressLegend(progress)
         }
@@ -207,6 +207,15 @@ enum ReadingQueueFacts {
             case .unread, .freedHistory: progress.unread += 1
             }
         }
+    }
+
+    /// The buckets for strips drawn with `segmentFill(for:)`: a cleared work is still
+    /// `.inProgress` but holds no place (`hasReadingPosition`), so it counts as to go,
+    /// as its empty segment and "Start" show.
+    static func progress(of works: [SavedWork]) -> Progress {
+        progress(of: works.map { work -> SavedWork.ReadingState in
+            work.readingState == .inProgress && !work.hasReadingPosition ? .unread : work.readingState
+        })
     }
 
     /// One queue-bar segment follows its work, rather than grouping finished

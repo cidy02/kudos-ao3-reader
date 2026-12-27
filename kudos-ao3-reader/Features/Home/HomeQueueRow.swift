@@ -102,7 +102,7 @@ struct HomeQueueRow: View {
             worksBehind: worksBehind,
             emptyUpNextLabel: emptyLabel,
             leftCount: visibleWorks.count { !$0.isFinished },
-            queueProgress: ReadingQueueFacts.progress(of: visibleWorks.map(\.readingState)),
+            queueProgress: ReadingQueueFacts.progress(of: visibleWorks),
             queueFills: visibleWorks.map { ReadingQueueFacts.segmentFill(for: $0) }
         )
     }

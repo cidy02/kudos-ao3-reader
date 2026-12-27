@@ -605,7 +605,7 @@ struct AllReadingQueuesGridView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if !uncovered.isEmpty {
                     QueueProgressStrip(
-                        progress: ReadingQueueFacts.progress(of: uncovered.map(\.readingState)),
+                        progress: ReadingQueueFacts.progress(of: uncovered),
                         palette: palette,
                         fills: uncovered.map { ReadingQueueFacts.segmentFill(for: $0) },
                         height: 3,

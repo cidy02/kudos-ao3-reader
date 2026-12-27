@@ -165,6 +165,31 @@ struct ReadingQueueFactsTests {
         #expect(ReadingQueueFacts.segmentFill(for: cleared) == 0.45)
     }
 
+    /// The legend agrees with the empty segment and "Start": a cleared `.inProgress`
+    /// work counts as to go, while one a reader still holds a place in stays in progress.
+    @Test func clearedWorkCountsAsToGoInTheQueueLegend() throws {
+        let context = try makeContext()
+        let cleared = work(in: context, title: "Cleared")
+        cleared.hasEPUB = true
+        cleared.chapters = "2/3"
+        cleared.lastReadDate = Date()
+        let reading = work(in: context, title: "Reading")
+        reading.hasEPUB = true
+        reading.chapters = "2/3"
+        reading.lastReadDate = Date()
+        reading.lastSpineIndex = 1
+        try #require(cleared.readingState == .inProgress)
+        try #require(!cleared.hasReadingPosition)
+        try #require(reading.hasReadingPosition)
+
+        let progress = ReadingQueueFacts.progress(of: [cleared, reading])
+        #expect(progress == ReadingQueueFacts.Progress(finished: 0, inProgress: 1, unread: 1))
+        let population = ReadingQueueFacts.SummaryPopulation(
+            [cleared, reading], gate: PrivacyGate(), hideMature: false, mode: .obscure
+        )
+        #expect(population.progressLegend == "1 in progress · 1 to go")
+    }
+
     @Test func stripBucketsSumToTheQueueWithFreedCopiesAsUnread() {
         let progress = ReadingQueueFacts.progress(of: [.finished, .finished, .inProgress, .unread, .freedHistory])
         #expect(progress == ReadingQueueFacts.Progress(finished: 2, inProgress: 1, unread: 2))

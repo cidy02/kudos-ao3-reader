@@ -566,7 +566,13 @@ struct ChapterBarsTests {
         #expect(WorkDetailPresentation.continuesReading(work))
         #expect(WorkDetailPresentation.resumeProgress(work) != nil)
         #expect(QueueUpNextAction.title(for: work) == "Resume")
-        #expect(HomeResumeHero.primaryLabel(for: work) == "Resume")
+        // The label each hero variant builds for its card, not the helper alone.
+        func heroLabels() -> [String] {
+            [ResumeCardVariant.home, .next].map {
+                HomeResumeHero(work: work, variant: $0).workResumeCard(interactive: true).primaryLabel
+            }
+        }
+        #expect(heroLabels() == ["Resume", "Resume"])
 
         // What Clear Reading Positions leaves: the last-opened date alone.
         work.readiumLocator = ""
@@ -583,7 +589,7 @@ struct ChapterBarsTests {
         #expect(WorkDetailPresentation.resumeProgress(work) == nil)
         #expect(QueueUpNextAction.title(for: work) == "Start")
         // Home's top card hardcoded "Resume" for the `.home` variant.
-        #expect(HomeResumeHero.primaryLabel(for: work) == "Start")
+        #expect(heroLabels() == ["Start", "Start"])
 
         // A finished work never says Continue Reading.
         work.lastSpineIndex = 1
