@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fails when a build adds a compiler warning to Kudos's own code.
 
-  warnings.py check <build.log> <root> [--baseline FILE]
-  warnings.py write <build.log> <root> [--baseline FILE]
+  compiler_warnings.py check <build.log> <root> [--baseline FILE]
+  compiler_warnings.py write <build.log> <root> [--baseline FILE]
 
 The warnings the code already had are in Scripts/ci/compiler-warnings.json, counted by file and text (no line
 numbers, so moving code changes nothing). A new one fails; a fixed one only asks you to run `write`, which can
@@ -43,7 +43,7 @@ def main():
     now, places = read(log, root)
     if "** TEST BUILD SUCCEEDED **" not in (text := pathlib.Path(log).read_text(errors="replace")) \
             and "** BUILD SUCCEEDED **" not in text:
-        print("::error::warnings.py: the log isn't of a finished build")
+        print("::error::compiler_warnings.py: the log isn't of a finished build")
         return 1
     if command == "write":
         baseline.write_text(json.dumps(dict(sorted(now.items())), indent=0, ensure_ascii=False) + "\n")

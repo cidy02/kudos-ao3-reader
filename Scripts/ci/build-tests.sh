@@ -29,7 +29,7 @@ if [ "$status" -ne 0 ]; then
 fi
 git diff --exit-code -- AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
-python3 Scripts/ci/warnings.py write "$OUT/build.log" "$ROOT" --baseline /tmp/w.json # BOOTSTRAP
+python3 Scripts/ci/compiler_warnings.py write "$OUT/build.log" "$ROOT" --baseline /tmp/w.json # BOOTSTRAP
 echo WARNINGS-START; gzip -9 -c /tmp/w.json | base64 -b 4000; echo WARNINGS-END # BOOTSTRAP
 
 products="$DERIVED/Build/Products"
