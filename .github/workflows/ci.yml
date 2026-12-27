@@ -20,7 +20,9 @@ concurrency:
   # A newer push stops the run it replaces, so the few hosted Macs work on what matters. A pull request has a group
   # of its own, by number: a branch name chosen in a fork can't stop a run in this repository.
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # Not on the branches a build is handed out from: a note pushed after a change would stop that change's build, and
+  # need none itself.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/claude/kudos-iphone-redesign-74f213' }}
 
 defaults:
   run:
@@ -203,8 +205,8 @@ jobs:
           path: out/products.tar.zst
           compression-level: 0
           overwrite: true
-          retention-days: 1
-      - if: failure()
+          retention-days: 3 # so long the tests can be run again without a new build
+      - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-log
@@ -243,8 +245,9 @@ jobs:
           path: out/results-*.json
           overwrite: true # when the job is run again
           retention-days: 30
-      # The whole record (screens, logs, crash reports) only when something went wrong: it is large.
-      - if: failure()
+      # The whole record (screens, logs, crash reports) only when something went wrong: it is large. A job that ran out of
+      # time counts as cancelled.
+      - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: failed-${{ matrix.share }}
@@ -282,7 +285,7 @@ jobs:
           path: out/results-*.json
           overwrite: true # when the job is run again
           retention-days: 30
-      - if: failure()
+      - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: failed-integration
@@ -293,11 +296,11 @@ jobs:
           retention-days: 7
 
   mac-app:
-    name: Build for Mac
+    name: Release builds
     needs: plan
     if: needs.plan.outputs.release == 'true'
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -305,10 +308,13 @@ jobs:
       - uses: ./.github/actions/mac-setup
       - name: Build the Mac app as it is released, and look at what it may do
         run: Scripts/ci/build-mac-app.sh out
-      - if: failure()
+      - name: The iPhone app as it is released starts, on an older library
+        if: success() || failure()
+        run: Scripts/ci/start-released-app.sh out
+      - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mac-build-log
+          name: release-build-logs
           path: out/*.log
           retention-days: 7
 
@@ -339,7 +345,8 @@ jobs:
         run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew build --continue --console=plain --no-daemon
 
   passed:
-    name: CI passed
+    # A pull request has a name of its own: a push of the same commit asks for less, and must not answer for it.
+    name: ${{ github.event_name == 'pull_request' && 'CI passed (pull request)' || 'CI passed' }}
     needs: [plan, checks, dependencies, mail-core, editor-core, build, test, integration, mac-app, android]
     if: always()
     runs-on: ubuntu-latest
@@ -380,7 +387,8 @@ jobs:
           ADVISORIES: ${{ needs.dependencies.outputs.advisories }}
         run: |
           if [ "$ADVISORIES" != none ]; then
-            echo "::error::Known vulnerabilities: ${ADVISORIES:-not checked}. See the job Dependencies and docs/CI.md."
+            echo "::error::Known vulnerabilities: ${ADVISORIES:-not checked}. See the job Dependencies and docs/CI.md." \
+              "If it says unknown, the lists didn't answer: run Dependencies again, which also runs this job again."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

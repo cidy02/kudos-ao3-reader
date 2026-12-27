@@ -2,8 +2,9 @@
 """Every package the app is built from has a licence that Kudos may use, and someone has read it.
 
 The owner's rule (December 13): dependencies are permissive, so that Kudos can change its own licence or go to the App
-Store. licences.txt beside this file names each Swift package with its licence; a package that isn't there, or that
-moved to another revision since its licence was read, fails until someone reads the licence again and says so there.
+Store. licences.txt beside this file names each Swift package, and what the scripts fetch, with its licence; one that
+isn't there, or that moved to another revision since its licence was read, fails until someone reads the licence again
+and says so there.
 npm packages state their licence in editor-core/package-lock.json. Rust crates: kudos-mail-core/deny.toml.
 """
 import json
@@ -42,9 +43,18 @@ for number, line in enumerate(listed_in.read_text().splitlines(), 1):
     listed[entry[1]] = (entry[2], entry[3], entry[4] or "", where)
 
 pins = {pin["identity"]: pin["state"]["revision"] for pin in json.loads(resolved.read_text())["pins"]}
+# Built from source by a script, so Package.resolved doesn't know them.
+for name, script, wanted in (("mupdf", "Scripts/build-mupdf.sh", r"MUPDF_COMMIT"),
+                             ("fluidaudio", "Scripts/fetch-fluidaudio.sh", r"COMMIT")):
+    if (root / script).exists():
+        pin = re.search(rf'^{wanted}="?([0-9a-f]{{40}})"?$', (root / script).read_text(), re.M)
+        if pin:
+            pins[name] = pin[1]
+        else:
+            problems.append(f"{script}: no line {wanted}=<40-digit commit>")
 for name, revision in sorted(pins.items()):
     if name not in listed:
-        problems.append(f"{resolved.name}: {name} is new. Read its licence, add it to {listed_in.name}, "
+        problems.append(f"{name} is new. Read its licence, add it to {listed_in.name}, "
                         "and its text to ThirdPartyNotices.txt")
         continue
     read, licence, reason, where = listed[name]
