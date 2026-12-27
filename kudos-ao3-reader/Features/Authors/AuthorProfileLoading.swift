@@ -162,7 +162,7 @@ struct AuthorTabRowSkeleton: View {
 
     var body: some View {
         switch tab {
-        case .works, .gifts, .bookmarks: AO3WorkRowSkeleton()
+        case .works, .gifts, .bookmarks: AO3WorkRowSkeleton(hasWaitingSlot: true)
         case .series: AuthorSeriesRowSkeleton()
         case .about: AuthorAboutSkeleton()
         }
