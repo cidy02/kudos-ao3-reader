@@ -59,7 +59,12 @@ struct ImportedChapterCountCorrectionTests {
     private final class SaveOrder { var calls = 0; var dirty = false; var recorded = false }
     private final class Measurement { var happened = false; var insideGate = false }
     private final class Opens { var count = 0 }
-    private final class GateWatch { var scheduled = 0; var ran = 0; var sawHeld = false }
+    /// Touched from the final block and from a main-queue block queued there.
+    private nonisolated final class GateWatch: @unchecked Sendable {
+        var scheduled = 0
+        var ran = 0
+        var sawHeld = false
+    }
 
     private func insert(_ context: ModelContext, chapters: String, data: Data) throws -> SavedWork {
         let work = SavedWork(title: "Invented Old Import", author: "Invented Author", sourceURL: "")
@@ -294,9 +299,12 @@ struct ImportedChapterCountCorrectionTests {
         let watch = GateWatch()
         ImportedChapterCountCorrection.duringRereadForTesting = {
             watch.scheduled += 1
+            // Queued, so it runs only after this synchronous block has released the gate.
+            // A plain queue block is not the main actor; the read of the gate is.
             DispatchQueue.main.async {
+                let held = MainActor.assumeIsolated { PersistenceOperationGate.active != nil }
                 watch.ran += 1
-                if PersistenceOperationGate.active != nil { watch.sawHeld = true }
+                if held { watch.sawHeld = true }
             }
         }
 

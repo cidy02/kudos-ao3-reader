@@ -54,13 +54,13 @@ actor ImportedChapterCountCorrection {
     nonisolated(unsafe) static var saveForTesting: (@MainActor (ModelContext) throws -> Void)?
 
     /// Size and modification date of the file that was opened.
-    nonisolated struct FileStamp: Equatable {
+    nonisolated struct FileStamp: Equatable, Sendable {
         var bytes: Int
         var modified: TimeInterval
     }
 
     /// One measured file: the count it had, where it was, and what it measured as.
-    private nonisolated struct Measured {
+    private nonisolated struct Measured: Sendable {
         var id: UUID
         var chapters: String
         var corrected: String
@@ -90,14 +90,14 @@ actor ImportedChapterCountCorrection {
     }
 
     /// What was measured. An older entry is a plain string; that is not a check.
-    nonisolated struct CheckedFile: Equatable {
+    nonisolated struct CheckedFile: Equatable, Sendable {
         var chapters: String
         var bytes: Int
         var modified: TimeInterval
         /// Failed opens of this same file. Zero means the file was read.
         var failures: Int = 0
         /// When this file was last tried. Absent on a record written before rests existed.
-        var tried: TimeInterval?
+        var tried: TimeInterval? = nil
 
         /// A finished look is not opened again. Three failures of this same file rest
         /// until `failureRest` has passed since the last try; without a try date, or
