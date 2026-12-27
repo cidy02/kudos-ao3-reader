@@ -329,7 +329,7 @@ enum ReadiumReaderPersistence {
         // is not the end of the work then.
         let hasMoreToRead = AO3HTMLLibraryStore.hasCopy(forWorkID: work.id)
             && ReaderChapterEndFacts.isCopyBehind(
-                postedChapters: work.postedChapterCount, epubStoryChapters: sections.storyChapterCount
+                work: work, copy: copy, storyChapters: sections.storyChapterCount
             )
         if !(work.isComplete && hasMoreToRead) {
             ReaderEndOfWorkFacts.applyPublicationEnd(to: work, at: now, copy: copy)

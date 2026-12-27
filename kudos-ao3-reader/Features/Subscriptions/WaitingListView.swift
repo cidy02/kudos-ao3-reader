@@ -61,6 +61,12 @@ struct WaitingListView: View {
         update.pinsTheWork ? Int(exactly: update.workID) : nil
     }
 
+    /// Every work a row is about, pinned or not: whether the library knows it as adult
+    /// decides if the row is covered, whoever named the work.
+    static func privacyID(_ update: SubscriptionUpdate) -> Int? {
+        update.workID > 0 ? Int(exactly: update.workID) : nil
+    }
+
     /// A saved copy's rating when it is adult; nil otherwise (a General copy must not
     /// clear a row that carries no rating of its own).
     static func adultRating(_ facts: SubscriptionLibraryFacts?) -> String? {
@@ -103,7 +109,10 @@ struct WaitingListView: View {
         enabled: Bool,
         mode: MaturePrivacyMode
     ) -> (updates: [SubscriptionUpdate], adultRatingsByWork: [UInt64: String]) {
-        let adultRatings = WaitingRow.adultRatingsByWork(in: updates)
+        var adultRatings = WaitingRow.adultRatingsByWork(in: updates)
+        for (id, facts) in library {
+            if let id = UInt64(exactly: id), adultRatings[id] == nil { adultRatings[id] = adultRating(facts) }
+        }
         let shown = updates.filter { update in
             let rating = WaitingRow.privacyRating(
                 update,
@@ -138,7 +147,7 @@ struct WaitingListView: View {
     var body: some View {
         let library = SubscriptionLibraryFacts.index(
             libraryWorks,
-            ids: Set(updates.compactMap(Self.libraryID) + baselines.map(\.workID))
+            ids: Set(updates.compactMap(Self.privacyID) + baselines.map(\.workID))
         )
         let visible = Self.visibleUpdates(
             from: updates, library: library, gate: privacyGate, enabled: hideMature, mode: matureMode
@@ -185,9 +194,10 @@ struct WaitingListView: View {
                             rows(day.updates, library: library, adultRatingsByWork: adultRatings)
                         }
                 }
-                if !baselines.isEmpty {
+                let firstLooks = shownBaselines(library, adultRatingsByWork: adultRatings)
+                if !firstLooks.isEmpty {
                     Section {
-                        SubscriptionSectionHeader(title: "Following", count: baselines.count)
+                        SubscriptionSectionHeader(title: "Following", count: firstLooks.count)
                             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                             .listRowSeparator(.hidden)
                         if let alphabeticalNote {
@@ -198,8 +208,8 @@ struct WaitingListView: View {
                                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
                                 .listRowSeparator(.hidden)
                         }
-                        ForEach(shownBaselines(library, adultRatingsByWork: adultRatings)) { snapshot in
-                            WaitingBaselineRow(snapshot: snapshot, library: library[snapshot.workID])
+                        ForEach(firstLooks) { snapshot in
+                            WaitingBaselineRow(snapshot: snapshot, library: library[snapshot.workID]?.forRows)
                                 // A scan snapshot carries no rating; a saved copy or peer update's adult one counts.
                                 .concealedForPrivacy(privacyGate.isBlurred(
                                     remoteID: snapshot.workID,
@@ -274,7 +284,7 @@ struct WaitingListView: View {
                 update: update,
                 position: index + 1,
                 showsPosition: showsPosition,
-                library: Self.libraryID(update).flatMap { library[$0] },
+                library: Self.libraryID(update).flatMap { library[$0]?.forRows },
                 adultRatingsByWork: adultRatingsByWork
             )
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))

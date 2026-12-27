@@ -134,23 +134,36 @@ enum WorkDownload {
 
     // MARK: Phone test build (gate on)
 
+    /// Works whose Download was tapped while another run was already fetching their copy.
+    @MainActor private static var keepWhenDone: Set<UUID> = []
+
     /// One work's copy, from its download menu. Download leaves Finished and the
     /// shelf as they were. The ring shows it as an update download; a second tap
     /// while it runs does nothing. `marksSaved` saves the work once the copy is in.
     @MainActor
     static func downloadCopy(
         for work: SavedWork, in context: ModelContext, queue: DownloadQueue?,
-        signedIn: Bool = true, marksSaved: Bool, allowsWork: @escaping (SavedWork) -> Bool
+        signedIn: Bool = true, marksSaved: Bool, requests: AO3DownloadPlan.Requests = .live,
+        allowsWork: @escaping (SavedWork) -> Bool
     ) async throws {
         let token = UUID()
         // Captured once: the defer runs after an await, when the work may be deleted.
         let workUUID = work.id
-        if let queue, !queue.beginUpdateDownload(for: workUUID, token: token) { return }
-        defer { queue?.endUpdateDownload(for: workUUID, token: token) }
+        if let queue, !queue.beginUpdateDownload(for: workUUID, token: token) {
+            // Already on its way (a bulk run, say, that wouldn't keep it): keep it when it lands.
+            if marksSaved { keepWhenDone.insert(workUUID) }
+            return
+        }
+        defer {
+            queue?.endUpdateDownload(for: workUUID, token: token)
+            keepWhenDone.remove(workUUID)
+        }
         try await WorkReaderPreparation.restoreReadableEPUB(
-            for: work, in: context, signedIn: signedIn, forReading: false, allowsWork: allowsWork
+            for: work, in: context, signedIn: signedIn, forReading: false, requests: requests,
+            allowsWork: allowsWork
         )
-        guard marksSaved, work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else { return }
+        guard marksSaved || keepWhenDone.contains(workUUID),
+              work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else { return }
         WorkLifecycle.setSaved(work, true, in: context)
     }
 
@@ -166,7 +179,8 @@ enum WorkDownload {
     @discardableResult
     static func downloadCopies(
         _ works: [SavedWork], in context: ModelContext, queue: DownloadQueue?,
-        marksSaved: Bool, report: ActionToastCenter? = nil, allowsWork: @escaping (SavedWork) -> Bool
+        marksSaved: Bool, report: ActionToastCenter? = nil, requests: AO3DownloadPlan.Requests = .live,
+        allowsWork: @escaping (SavedWork) -> Bool
     ) async -> (saved: Int, stoppedBy: Error?) {
         guard !isRunningBulk else {
             report?.showNotice("Downloads are already running. They go one work at a time.")
@@ -177,11 +191,16 @@ enum WorkDownload {
         // Its own task, so the accessory's Cancel can stop it wherever it was started.
         let run = Task {
             await runDownloadCopies(
-                works, in: context, queue: queue, marksSaved: marksSaved, allowsWork: allowsWork,
+                works, in: context, queue: queue, marksSaved: marksSaved, requests: requests,
+                allowsWork: allowsWork,
                 onWorkDone: { queue?.noteBulkWorkDone() }
             )
         }
-        queue?.beginBulkRun(total: works.count, cancel: { run.cancel() })
+        queue?.beginBulkRun(
+            total: works.count,
+            hiddenCount: { works.count(where: { $0.modelContext != nil && !allowsWork($0) }) },
+            cancel: { run.cancel() }
+        )
         let outcome = await withTaskCancellationHandler {
             await run.value
         } onCancel: {
@@ -189,7 +208,8 @@ enum WorkDownload {
         }
         queue?.endBulkRun()
         if outcome.stoppedBy is CancellationError, outcome.saved > 0 || outcome.failed > 0 {
-            report?.showNotice(stoppedNotice(saved: outcome.saved, total: works.count, reason: "Cancelled."))
+            // No total: works hidden since the run started would be told by it.
+            report?.showNotice(stoppedNotice(saved: outcome.saved, reason: "Cancelled."))
         } else if let stop = outcome.stoppedBy, !(stop is CancellationError) {
             report?.showNotice(stoppedNotice(saved: outcome.saved, reason: runStopReason(stop)))
         } else if outcome.stoppedBy == nil, outcome.failed > 0 {
@@ -246,22 +266,41 @@ enum WorkDownload {
             : "They're for registered users. Sign in, then download them one at a time from Work Details."
     }
 
+    /// The work is for registered users, so a signed-in download of it alone can work.
+    nonisolated static func needsSignIn(_ error: Error) -> Bool {
+        (error as? AO3Error) == .authenticationRequired
+            || (error as? AO3DownloadPlan.PlanError) == .loginRequired
+    }
+
     /// Past this many refused downloads in a row, the run stops: AO3 is likely sending
     /// a challenge page for every download, and each work costs two GETs.
     nonisolated static let bulkRefusalsInARowLimit = 2
 
+    /// What a bulk run made, and what ended it early (nil when it reached the end).
+    private struct CopiesOutcome {
+        var saved: Int
+        var failed: Int
+        /// Every failure was a work for registered users.
+        var signInOnly: Bool
+        var stoppedBy: Error?
+    }
+
     @MainActor
     private static func runDownloadCopies(
         _ works: [SavedWork], in context: ModelContext, queue: DownloadQueue?,
-        marksSaved: Bool, allowsWork: @escaping (SavedWork) -> Bool, onWorkDone: () -> Void = {}
-    ) async -> (saved: Int, failed: Int, signInOnly: Bool, stoppedBy: Error?) {
+        marksSaved: Bool, requests: AO3DownloadPlan.Requests, allowsWork: @escaping (SavedWork) -> Bool,
+        onWorkDone: () -> Void = {}
+    ) async -> CopiesOutcome {
         var saved = 0
         var failed = 0
         var signInFailures = 0
         var refusalsInARow = 0
         var isFirst = true
-        func outcome(_ stop: Error?) -> (saved: Int, failed: Int, signInOnly: Bool, stoppedBy: Error?) {
-            (saved, failed, failed > 0 && signInFailures == failed, stop)
+        func outcome(_ stop: Error?) -> CopiesOutcome {
+            CopiesOutcome(
+                saved: saved, failed: failed,
+                signInOnly: failed > 0 && signInFailures == failed, stoppedBy: stop
+            )
         }
         for work in works {
             defer { onWorkDone() }
@@ -281,20 +320,20 @@ enum WorkDownload {
             do {
                 try await downloadCopy(
                     for: work, in: context, queue: queue, signedIn: false, marksSaved: marksSaved,
-                    allowsWork: allowsWork
+                    requests: requests, allowsWork: allowsWork
                 )
                 if WorkReaderPreparation.hasReadableCopy(for: work) { saved += 1 }
                 refusalsInARow = 0
             } catch is CancellationError {
                 // One work deleted or hidden mid-download skips that work only.
                 if Task.isCancelled { return outcome(CancellationError()) }
+            } catch is WorkDownloadHiddenError {
+                // Hidden by the rating its page just showed: a skip, not a failure.
+                continue
             } catch {
                 guard bulkDownloadContinues(after: error) else { return outcome(error) }
                 failed += 1
-                if (error as? AO3Error) == .authenticationRequired
-                    || (error as? AO3DownloadPlan.PlanError) == .loginRequired {
-                    signInFailures += 1
-                }
+                if needsSignIn(error) { signInFailures += 1 }
                 if case .refused? = error as? AO3DownloadPlan.PlanError {
                     refusalsInARow += 1
                     if refusalsInARow >= bulkRefusalsInARowLimit { return outcome(error) }
@@ -323,6 +362,9 @@ enum WorkDownload {
             // A restricted work only skips; any other page that isn't the work
             // (a challenge page) stops the run.
             return plan != .notAWorkPage
+        case let install as AO3HTMLLibraryStore.InstallError:
+            // A full disk fails every work the same way, two requests each.
+            return install != .couldNotSave && install != .oldCopyAtRisk
         case let url as URLError:
             let stops: Set<URLError.Code> = [
                 .notConnectedToInternet, .networkConnectionLost, .timedOut,

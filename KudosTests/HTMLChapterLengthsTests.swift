@@ -38,6 +38,15 @@ struct HTMLChapterLengthsTests {
         // The EPUB key for the same work is untouched by the HTML record.
         #expect(ChapterLengthCache.weights(workID: id, fileURL: file, directory: cache) == nil)
 
+        // The record answers, not a second read: other text of the same size and date
+        // gives the same counts.
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        let date = try #require(attributes[.modificationDate] as? Date)
+        let size = try #require((attributes[.size] as? NSNumber)?.intValue)
+        try Data(repeating: UInt8(ascii: "x"), count: size).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        #expect(ChapterLengthCache.htmlLengths(workID: id, fileURL: file, directory: cache)?.words == [29, 20])
+
         try Data("<html><body>replaced</body></html>".utf8).write(to: file)
         #expect(ChapterLengthCache.htmlLengths(workID: id, fileURL: file, directory: cache) == nil)
     }

@@ -126,7 +126,7 @@ enum SavedSeriesWeeklyCheck {
         now: () -> Date = Date.init,
         sleep: (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         isHeld: () async -> Bool = {
-            (try? AO3Client.throwIfSavedSeriesHeld()) == nil ? true : await AO3Client.shared.isHeldForMaintenance
+            (try? AO3Client.throwIfSavedSeriesHeld()) == nil ? true : await AO3Client.shared.isHeldForAnyReason
         },
         fetch: (Int) async throws -> String = SavedSeriesWeeklyCheck.liveFetch
     ) async {

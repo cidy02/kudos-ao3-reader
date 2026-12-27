@@ -123,7 +123,10 @@ func bulkSaveForLaterRemote(
                 throwsPushback: isLive
             )
         } catch is CancellationError {
-            return nil
+            // The run ended. Otherwise only this work stopped (removed, or a sign-out,
+            // while it downloaded): the rest still go in.
+            if Task.isCancelled { return nil }
+            batch.identity.invalidate()
         } catch {
             batch.identity.invalidate()
             let added = ReadingQueueService.existingWork(for: summary, in: context)?.isInSavedForLaterQueue == true

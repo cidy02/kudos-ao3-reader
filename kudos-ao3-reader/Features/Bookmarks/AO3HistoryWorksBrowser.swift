@@ -183,9 +183,13 @@ struct AO3HistoryWorksBrowser: View {
 
     private func localProgress(for entry: CanonicalWork) -> String? {
         guard let work = entry.local else { return nil }
+        // The HTML reader keeps its own chapter; the EPUB's stays where it was.
+        let chapter = work.usesHTMLPlace
+            ? AO3HTMLLibraryStore.progress(forWorkID: work.id)?.displayChapter.map { $0 - 1 } ?? 0
+            : work.lastSpineIndex
         return AO3HistoryLocalProgress.label(
             isFinished: work.isFinished,
-            lastSpineIndex: work.lastSpineIndex,
+            lastSpineIndex: chapter,
             chapters: work.chapters,
             readingProgress: work.readingProgress
         )

@@ -315,10 +315,21 @@ struct HTMLReaderView: View {
         let atEnd = movingPastEnd || (place.endArmed && isOnLastPart(sections) && fraction >= 0.98)
         guard atEnd else { return }
         place.reachedEnd = true
+        // AO3 has chapters this copy lacks: its end isn't the end of the work.
+        let missing = work.opensHTMLCopy ? work.newChapterCount : 0
+        if missing > 0 {
+            toastCenter?.showNotice(
+                "This copy ends here. AO3 has \(missing) more \(missing == 1 ? "chapter" : "chapters"). "
+                    + "Tap Update in Work Details."
+            )
+            return
+        }
         guard ReaderEndOfWorkFacts.shouldAutoFinish(isComplete: work.isComplete, isFinished: work.isFinished) else {
             // A work in progress stays Reading; a never-seen chapter count is learned.
-            if !work.isComplete, work.knownChapterCount == 0, work.postedChapterCount > 0 {
-                work.knownChapterCount = work.postedChapterCount
+            // The copy's own count: AO3's may already hold a chapter this copy lacks.
+            let copyChapters = sections.count(where: \.isChapter)
+            if !work.isComplete, work.knownChapterCount == 0, copyChapters > 0 {
+                work.knownChapterCount = copyChapters
                 work.markModified()
             }
             return
@@ -354,7 +365,7 @@ struct HTMLReaderView: View {
 
     /// The section a saved place names: its chapter number, else the first section
     /// that isn't a chapter after that many chapters (notes, the Afterword).
-    private static func sectionIndex(
+    static func sectionIndex(
         for place: AO3HTMLLibraryStore.Progress, in sections: [HTMLReaderDocument.Section]
     ) -> Int? {
         var chapters = 0
@@ -454,6 +465,10 @@ struct HTMLReaderView: View {
                 for: work, in: context, forReading: false, replacesHTMLCopy: true
             )
         } catch is CancellationError {
+            // Not the reader leaving (this runs on): a sign-out, or the work was removed.
+            if work.modelContext != nil, !work.isPendingDeletion {
+                toastCenter?.showNotice("The download stopped before it finished. Try again.")
+            }
             return
         } catch {
             // AO3's network errors read better through the app's own wording.

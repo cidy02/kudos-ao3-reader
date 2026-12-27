@@ -1803,8 +1803,7 @@ struct ReadiumReaderView: View {
     /// AO3 has posted more chapters than the open book holds.
     private var copyBehindAO3: Bool {
         ReaderChapterEndFacts.isCopyBehind(
-            postedChapters: work.postedChapterCount,
-            epubStoryChapters: book.sections.filter { $0.kind == .chapter }.count
+            work: work, copy: copy, storyChapters: book.sections.filter { $0.kind == .chapter }.count
         )
     }
 

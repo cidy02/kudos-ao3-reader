@@ -30,7 +30,7 @@ jobs:
       matrix:
         # This commit, and the branch's base for comparison: a test that fails on both
         # fails because of the hosted Mac, not this branch.
-        ref: ['${{ github.sha }}', '152fe51a']
+        ref: ['${{ github.sha }}', '152fe51a6c4d7bbb9be89cb4e0531dfd63eee671']
     name: Test ${{ matrix.ref }}
     steps:
       - uses: actions/checkout@v4

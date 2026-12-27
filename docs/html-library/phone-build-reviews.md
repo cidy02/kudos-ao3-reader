@@ -71,13 +71,11 @@ Every added test is unrun until a Mac runs the suite.
 
 ## Not in this build
 
-- The download queue, Keep Offline and series preserve still use the EPUB path. Opening a work, or Download from a remote card, is what
-  saves its HTML copy.
+- Series preserve still uses the EPUB path. The download queue (a series, Keep Offline)
+  reads the work's download menu like every other Download.
 - Read Aloud and the EPUB chapter panel do not apply to an HTML copy.
 - No backup, Folder Sync or iCloud of the HTML copy or its reading place.
-- No update check for an HTML copy. For a new chapter: Delete the work, then
-  Delete Permanently in Recently Deleted, then open it again (a plain Delete keeps
-  the file so it can be undone).
+- Update on an HTML copy downloads the work again over it and keeps the place.
 
 ## Round 1 (2026-12-13)
 
@@ -1392,6 +1390,108 @@ made Read download again on every tap instead of opening the EPUB.
 
 The first GitHub run (9ee50a9) built the branch and ran 5,150 tests: 20 failed, though the run
 showed green (fixed in 381e354). A rerun compares the branch with its base.
+
+## Rounds 40 and 41 (2026-12-27)
+
+| Round | Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- |
+| 40 | Compile check of 39's fixes | 0 | 0 | 4 |
+| 40 | Side systems reading EPUB-only state | 1 | 1 | 12 |
+| 41 | Compile check of 40's fixes, and two queue tests that failed on GitHub | 1 (possible) | 1 | 2 |
+| 41 | New chapters end to end, and speed at thousands of works | 0 | 2 | 14 |
+
+Fixed in 931213a and 77dd133: subscription rows skipped an unopened HTML download's adult
+rating (Hide Mature could show a work AO3 had raised to Explicit); Stopped Reading? named the
+EPUB's chapter; usesHTMLPlace called a main-actor helper from code Insights runs off the main
+actor; the chapter-bar cache decoded and rewrote its whole file for every row.
+
+Not fixed yet: the HTML reader has no end-of-work card (a known gap, DESIGN.md). Two
+QueueQuickAddTests failed when AO3's shared 429 hold was on in the test process; round 42
+gave each queue its own hold (`DownloadQueue.RateLimitHold`), none for a test's.
+
+## Round 42 (2026-12-27)
+
+Five fresh reviewers on d3d0afe.
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Deletes that reach other devices | 0 | 3 | 5 |
+| Failed loads, and d3d0afe's own changes | 0 | 4 | 8 |
+| Places that show hidden works | 1 | 2 | 4 |
+| Code that reads a field only the EPUB reader sets | 0 | 1 | 7 |
+| Tests that pass when the feature is broken | - | - | 12 |
+
+Fixed (the tests are unrun until a Mac runs them):
+
+- Hidden works: Queue Storage listed a hidden work by name (also on the base). A
+  subscription row showed a work whose adult rating only a record without a copy knew. The
+  download bar kept naming a work whose page had just shown an adult rating. A failed first
+  download lost that rating, so the listing went on showing the work (`AO3LearnedRatings`),
+  and an Update dropped it too. A run's notices counted works hidden since it started.
+- Deletes: Clear Reading History on a second device deleted a work whose HTML copy another
+  device was reading. A failed Download put a work back in Recently Deleted after the reader
+  had favorited or queued it meanwhile; every Download now takes back only what it did
+  (`DownloadRecordUndo`). Closing Add to Queue could drop a record while its copy was coming.
+- Failed loads: under AO3's 429 hold the update check, the weekly series check and the
+  followed tags check marked works as checked though nothing was sent, which hid new chapters.
+  The "still on AO3?" check called works fine when AO3 never answered, and went on through
+  all 150. Cancel during a 429 came back after the hold. Copies kept while orphaning had no
+  title.
+- The end of an HTML copy that lacks AO3's newest chapters marked a complete work Finished.
+- A file picked in Files didn't open when the work was read as HTML; History, Insights and
+  Browse read the EPUB's chapter or date; Privacy & Data didn't count HTML files.
+
+Tests: `HTMLDownloadPathTests` runs the real download path with AO3 stood in for
+(`AO3DownloadPlan.Requests`), `HTMLCopySafetyTests` covers what must not treat an HTML copy
+as no copy, and six older tests that could not fail now can. No test covers: Queue Storage's
+rows, the download bar's name, the weekly series and followed tags holds, the orphan copy's
+title, the reader's end of a copy that is behind, and the History, Insights, Browse and
+Privacy & Data fixes.
+
+Left for later, all P2: a failed download can undo a newer restore made on another device; a
+bulk Download saves a record for every selected work before the first copy comes; an HTML
+reader opening doesn't stop Read Aloud of another book; one restricted work among several
+kept while orphaning says "Sign in" to a signed-in writer; an EPUB imported from the in-app
+browser doesn't take over from the HTML copy.
+
+## Round 43 (2026-12-27)
+
+Four fresh reviewers on 520f301; the one that read for compile errors was cut off by a usage
+limit. GitHub's Mac found the one build error (a nested function off the main actor).
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Places that show hidden works | 1 (narrow) | 1 (base) | 4 |
+| Deletes, failed loads, new chapters | 0 | 5 | 2 |
+| Fields only the EPUB reader sets, and tests | 0 | 1 | 4 |
+
+Fixed:
+
+- Hidden works: a subscription row that names a work from an author's, a series' or a tag's
+  update never asked the library, so it could name a work the library knows as Explicit. A
+  stored rating is now raised by a stricter listing or by the work's own page, never lowered,
+  and a rating learned this session covers records it couldn't be written to.
+- New chapters are counted from the HTML copy on this device
+  (`AO3HTMLLibraryStore.CopyChapters`). `knownChapterCount` syncs and the copy doesn't, so an
+  Update on one device hid the chapter on the other, and works opened from an update mail
+  never showed one. The end of a copy that is behind says so for works in progress too.
+- A link to a chapter the copy lacks said "Update the work" with no Update to tap, and Read
+  failed every time after it. AO3's count is kept, and a second Read opens the copy.
+- The update check marked works as checked when it was offline or AO3 failed.
+- Clear Reading History could still take a work another device reads as HTML when its EPUB
+  had been freed: a first HTML copy now moves `downloadedAt`, which syncs.
+- Insights counted no words for chapters only the HTML copy has.
+- A full disk ends a run over many works. One work rated up no longer stops the rest of an
+  Add to Queue. A work switched from HTML to an unopened EPUB showed 10%.
+
+Ten breaks no test noticed now have one, except the reader's privacy cover (its view isn't
+opened by a test here), a run's anonymity, and a restored EPUB beside an HTML copy.
+
+Left for later, all P2: on a Mac the HTML reader keeps no place inside a chapter
+(`before-landing.md` 5); storage totals count only the copy that opens; Queue Storage and the
+"Still on AO3?" page count hidden works in their totals; Download Whole Series counts hidden
+parts; in Blur, AO3 History and Marked for Later show "Chapter 4 of 10" under a covered row;
+another device that syncs a sitting in new HTML chapters counts no words for it.
 
 ## Mac needs
 

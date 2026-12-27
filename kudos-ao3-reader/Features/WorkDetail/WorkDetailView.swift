@@ -63,7 +63,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         self.linkedChapterID = linkedChapterID
         self.isLibraryPane = isLibraryPane
         self.showsToolbarActions = showsToolbarActions
-        if isLibraryPane { _localWork = State(initialValue: work) }
+        if isLibraryPane {
+            _storedLocalWork = State(initialValue: work)
+            _localWorkWasStored = State(initialValue: work.modelContext != nil)
+        }
     }
 
     init(remote: AO3WorkSummary, linkedChapterID: Int? = nil) {
@@ -108,7 +111,18 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     /// The resolved local record: the saved work itself, an existing library match for
     /// a remote summary, or the record created when a remote work is imported on tap.
-    @State var localWork: SavedWork?
+    @State private var storedLocalWork: SavedWork?
+    @State private var localWorkWasStored = false
+    @State private var linkedChapterIsMissing = false
+    /// The library record on show. Nil once something else dropped it (a series download
+    /// that got no copy for a work opened meanwhile): reading a deleted model is a crash.
+    var localWork: SavedWork? {
+        get { localWorkWasStored && storedLocalWork?.modelContext == nil ? nil : storedLocalWork }
+        nonmutating set {
+            storedLocalWork = newValue
+            localWorkWasStored = newValue?.modelContext != nil
+        }
+    }
     /// Own taps only: opening a favorite, or a sync changing it, plays no haptic.
     @State private var favoriteToggles = 0
     @State private var refreshedRemote: AO3WorkSummary?
@@ -632,9 +646,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         let chapterProgress: Double? = htmlPlace != nil
             ? htmlPlace?.chapterProgress : epubPlace.flatMap { WorkReadingPosition.chapterProgress(from: $0) }
         let chapterName = htmlPlace?.chapterName ?? epubPlace.flatMap { WorkReadingPosition.title(from: $0) }
-        let freshChapters = localWork.map {
-            max(0, $0.postedChapterCount - $0.knownChapterCount)
-        } ?? 0
+        let freshChapters = localWork?.newChapterCount ?? 0
         return ResumeCardModel(
             coverRecipe: coverRecipe,
             title: displayTitle,
@@ -1452,29 +1464,17 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             }
             // Phone test build: save the metadata now, then fetch EPUB or HTML from
             // the work's download menu (the EPUB-only path fails while AO3 has EPUB off).
-            // Only a record this tap made is dropped on failure; one revived from
-            // Recently Deleted is not deleted for good.
-            let existing = remote.flatMap { ReadingQueueService.existingWork(for: $0, in: context) }
-            let isNew = remote != nil && existing == nil
-            // One in Recently Deleted goes back there, with its own dates, if no copy comes.
-            let priorDeletion: (Date?, Date?)? = existing.flatMap {
-                $0.isPendingDeletion ? ($0.deletedAt, $0.permanentDeletionScheduledAt) : nil
-            }
+            // When no copy comes, a record this tap made is dropped, and one it brought
+            // back from Recently Deleted goes back there, unless the reader has kept it.
+            guard let remote else { return }
+            var recordUndo = DownloadRecordUndo(existing: ReadingQueueService.existingWork(for: remote, in: context))
             withLocalWork(requireEPUB: false) { saved in
+                recordUndo.begin(saved, in: context)
+                let started = recordUndo
                 Task {
                     guard !(await performDownload(.download, on: saved)) else { return }
-                    if let priorDeletion, saved.modelContext != nil, !saved.isPendingDeletion,
-                       !WorkReaderPreparation.hasReadableCopy(for: saved) {
-                        PreservedWorkService.softDelete(
-                            saved, priorDates: (priorDeletion.0, priorDeletion.1), in: context
-                        )
-                        return
-                    }
-                    guard isNew else { return }
-                    // The stub made just now for this tap is not saved; don't leave
-                    // it behind when nothing was downloaded.
-                    ReadingQueueService.discardUnattachedMetadataIfNeeded(saved, in: context)
-                    if saved.modelContext == nil, localWork === saved { localWork = nil }
+                    started.undo(saved, in: context)
+                    if saved.modelContext == nil, storedLocalWork === saved { localWork = nil }
                 }
             }
             return
@@ -1798,7 +1798,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         readerInitialHTMLChapter = nil
         withLocalWork { work in
             if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
-                if linkedChapterID != nil {
+                if opensLinkedChapter {
                     Task { await openLinkedHTMLChapter(in: work) }
                 } else {
                     readerWork = work
@@ -1806,7 +1806,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 return
             }
             if WorkReaderPreparation.hasReadableEPUB(for: work) {
-                if linkedChapterID != nil {
+                if opensLinkedChapter {
                     Task { await openLinkedChapter(in: work, openingContents: openingContents) }
                 } else {
                     if openingContents { router.panel = .readerChapters }
@@ -1822,9 +1822,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 do {
                     try await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context)
                     working = false
-                    if linkedChapterID != nil, WorkReaderPreparation.hasReadableEPUB(for: work) {
+                    if opensLinkedChapter, WorkReaderPreparation.hasReadableEPUB(for: work) {
                         await openLinkedChapter(in: work, openingContents: openingContents)
-                    } else if linkedChapterID != nil, AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+                    } else if opensLinkedChapter, AO3HTMLLibraryStore.hasReadableHTML(for: work) {
                         await openLinkedHTMLChapter(in: work)
                     } else {
                         // The HTML reader (phone test build) has no chapter sheet to arm.
@@ -1845,6 +1845,22 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 }
             }
         }
+    }
+
+    /// Read goes to the linked chapter, until the copy here turns out not to hold it: after
+    /// that it opens the copy where the reader left it.
+    private var opensLinkedChapter: Bool { linkedChapterID != nil && !linkedChapterIsMissing }
+
+    /// The linked chapter is newer than the copy: keep AO3's count, so Update shows.
+    private func noteLinkedChapterMissing(in work: SavedWork, postedChapters: Int) {
+        linkedChapterIsMissing = true
+        if work.modelContext != nil, !work.isPendingDeletion, postedChapters > work.postedChapterCount {
+            work.notePostedChapters(postedChapters)
+            context.saveBestEffort(reason: "Saving a linked work's chapter count failed")
+        }
+        loadError = "This chapter isn't in your downloaded copy yet. "
+            + (work.hasUpdate ? "Tap Update to get it, or Read to open the copy you have."
+                : "Tap Read to open the copy you have.")
     }
 
     private func openLinkedChapter(in work: SavedWork, openingContents: Bool) async {
@@ -1877,7 +1893,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             guard let spineIndex = LinkedChapterTarget.spineIndex(
                 chapterID: linkedChapterID, chapters: chapters, sections: sections
             ) else {
-                loadError = "This chapter isn't in your downloaded copy yet. Update the work to get it."
+                noteLinkedChapterMissing(in: work, postedChapters: chapters.count)
                 return
             }
             readerInitialSpineIndex = spineIndex
@@ -1906,8 +1922,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             }
             guard auth.sessionGeneration == generation, !Task.isCancelled else { throw CancellationError() }
             guard let position = chapters.first(where: { $0.id == linkedChapterID })?.position,
-                  position <= (AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterCount ?? Int.max) else {
-                loadError = "This chapter isn't in your downloaded copy yet. Update the work to get it."
+                  position <= (AO3HTMLLibraryStore.copyChapters(forWorkID: work.id)?.count ?? Int.max) else {
+                noteLinkedChapterMissing(in: work, postedChapters: chapters.count)
                 return
             }
             readerInitialHTMLChapter = position
@@ -1938,6 +1954,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
                     // Phone test build: an HTML copy gets its new chapters by downloading again.
                     let updated = try await WorkReaderPreparation.updateHTMLCopy(for: work, in: context)
+                    if updated { linkedChapterIsMissing = false }
                     queue.noteUpdateDownloadProgress(1, for: workID)
                     copyChoiceRevision &+= 1
                     if updated {
@@ -1962,6 +1979,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                         }
                     )
                     copyChoiceRevision &+= 1
+                    linkedChapterIsMissing = false
                     if openedFromReader {
                         // No Opens menu here, and a notice would be under this sheet.
                         noteOpenBookIsBehind(work)

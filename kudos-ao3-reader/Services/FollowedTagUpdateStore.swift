@@ -212,7 +212,7 @@ final class FollowedTagUpdateStore {
                 AO3Client.isFollowedTagHeld(now: currentNow, defaults: defaults)
             },
             isMaintenanceHeld: {
-                await client.isHeldForMaintenance
+                await client.isHeldForAnyReason
             },
             now: now,
             sleep: paceSleep,
