@@ -60,7 +60,6 @@ final class AO3InboxModel {
         let items: [AO3InboxItem]
         let referer: URL
         let username: String?
-        let page: Int
         let expected: AuthContext
     }
 
@@ -94,14 +93,17 @@ final class AO3InboxModel {
     private(set) var isShowingStaleCache = false
     private(set) var bulkForm: AO3InboxBulkForm?
     private(set) var filterForm: AO3InboxFilterForm?
+    /// The filter last asked for, as `requestedPage` is the page. Once it has failed,
+    /// only `retry()` asks for it again.
     private(set) var filterValues: [String: String] = [:]
     private(set) var isSelecting = false
     private(set) var selectedItemIDs = Set<Int>()
     /// "Waiting on AO3…" for the Inbox's own page, not for the work details read after it.
     let pacingWait = AO3PacingWaitToken()
-    private var filterLoadID: UUID?
+    /// The read on its way, of `requestedPage` under `filterValues`.
+    private var readID: UUID?
     /// Another filter's page is on its way: the rows on screen answer the old one.
-    var isChangingFilter: Bool { filterLoadID != nil }
+    private(set) var isChangingFilter = false
     private var activeWriteID: UUID?
     var isPerformingBulkAction: Bool { activeWriteID != nil }
     private(set) var actionError: String?
@@ -167,7 +169,8 @@ final class AO3InboxModel {
         !selectableItemIDs.isEmpty && selectableItemIDs.isSubset(of: selectedItemIDs)
     }
 
-    var canSelectItems: Bool { bulkForm != nil && !selectableItemIDs.isEmpty }
+    /// Not while another filter loads: the rows it would act on are hidden.
+    var canSelectItems: Bool { bulkForm != nil && !isChangingFilter && !selectableItemIDs.isEmpty }
     var canFilter: Bool { filterForm != nil }
 
     /// The filters of the page on screen (1l's lit pill).
@@ -177,6 +180,12 @@ final class AO3InboxModel {
     /// over the old rows. The form is replaced only when a page lands.
     var currentFilterValues: [String: String] {
         filterForm?.selectedValues ?? [:]
+    }
+
+    /// What a new pick or a refresh starts from: the filter on its way, else the one
+    /// on screen. Never one that failed.
+    var pickedFilterValues: [String: String] {
+        isChangingFilter ? filterValues : currentFilterValues
     }
 
     func workContext(for workID: Int) -> AO3CommentsWorkContext? {
@@ -313,43 +322,40 @@ final class AO3InboxModel {
             return
         }
         guard phase == .idle else { return }
-        let expected = authContext
-        launch {
-            await self.load(
-                auth: auth, expected: expected, page: 1, bypassCache: didTransition
-            )
-        }
+        launch(auth: auth, expected: authContext, page: 1, bypassCache: didTransition)
     }
 
     func goToPage(_ page: Int, auth: AO3AuthService) {
         guard isCurrent(authContext, auth), !isPerformingBulkAction else { return }
-        let expected = authContext
-        launch { await self.load(auth: auth, expected: expected, page: page) }
+        launch(auth: auth, expected: authContext, page: page)
     }
 
     func retry(auth: AO3AuthService) {
         guard isCurrent(authContext, auth), !isPerformingBulkAction else { return }
-        let expected = authContext
+        // The page that failed can be another filter's first.
+        let changesFilter = filterValues != currentFilterValues
+        // Its rows go behind the skeleton, as for a new pick.
+        if changesFilter { endSelection() }
         // The page that actually failed, not `currentPage` (T91-RF8) — for a
         // first-ever load these are the same value anyway.
-        let page = requestedPage
-        // The page that failed can be another filter's first.
-        let loadID = filterValues == currentFilterValues ? nil : UUID()
-        filterLoadID = loadID
-        launch {
-            await self.load(auth: auth, expected: expected, page: page, bypassCache: true)
-            if self.filterLoadID == loadID { self.filterLoadID = nil }
-        }
+        launch(
+            auth: auth, expected: authContext, page: requestedPage, filters: filterValues,
+            changesFilter: changesFilter, bypassCache: true
+        )
     }
 
     func refresh(auth: AO3AuthService) async {
         guard isCurrent(authContext, auth), !isPerformingBulkAction else { return }
-        let expected = authContext
-        let page = currentPage
-        let task = launch {
-            await self.load(auth: auth, expected: expected, page: page, bypassCache: true)
-        }
-        await task.value
+        await reload(auth: auth, expected: authContext)
+    }
+
+    /// A refresh, and what follows an action: the page on its way, asked for again,
+    /// else the one on screen. So neither can undo what the reader chose last.
+    private func reload(auth: AO3AuthService, expected: AuthContext) async {
+        await launch(
+            auth: auth, expected: expected, page: readID == nil ? currentPage : requestedPage,
+            filters: pickedFilterValues, changesFilter: isChangingFilter, bypassCache: true
+        ).value
     }
 
     func beginSelection() {
@@ -391,16 +397,12 @@ final class AO3InboxModel {
                   fields.first { $0.name == name }?.options.contains { $0.value == value } == true
               })
         else { return }
-        filterValues.merge(values) { $1 }
+        let filters = pickedFilterValues.merging(values) { $1 }
         endSelection()
-        let expected = authContext
-        let loadID = UUID()
-        filterLoadID = loadID
-        launch {
-            await self.load(auth: auth, expected: expected, page: 1, bypassCache: true)
-            // However it ended, cancelled included; a newer pick keeps its own.
-            if self.filterLoadID == loadID { self.filterLoadID = nil }
-        }
+        launch(
+            auth: auth, expected: authContext, page: 1, filters: filters,
+            changesFilter: true, bypassCache: true
+        )
     }
 
     func clearActionError() {
@@ -454,7 +456,6 @@ final class AO3InboxModel {
             items: items,
             referer: lastLoadedURL,
             username: auth.username,
-            page: currentPage,
             expected: expected
         )
         return Task { [weak self] in
@@ -498,12 +499,7 @@ final class AO3InboxModel {
             }
             guard isCurrent(operation.expected, auth) else { return }
             endSelection()
-            await load(
-                auth: auth,
-                expected: operation.expected,
-                page: operation.page,
-                bypassCache: true
-            )
+            await reload(auth: auth, expected: operation.expected)
         } catch is CancellationError {
             guard isCurrent(operation.expected, auth) else { return }
             // Never retry a write after cancellation — the request may have reached AO3.
@@ -527,10 +523,31 @@ final class AO3InboxModel {
         activeTask = nil
     }
 
+    /// The only way a page is asked for, so the last one asked for is the one that lands.
+    /// Without `filters`, it is a page of the filter on screen.
     @discardableResult
-    private func launch(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    private func launch(
+        auth: AO3AuthService,
+        expected: AuthContext,
+        page: Int,
+        filters: [String: String]? = nil,
+        changesFilter: Bool = false,
+        bypassCache: Bool = false
+    ) -> Task<Void, Never> {
         activeTask?.cancel()
-        let task = Task { await operation() }
+        requestedPage = page
+        filterValues = filters ?? currentFilterValues
+        let id = UUID()
+        readID = id
+        isChangingFilter = changesFilter
+        let task = Task {
+            await self.load(auth: auth, expected: expected, page: page, bypassCache: bypassCache)
+            // However it ended, cancelled included; a newer read keeps its own.
+            if self.readID == id {
+                self.readID = nil
+                self.isChangingFilter = false
+            }
+        }
         activeTask = task
         return task
     }
@@ -543,7 +560,7 @@ final class AO3InboxModel {
         auth: AO3AuthService,
         expected: AuthContext,
         page: Int,
-        bypassCache: Bool = false
+        bypassCache: Bool
     ) async {
         guard !Task.isCancelled, isCurrent(expected, auth) else { return }
         guard let url = inboxURL(auth: auth, page: page)
@@ -551,7 +568,6 @@ final class AO3InboxModel {
             reset()
             return
         }
-        requestedPage = page
         phase = items.isEmpty ? .loading : .loaded
         do {
             let fetched = try await pacingWait.scoped {
@@ -601,7 +617,8 @@ final class AO3InboxModel {
             reset()
             await auth.sessionDidExpire(expectedGeneration: expected.generation)
         } catch {
-            guard isCurrent(expected, auth) else { return }
+            // A replaced request can still end as a lost connection.
+            guard !Task.isCancelled, isCurrent(expected, auth) else { return }
             let message: String
             if let ao3 = error as? AO3Error, let description = ao3.errorDescription {
                 message = description
@@ -619,7 +636,8 @@ final class AO3InboxModel {
         cancel()
         items = []
         phase = .idle
-        filterLoadID = nil
+        readID = nil
+        isChangingFilter = false
         currentPage = 1
         requestedPage = 1
         totalPages = 1

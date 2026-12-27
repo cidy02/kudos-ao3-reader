@@ -106,7 +106,7 @@ struct AccountInboxScreen: View {
                         AccountInboxStaleCacheRow(isLast: model.items.isEmpty, handoff: handoff)
                             .id("inbox-stale-\(model.items.isEmpty)")
                     }
-                    ForEach(Array(commentSegments.enumerated()), id: \.element.id) { index, segment in
+                    ForEach(commentSegments) { segment in
                         AccountInboxCommentListRow(
                             model: model,
                             item: segment.item,
@@ -118,7 +118,7 @@ struct AccountInboxScreen: View {
                             onOpenChapter: { onOpenChapter(segment.item) },
                             onReply: { onReply(segment.item) },
                             handoff: handoff,
-                            index: index + staleRows
+                            index: segment.index + staleRows
                         )
                     }
                 }
@@ -292,8 +292,7 @@ struct AccountInboxScreen: View {
 
     /// Each filter remembers its own length: the one asked for while it loads.
     private var countKey: String {
-        let values = model.isChangingFilter ? model.filterValues : model.currentFilterValues
-        return "inbox.\((AO3InboxPill.selected(in: values) ?? .all).rawValue)"
+        "inbox.\((AO3InboxPill.selected(in: model.pickedFilterValues) ?? .all).rawValue)"
     }
 
     /// A failed refresh or filter change, said where the reader who asked is looking.

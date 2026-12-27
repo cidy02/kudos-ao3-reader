@@ -1082,7 +1082,7 @@ struct CommentsView: View {
                 // One flat, lazy ForEach over rows the model already resolved —
                 // no nested ForEach and no per-pass allocation, so a swipe
                 // re-evaluating this body stays cheap.
-                ForEach(Array(model.conversationRows.enumerated()), id: \.element.id) { index, row in
+                ForEach(model.conversationRows) { row in
                     CommentConversationRow(
                         item: row.item,
                         workAuthors: model.workAuthors,
@@ -1100,7 +1100,7 @@ struct CommentsView: View {
                         onContinueThread: { openThread(row.rootID) },
                         onToggleCollapse: { model.toggleCollapsed(rootID: row.rootID) },
                         handoff: CommentRowHandoff(
-                            model: handoff, phase: phase, index: index + noticeRows, count: count
+                            model: handoff, phase: phase, index: row.position + noticeRows, count: count
                         )
                     )
                     .commentSwipeActions(comment: row.item.actionableComment)

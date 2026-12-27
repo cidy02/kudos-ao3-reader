@@ -73,6 +73,32 @@ extension SkeletonHandoffTests {
         #expect(line <= slot)
     }
 
+    /// An author's Works, Gifts and Bookmarks draw the shared work row with a place for
+    /// the line in its title. The row is the other lists' row until the line shows,
+    /// and then only the title changes. A list that did not ask never draws it.
+    @MainActor @Test(arguments: [DynamicTypeSize.large, .xxxLarge, .accessibility5])
+    func anAuthorsWorkRowGivesOnlyItsTitleToTheWaitingLine(size: DynamicTypeSize) throws {
+        let shared = try pixelRows(AO3WorkRowSkeleton(), waiting: 0, size: size)
+        let sharedStaysPut = try pixelRows(AO3WorkRowSkeleton(), waiting: 1, size: size) == shared
+        #expect(sharedStaysPut)
+
+        // The row's 12 pt inset, then one 17 pt bar, or both at the accessibility sizes.
+        let title: ClosedRange<CGFloat> = size.isAccessibilitySize ? 12...52 : 12...29
+        let gap: CGFloat = 6
+        for tab in [AO3AuthorProfileTab.works, .gifts, .bookmarks] {
+            let plain = try pixelRows(AuthorTabRowSkeleton(tab: tab), waiting: 0, size: size)
+            let held = try pixelRows(AuthorTabRowSkeleton(tab: tab), waiting: 1, size: size)
+            let looksShared = plain == shared
+            #expect(looksShared, "\(tab)")
+            try #require(plain.count == held.count)
+            let changed = plain.indices.filter { plain[$0] != held[$0] }
+            let first = try #require(changed.first, "\(tab) draws no line")
+            let last = try #require(changed.last)
+            #expect(CGFloat(first) >= (title.lowerBound - gap) * renderScale, "\(tab): \(first)")
+            #expect(CGFloat(last) <= (title.upperBound + gap) * renderScale, "\(tab): \(last)")
+        }
+    }
+
     /// One window, one handoff, from the skeleton to the real page: the heading is in
     /// the same place on the screen in both. Measured from what is drawn, so an inset
     /// added on either side shows, wherever it is added.
