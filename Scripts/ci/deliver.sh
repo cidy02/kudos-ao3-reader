@@ -1,0 +1,43 @@
+#!/bin/bash
+# Builds the app that is handed out, from a commit that passed everything, and writes down what it is.
+#
+#   Scripts/ci/deliver.sh <output directory>
+#
+# Leaves the unsigned .ipa, build.json (version, build number, commit, branch, checksum, the run that tested it) and
+# SHA256SUMS there. Refuses a changed working tree, so the commit in build.json is all that went in.
+set -euo pipefail
+
+mkdir -p "$1"
+OUT="$(cd "$1" && pwd)"
+cd "$(dirname "$0")/../.."
+commit="$(git rev-parse HEAD)"
+build="$(git rev-list --count HEAD)"
+[ "$(git rev-parse --is-shallow-repository)" = false ] || { echo "::error::the build number needs the whole history"; exit 1; }
+git diff --exit-code HEAD > /dev/null || { echo "::error::files differ from commit $commit"; exit 1; }
+
+Scripts/build-unsigned-ipa.sh "$OUT" > "$OUT/build.log" 2>&1 || {
+  grep -E "(error|fatal error): " "$OUT/build.log" | sort -u | head -40 | sed 's/^/::error::/' || true
+  tail -25 "$OUT/build.log"
+  exit 1
+}
+git diff --exit-code HEAD > /dev/null || { echo "::error::the build changed files that git tracks"; exit 1; }
+
+version="$(python3 Scripts/ci/check_ipa.py "$OUT"/Kudos-*.ipa --commit "$commit" --build "$build" \
+  --project AO3_App_OpenSource.xcodeproj/project.pbxproj)"
+ipa="Kudos-$version-$build-${commit:0:9}.ipa"
+mv "$OUT"/Kudos-*.ipa "$OUT/$ipa"
+( cd "$OUT" && shasum -a 256 "$ipa" > SHA256SUMS )
+jq -n --arg version "$version" --arg build "$build" --arg commit "$commit" --arg branch "${GITHUB_REF_NAME:-}" \
+  --arg file "$ipa" --arg sha256 "$(cut -d' ' -f1 "$OUT/SHA256SUMS")" --arg xcode "$(xcodebuild -version | tr '\n' ' ')" \
+  --arg run "${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
+  '{version: $version, build: $build, commit: $commit, branch: $branch, file: $file, sha256: $sha256,
+    xcode: ($xcode | rtrimstr(" ")), tested_by: $run, signed: false}' | tee "$OUT/build.json"
+{
+  echo "### Installable build"
+  echo
+  echo "| Version | Build | Commit | SHA-256 |"
+  echo "|---|---|---|---|"
+  echo "| $version | $build | \`$commit\` | \`$(cut -d' ' -f1 "$OUT/SHA256SUMS")\` |"
+  echo
+  echo "It isn't signed: AltStore, Sideloadly or SideStore sign it with your own Apple ID."
+} >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

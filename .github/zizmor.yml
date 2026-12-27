@@ -1,0 +1,4 @@
+rules:
+  self-repository:
+    # `uses: ./…` runs the action of the commit that was checked out, which is the commit being tested.
+    disable: true

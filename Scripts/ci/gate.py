@@ -11,18 +11,19 @@ below and not taken from NEEDS, so a job dropped from the workflow's `needs` lis
 
 import json
 import os
+import re
 import sys
 
 ALWAYS = ["plan", "checks", "dependencies", "mail-core", "editor-core"]
-MAC = ["build", "test", "integration", "mac-app"]
-ANDROID = ["android"]
+# By the plan's word for them.
+PLANNED = {"mac": ["build", "test", "integration"], "release": ["mac-app"], "android": ["android"]}
 
 
 def judge(needs):
     problems, rows = [], []
     plan = (needs.get("plan") or {}).get("outputs") or {}
     wanted = {name: True for name in ALWAYS}
-    for group, names in (("mac", MAC), ("android", ANDROID)):
+    for group, names in PLANNED.items():
         value = plan.get(group)
         if value not in ("true", "false"):
             problems.append(f"the plan doesn't say whether the {group} jobs are needed")
