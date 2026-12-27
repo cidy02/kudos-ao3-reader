@@ -703,7 +703,8 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         // As `hasReadableEPUB`: a chosen HTML copy that can't be read gives way to the EPUB.
         AO3HTMLLibraryStore.hasCopy(forWorkID: id) && AO3HTMLLibraryStore.hasProgress(forWorkID: id)
             && (!(hasEPUB && FileManager.default.fileExists(atPath: fileURL.path))
-                || (AO3HTMLLibraryStore.opensHTML(forWorkID: id) && AO3HTMLLibraryStore.hasReadableHTML(for: self)))
+                || (AO3HTMLLibraryStore.opensHTML(forWorkID: id)
+                    && AO3HTMLLibraryStore.isUsableCopyFile(at: AO3HTMLLibraryStore.htmlURL(forWorkID: id))))
     }
 
     /// `lastReadDate`, or a later read in the HTML reader on this device (phone test
