@@ -87,7 +87,9 @@ nonisolated enum SpeedPages {
 
     private static func fandomIndex(_ category: String) -> String {
         let offset = (categories.firstIndex(of: category) ?? 0) * fandomsPerCategory
-        let names = (0..<fandomsPerCategory).map { SpeedWords.fandom(offset + $0) }.sorted()
+        // One short list, so that opening it can be timed in every run.
+        let length = category == "Movies" ? 300 : fandomsPerCategory
+        let names = (0..<length).map { SpeedWords.fandom(offset + $0) }.sorted()
         let rows = names.enumerated().map { index, name in
             "<li><a class=\"tag\" href=\"\(tagPath(name))\">\(escaped(name))</a> (\((index * 7_919) % 90_000 + 1))</li>"
         }.joined(separator: "\n")

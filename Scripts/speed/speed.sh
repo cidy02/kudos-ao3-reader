@@ -189,7 +189,10 @@ load() { sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1}'; }
 one_run() {
   local name="$2" round="$3" dir="$1/$2/$3" before
   mkdir -p "$dir"
-  quit_app; restore "$name"; calm
+  quit_app; restore "$name"
+  # The first launch after an install is slow for the system's own reasons.
+  xcrun simctl launch "$UDID" "$BUNDLE" -KudosSpeed warm > /dev/null 2>&1 || true
+  sleep 3; calm
   before="$(load)"
   if ! launch 1500 times.json -KudosSpeed tour -KudosSpeedLabel "$name" -KudosSpeedPictures YES \
       ${KUDOS_SPEED_ONLY:+-KudosSpeedOnly "$KUDOS_SPEED_ONLY"}; then

@@ -15,6 +15,7 @@ something else in a step than the baseline: a build that does less work also loo
 """
 import json
 import math
+import re
 import statistics
 import struct
 import sys
@@ -29,10 +30,14 @@ FIGURES = [
     ("mainCPU", "main thread work", "ms", 15),
     ("allCPU", "all threads' work", "ms", 15),
     ("hitch", "late frames", "ms/s", 3),
+    ("frameCPU", "work per frame", "ms", 0.5),
+    ("typicalFrame", "usual frame", "ms", 1),
     ("letterWorst", "slowest letter", "ms", 15),
     ("memory", "memory", "MB", 10),
 ]
 FLOOR_SHARE, ENOUGH_ROUNDS = 0.10, 5
+# While scrolling, a quicker build draws more frames in the same seconds, so these can't show it.
+NOT_FOR_SCROLLING = ("done", "wait", "mainCPU", "allCPU")
 
 
 def load(out, name):
@@ -46,6 +51,10 @@ def load(out, name):
             if step.get("letters"):
                 step["letterWorst"] = max(step["letters"])
         report["folder"] = folder
+        # A step that never came to rest ends at an arbitrary moment, and what it had left falls to the next one.
+        order = [step["name"] for step in report["steps"]]
+        report["spoiled"] = {name for index, step in enumerate(report["steps"]) if not step["settled"]
+                             for name in order[index:index + 2] if name not in ("everything", "between-steps")}
         report["byStep"] = {step["name"]: step for step in report["steps"]}
         runs.append(report)
     return runs
@@ -75,7 +84,8 @@ def rank_odds(a, b):
 def values(runs, step, key):
     return [run["byStep"][step][key] for run in runs
             if step in run["byStep"] and run["byStep"][step].get(key) is not None
-            and not (run["byStep"][step].get("note") or "").startswith(("Nothing", "No ", "The reader never"))]
+            and not (run["byStep"][step].get("note") or "").startswith(("Nothing", "No ", "The reader never"))
+            and step not in run["spoiled"] and not (step.endswith("-scroll") and key in NOT_FOR_SCROLLING)]
 
 
 def pixels(path):
@@ -141,6 +151,38 @@ def saved(run):
     return None if not text or text.startswith("unreadable") else text
 
 
+def alike(one, two):
+    """Notes that say the same, give or take one: a page turn can be swallowed on any build."""
+    numbers = [[int(number) for number in re.findall(r"\d+", note or "")] for note in (one, two)]
+    return re.sub(r"\d+", "#", one or "") == re.sub(r"\d+", "#", two or "") \
+        and all(abs(a - b) <= 1 for a, b in zip(*numbers))
+
+
+def detectable(old, twin, least):
+    """The smallest share by which a figure must fall for these rounds to show it, with the twin's runs as stand-in."""
+    level = statistics.median(old) / (statistics.median(twin) or 1)
+    for share in range(5, 96, 5):
+        new = [value * level * (1 - share / 100) for value in twin]
+        gap = statistics.median(old) - statistics.median(new)
+        if rank_odds(old, new) < 0.01 and gap > max(least, statistics.median(old) * FLOOR_SHARE):
+            return share
+    return None
+
+
+def screens(builds, name, base, twin):
+    """How far the untimed last look at Library and Home differs from the baseline's, in percent of the picture."""
+    first = next((run["folder"] for run in builds[base] if list(run["folder"].glob("*last-look*.png"))), None)
+    other = next((run["folder"] for run in builds[name] if list(run["folder"].glob("*last-look*.png"))), None)
+    if not first or not other:
+        return {}
+    looks = {picture.stem.split("last-look-")[1]: picture for picture in first.glob("*last-look*.png")}
+    found = {}
+    for tab, picture in looks.items():
+        match = next(iter(other.glob(f"*last-look-{tab}.png")), None)
+        found[tab] = picture_change(picture, match) if match else 100.0
+    return found
+
+
 def check(builds, name, base, planned):
     """Why this build's figures can't be judged; empty when they can."""
     runs, found = builds[name], []
@@ -159,7 +201,7 @@ def check(builds, name, base, planned):
         found.append(f"saved something else in {texts.count(text)} rounds: {(odd or ['(length)'])[0]}")
     notes = {step["name"]: step.get("note") for step in builds[base][0]["steps"]}
     other = {f"{step['name']} ({step.get('note')})" for run in runs for step in run["steps"]
-             if step.get("note") != notes.get(step["name"], "new step")}
+             if not alike(step.get("note"), notes.get(step["name"], "new step"))}
     other |= {f"{name} is missing" for name in notes for run in runs if name not in run["byStep"]}
     if other:
         found.append("steps went differently: " + ", ".join(sorted(other)))
@@ -183,6 +225,14 @@ def main():
 
     planned = int((out / "rounds.txt").read_text()) if (out / "rounds.txt").is_file() else max(map(len, builds.values()))
     faults = {name: check(builds, name, base, planned) for name in names}
+    twin = next((name for name in names[1:] if commits[name] == commits[base]), None)
+    chance = screens(builds, twin, base, None) if twin else {}
+    for name in names[1:]:
+        if name == twin:
+            continue
+        for tab, share in screens(builds, name, base, twin).items():
+            if share > chance.get(tab, 0) + 0.02:
+                faults[name].append(f"the last look at {tab} shows something else ({share:.2f}% of the picture)")
 
     twins = [(a, b) for a, b in combinations(names, 2) if commits[a] == commits[b]]
     wobble = {}
@@ -201,6 +251,8 @@ def main():
                 old, new = values(builds[base], step, key), values(builds[name], step, key)
                 if not old or not new:
                     continue
+                if twin and name != twin:
+                    old = old + values(builds[twin], step, key)  # the same build, so twice the rounds to go by
                 before, after = statistics.median(old), statistics.median(new)
                 gap, odds = after - before, rank_odds(old, new)
                 floor = max(least, before * FLOOR_SHARE)
@@ -216,15 +268,29 @@ def main():
     (out / "comparison.json").write_text(json.dumps(rows, indent=1))
 
     print("\nBaseline, median of its runs (lowest-highest)")
-    print(f"{'step':<20}{'finished':>22}{'answers again':>22}{'longest freeze':>22}{'main work':>22}{'late frames/s':>18}")
+    print(f"{'step':<20}{'main work':>24}{'finished':>24}{'longest freeze':>24}{'work per frame':>18}{'late frames/s':>18}")
     for step in steps:
         cells = []
-        for key, width in (("done", 22), ("wait", 22), ("longest", 22), ("mainCPU", 22), ("hitch", 18)):
+        for key, width in (("mainCPU", 24), ("done", 24), ("longest", 24), ("frameCPU", 18), ("hitch", 18)):
             got = values(builds[base], step, key)
             text = f"{statistics.median(got):.0f} ({min(got):.0f}-{max(got):.0f})" if got else "-"
             cells.append(text.rjust(width))
         print(f"{step:<20}{''.join(cells)}")
 
+    loads = [float((run["folder"] / "load.txt").read_text().split()[0]) for name in names for run in builds[name]
+             if (run["folder"] / "load.txt").is_file()]
+    if loads:
+        print(f"\nLoad on this Mac before each run: {min(loads):.0f} to {max(loads):.0f}")
+    if twin and planned >= ENOUGH_ROUNDS:
+        print("\nThe smallest fall in main thread work (per frame while scrolling) that these rounds can show:")
+        shares = {}
+        for step in steps:
+            key, least = ("frameCPU", 0.5) if step.endswith("-scroll") else ("mainCPU", 15)
+            old, new = values(builds[base], step, key), values(builds[twin], step, key)
+            if len(old) >= 4 and len(new) >= 4:
+                shares.setdefault(detectable(old, new, least), []).append(step)
+        for share in sorted(shares, key=lambda share: share or 100):
+            print(f"  {str(share) + '%' if share else 'none':>5}  {', '.join(shares[share])}")
     if planned < ENOUGH_ROUNDS:
         print(f"\n{planned} rounds are too few to tell a change from chance; it takes {ENOUGH_ROUNDS}.")
     for name in names[1:]:
@@ -244,10 +310,10 @@ def main():
     print("\nThe work itself")
     if not any(faults.values()):
         print("  saved data: identical after every run; every step did the same")
-    skipped = {(name, step["name"], step["note"]) for name in names for run in builds[name]
+    skipped = {(name, step["name"], step.get("note")) for name in names for run in builds[name]
                for step in run["steps"] if not step["settled"]}
     for name, step, note in sorted(skipped, key=str):
-        print(f"  not measured: {name} {step}: {note or 'still busy after 90 s'}")
+        print(f"  not measured: {name} {step}: {note or 'still busy after 90 s, so the step after it is left out too'}")
     for name in names[1:]:
         changes = []
         if not builds[name] or not any(first["folder"].glob("*.png")):

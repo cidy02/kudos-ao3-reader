@@ -6,6 +6,7 @@ import SwiftUI
 
 /// The launch arguments of a speed build, and what each kind of launch does:
 ///
+///     -KudosSpeed warm      quit at once: the first launch after an install is the system's, not the app's
 ///     -KudosSpeed seed      fill the empty store with an invented library, then quit
 ///     -KudosSpeed prepare   let the app's own upkeep finish and its caches fill, then quit
 ///     -KudosSpeed tour      time the app, write times.json and pictures, then quit
@@ -14,7 +15,7 @@ import SwiftUI
 /// A speed build has its own bundle id, so its store is never the one a reader's library is in.
 @MainActor
 enum SpeedRun {
-    enum Mode: String { case off, seed, prepare, tour, check }
+    enum Mode: String { case off, warm, seed, prepare, tour, check }
 
     static let mode = Mode(rawValue: UserDefaults.standard.string(forKey: "KudosSpeed") ?? "") ?? .off
     static let works = max(
@@ -35,6 +36,7 @@ enum SpeedRun {
 
     /// First thing in the app's `init`.
     static func start() {
+        if mode == .warm { exit(0) }
         // A recording needs time to attach: the app sleeps until speed.sh says it is under way (two minutes at most).
         if UserDefaults.standard.bool(forKey: "KudosSpeedHold") {
             let go = folder.appendingPathComponent("go")
@@ -59,6 +61,9 @@ enum SpeedRun {
     static func write(_ data: Data, named name: String) {
         try? data.write(to: folder.appendingPathComponent(name), options: .atomic)
     }
+
+    /// Steps that take minutes run only when they are asked for by their exact name.
+    static func asks(for name: String) -> Bool { only.contains(name) }
 
     static func finish(writing data: Data, named name: String) -> Never {
         write(data, named: name)
@@ -92,7 +97,7 @@ struct SpeedRoot<Content: View>: View {
             Text(progress).monospacedDigit().task { await seed() }
         case .check:
             Text("Checking").task { check() }
-        case .off, .prepare, .tour:
+        case .off, .warm, .prepare, .tour:
             content()
         }
     }

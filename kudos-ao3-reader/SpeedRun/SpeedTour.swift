@@ -37,6 +37,10 @@ final class SpeedTour {
         /// Milliseconds by which frames came late, per second of scrolling (Apple calls over 10 critical).
         var hitch: Double?
         var worstFrame: Double?
+        /// The middle one of the gaps between frames.
+        var typicalFrame: Double?
+        /// Main-thread work per frame drawn. A quicker build draws more frames, so its total can't fall.
+        var frameCPU: Double?
         /// For typing: from when a letter was due to the first frame after it, one figure per letter.
         var letters: [Double]?
         var note: String?
@@ -118,6 +122,7 @@ final class SpeedTour {
         await search()
         await browse()
         await rest()
+        await lastLook()
         await write()
     }
 
@@ -142,9 +147,8 @@ final class SpeedTour {
         await list("all-works", LibraryCatalogueDestination(kind: .allWorks))
         await list("finished", LibrarySectionRoute(kind: .finished, originKicker: "Library"))
         await list("favorites", LibrarySectionRoute(kind: .favorites, originKicker: "Library"))
-        for size in [100, 200, 400] { await queue(size) }
-        // Takes many minutes on the version measured first, so only on request.
-        if SpeedRun.only.contains("queue-1000") { await queue(1_000) }
+        for size in [50, 100] { await queue(size) }
+        for size in [200, 400, 1_000] where SpeedRun.asks(for: "queue-\(size)") { await queue(size) }
     }
 
     private func list(_ name: String, _ destination: some Hashable) async {
@@ -160,7 +164,7 @@ final class SpeedTour {
         await go(.library)
         let destination = AllReadingQueuesDestination(initialQueueID: SpeedLibrary.queueID(ofSize: size))
         await step("queue-\(size)-open", window: 1_800) { self.push(destination, on: .library) }
-        if size == 200 { await scroll("queue-\(size)-scroll") }
+        if size == 100 { await scroll("queue-\(size)-scroll") }
         await step("queue-\(size)-back") { self.pop(.library) }
     }
 
@@ -219,11 +223,29 @@ final class SpeedTour {
     private func browse() async {
         guard wants("browse") else { return }
         await step("browse-open", window: 4_000) { self.router?.selection = .browse }
-        await scroll("browse-scroll")
-        let category = AO3MediaCategory(name: "TV Shows", fandoms: [], fandomsURL: "/media/TV%20Shows/fandoms")
-        await step("fandoms-open", window: 4_000) { self.push(category, on: .browse) }
-        await scroll("fandoms-scroll")
-        await step("fandoms-back") { self.pop(.browse) }
+        await fandoms(300, AO3MediaCategory(name: "Movies", fandoms: [], fandomsURL: "/media/Movies/fandoms"))
+        guard SpeedRun.asks(for: "fandoms-2000") else { return }
+        await fandoms(2_000, AO3MediaCategory(name: "TV Shows", fandoms: [], fandomsURL: "/media/TV%20Shows/fandoms"))
+    }
+
+    private func fandoms(_ count: Int, _ category: AO3MediaCategory) async {
+        await step("fandoms-\(count)-open", window: 4_000) { self.push(category, on: .browse) }
+        await scroll("fandoms-\(count)-scroll")
+        await step("fandoms-\(count)-back") { self.pop(.browse) }
+    }
+
+    /// Not timed: Library and Home from the top, after everything the walk changed. A build whose screens fell
+    /// behind what was saved shows it here, and compare.py doesn't judge it.
+    private func lastLook() async {
+        for tab in [AppTab.library, .home] {
+            await go(tab)
+            if let view = Self.scrollView(sideways: false) {
+                view.setContentOffset(CGPoint(x: 0, y: -view.adjustedContentInset.top), animated: false)
+            }
+            await pause(3)
+            _ = await monitor.settled(since: SpeedMonitor.now(), window: 1_500)
+            await picture("last-look-\(tab.rawValue)")
+        }
     }
 
     /// Ten seconds of a person looking at Home: what the app does while nobody asks for anything.
@@ -298,6 +320,7 @@ final class SpeedTour {
         await step(name) {
             let clock = SpeedFrameClock()
             let origin = sideways ? view.contentOffset.x : view.contentOffset.y
+            let top = sideways ? -view.adjustedContentInset.left : -view.adjustedContentInset.top
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 let start = CACurrentMediaTime()
                 var last = start
@@ -310,9 +333,8 @@ final class SpeedTour {
                         ? view.contentSize.width - view.bounds.width : view.contentSize.height - view.bounds.height
                     let room = max(length - origin, 1)
                     let isOver = now - start >= seconds
-                    let lap = isOver ? min(speed / 4, room)
-                        : ((now - start) * speed).truncatingRemainder(dividingBy: room * 2)
-                    let offset = origin + (lap <= room ? lap : room * 2 - lap)
+                    let lap = ((now - start) * speed).truncatingRemainder(dividingBy: room * 2)
+                    let offset = isOver ? min(top + speed / 4, length) : origin + (lap <= room ? lap : room * 2 - lap)
                     view.setContentOffset(
                         sideways ? CGPoint(x: offset, y: view.contentOffset.y)
                             : CGPoint(x: view.contentOffset.x, y: offset),
@@ -328,11 +350,18 @@ final class SpeedTour {
         }
         // The first gap runs from the call, not from a frame.
         let real = gaps.dropFirst()
+        guard !real.isEmpty else {
+            steps[steps.count - 1].settled = false
+            steps[steps.count - 1].note = "No frame was drawn while it scrolled"
+            return
+        }
         steps[steps.count - 1].frames = real.count
         let late = real.filter { $0 > expected * 1.5 }
         steps[steps.count - 1].lateFrames = late.count
         steps[steps.count - 1].hitch = late.reduce(0) { $0 + $1 - expected } / elapsed
         steps[steps.count - 1].worstFrame = real.max()
+        steps[steps.count - 1].typicalFrame = real.sorted()[real.count / 2]
+        steps[steps.count - 1].frameCPU = steps[steps.count - 1].mainCPU / Double(real.count)
     }
 
     /// Types into the screen's text field, a letter every `gap` ms. A letter that is still waiting for the one
@@ -447,8 +476,9 @@ final class SpeedTour {
     /// What the screen showed after the step, so an old and a new build can be compared by eye and by pixel.
     private func picture(_ name: String) async {
         guard SpeedRun.takesPictures, let window = Self.window else { return }
-        let before = (monitor.mainThreadCPU(), SpeedMonitor.processCPU())
         await pause(0.4)
+        // After the pause: what the app does in it counts as work between the steps.
+        let before = (monitor.mainThreadCPU(), SpeedMonitor.processCPU())
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -471,6 +501,12 @@ final class SpeedTour {
         total.memory = SpeedMonitor.memory().peak
         total.watched = SpeedMonitor.now() - monitor.processStart
         steps.append(total)
+        // Work put off until a step was over would look like a gain. It lands here.
+        var between = Step(name: "between-steps")
+        between.mainCPU = total.mainCPU - steps.dropLast().reduce(0) { $0 + $1.mainCPU }
+        between.allCPU = total.allCPU - steps.dropLast().reduce(0) { $0 + $1.allCPU }
+        between.memory = total.memory
+        steps.append(between)
     }
 
     private func write() async {

@@ -4,7 +4,11 @@ import Foundation
 /// The same numbers on every run and every device (SplitMix64).
 nonisolated struct SpeedRandom {
     private var state: UInt64
-    init(seed: UInt64) { state = seed &* 0x9E37_79B9_7F4A_7C15 }
+    /// Neighboring seeds must not give neighboring works the same words one place along.
+    init(seed: UInt64) {
+        state = seed &* 0xD6E8_FEB8_6659_FD93
+        state = next() ^ seed
+    }
 
     mutating func next() -> UInt64 {
         state &+= 0x9E37_79B9_7F4A_7C15

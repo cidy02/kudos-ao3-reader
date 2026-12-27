@@ -18,7 +18,7 @@ enum SpeedLibrary {
     nonisolated static let detailOrdinal = 11
 
     /// The first queues, by size: how opening one grows with its length is measured on these.
-    nonisolated static let queueSizes = [100, 200, 400, 1_000]
+    nonisolated static let queueSizes = [50, 100, 200, 400, 1_000]
     nonisolated static func queueID(ofSize size: Int) -> UUID {
         id(for: 31_000_001 + (queueSizes.firstIndex(of: size) ?? 0))
     }
@@ -148,7 +148,9 @@ enum SpeedLibrary {
         work.workTagsFetched = true
         work.workWarnings = [random.chance(80) ? "No Archive Warnings Apply" : "Graphic Depictions Of Violence"]
         work.workCategories = [["Gen", "M/M", "F/M", "F/F", "Multi"][random.below(5)]]
-        work.rating = rating(random.below(100))
+        // Hide Mature is on by default, and the two works that the steps open must not hide behind it.
+        let roll = random.below(100)
+        work.rating = [readingOrdinal, detailOrdinal].contains(ordinal) ? "General Audiences" : rating(roll)
         work.language = random.chance(94) ? "English" : "Español"
         if let identity = AO3AuthorIdentity(displayName: author, href: "/users/\(author)/pseuds/\(author)") {
             work.verifiedAuthorIdentities = [identity]
@@ -276,7 +278,8 @@ enum SpeedLibrary {
             let collection = WorkCollection(name: "\(SpeedWords.trope(index)) shelf")
             collection.id = id(for: 30_000_000 + index)
             collection.dateAdded = base.addingTimeInterval(-Double(index) * 86_400 * 9)
-            collection.showsOnHome = index < 2
+            // Not the one of 400 works: Home would be timed with a shelf few people pin.
+            collection.showsOnHome = index == 1 || index == 2
             collection.syncStatus = .pending
             context.insert(collection)
             collection.works = pick(index == 0 ? 400 : 10 + random.below(90))
@@ -286,7 +289,9 @@ enum SpeedLibrary {
         fill(saved, with: pick(total * 22 / 100), number: 0, base: base, in: context)
         for index in 1..<25 {
             let queue = ReadingQueue(
-                id: id(for: 31_000_000 + index), name: "\(SpeedWords.trope(index + 30)) queue", sortOrder: index,
+                id: id(for: 31_000_000 + index), name: "\(SpeedWords.trope(index + 30)) queue",
+                // Home shows the first three queues, so the long ones come last.
+                sortOrder: index <= queueSizes.count ? 100 + index : index,
                 dateCreated: base.addingTimeInterval(-Double(index) * 86_400 * 11), dateUpdated: base
             )
             queue.keepsWorksOffline = index.isMultiple(of: 3)
