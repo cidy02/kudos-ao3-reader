@@ -55,7 +55,10 @@ final class ReaderController: NSObject {
     /// Monotonic id for the current chapter load. The layout script echoes it
     /// in every message; `ReaderBridgeMessage.parse` drops mismatches so a late
     /// callback from an old chapter's document can't overwrite current state.
-    private var generation = 0
+    private(set) var generation = 0
+    /// How long the opening skeleton waits for a load that never reports back (a stuck load, a
+    /// cancel read as replaced) before it lifts anyway, like the iPhone reader's.
+    @ObservationIgnored var layoutTimeout: Duration = .seconds(3)
     /// The navigation the latest `load()` started. A cancel of any other one means a newer load
     /// replaced it; a cancel of this one (its own policy check refused it) is a failure.
     @ObservationIgnored private(set) var loadNavigation: WKNavigation?
@@ -104,6 +107,22 @@ final class ReaderController: NSObject {
         page = 1
         pageTotal = 1
         loadNavigation = webView.loadFileURL(url, allowingReadAccessTo: readAccess)
+        scheduleLayoutTimeout()
+    }
+
+    /// Lifts the skeleton after `layoutTimeout` unless a newer load has started since.
+    func scheduleLayoutTimeout() {
+        let loadGeneration = generation, delay = layoutTimeout
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            self?.markLaidOut(generation: loadGeneration)
+        }
+    }
+
+    /// Lifts the skeleton for the load `loadGeneration` names, only while it is still the latest.
+    func markLaidOut(generation loadGeneration: Int) {
+        guard loadGeneration == generation, !hasLaidOutPage else { return }
+        hasLaidOutPage = true
     }
 
     func nextPage() {
@@ -184,7 +203,14 @@ extension ReaderController: WKNavigationDelegate {
         }
         guard !hasLaidOutPage else { return }
         // Scripts run in order, so this one answers once the layout and the restore have run.
-        webView.evaluateJavaScript("true") { [weak self] _, _ in self?.hasLaidOutPage = true }
+        let loadGeneration = generation
+        webView.evaluateJavaScript("true") { [weak self] _, _ in self?.markLaidOut(generation: loadGeneration) }
+    }
+
+    /// The page's process ended (often mid-load): no navigation callback will come, so lift the
+    /// skeleton rather than leave it up for good.
+    func webViewWebContentProcessDidTerminate(_: WKWebView) {
+        hasLaidOutPage = true
     }
 
     /// A chapter that cannot load must not leave the skeleton up for good. A load that a newer

@@ -15,6 +15,7 @@ struct ReaderOpeningFadeTests {
     /// The legacy reader's skeleton leaves on this flag: a chapter that cannot load must raise it.
     @Test func aChapterThatCannotLoadStillUncoversTheReader() async throws {
         let controller = ReaderController()
+        controller.layoutTimeout = .seconds(120) // the failure itself must lift it, not the timeout
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID())/none.xhtml")
         #expect(!controller.hasLaidOutPage)
         controller.load(missing, readAccess: missing.deletingLastPathComponent(), landOnLast: false)

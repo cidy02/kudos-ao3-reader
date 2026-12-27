@@ -79,5 +79,56 @@ struct ReaderControllerSkeletonTests {
         controller.webView(controller.webView, didFailProvisionalNavigation: nil, withError: failed)
         #expect(controller.hasLaidOutPage)
     }
+
+    /// The normal path: the chapter loads, its layout script runs, then the skeleton lifts. The
+    /// timeout is pushed far out so only didFinish's own lift can raise the flag in time.
+    @Test func aChapterThatLoadsLiftsTheSkeletonOnceItsLayoutRan() async throws {
+        let controller = ReaderController()
+        controller.layoutTimeout = .seconds(120)
+        let (first, _, root) = try chapters()
+        controller.load(first, readAccess: root, landOnLast: false)
+        for _ in 0 ..< 200 where !controller.hasLaidOutPage {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(controller.hasLaidOutPage)
+        let layout = (try? await controller.webView.evaluateJavaScript("typeof window.readerStep")) as? String
+        #expect(layout == "function")
+    }
+
+    /// A load that never reports back still lifts the skeleton once the timeout passes.
+    @Test func theSafetyTimeoutLiftsTheSkeleton() async throws {
+        let controller = ReaderController()
+        controller.layoutTimeout = .milliseconds(50)
+        controller.scheduleLayoutTimeout()
+        for _ in 0 ..< 100 where !controller.hasLaidOutPage {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(controller.hasLaidOutPage)
+    }
+
+    /// A layout answer or timeout from a load that is no longer the latest leaves the skeleton.
+    @Test func aLiftFromAnOlderLoadKeepsTheSkeleton() {
+        let controller = ReaderController()
+        controller.markLaidOut(generation: controller.generation - 1)
+        #expect(!controller.hasLaidOutPage)
+        controller.markLaidOut(generation: controller.generation)
+        #expect(controller.hasLaidOutPage)
+    }
+
+    /// The web content process ended mid-load: no navigation callback follows, so it lifts now.
+    @Test func aDeadContentProcessLiftsTheSkeleton() {
+        let controller = ReaderController()
+        controller.webViewWebContentProcessDidTerminate(controller.webView)
+        #expect(controller.hasLaidOutPage)
+    }
+
+    /// The skeleton covers a parse, and an opened book until its first chapter is laid out.
+    @Test func theOpeningSkeletonCoversUntilTheFirstChapterIsLaidOut() {
+        #expect(ReaderView.skeletonCovers(isLoading: true, chapterCount: 0, laidOut: false))
+        #expect(ReaderView.skeletonCovers(isLoading: false, chapterCount: 3, laidOut: false))
+        #expect(!ReaderView.skeletonCovers(isLoading: false, chapterCount: 3, laidOut: true))
+        // A book that failed to open shows its error instead.
+        #expect(!ReaderView.skeletonCovers(isLoading: false, chapterCount: 0, laidOut: false))
+    }
 }
 #endif

@@ -143,7 +143,7 @@ struct ReaderView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var showsOpeningSkeleton: Bool {
-        isLoading || (document != nil && chapterCount > 0 && !controller.hasLaidOutPage)
+        Self.skeletonCovers(isLoading: isLoading, chapterCount: chapterCount, laidOut: controller.hasLaidOutPage)
     }
 
     var body: some View {
@@ -160,6 +160,8 @@ struct ReaderView: View {
                     .onKeyPress(.leftArrow) { goPrevious(); return .handled }
                     .onKeyPress(.rightArrow) { goNext(); return .handled }
                     .onKeyPress(.space) { goNext(); return .handled }
+                    // Under the skeleton: VoiceOver must not read the unstyled page or its controls.
+                    .accessibilityHidden(showsOpeningSkeleton)
             } else {
                 ContentUnavailableView(
                     "Couldn't open this EPUB",
@@ -471,7 +473,10 @@ struct ReaderView: View {
             .glassEffect(.regular, in: .capsule)
     }
 
+    // Both ignore turns while the skeleton covers the page: an unlaid page could open the next
+    // chapter and save its position at 0 over the real one.
     private func goPrevious() {
+        guard !showsOpeningSkeleton else { return }
         isAtEnd = false
         if readingMode == .paged {
             controller.prevPage()
@@ -482,6 +487,7 @@ struct ReaderView: View {
     }
 
     private func goNext() {
+        guard !showsOpeningSkeleton else { return }
         if readingMode == .paged {
             controller.nextPage()
         } else if currentIndex < chapterCount - 1 {
@@ -730,6 +736,13 @@ private extension ReaderView {
         guard initialSpineIndex == nil || progressBridge.hasMovedFromOpening else { return }
         guard let fraction = progressBridge.fractionForFlush() else { return }
         persist(fraction: fraction)
+    }
+}
+
+extension ReaderView {
+    /// While parsing, and while an opened book's first chapter is not laid out yet.
+    static func skeletonCovers(isLoading: Bool, chapterCount: Int, laidOut: Bool) -> Bool {
+        isLoading || (chapterCount > 0 && !laidOut)
     }
 }
 
