@@ -336,6 +336,7 @@ struct SearchResultsChromeHostTests {
     func everyPinnedControlTakesATallTap(chipCount: Int) async throws {
         var opened = 0
         var cleared = 0
+        var below = 0
         let chips = (1 ... chipCount).map { AO3SearchFilters.SummaryLabel(text: "Filter \($0)", symbol: nil) }
         let row = VStack(spacing: 0) {
             SearchResultsControlRow(
@@ -343,7 +344,7 @@ struct SearchResultsChromeHostTests {
                 chips: chips, showsClear: true,
                 onOpenFilters: { opened += 1 }, onClear: { cleared += 1 }
             )
-            Spacer()
+            Color.clear.contentShape(Rectangle()).onTapGesture { below += 1 }
         }
         .padding(.top, 60)
         .environment(ThemeManager())
@@ -381,8 +382,11 @@ struct SearchResultsChromeHostTests {
             let sent = try await HostedTap.send(at: point, in: host.window)
             #expect(cleared == before + 1, "Clear at \(offset): \(sent)")
         }
+        // What lies under the row keeps its own taps.
         let taps = opened + cleared
-        _ = try await HostedTap.send(at: CGPoint(x: clear.midX, y: clear.midY + 40), in: host.window)
+        try #require(below == 0)
+        let sent = try await HostedTap.send(at: CGPoint(x: clear.midX, y: clear.midY + 40), in: host.window)
+        #expect(below == 1, "Below the row: \(sent)")
         #expect(opened + cleared == taps, "A tap below the row reached it")
     }
 
