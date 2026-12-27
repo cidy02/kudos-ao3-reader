@@ -105,10 +105,15 @@ actor ImportedChapterCountCorrection {
     }
 
     /// The file's size and modification date, captured before it is read.
+    /// `URL.resourceValues` keeps the first answer on the URL value, so a second
+    /// call after the file is replaced still reports the old size. Read the
+    /// attributes directly.
     nonisolated static func fileStamp(at url: URL) -> (bytes: Int, modified: TimeInterval)? {
-        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-        guard let bytes = values?.fileSize, let modified = values?.contentModificationDate else { return nil }
-        return (bytes, modified.timeIntervalSince1970)
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let bytes = (attributes[.size] as? NSNumber)?.intValue,
+              let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970
+        else { return nil }
+        return (bytes, modified)
     }
 
     private nonisolated static func wholeNumber(_ value: Any?) -> Int? {
