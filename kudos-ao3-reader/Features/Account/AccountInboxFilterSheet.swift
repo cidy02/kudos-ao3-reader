@@ -71,15 +71,7 @@ struct AccountInboxFilterSheet: View {
 
     init(model: AO3InboxModel) {
         self.model = model
-        _draftValues = State(initialValue: Self.currentValues(for: model))
-    }
-
-    private static func currentValues(for model: AO3InboxModel) -> [String: String] {
-        var values = model.currentFilterValues
-        for (name, value) in model.filterValues {
-            values[name] = value
-        }
-        return values
+        _draftValues = State(initialValue: model.pickedFilterValues)
     }
 
     private var fields: [AO3InboxFilterField] {
@@ -199,7 +191,7 @@ struct AccountInboxFilterSheet: View {
                     }
                 }
                 .onAppear {
-                    draftValues = Self.currentValues(for: model)
+                    draftValues = model.pickedFilterValues
                 }
         }
     }
@@ -229,12 +221,11 @@ struct AccountInboxFilterSheet: View {
     }
 
     private func selectedValue(for field: AO3InboxFilterField) -> String? {
-        draftValues[field.name] ?? model.filterValues[field.name] ?? field.selectedValue
+        draftValues[field.name] ?? model.pickedFilterValues[field.name] ?? field.selectedValue
     }
 
     private func applyAndDismiss() {
-        let initial = Self.currentValues(for: model)
-        if !draftValues.isEmpty, draftValues != initial {
+        if !draftValues.isEmpty, draftValues != model.pickedFilterValues {
             model.applyFilters(draftValues, auth: auth)
         }
         dismiss()

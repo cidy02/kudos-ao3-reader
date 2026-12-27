@@ -60,7 +60,6 @@ final class AO3InboxModel {
         let items: [AO3InboxItem]
         let referer: URL
         let username: String?
-        let page: Int
         let expected: AuthContext
     }
 
@@ -94,6 +93,8 @@ final class AO3InboxModel {
     private(set) var isShowingStaleCache = false
     private(set) var bulkForm: AO3InboxBulkForm?
     private(set) var filterForm: AO3InboxFilterForm?
+    /// The filter last asked for, as `requestedPage` is the page. Once it has failed,
+    /// only `retry()` asks for it again.
     private(set) var filterValues: [String: String] = [:]
     private(set) var isSelecting = false
     private(set) var selectedItemIDs = Set<Int>()
@@ -178,6 +179,12 @@ final class AO3InboxModel {
     /// over the old rows. The form is replaced only when a page lands.
     var currentFilterValues: [String: String] {
         filterForm?.selectedValues ?? [:]
+    }
+
+    /// What a new pick or a refresh starts from: the filter on its way, else the one
+    /// on screen. Never one that failed.
+    var pickedFilterValues: [String: String] {
+        isChangingFilter ? filterValues : currentFilterValues
     }
 
     func workContext(for workID: Int) -> AO3CommentsWorkContext? {
@@ -325,9 +332,6 @@ final class AO3InboxModel {
     func goToPage(_ page: Int, auth: AO3AuthService) {
         guard isCurrent(authContext, auth), !isPerformingBulkAction else { return }
         let expected = authContext
-        // The pager counts the pages of the filter on screen. After a failed change
-        // `filterValues` still names the other one, for `retry()`.
-        filterValues = currentFilterValues
         launch { await self.load(auth: auth, expected: expected, page: page) }
     }
 
@@ -337,13 +341,14 @@ final class AO3InboxModel {
         // The page that actually failed, not `currentPage` (T91-RF8) — for a
         // first-ever load these are the same value anyway.
         let page = requestedPage
+        let filters = filterValues
         // The page that failed can be another filter's first.
-        let loadID = filterValues == currentFilterValues ? nil : UUID()
+        let loadID = filters == currentFilterValues ? nil : UUID()
         // Its rows go behind the skeleton, as for a new pick.
         if loadID != nil { endSelection() }
         filterLoadID = loadID
         launch {
-            await self.load(auth: auth, expected: expected, page: page, bypassCache: true)
+            await self.load(auth: auth, expected: expected, page: page, filters: filters, bypassCache: true)
             if self.filterLoadID == loadID { self.filterLoadID = nil }
         }
     }
@@ -351,9 +356,14 @@ final class AO3InboxModel {
     func refresh(auth: AO3AuthService) async {
         guard isCurrent(authContext, auth), !isPerformingBulkAction else { return }
         let expected = authContext
-        let page = currentPage
+        let filters = pickedFilterValues
+        // A filter on its way stays on its way, from its first page.
+        let page = isChangingFilter ? 1 : currentPage
+        let loadID = isChangingFilter ? UUID() : nil
+        filterLoadID = loadID
         let task = launch {
-            await self.load(auth: auth, expected: expected, page: page, bypassCache: true)
+            await self.load(auth: auth, expected: expected, page: page, filters: filters, bypassCache: true)
+            if self.filterLoadID == loadID { self.filterLoadID = nil }
         }
         await task.value
     }
@@ -397,13 +407,14 @@ final class AO3InboxModel {
                   fields.first { $0.name == name }?.options.contains { $0.value == value } == true
               })
         else { return }
-        filterValues.merge(values) { $1 }
+        let filters = pickedFilterValues.merging(values) { $1 }
+        filterValues = filters
         endSelection()
         let expected = authContext
         let loadID = UUID()
         filterLoadID = loadID
         launch {
-            await self.load(auth: auth, expected: expected, page: 1, bypassCache: true)
+            await self.load(auth: auth, expected: expected, page: 1, filters: filters, bypassCache: true)
             // However it ended, cancelled included; a newer pick keeps its own.
             if self.filterLoadID == loadID { self.filterLoadID = nil }
         }
@@ -460,7 +471,6 @@ final class AO3InboxModel {
             items: items,
             referer: lastLoadedURL,
             username: auth.username,
-            page: currentPage,
             expected: expected
         )
         return Task { [weak self] in
@@ -507,7 +517,7 @@ final class AO3InboxModel {
             await load(
                 auth: auth,
                 expected: operation.expected,
-                page: operation.page,
+                page: currentPage,
                 bypassCache: true
             )
         } catch is CancellationError {
@@ -545,19 +555,23 @@ final class AO3InboxModel {
     /// creates its task. That makes a queued A refresh inert if B takes over
     /// before the task gets a chance to start. The post-write reload retains the
     /// write's original snapshot for the same reason.
+    /// Without `filters`, it is a page of the filter on screen.
     private func load(
         auth: AO3AuthService,
         expected: AuthContext,
         page: Int,
+        filters: [String: String]? = nil,
         bypassCache: Bool = false
     ) async {
         guard !Task.isCancelled, isCurrent(expected, auth) else { return }
-        guard let url = inboxURL(auth: auth, page: page)
+        let filters = filters ?? currentFilterValues
+        guard let url = inboxURL(auth: auth, page: page, filters: filters)
         else {
             reset()
             return
         }
         requestedPage = page
+        filterValues = filters
         phase = items.isEmpty ? .loading : .loaded
         do {
             let fetched = try await pacingWait.scoped {
@@ -653,10 +667,10 @@ final class AO3InboxModel {
         metadataRevision = 0
     }
 
-    private func inboxURL(auth: AO3AuthService, page: Int) -> URL? {
+    private func inboxURL(auth: AO3AuthService, page: Int, filters: [String: String]) -> URL? {
         guard let username = auth.username else { return nil }
         if let filterForm,
-           let filteredURL = filterForm.url(values: filterValues, page: page) {
+           let filteredURL = filterForm.url(values: filters, page: page) {
             return filteredURL
         }
         return AO3Client.inboxURL(username: username, page: page)
