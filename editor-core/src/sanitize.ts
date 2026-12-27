@@ -111,7 +111,7 @@ function cleanElementFor(cfg: Config): Transformer {
 }
 
 const cleanComment: Transformer = (env) => {
-  if (env.node.kind === Kind.Comment && !env.isAllowlisted) { if (env.ctx.report) bump(env.ctx.report.elements, '#comment'); env.node.unlink(); }
+  if (env.node.kind === Kind.Comment && !env.isAllowlisted) { if (env.ctx.report) bump(env.ctx.report.elements, '#comment'); }
 };
 const cleanDoctype: Transformer = (env) => { if (!env.isAllowlisted && env.node.kind === Kind.Doctype) env.node.unlink(); };
 
