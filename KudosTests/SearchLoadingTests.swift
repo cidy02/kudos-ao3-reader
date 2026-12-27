@@ -195,15 +195,17 @@ struct SearchLoadingTests {
     /// a tag or saved search is on its way in.
     @Test func onlyAStoppedFirstLoadRunsAgainOnReturn() {
         let stopped = SearchView.Phase.failed(SearchLoading.cancelledMessage)
-        #expect(SearchLoading.resumesOnReturn(stopped, from: .home, to: .search, routePending: false))
-        #expect(!SearchLoading.resumesOnReturn(stopped, from: .home, to: .search, routePending: true))
-        #expect(!SearchLoading.resumesOnReturn(stopped, from: .search, to: .home, routePending: false))
-        #expect(!SearchLoading.resumesOnReturn(.failed("No"), from: .home, to: .search, routePending: false))
-        #expect(!SearchLoading.resumesOnReturn(.loaded, from: .home, to: .search, routePending: false))
+        #expect(SearchLoading.resumesOnReturn(stopped, from: .home, to: .search, routePending: false, edited: false))
+        #expect(!SearchLoading.resumesOnReturn(stopped, from: .home, to: .search, routePending: true, edited: false))
+        #expect(!SearchLoading.resumesOnReturn(stopped, from: .search, to: .home, routePending: false, edited: false))
+        #expect(!SearchLoading.resumesOnReturn(.failed("No"), from: .home, to: .search, routePending: false, edited: false))
+        #expect(!SearchLoading.resumesOnReturn(.loaded, from: .home, to: .search, routePending: false, edited: false))
+        // The field was edited since: that text was never submitted.
+        #expect(!SearchLoading.resumesOnReturn(stopped, from: .home, to: .search, routePending: false, edited: true))
     }
 
-    /// The reader leaves Search before its first page lands and comes back: the search
-    /// is sent again, not left as "Search failed".
+    /// The reader leaves Search before "On AO3" lands and comes back: the search is sent
+    /// again, not left as "Search failed".
     @Test func comingBackToAStoppedSearchRunsItAgain() async throws {
         let gate = SearchPageGate()
         let router = AppRouter()
@@ -217,7 +219,7 @@ struct SearchLoadingTests {
             gate.open()
             host.close()
         }
-        try await holdASearch(on: screen, underLibraryMatch: false)
+        try await holdASearch(on: screen, underLibraryMatch: true)
         try await becomes { requests == 2 }
         router.selection = .home
         try await becomes { screen.phase != .loading }
@@ -248,7 +250,9 @@ struct SearchLoadingTests {
         try await holdASearch(on: screen, underLibraryMatch: false)
         try await becomes { requests == 2 }
 
+        let abandoned = try #require(screen.loadTask)
         screen.clearQuery()
+        #expect(abandoned.isCancelled)
         #expect(screen.phase == .idle)
         gate.open()
         try await Task.sleep(for: .milliseconds(300))
@@ -276,7 +280,9 @@ struct SearchLoadingTests {
         screen.runSearch()
         try await becomes { requests == 2 }
 
+        let abandoned = try #require(screen.loadTask)
         screen.clearAllFilters()
+        #expect(abandoned.isCancelled)
         #expect(screen.phase == .idle)
         gate.open()
         try await Task.sleep(for: .milliseconds(300))
@@ -312,6 +318,60 @@ struct SearchLoadingTests {
         #expect(screen.requestedPage == nil)
         #expect(screen.nextPageError == nil)
         #expect(screen.refreshFailedTitle == nil)
+    }
+
+    /// A tag tapped on a library match before the typed search was sent. Back shows the
+    /// typed text's matches again, not "No Results" for a search AO3 never saw.
+    @Test func goingBackToATypedButUnsentSearchIsNotNoResults() async throws {
+        let router = AppRouter()
+        var requests = 0
+        let (host, screen) = try await searched(router: router) { page in
+            requests += 1
+            return Self.page(page, of: 1, title: "Tag result")
+        }
+        defer { host.close() }
+        screen.clearAllFilters()
+        try #require(screen.phase == .idle)
+        screen.filters = AO3SearchFilters(query: "Qxtyped")
+        try await Task.sleep(for: .milliseconds(400))
+        router.searchAO3(.fandom, "Qxtapped fandom")
+        try await becomes { requests == 2 && screen.phase == .loaded }
+
+        screen.goBack()
+        #expect(screen.phase == .idle)
+        #expect(screen.filters.query == "Qxtyped")
+        #expect(screen.showsLocalResults)
+        #expect(screen.loadedFilters == nil)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(requests == 2)
+    }
+
+    /// The same tap while the first search is still out: Back sends that search again,
+    /// and the later level's request is stopped.
+    @Test func goingBackToAnUnansweredSearchRunsIt() async throws {
+        let gate = SearchPageGate()
+        let router = AppRouter()
+        var requests = 0
+        let (host, screen) = try await searched(router: router) { page in
+            requests += 1
+            if requests == 2 || requests == 3 { try await gate.wait() }
+            return Self.page(page, of: 1, title: requests == 4 ? "Held result" : "Other result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        try await holdASearch(on: screen, underLibraryMatch: true)
+        try await becomes { requests == 2 }
+        router.searchAO3(.fandom, "Qxtapped fandom")
+        try await becomes { requests == 3 }
+        let laterLevel = try #require(screen.loadTask)
+
+        screen.goBack()
+        #expect(laterLevel.isCancelled)
+        try await becomes { requests == 4 && screen.phase == .loaded }
+        #expect(screen.filters.query == "Qxheld")
+        #expect(screen.results.first?.title == "Held result")
     }
 
     /// "Couldn't refresh" is up, the reader taps page 2 and leaves the tab before it

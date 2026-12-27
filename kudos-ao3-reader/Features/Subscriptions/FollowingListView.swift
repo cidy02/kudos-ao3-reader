@@ -96,6 +96,8 @@ struct FollowingListView: View {
         // nil is deliberately optimistic: the subscriptions page supplies no completion bit, so unknown stays in Still going until a source provides a real one.
         let stillGoing = visible.filter { $0.isComplete != true && !isDeleted($0) }
         let cannotNotify = visible.filter { isFinished($0) || isDeleted($0) }
+        // The question names the work: when the app locks again under it, it closes.
+        let asking = pendingUnfollow.flatMap { isConcealed($0, library: library[$0.id]) ? nil : $0 }
         let hasVisibleRows = scope == .works ? !visible.isEmpty : (scope == .tidyUp ? !cannotNotify.isEmpty : false)
         List {
             Group {
@@ -201,12 +203,15 @@ struct FollowingListView: View {
             }
         }
         .confirmationDialog(
-            "Unfollow \(pendingUnfollow?.title ?? "this work")?",
-            isPresented: $confirmingUnfollow,
+            "Unfollow \(asking?.title ?? "this work")?",
+            isPresented: Binding(
+                get: { confirmingUnfollow && asking != nil },
+                set: { confirmingUnfollow = $0 }
+            ),
             titleVisibility: .visible
         ) {
             Button("Unfollow", role: .destructive) {
-                if let work = pendingUnfollow { Task { await unfollow(work) } }
+                if let asking { Task { await unfollow(asking) } }
             }
             Button("Cancel", role: .cancel) {}
         } message: {

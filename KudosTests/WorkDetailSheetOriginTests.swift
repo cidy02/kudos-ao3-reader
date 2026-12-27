@@ -37,4 +37,24 @@ struct WorkDetailSheetOriginTests {
         #expect(WorkDetailSheetOrigin.cell(.progress) == nil)
         #expect(WorkDetailSheetOrigin.cell(.file) == nil)
     }
+
+    #if os(iOS)
+    /// My copy covers the page, which can't present a second sheet over it: its own rows did
+    /// nothing. Each opens its sheet over My copy.
+    @Test(arguments: [("Add to queue", "New Queue…"), ("Add to collection", "New Collection")])
+    func aRowInMyCopyOpensItsSheetOverIt(row: String, field: String) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .myCopy)
+        defer { fixture.cleanUp() }
+        fixture.work.rating = "General Audiences"
+        let host = try SweepWindow(root: fixture.root(hosting: WorkDetailView(myCopyFor: fixture.work)))
+        defer { host.close() }
+        let myCopy = try await host.read(until: "Private to this device", attempts: 30)
+        try #require(myCopy.sheetDepth == 0 && !myCopy.contains(field))
+
+        try #require(await host.activate(row))
+        let opened = try await host.read(until: field, attempts: 30, minimumSheetDepth: 1)
+        #expect(opened.sheetDepth == 1)
+        #expect(opened.contains(field))
+    }
+    #endif
 }

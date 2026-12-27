@@ -166,9 +166,14 @@ extension WorkDetailView {
         }
     }
 
-    /// `origin` is nil for the My copy sheet's own rows: that sheet covers this page.
+    /// `origin` is nil for the My copy sheet's own rows: that sheet covers this page, so
+    /// theirs opens over it.
     func showAddToQueue(from origin: WorkDetailSheetOrigin?) {
         withLocalWork { _ in
+            guard !myCopyIsUp else {
+                sheetOverMyCopy = .addToQueue
+                return
+            }
             sheetAskers.ask(.addToQueue, from: origin)
             showingAddToQueue = true
         }
@@ -176,6 +181,10 @@ extension WorkDetailView {
 
     func showAddToCollection(from origin: WorkDetailSheetOrigin?) {
         withLocalWork { _ in
+            guard !myCopyIsUp else {
+                sheetOverMyCopy = .addToCollection
+                return
+            }
             sheetAskers.ask(.addToCollection, from: origin)
             showingAddToCollection = true
         }

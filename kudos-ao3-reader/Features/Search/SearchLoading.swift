@@ -53,11 +53,27 @@ enum SearchLoading {
 
     /// Whether coming back to Search runs again a first load that leaving it stopped,
     /// so "Search failed" is not shown over a search that never failed. A tag or saved
-    /// search on its way in replaces it anyway.
+    /// search on its way in replaces it anyway. A field edited since then waits for the
+    /// reader to submit it: only the search that was stopped is sent again.
     static func resumesOnReturn(
-        _ phase: SearchView.Phase, from old: AppTab, to new: AppTab, routePending: Bool
+        _ phase: SearchView.Phase, from old: AppTab, to new: AppTab, routePending: Bool, edited: Bool
     ) -> Bool {
-        old != .search && new == .search && !routePending && phase == .failed(cancelledMessage)
+        old != .search && new == .search && !routePending && !edited && phase == .failed(cancelledMessage)
+    }
+
+    /// How far a level's own search got before a tag was tapped on it.
+    enum LevelAnswer {
+        /// AO3 answered: its results, or none, are kept and shown again.
+        case landed
+        /// Only typed. The tag was on a library match.
+        case unsent
+        /// Sent, but still loading, failed or stopped.
+        case unanswered
+    }
+
+    static func levelAnswer(phase: SearchView.Phase, hasLoaded: Bool) -> LevelAnswer {
+        if hasLoaded { return .landed }
+        return phase == .idle ? .unsent : .unanswered
     }
 
     /// The title of the notice above kept results. Nil when the page that failed
@@ -220,10 +236,13 @@ extension SearchView {
         }
     }
 
-    /// A first load stopped by leaving Search runs again when the reader comes back.
+    /// A first load under library matches, stopped by leaving Search, runs again when the
+    /// reader comes back. Without matches the load isn't stopped: it lands meanwhile.
     func resumeCancelledSearch(from old: AppTab, to new: AppTab) {
         let routePending = router.pendingTagSearch != nil || router.pendingQueueSearch != nil
-        guard SearchLoading.resumesOnReturn(phase, from: old, to: new, routePending: routePending) else { return }
+        guard SearchLoading.resumesOnReturn(
+            phase, from: old, to: new, routePending: routePending, edited: filters != requestedFilters
+        ) else { return }
         retryFailedLoad()
     }
 

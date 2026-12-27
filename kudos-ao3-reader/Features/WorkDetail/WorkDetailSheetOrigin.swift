@@ -1,8 +1,10 @@
 import SwiftUI
 
 /// The sheets Work Detail presents because the reader tapped something on the page.
-enum WorkDetailSheet: Hashable {
+enum WorkDetailSheet: Hashable, Identifiable {
     case addToCollection, addToQueue, epubExport, myCopy, downloadedDate, stopped, seriesPrompt
+
+    var id: Self { self }
 }
 
 /// What those sheets grow out of. String ids, because `ActionToolbar` marks its button with one.

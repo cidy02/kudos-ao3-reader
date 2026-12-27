@@ -169,6 +169,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @State private var readerStartsReadAloud = false
     @State var queuingSeries = false
     @State var showingAddToQueue = false
+    /// A sheet one of My copy's own rows asked for. My copy covers the page, and a page
+    /// that already presents a sheet can't present a second one: those rows did nothing.
+    @State var sheetOverMyCopy: WorkDetailSheet?
     @State private var pendingDelete: SavedWork?
     @State private var confirmingRedundantRebuild = false
     @State private var showingSeriesQueuePrompt = false
@@ -410,13 +413,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
         // Each closure captures its id, so the page re-reads it when a control asks.
         .sheet(isPresented: $showingAddToCollection) { [origin = sheetAskers[.addToCollection]] in
-            if let work = localWork {
-                AddToCollectionView(work: work, remote: privacyRemote)
-                #if os(iOS)
-                    .modifier(ScopeSurfaceAccent())
-                #endif
-                    .sheetOriginDestination(origin?.rawValue)
-            }
+            addToCollectionSheet.sheetOriginDestination(origin?.rawValue)
         }
         #if os(iOS)
         .sheet(isPresented: $showingEPUBExport) { [origin = sheetAskers[.epubExport]] in
@@ -427,19 +424,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
         #endif
         .sheet(isPresented: $showingAddToQueue) { [origin = sheetAskers[.addToQueue]] in
-            if let work = localWork {
-                AddToQueueView(
-                    work: work,
-                    origin: queueOrigin ?? ReadingQueueMembershipOrigin(kind: .manual),
-                    remote: privacyRemote
-                )
-                #if os(iOS)
-                    .modifier(ScopeSurfaceAccent())
-                #endif
-                    .sheetOriginDestination(origin?.rawValue)
-            }
+            addToQueueSheet.sheetOriginDestination(origin?.rawValue)
         }
-        .sheet(isPresented: $showingMyCopy) { [origin = sheetAskers[.myCopy]] in
+        .sheet(isPresented: $showingMyCopy, onDismiss: { sheetOverMyCopy = nil }) { [origin = sheetAskers[.myCopy]] in
             protectedMyCopySheet
                 .sheetOriginDestination(origin?.rawValue)
         }
@@ -463,30 +450,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             Text("Tags are private to this device.")
         }
         .sheet(isPresented: $showingSeriesQueuePrompt) { [origin = sheetAskers[.seriesPrompt]] in
-            if let seriesPrompt {
-                SeriesPreservationPromptSheet(
-                    prompt: seriesPrompt,
-                    autoPreserveSmallSeries: $autoPreserveSmallSeriesOnSaveForLater,
-                    threshold: autoPreserveSeriesWorkThreshold,
-                    onOnlyThisWork: {
-                        showingSeriesQueuePrompt = false
-                    },
-                    onPreserveSeries: {
-                        showingSeriesQueuePrompt = false
-                        guard !isWorkConcealed else { return }
-                        preserveSeriesForLater()
-                    }
-                )
-                .workPrivacyBoundary(privacyTarget)
-                #if os(iOS)
-                    .modifier(ScopeSurfaceAccent())
-                #endif
-                    .sheetOriginDestination(origin?.rawValue)
-            } else {
-                ProgressView("Checking series size…")
-                    .padding()
-                    .accentFill()
-            }
+            seriesPromptSheet.sheetOriginDestination(origin?.rawValue)
         }
         .deleteConfirmation(
             for: $pendingDelete,
@@ -758,6 +722,64 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
     }
 
+    /// My copy covers this page, or stands alone: a sheet its rows ask for opens over it.
+    var myCopyIsUp: Bool { presentsMyCopyDirectly || showingMyCopy }
+
+    /// The page and the My copy sheet both present these three, whichever is on top.
+    @ViewBuilder
+    private var addToCollectionSheet: some View {
+        if let work = localWork {
+            AddToCollectionView(work: work, remote: privacyRemote)
+            #if os(iOS)
+                .modifier(ScopeSurfaceAccent())
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var addToQueueSheet: some View {
+        if let work = localWork {
+            AddToQueueView(
+                work: work,
+                origin: queueOrigin ?? ReadingQueueMembershipOrigin(kind: .manual),
+                remote: privacyRemote
+            )
+            #if os(iOS)
+                .modifier(ScopeSurfaceAccent())
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var seriesPromptSheet: some View {
+        if let seriesPrompt {
+            SeriesPreservationPromptSheet(
+                prompt: seriesPrompt,
+                autoPreserveSmallSeries: $autoPreserveSmallSeriesOnSaveForLater,
+                threshold: autoPreserveSeriesWorkThreshold,
+                onOnlyThisWork: closeSeriesPrompt,
+                onPreserveSeries: {
+                    closeSeriesPrompt()
+                    guard !isWorkConcealed else { return }
+                    preserveSeriesForLater()
+                }
+            )
+            .workPrivacyBoundary(privacyTarget)
+            #if os(iOS)
+                .modifier(ScopeSurfaceAccent())
+            #endif
+        } else {
+            ProgressView("Checking series size…")
+                .padding()
+                .accentFill()
+        }
+    }
+
+    private func closeSeriesPrompt() {
+        showingSeriesQueuePrompt = false
+        sheetOverMyCopy = nil
+    }
+
     private var protectedMyCopySheet: some View {
         myCopySheet.workPrivacyBoundary(privacyTarget)
     }
@@ -793,6 +815,14 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             if let work = localWork {
                 DownloadedDateEditor(work: work, remote: privacyRemote)
                     .sheetOriginDestination(WorkDetailSheetOrigin.downloaded.rawValue)
+            }
+        }
+        .sheet(item: $sheetOverMyCopy) { sheet in
+            switch sheet {
+            case .addToCollection: addToCollectionSheet
+            case .addToQueue: addToQueueSheet
+            case .seriesPrompt: seriesPromptSheet
+            case .epubExport, .myCopy, .downloadedDate, .stopped: EmptyView()
             }
         }
         // Its own scope: the page underneath has a Downloaded button with the same id.
@@ -1539,6 +1569,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         for work: SavedWork, from origin: WorkDetailSheetOrigin?
     ) async {
         func present() {
+            guard !myCopyIsUp else {
+                sheetOverMyCopy = .seriesPrompt
+                return
+            }
             sheetAskers.ask(.seriesPrompt, from: origin)
             showingSeriesQueuePrompt = true
         }

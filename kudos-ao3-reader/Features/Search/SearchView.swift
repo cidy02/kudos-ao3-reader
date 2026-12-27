@@ -65,7 +65,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// The filters the results on screen were loaded with; nil while a new
     /// search has none yet. The panel edits the live `filters` before Apply, so
     /// they can differ from what is showing.
-    @State private var loadedFilters: AO3SearchFilters?
+    @State private(set) var loadedFilters: AO3SearchFilters?
     /// The filters of the last request sent, set before its answer. `loadedFilters` is only
     /// set by an answer, so during the very first search there was nothing to put back when
     /// the filter panel was closed without Apply (audit A30-8).
@@ -179,6 +179,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         /// verbatim, and a hero card left over from the level we're leaving would
         /// state a total that belongs to a different search.
         let summary: AO3ResultSummary?
+        /// What Back has to show here: a tag can be tapped on a library match before
+        /// this level's own search was sent, or before AO3 answered it.
+        let answer: SearchLoading.LevelAnswer
     }
 
     // Multi-select / bulk actions over AO3 search results — the same shared
@@ -1224,11 +1227,12 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             // it can't overwrite what we just restored. Selection is cleared because
             // the works (and their IDs) change wholesale, mirroring loadPage.
             loadToken += 1
+            loadTask?.cancel()
             resetRankTop100()
             bulkSelection.selection.removeAll()
             filters = previous.filters
             dockedDraftFilters = previous.filters
-            loadedFilters = previous.filters
+            loadedFilters = previous.answer == .landed ? previous.filters : nil
             results = previous.results
             currentPage = previous.page
             totalPages = previous.totalPages
@@ -1237,8 +1241,17 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             lastAppendError = nil
             failedPage = nil
             requestedPage = nil
-            phase = .loaded
             startFreshHandoffs()
+            switch previous.answer {
+            case .landed:
+                phase = .loaded
+            case .unsent:
+                // Typed, never sent: its library matches and "Search AO3" again.
+                requestedFilters = nil
+                phase = .idle
+            case .unanswered:
+                runSearch()
+            }
         } else if phase == .idle {
             router.exitSearch()
         } else {
@@ -1354,7 +1367,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 page: currentPage,
                 results: results,
                 totalPages: totalPages,
-                summary: resultSummary
+                summary: resultSummary,
+                answer: SearchLoading.levelAnswer(phase: phase, hasLoaded: loadedFilters != nil)
             ))
         }
         filters = new

@@ -44,6 +44,7 @@ struct WorkEditView: View {
     @State private var postFixAfterPreview: WorkPostRefusal.Field.Destination?
     @FocusState private var titleFocused: Bool
     @State private var showDeleteConfirmation = false
+    @State private var deleteRowIsOnScreen = false
     @State private var showRemoveMeConfirmation = false
     @State private var showingOrphan = false
     @State private var didOrphan = false
@@ -197,6 +198,7 @@ struct WorkEditView: View {
         } message: {
             Text(Self.postConfirmationMessage(for: form, fallbackPseud: auth.username))
         }
+        .modifier(deleteQuestion(onRow: false))
         .sheet(isPresented: $showingOrphan, onDismiss: {
             guard didOrphan else { return }
             didOrphan = false
@@ -846,8 +848,11 @@ struct WorkEditView: View {
             }
             SubjectFormRow(label: "Delete Work on AO3", value: "", isDestructive: true) { confirmDelete() }
                 .modifier(deleteQuestion)
+                .onAppear { deleteRowIsOnScreen = true }
+                .onDisappear { deleteRowIsOnScreen = false }
         }
         .subjectPanel()
+        .disabled(isCheckingDelete)
     }
 
     // Both questions open from the row that asks. `deletePanel` and `postPanel` each have the rows,
@@ -862,9 +867,17 @@ struct WorkEditView: View {
         )
     }
 
-    private var deleteQuestion: WorkEditRowQuestion {
+    private var deleteQuestion: WorkEditRowQuestion { deleteQuestion(onRow: true) }
+
+    /// AO3 is asked first, so the reader can have scrolled the row away by the time the question is
+    /// ready. A row that is gone can't ask: the page does then, instead of the question waiting for
+    /// the row to come back.
+    private func deleteQuestion(onRow: Bool) -> WorkEditRowQuestion {
         WorkEditRowQuestion(
-            isPresented: $showDeleteConfirmation,
+            isPresented: Binding(
+                get: { showDeleteConfirmation && deleteRowIsOnScreen == onRow },
+                set: { showDeleteConfirmation = $0 }
+            ),
             title: form.isDraft ? "Delete this draft?" : "Delete this work?",
             confirmLabel: form.isDraft ? "Delete" : "Delete on AO3",
             message: deleteImplications?.cautionText ?? "",
@@ -1305,6 +1318,8 @@ extension WorkEditView {
                 SubjectRowSeparator()
                 postPanelRow("Delete Draft", icon: "trash.fill", color: .red) { confirmDelete() }
                     .modifier(deleteQuestion)
+                    .onAppear { deleteRowIsOnScreen = true }
+                    .onDisappear { deleteRowIsOnScreen = false }
             }
         }
         .subjectPanel()
@@ -1624,10 +1639,9 @@ extension WorkEditView {
     ]
 
     private func confirmDelete() {
-        guard privacy.allows(privacyTarget) else { return }
+        guard privacy.allows(privacyTarget), let workID = form.workID, !isCheckingDelete else { return }
+        isCheckingDelete = true
         Task {
-            guard let workID = form.workID else { return }
-            isCheckingDelete = true
             do {
                 deleteImplications = try await auth.loadDeleteImplications(workID: workID)
                 showDeleteConfirmation = true
