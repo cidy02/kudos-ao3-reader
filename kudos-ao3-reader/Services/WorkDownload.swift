@@ -250,18 +250,30 @@ enum WorkDownload {
     /// a challenge page for every download, and each work costs two GETs.
     nonisolated static let bulkRefusalsInARowLimit = 2
 
+    /// What a bulk run made, and what ended it early (nil when it reached the end).
+    private struct CopiesOutcome {
+        var saved: Int
+        var failed: Int
+        /// Every failure was a work for registered users.
+        var signInOnly: Bool
+        var stoppedBy: Error?
+    }
+
     @MainActor
     private static func runDownloadCopies(
         _ works: [SavedWork], in context: ModelContext, queue: DownloadQueue?,
         marksSaved: Bool, allowsWork: @escaping (SavedWork) -> Bool, onWorkDone: () -> Void = {}
-    ) async -> (saved: Int, failed: Int, signInOnly: Bool, stoppedBy: Error?) {
+    ) async -> CopiesOutcome {
         var saved = 0
         var failed = 0
         var signInFailures = 0
         var refusalsInARow = 0
         var isFirst = true
-        func outcome(_ stop: Error?) -> (saved: Int, failed: Int, signInOnly: Bool, stoppedBy: Error?) {
-            (saved, failed, failed > 0 && signInFailures == failed, stop)
+        func outcome(_ stop: Error?) -> CopiesOutcome {
+            CopiesOutcome(
+                saved: saved, failed: failed,
+                signInOnly: failed > 0 && signInFailures == failed, stoppedBy: stop
+            )
         }
         for work in works {
             defer { onWorkDone() }

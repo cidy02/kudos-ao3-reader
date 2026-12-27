@@ -88,6 +88,20 @@ final class DownloadQueue {
     typealias Clock = @MainActor () -> Date
     typealias Sleeper = @MainActor (TimeInterval) async throws -> Void
 
+    /// The client's shared 429 hold as the queue sees it: the seconds left, and the wait
+    /// for its end. A hold from any feature stops this queue, so a queue with its own
+    /// downloader (tests) has its own hold too, and none unless it is given one.
+    struct RateLimitHold: Sendable {
+        var remaining: @Sendable () async -> TimeInterval?
+        var waitOut: @Sendable () async throws -> Void
+
+        static let live = RateLimitHold(
+            remaining: { await AO3Client.shared.rateLimitHoldRemaining },
+            waitOut: { try await AO3Client.shared.waitOutRateLimitHold() }
+        )
+        static let none = RateLimitHold(remaining: { nil }, waitOut: {})
+    }
+
     @ObservationIgnored private let downloadEPUB: EPUBDownload
     /// Phone test build (gate on, no injected downloader): a work already in the
     /// library is fetched through AO3's download menu (EPUB, or HTML), since the EPUB
@@ -96,6 +110,7 @@ final class DownloadQueue {
     @ObservationIgnored private let verifyAvailability: AvailabilityVerifier
     @ObservationIgnored private let now: Clock
     @ObservationIgnored private let sleep: Sleeper
+    @ObservationIgnored private let rateLimitHold: RateLimitHold
     @ObservationIgnored private var lastDownloadStartedAt: Date?
     @ObservationIgnored private var spacingTask: Task<Void, Error>?
     /// The wait for AO3's 429 hold to end, so Cancel can stop it at once instead of
@@ -111,8 +126,10 @@ final class DownloadQueue {
         now: @escaping Clock = { Date() },
         sleep: @escaping Sleeper = { seconds in
             try await Task.sleep(for: .seconds(seconds))
-        }
+        },
+        rateLimitHold: RateLimitHold? = nil
     ) {
+        self.rateLimitHold = rateLimitHold ?? (downloadEPUB == nil ? .live : .none)
         self.usesDownloadMenu = downloadEPUB == nil && AO3HTMLLibraryGate.isEnabled
         self.downloadEPUB = downloadEPUB ?? { workID, onProgress in
             try await AO3Client.shared.downloadEPUB(workID: workID, onProgress: onProgress)
@@ -438,27 +455,10 @@ final class DownloadQueue {
             // A 429 holds every request for a while. Wait it out rather than fail
             // each item that is left. The list can change while waiting (a cancel),
             // so the next item is looked up after the wait.
-            if let remaining = await AO3Client.shared.rateLimitHoldRemaining {
-                // A Cancel during that await leaves nothing to wait for.
-                guard items.contains(where: { $0.status == .queued }) else { break }
-                holdingUntil = Date().addingTimeInterval(remaining)
-                let hold = Task { try await AO3Client.shared.waitOutRateLimitHold() }
-                holdTask = hold
-                do {
-                    try await withTaskCancellationHandler {
-                        try await hold.value
-                    } onCancel: {
-                        hold.cancel()
-                    }
-                    holdingUntil = nil
-                    if holdTask == hold { holdTask = nil }
-                } catch {
-                    holdingUntil = nil
-                    if holdTask == hold { holdTask = nil }
-                    if Task.isCancelled { break }
-                    // Cancel stopped the wait: anything queued since waits for the hold again.
-                    continue
-                }
+            if await !waitOutRateLimitHold() {
+                if Task.isCancelled { break }
+                // Cancel stopped the wait: anything queued since waits for the hold again.
+                continue
             }
             guard let index = items.firstIndex(where: { $0.status == .queued }) else { break }
             let id = items[index].id
@@ -481,66 +481,11 @@ final class DownloadQueue {
                 currentPrivacyTarget = nil
             }
             do {
-                if usesDownloadMenu,
-                   let existing = item.sourceURL.flatMap({ batch.existingWork(forSource: $0) }),
-                   existing.modelContext != nil {
-                    // A match in Recently Deleted comes back, as the EPUB import does,
-                    // rather than getting a second record beside it.
-                    let priorDeletion: (Date?, Date?)? = existing.isPendingDeletion
-                        ? (existing.deletedAt, existing.permanentDeletionScheduledAt) : nil
-                    if priorDeletion != nil { PreservedWorkService.restore(existing, in: context) }
-                    do {
-                        // Anonymous, like every run over many works (DESIGN.md).
-                        try await WorkReaderPreparation.restoreReadableEPUB(
-                            for: existing, in: context, signedIn: false, forReading: false,
-                            allowsWork: { [weak self] work in
-                                guard let self, let live = self.index(of: id) else { return false }
-                                // Moved out of a keep-offline queue meanwhile: skip it.
-                                return self.allowsItem(self.items[live])
-                                    && Self.shouldProcess(self.items[live], existing: work)
-                            }
-                        )
-                    } catch {
-                        // Back to Recently Deleted, with its own dates, if no copy came.
-                        if let priorDeletion, existing.modelContext != nil, !existing.isPendingDeletion,
-                           !WorkReaderPreparation.hasReadableCopy(for: existing) {
-                            PreservedWorkService.softDelete(
-                                existing, priorDates: (priorDeletion.0, priorDeletion.1), in: context
-                            )
-                        }
-                        throw error
-                    }
-                    if let current = self.index(of: id) { items[current].status = .done }
-                    savedThisRun += 1
-                    refusalsInARow = 0
-                    continue
-                }
                 if usesDownloadMenu, let source = item.sourceURL {
-                    // A work not in the library yet (a series download): a record first,
-                    // then the same menu path, since the EPUB link alone answers /404.
-                    let saved = Self.newRecord(for: item, source: source, in: context)
-                    do {
-                        try await WorkReaderPreparation.restoreReadableEPUB(
-                            for: saved, in: context, signedIn: false, forReading: false,
-                            allowsWork: { [weak self] _ in
-                                guard let self, let live = self.index(of: id) else { return false }
-                                return self.allowsItem(self.items[live])
-                            }
-                        )
-                    } catch {
-                        if saved.modelContext != nil {
-                            ReadingQueueService.discardUnattachedMetadataIfNeeded(saved, in: context)
-                            context.saveBestEffort(reason: "Dropping an empty queued record failed")
-                        }
-                        throw error
-                    }
-                    if let current = self.index(of: id), allowsItem(items[current]),
-                       saved.modelContext != nil, !saved.isPendingDeletion {
-                        await verifyAvailability(saved, context)
-                        if let live = self.index(of: id), allowsItem(items[live]),
-                           saved.modelContext != nil, !saved.isPendingDeletion {
-                            Self.finishImportedWork(saved, in: context)
-                        }
+                    if let existing = batch.existingWork(forSource: source), existing.modelContext != nil {
+                        try await downloadFromMenu(existing, for: id, in: context)
+                    } else {
+                        try await downloadNewWorkFromMenu(item, source: source, in: context)
                     }
                     if let current = self.index(of: id) { items[current].status = .done }
                     savedThisRun += 1
@@ -594,7 +539,7 @@ final class DownloadQueue {
                 savedThisRun += 1
                 refusalsInARow = 0
             } catch {
-                if case AO3Error.rateLimited = error, await AO3Client.shared.rateLimitHoldRemaining != nil,
+                if case AO3Error.rateLimited = error, await rateLimitHold.remaining() != nil,
                    !requeuedAfterHold.contains(id), let current = self.index(of: id) {
                     // Back in line once; the loop waits out the hold before trying
                     // again. A second 429 on the same item fails that item.
@@ -679,6 +624,91 @@ final class DownloadQueue {
 }
 
 private extension DownloadQueue {
+    /// Waits for a 429 hold to end, if one is running. False when the wait was cancelled,
+    /// or when a Cancel left nothing queued: the loop looks at the list again.
+    func waitOutRateLimitHold() async -> Bool {
+        guard let remaining = await rateLimitHold.remaining() else { return true }
+        // A Cancel during that await leaves nothing to wait for.
+        guard items.contains(where: { $0.status == .queued }) else { return false }
+        holdingUntil = Date().addingTimeInterval(remaining)
+        let waitOut = rateLimitHold.waitOut
+        let hold = Task { try await waitOut() }
+        holdTask = hold
+        defer {
+            holdingUntil = nil
+            if holdTask == hold { holdTask = nil }
+        }
+        do {
+            try await withTaskCancellationHandler {
+                try await hold.value
+            } onCancel: {
+                hold.cancel()
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// A copy for a work already in the library, from AO3's download menu. Anonymous,
+    /// like every run over many works (DESIGN.md).
+    func downloadFromMenu(_ existing: SavedWork, for id: Int, in context: ModelContext) async throws {
+        // A match in Recently Deleted comes back, as the EPUB import does,
+        // rather than getting a second record beside it.
+        let priorDeletion: (Date?, Date?)? = existing.isPendingDeletion
+            ? (existing.deletedAt, existing.permanentDeletionScheduledAt) : nil
+        if priorDeletion != nil { PreservedWorkService.restore(existing, in: context) }
+        do {
+            try await WorkReaderPreparation.restoreReadableEPUB(
+                for: existing, in: context, signedIn: false, forReading: false,
+                allowsWork: { [weak self] work in
+                    guard let self, let live = self.index(of: id) else { return false }
+                    // Moved out of a keep-offline queue meanwhile: skip it.
+                    return self.allowsItem(self.items[live])
+                        && Self.shouldProcess(self.items[live], existing: work)
+                }
+            )
+        } catch {
+            // Back to Recently Deleted, with its own dates, if no copy came.
+            if let priorDeletion, existing.modelContext != nil, !existing.isPendingDeletion,
+               !WorkReaderPreparation.hasReadableCopy(for: existing) {
+                PreservedWorkService.softDelete(
+                    existing, priorDates: (priorDeletion.0, priorDeletion.1), in: context
+                )
+            }
+            throw error
+        }
+    }
+
+    /// A work not in the library yet (a series download): a record first, then the same
+    /// menu path, since the EPUB link alone answers /404.
+    func downloadNewWorkFromMenu(_ item: Item, source: URL, in context: ModelContext) async throws {
+        let id = item.id
+        let saved = Self.newRecord(for: item, source: source, in: context)
+        do {
+            try await WorkReaderPreparation.restoreReadableEPUB(
+                for: saved, in: context, signedIn: false, forReading: false,
+                allowsWork: { [weak self] _ in
+                    guard let self, let live = self.index(of: id) else { return false }
+                    return self.allowsItem(self.items[live])
+                }
+            )
+        } catch {
+            if saved.modelContext != nil {
+                ReadingQueueService.discardUnattachedMetadataIfNeeded(saved, in: context)
+                context.saveBestEffort(reason: "Dropping an empty queued record failed")
+            }
+            throw error
+        }
+        guard let current = index(of: id), allowsItem(items[current]),
+              saved.modelContext != nil, !saved.isPendingDeletion else { return }
+        await verifyAvailability(saved, context)
+        if let live = index(of: id), allowsItem(items[live]),
+           saved.modelContext != nil, !saved.isPendingDeletion {
+            Self.finishImportedWork(saved, in: context)
+        }
+    }
+
     func canStartDownload(at index: Int, using batch: WorkIdentityBatch, in context: ModelContext) -> Bool {
         let item = items[index]
         let existing = item.sourceURL.flatMap { batch.existingWork(forSource: $0) }
