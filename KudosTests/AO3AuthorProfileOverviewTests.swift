@@ -442,6 +442,199 @@ struct AO3AuthorProfileOverviewTests {
         #expect(model.bookmarksPhase == .loaded)
     }
 
+    enum Reload: CaseIterable, Sendable { case refresh, pseudSwitch, retry }
+
+    /// Leaving the screen ends the reload where it is: no later page is asked for and no
+    /// section is left loading, so each can ask for itself, once, on the way back.
+    @Test(arguments: Reload.allCases, ["header", "profile", "works", "series"])
+    func leavingDuringAReloadLeavesNoSectionLoading(reload: Reload, heldPage: String) async throws {
+        let dashboard = try fixture("ao3_author_dashboard").replacingOccurrences(of: "</body>", with: """
+        <div id="user-series"><li class="series blurb"></li></div>
+        <div id="user-bookmarks"><li class="bookmark blurb"></li></div>
+        </body>
+        """)
+        let pages = [
+            "works": try fixture("ao3_author_works"),
+            "series": try fixture("ao3_author_series"),
+            "bookmarks": try fixture("ao3_author_bookmarks"),
+            "profile": try fixture("ao3_author_profile")
+        ]
+        var isOffline = false
+        // A refresh keeps what is on screen, so only empty sections can go back to loading.
+        var sectionsFail = reload == .refresh
+        var held: String?
+        var asked: [String] = []
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
+        let model = AO3AuthorProfileModel(route: route, overviewMode: true) { url, _, _ in
+            let name = pages[url.lastPathComponent] == nil ? "header" : url.lastPathComponent
+            asked.append(name)
+            while held == name { try await Task.sleep(for: .milliseconds(5)) }
+            if isOffline || (sectionsFail && !["header", "profile"].contains(name)) {
+                throw AO3Error.server(status: 503)
+            }
+            return .init(html: pages[name] ?? dashboard, isStale: false)
+        }
+        let auth = AO3AuthService()
+        func open() async {
+            model.activate(auth: auth)
+            await model.waitForActiveLoad()
+            for section in [AuthorProfileOverviewSection.about, .popular, .series, .bookmarks] {
+                model.ensureSectionVisible(section, auth: auth)
+            }
+            await model.waitForActiveLoad()
+        }
+        func expectNothingLoading() {
+            #expect(model.contentPhase != .loading)
+            #expect(model.popularPhase != .loading)
+            #expect(model.seriesPhase != .loading)
+            #expect(model.bookmarksPhase != .loading)
+        }
+        await open()
+        sectionsFail = false
+
+        let pseud = try #require(AO3AuthorRoute(username: "Avery_Archive", pseud: "Avery Writes"))
+        if reload == .retry {
+            isOffline = true
+            model.selectScope(pseud, auth: auth)
+            await model.waitForActiveLoad()
+            isOffline = false
+        }
+        held = heldPage
+        asked = []
+        switch reload {
+        case .refresh: Task { await model.refresh(auth: auth) }
+        case .pseudSwitch: model.selectScope(pseud, auth: auth)
+        case .retry: model.retry(auth: auth)
+        }
+        for _ in 0..<400 where !asked.contains(heldPage) { try await Task.sleep(for: .milliseconds(5)) }
+        model.cancel()
+        // Long enough for the cancelled task to end.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(asked.last == heldPage)
+        expectNothingLoading()
+
+        held = nil
+        asked = []
+        await open()
+        expectNothingLoading()
+        #expect(Set(asked).count == asked.count, "\(asked)")
+        if reload != .refresh {
+            #expect(model.popularPhase == .loaded)
+            #expect(model.seriesPhase == .loaded)
+            #expect(model.bookmarksPhase == .loaded)
+        }
+    }
+
+    /// A refresh stops a list still on its way, then cannot read the author's page: nobody
+    /// reads that list now, so it says so instead of pulsing under the author kept on screen.
+    @Test(arguments: [true, false])
+    func aRefreshThatFailsLeavesNothingLoading(isOverview: Bool) async throws {
+        let dashboard = try fixture("ao3_author_dashboard")
+        let about = try fixture("ao3_author_profile")
+        var isOffline = false
+        var isWaiting = false
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
+        let model = AO3AuthorProfileModel(route: route, overviewMode: isOverview) { url, _, _ in
+            if isOffline { throw AO3Error.server(status: 503) }
+            if url.lastPathComponent == "works" {
+                isWaiting = true
+                try await Task.sleep(for: .seconds(30))
+            }
+            return .init(html: url.lastPathComponent == "profile" ? about : dashboard, isStale: false)
+        }
+        let auth = AO3AuthService()
+        model.activate(auth: auth)
+        if isOverview {
+            await model.waitForActiveLoad()
+            model.ensureSectionVisible(.popular, auth: auth)
+        }
+        for _ in 0..<400 where !isWaiting { try await Task.sleep(for: .milliseconds(5)) }
+        #expect((isOverview ? model.popularPhase : model.contentPhase) == .loading)
+
+        isOffline = true
+        await model.refresh(auth: auth)
+        #expect(model.header != nil)
+        guard case .failed = isOverview ? model.popularPhase : model.contentPhase else {
+            Issue.record("Expected a failure, got \(model.popularPhase) and \(model.contentPhase)")
+            return
+        }
+    }
+
+    /// Leaving during the refresh of a list that is empty: it was read, so nothing asks for
+    /// it on the way back, and it must not go back to a skeleton.
+    @Test func leavingDuringTheRefreshOfAnEmptyListKeepsItEmpty() async throws {
+        let dashboard = try fixture("ao3_author_dashboard")
+        var isHeld = false
+        var asked = 0
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
+        let model = AO3AuthorProfileModel(route: route) { url, _, _ in
+            guard url.lastPathComponent == "series" else { return .init(html: dashboard, isStale: false) }
+            asked += 1
+            while isHeld { try await Task.sleep(for: .milliseconds(5)) }
+            return .init(html: "<html><body><ul class='series index group'></ul></body></html>", isStale: false)
+        }
+        let auth = AO3AuthService()
+        model.applyInitialTab(.series)
+        model.activate(auth: auth)
+        await model.waitForActiveLoad()
+        #expect(model.contentPhase == .loaded)
+
+        isHeld = true
+        Task { await model.refresh(auth: auth) }
+        for _ in 0..<400 where asked < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.contentPhase == .loading)
+        model.cancel()
+        model.activate(auth: auth)
+        await model.waitForActiveLoad()
+        #expect(asked == 2)
+        #expect(model.contentPhase == .loaded)
+    }
+
+    /// A mute (or a subscription) reads the author's page again. About, still on its way
+    /// then, lands all the same, and each page is asked for as often as before.
+    @Test(arguments: [false, true])
+    func anAuthorActionLetsTheLoadOnItsWayEnd(leaves: Bool) async throws {
+        let dashboard = try fixture("ao3_author_dashboard")
+        let about = try fixture("ao3_author_profile")
+        let confirm = try fixture("ao3_author_confirm_mute")
+        var isHeld = true
+        var hasSubmitted = false
+        var asked: [String] = []
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "Reader", password: "pw")
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive", pseud: "Avery Writes"))
+        let action = CommentsView.muteAction(for: route, by: "Reader")
+        let model = AO3AuthorProfileModel(route: route, overviewMode: true, pageLoader: { url, _, _ in
+            if url == action.url { return .init(html: confirm, isStale: false) }
+            let isAbout = url.lastPathComponent == "profile"
+            asked.append(isAbout ? "about" : "author")
+            while isAbout, isHeld { try await Task.sleep(for: .milliseconds(5)) }
+            return .init(html: isAbout ? about : dashboard, isStale: false)
+        }, moderationSubmitter: { form, _ in
+            hasSubmitted = true
+            return form.kind.successMessage
+        })
+        model.activate(auth: auth)
+        for _ in 0..<400 where !asked.contains("about") { try await Task.sleep(for: .milliseconds(5)) }
+        await model.beginModeration(action: action, auth: auth)
+        let mute = Task { await model.confirmPendingModeration(auth: auth) }
+        for _ in 0..<400 where !hasSubmitted { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(100))
+        if leaves { model.cancel() }
+        isHeld = false
+        await mute.value
+        await model.waitForActiveLoad()
+        #expect(asked == (leaves ? ["author", "about"] : ["author", "about", "author"]))
+        #expect(model.contentPhase == (leaves ? .idle : .loaded))
+        #expect((model.about == nil) == leaves)
+    }
+
     /// About appears as soon as the retried page lands, while the retry is reading it.
     @Test func aRetryAfterAFailedFirstOpenAsksOnceForAbout() async throws {
         let dashboard = try fixture("ao3_author_dashboard")

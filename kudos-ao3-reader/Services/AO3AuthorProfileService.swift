@@ -358,7 +358,6 @@ final class AO3AuthorProfileModel {
             await self.loadHeader(auth: auth)
             guard self.headerPhase == .loaded else { return }
             if self.overviewMode {
-                self.requestedOverviewSections.insert(.about)
                 await self.loadAbout(auth: auth)
                 await self.reloadOverviewSections(requested, auth: auth)
                 return
@@ -405,7 +404,6 @@ final class AO3AuthorProfileModel {
             await self.loadHeader(auth: auth)
             guard self.headerPhase == .loaded else { return }
             if self.overviewMode {
-                self.requestedOverviewSections.insert(.about)
                 await self.loadAbout(auth: auth)
                 await self.reloadOverviewSections(requested, auth: auth)
                 return
@@ -533,9 +531,8 @@ final class AO3AuthorProfileModel {
             if self.headerPhase != .loaded {
                 await self.loadHeader(auth: auth, bypassCache: true)
             }
-            guard self.headerPhase == .loaded else { return }
+            guard self.headerPhase == .loaded else { return self.endLoading(self.headerPhase) }
             if self.overviewMode {
-                self.requestedOverviewSections.insert(.about)
                 await self.loadAbout(auth: auth, bypassCache: true)
                 await self.reloadOverviewSections(requested, auth: auth, bypassCache: true)
                 return
@@ -555,9 +552,8 @@ final class AO3AuthorProfileModel {
         let requested = requestedOverviewSections
         let task = launch {
             await self.loadHeader(auth: auth, bypassCache: true)
-            guard self.headerPhase == .loaded else { return }
+            guard self.headerPhase == .loaded else { return self.endLoading(self.headerPhase) }
             if self.overviewMode {
-                self.requestedOverviewSections.insert(.about)
                 await self.loadAbout(auth: auth, bypassCache: true)
                 await self.reloadOverviewSections(requested, auth: auth, bypassCache: true)
                 return
@@ -720,18 +716,7 @@ final class AO3AuthorProfileModel {
         activeTask?.cancel()
         activeTask = nil
         cancelSectionTasks()
-        if popularPhase == .loading {
-            popularPhase = popularWorks.isEmpty ? .idle : .loaded
-        }
-        if seriesPhase == .loading {
-            seriesPhase = series.isEmpty ? .idle : .loaded
-        }
-        if bookmarksPhase == .loading {
-            bookmarksPhase = bookmarks.isEmpty ? .idle : .loaded
-        }
-        if overviewMode, contentPhase == .loading {
-            contentPhase = about == nil ? .idle : .loaded
-        }
+        endLoading(.idle)
         requestedOverviewSections.removeAll()
     }
 
@@ -827,14 +812,29 @@ final class AO3AuthorProfileModel {
     /// uses — a bare `await loadHeader(...)` here would run un-cancellable (survives
     /// `cancel()`/`onDisappear`) and could race a scope/tab change's own in-flight
     /// fetch of the same page instead of superseding it.
+    ///
+    /// It waits for a load on its way: replaced by a header alone, that load would leave
+    /// what it had begun loading for good.
     private func reloadHeaderTracked(auth: AO3AuthService) async {
+        let expectedRoute = route
+        let expectedSessionGeneration = auth.sessionGeneration
+        while let task = activeTask {
+            await task.value
+            // Left meanwhile, or another author's page: nothing to read again.
+            guard activeTask != nil, route == expectedRoute,
+                  auth.sessionGeneration == expectedSessionGeneration else { return }
+            if activeTask == task { break }
+        }
         await launch { await self.loadHeader(auth: auth, bypassCache: true) }.value
     }
 
+    /// Like every load below, it does nothing in a task that was cancelled: one task reads
+    /// several pages in a row, and nobody would end the loading it began.
     private func loadHeader(
         auth: AO3AuthService,
         bypassCache: Bool = false
     ) async {
+        guard !Task.isCancelled else { return }
         let expectedRoute = route
         let expectedSessionGeneration = auth.sessionGeneration
         headerPhase = header == nil && !servedPreloadedWorks ? .loading : .loaded
@@ -932,6 +932,7 @@ final class AO3AuthorProfileModel {
         replace: Bool,
         bypassCache: Bool = false
     ) async {
+        guard !Task.isCancelled else { return }
         contentPhase = works.isEmpty ? .loading : .loaded
         do {
             try await fetchWorks(
@@ -991,6 +992,7 @@ final class AO3AuthorProfileModel {
     }
 
     private func loadPopular(auth: AO3AuthService, bypassCache: Bool = false) async {
+        guard !Task.isCancelled else { return }
         popularPhase = popularWorks.isEmpty ? .loading : .loaded
         let expectedRoute = route
         do {
@@ -1019,6 +1021,7 @@ final class AO3AuthorProfileModel {
         replace: Bool,
         bypassCache: Bool = false
     ) async {
+        guard !Task.isCancelled else { return }
         if overviewMode {
             seriesPhase = series.isEmpty ? .loading : .loaded
         } else {
@@ -1071,6 +1074,7 @@ final class AO3AuthorProfileModel {
         replace: Bool,
         bypassCache: Bool = false
     ) async {
+        guard !Task.isCancelled else { return }
         if overviewMode {
             bookmarksPhase = bookmarks.isEmpty ? .loading : .loaded
         } else {
@@ -1121,6 +1125,8 @@ final class AO3AuthorProfileModel {
         auth: AO3AuthService,
         bypassCache: Bool = false
     ) async {
+        guard !Task.isCancelled else { return }
+        requestedOverviewSections.insert(.about)
         contentPhase = about == nil ? .loading : .loaded
         do {
             let expectedRoute = route
@@ -1203,6 +1209,17 @@ final class AO3AuthorProfileModel {
 }
 
 private extension AO3AuthorProfileModel {
+    /// For when the task that was loading is gone. A list that was already read stays
+    /// read, also when it is empty: nothing would ask for it again.
+    func endLoading(_ phase: Phase) {
+        if popularPhase == .loading { popularPhase = phase }
+        if seriesPhase == .loading { seriesPhase = loadedTabs.contains(.series) ? .loaded : phase }
+        if bookmarksPhase == .loading { bookmarksPhase = loadedTabs.contains(.bookmarks) ? .loaded : phase }
+        if contentPhase == .loading {
+            contentPhase = loadedTabs.contains(overviewMode ? .about : selectedTab) ? .loaded : phase
+        }
+    }
+
     func reloadOverviewSections(
         _ requested: Set<AuthorProfileOverviewSection>,
         auth: AO3AuthService,
