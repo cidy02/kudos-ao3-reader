@@ -12,6 +12,8 @@ struct HandoffScreenHost {
     let fixture: ConcealedWorkSweepFixture
     private let heard: Heard
 
+    var heardTexts: [String] { heard.texts }
+
     /// What the handoffs would have VoiceOver say.
     @MainActor
     private final class Heard {

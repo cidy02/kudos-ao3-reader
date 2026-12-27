@@ -180,6 +180,7 @@ struct TagSetView: View {
 
         Section {
             ChallengeBoardSectionHeader(title: "Fandoms")
+                .loadingArrivalFocus(board.handoff)
                 .padding(.bottom, 6)
                 .pageBodyRow(top: 18, gutter: selfGuttered)
             allowedTagsRow(

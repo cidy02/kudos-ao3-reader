@@ -399,9 +399,6 @@ private struct ChallengeBoardLeavingSkeleton: View {
 private struct ChallengeBoardLoadingList: ViewModifier {
     let load: ChallengeBoardLoad
 
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.loadingHandoffAnnouncer) private var announcer
-
     func body(content: Content) -> some View {
         content
             .coordinateSpace(.named(ChallengeBoardListSpace.name))
@@ -410,24 +407,12 @@ private struct ChallengeBoardLoadingList: ViewModifier {
                 load.handoff, phase: load.handoffPhase, sectionName: load.sectionName,
                 waitingOnAO3: load.pacingWait.isWaiting, refreshWaiting: { load.pacingWait.refresh() }
             )
-            // VoiceOver was on the skeleton. The sections that land have no one first
-            // row to send it to, so they are announced instead. A failure card takes it.
-            .onChange(of: load.handoff.contentFocused) { _, wantsFocus in
-                guard wantsFocus, load.handoffPhase != .failed else { return }
-                let text = LoadingHandoffState.loadedAnnouncement(
-                    sectionName: load.sectionName, resultCount: nil
-                )
-                if let announcer {
-                    announcer(text)
-                } else if voiceOver {
-                    AccessibilityNotification.Announcement(text).post()
-                }
-            }
     }
 }
 
 extension View {
-    /// Runs a challenge screen's skeleton. On the `List`, before its background.
+    /// Runs a challenge screen's skeleton. On the `List`, before its background. The
+    /// screen's first section row takes `loadingArrivalFocus(_:)`: VoiceOver goes there.
     func challengeBoardLoading(_ load: ChallengeBoardLoad) -> some View {
         modifier(ChallengeBoardLoadingList(load: load))
     }

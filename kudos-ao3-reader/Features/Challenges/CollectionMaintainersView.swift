@@ -200,6 +200,7 @@ struct CollectionMaintainersView: View {
                     title: ChallengesBoardCopy.maintainersSectionTitle,
                     count: maintainerRoster.count
                 )
+                .loadingArrivalFocus(board.handoff)
                 .pageBodyRow(top: 18, gutter: gutter)
 
                 ForEach(Array(maintainerRoster.enumerated()), id: \.element.id) { index, participant in
@@ -218,6 +219,7 @@ struct CollectionMaintainersView: View {
                     title: ChallengesBoardCopy.maintainersMembersSectionTitle,
                     count: members.count
                 )
+                .loadingArrivalFocus(board.handoff, isFirst: maintainerRoster.isEmpty)
                 .pageBodyRow(top: 18, gutter: gutter)
 
                 ForEach(Array(members.enumerated()), id: \.element.id) { index, member in
@@ -232,6 +234,7 @@ struct CollectionMaintainersView: View {
 
         Section {
             ChallengeBoardListSectionHeader(title: "Leave")
+                .loadingArrivalFocus(board.handoff, isFirst: maintainerRoster.isEmpty && members.isEmpty)
                 .pageBodyRow(top: 18, gutter: gutter)
             leavePanel.pageBodyRow(top: 8, gutter: gutter)
             if let leaveErrorMessage {

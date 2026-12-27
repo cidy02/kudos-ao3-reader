@@ -255,13 +255,16 @@ struct CollectionModerationView: View {
 
         Section {
             if awaitingReview.isEmpty {
-                emptyReviewCard.pageBodyRow(top: 10, gutter: gutter)
+                emptyReviewCard
+                    .loadingArrivalFocus(board.handoff)
+                    .pageBodyRow(top: 10, gutter: gutter)
             } else {
                 ForEach(Array(awaitingReview.enumerated()), id: \.element.id) { index, item in
                     VStack(spacing: 0) {
                         if index > 0 { SubjectRowSeparator(inset: dynamicTypeSize.isAccessibilitySize ? 0 : 46) }
                         awaitingReviewCard(item)
                     }
+                    .loadingArrivalFocus(board.handoff, isFirst: index == 0)
                     .pageBodyRow(top: 0, gutter: gutter)
                 }
             }

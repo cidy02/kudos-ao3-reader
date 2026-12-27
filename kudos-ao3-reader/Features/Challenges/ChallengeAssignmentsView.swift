@@ -236,12 +236,14 @@ struct ChallengeAssignmentsView: View {
         if let error = loadErrors[.matched] {
             Section {
                 ChallengeBoardListSectionHeader(title: "Assigned")
+                    .loadingArrivalFocus(board.handoff)
                     .pageBodyRow(top: 18, gutter: gutter)
                 failureCard(error, title: "Couldn't load matched assignments").pageBodyRow(top: 8, gutter: gutter)
             }
         } else if matched.isEmpty {
             Section {
                 ChallengeBoardListSectionHeader(title: "Assigned", count: 0)
+                    .loadingArrivalFocus(board.handoff)
                     .pageBodyRow(top: 18, gutter: gutter)
                 emptyCard(ChallengesBoardCopy.assignmentsEmptyMatched).pageBodyRow(top: 8, gutter: gutter)
             }
@@ -251,6 +253,7 @@ struct ChallengeAssignmentsView: View {
             if !open.isEmpty {
                 Section {
                     ChallengeBoardListSectionHeader(title: "Assigned", count: open.count)
+                        .loadingArrivalFocus(board.handoff)
                         .pageBodyRow(top: 18, gutter: gutter)
                     assignmentRows(open).pageBodyRow(top: 4, gutter: gutter)
                 }
@@ -258,6 +261,7 @@ struct ChallengeAssignmentsView: View {
             if !posted.isEmpty {
                 Section {
                     ChallengeBoardListSectionHeader(title: "Recently posted", count: posted.count)
+                        .loadingArrivalFocus(board.handoff, isFirst: open.isEmpty)
                         .pageBodyRow(top: 18, gutter: gutter)
                     assignmentRows(posted).pageBodyRow(top: 4, gutter: gutter)
                 }
@@ -275,6 +279,7 @@ struct ChallengeAssignmentsView: View {
                 title: ChallengesBoardCopy.assignmentsPinchHitsOpenHeader,
                 count: pinchHitRows.count
             )
+            .loadingArrivalFocus(board.handoff)
             .pageBodyRow(top: 18, gutter: gutter)
             if let error = loadErrors[.pinchHits] ?? loadErrors[.unmatched] {
                 failureCard(error, title: "Couldn't load pinch hits").pageBodyRow(top: 8, gutter: gutter)
@@ -298,6 +303,7 @@ struct ChallengeAssignmentsView: View {
                 title: ChallengesBoardCopy.assignmentsPinchHitsOpenHeader,
                 count: unmatched.count
             )
+            .loadingArrivalFocus(board.handoff)
             .pageBodyRow(top: 18, gutter: gutter)
             if let error = loadErrors[.unmatched] {
                 failureCard(error, title: "Couldn't load defaults").pageBodyRow(top: 8, gutter: gutter)

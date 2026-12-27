@@ -340,7 +340,9 @@ struct AO3CollectionItemsView: View {
     private var itemSections: some View {
         if displayedItems.isEmpty {
             Section {
-                emptyCard.pageBodyRow(top: 14, gutter: SubjectMetrics.accountGutter)
+                emptyCard
+                    .loadingArrivalFocus(board.handoff)
+                    .pageBodyRow(top: 14, gutter: SubjectMetrics.accountGutter)
             }
         } else {
             Section {
@@ -349,6 +351,7 @@ struct AO3CollectionItemsView: View {
                     count: totalPages == 1 ? displayedItems.count : nil,
                     countText: totalPages > 1 ? "\(displayedItems.count) on this page" : nil
                 )
+                .loadingArrivalFocus(board.handoff)
                 .pageBodyRow(top: 16, gutter: SubjectMetrics.accountGutter)
 
                 ForEach(Array(displayedItems.enumerated()), id: \.element.id) { index, item in

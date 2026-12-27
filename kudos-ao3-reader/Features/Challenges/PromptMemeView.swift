@@ -245,13 +245,16 @@ struct PromptMemeView: View {
     private var contentSections: some View {
         Section {
             if filteredPrompts.isEmpty {
-                emptyFilteredCard.pageBodyRow(top: 10, gutter: gutter)
+                emptyFilteredCard
+                    .loadingArrivalFocus(board.handoff)
+                    .pageBodyRow(top: 10, gutter: gutter)
             } else {
                 ForEach(Array(filteredPrompts.enumerated()), id: \.element.id) { index, prompt in
                     VStack(spacing: 0) {
                         if index > 0 { SubjectRowSeparator(inset: dynamicTypeSize.isAccessibilitySize ? 0 : 56) }
                         promptRow(prompt)
                     }
+                    .loadingArrivalFocus(board.handoff, isFirst: index == 0)
                     .pageBodyRow(top: 0, gutter: gutter)
                 }
             }

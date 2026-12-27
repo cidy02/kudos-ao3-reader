@@ -327,6 +327,7 @@ struct ChallengeSettingsView: View {
                 .subjectRowNavigation(accessibilityLabel: a11y) {
                     entry.destination()
                 }
+                .loadingArrivalFocus(board.handoff, isFirst: index == 0)
                 .panelSegment(index, of: entries.count, gutter: gutter)
             }
         }

@@ -247,11 +247,15 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
     private var contentSections: some View {
         Section {
             if let matchNote {
-                note(matchNote).padding(.bottom, 8).pageBodyRow(top: 10, gutter: gutter)
+                note(matchNote).padding(.bottom, 8)
+                    .loadingArrivalFocus(board.handoff)
+                    .pageBodyRow(top: 10, gutter: gutter)
             }
 
             if filteredSignUps.isEmpty {
-                emptyFilteredCard.pageBodyRow(top: 10, gutter: gutter)
+                emptyFilteredCard
+                    .loadingArrivalFocus(board.handoff, isFirst: matchNote == nil)
+                    .pageBodyRow(top: 10, gutter: gutter)
             } else {
                 signUpRows
             }
@@ -277,6 +281,7 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
             .subjectRowNavigation(accessibilityLabel: signUp.pseud) {
                 ChallengeSignUpDetailView(signUp: signUp, collectionTitle: effectiveTitle, palette: palette)
             }
+            .loadingArrivalFocus(board.handoff, isFirst: index == 0 && matchNote == nil)
             .pageBodyRow(top: 0, gutter: gutter)
         }
     }

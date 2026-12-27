@@ -188,6 +188,7 @@ struct ChallengeSettingsEditView: View {
     private var contentSections: some View {
         Section {
             ChallengeBoardSectionHeader(title: "Schedule")
+                .loadingArrivalFocus(board.handoff)
                 .pageBodyRow(top: 18, gutter: selfGuttered)
             ForEach(scheduleErrors, id: \.self) { message in
                 errorCard(message).pageBodyRow(top: 6, gutter: gutter)

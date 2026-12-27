@@ -196,6 +196,7 @@ struct ChallengeSignUpView: View {
         ForEach(Array(liveRequests.enumerated()), id: \.element.id) { index, request in
             Section {
                 ChallengeBoardSectionHeader(title: "Request \(index + 1)")
+                    .loadingArrivalFocus(board.handoff, isFirst: index == 0)
                     .pageBodyRow(top: 18, gutter: selfGuttered)
                 if let tagError = form?.fieldErrors[AO3ChallengeSignUpForm.errorKey(for: request)] {
                     errorCard(tagError).pageBodyRow(top: 6, gutter: gutter)
@@ -211,6 +212,7 @@ struct ChallengeSignUpView: View {
                     addNewRequest()
                 }
                 .disabled(form == nil || isSubmitting)
+                .loadingArrivalFocus(board.handoff, isFirst: liveRequests.isEmpty)
                 .pageBodyRow(top: 12, gutter: gutter)
             }
         }
