@@ -1,0 +1,158 @@
+#!/bin/bash
+# One target of targets.json, from inside the checked-out app (src). Everything worth knowing goes to the log:
+# artifacts can't be read from where the branches are worked on.
+#
+#   kind    ios (build, run the tests) | mac (build the Mac app) | mutate (build, then each patch of a set)
+#   suites  optional: only these suites
+#   devices optional: simulator models, default ["iPhone 17"]
+#   minimum optional: an IPHONEOS_DEPLOYMENT_TARGET for the test build, for a branch whose minimum is newer
+#           than the newest simulator. The branch's own minimum is compiled first.
+#   runtime optional: an iOS runtime to download before testing
+#   patches optional: folder under mutations/
+set -uo pipefail
+get() { jq -r "$1 // empty" <<< "$TARGET"; }
+KIND="$(get .kind)"
+OUT="$RUNNER_TEMP/out"
+DERIVED="$RUNNER_TEMP/derived"
+PACKAGES="$RUNNER_TEMP/packages"
+TOOL="$(cd ../tool && pwd)"
+mkdir -p "$OUT"
+step() { echo "=== $(date -u +%T) $1"; }
+git log -1 --format='target %H %s'
+
+common=(-project AO3_App_OpenSource.xcodeproj -scheme AO3_App_OpenSource
+  -clonedSourcePackagesDirPath "$PACKAGES" -skipPackagePluginValidation -skipMacroValidation
+  ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO)
+minimum=()
+[ -z "$(get .minimum)" ] || minimum=("IPHONEOS_DEPLOYMENT_TARGET=$(get .minimum)")
+
+errors() { # <log>
+  grep -E "(error|fatal error): " "$1" | grep -v "Kudos\[" | sort -u | head -80 | sed "s#$PWD/##g"
+  grep -A8 -E "\.swift:[0-9]+:[0-9]+: error: " "$1" | grep -E ": note: " | sort -u | head -30 | sed "s#$PWD/##g"
+}
+warnings() { # <log>: the app's own warnings, counted by file and text
+  grep -E "^/.*\.swift:[0-9]+:[0-9]+: warning: " "$1" | grep "$PWD/" | grep -v "$PACKAGES" | sort -u \
+    | sed -E "s#$PWD/##; s#:[0-9]+:[0-9]+: warning: #: #" | sort | uniq -c > "$OUT/warnings.txt"
+  echo "WARNINGS-START"; gzip -9 -c "$OUT/warnings.txt" | base64 -b 4000; echo "WARNINGS-END"
+}
+
+build_tests() { # <log> <derived data> [extra settings]
+  local log="$1" derived="$2"; shift 2
+  xcodebuild build-for-testing -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" \
+    "${common[@]}" "$@" > "$log" 2>&1
+}
+
+failures() { # <xcresult> <json out>: names and reasons
+  xcrun xcresulttool get test-results summary --path "$1" --format json > "$2" || return 1
+  jq -c '{result, totalTestCount, passedTests, failedTests, skippedTests, expectedFailures}' "$2"
+  jq -r '.testFailures[]? | "FAILED \(.testIdentifierString): \(.failureText)"' "$2" | cut -c1-900 | head -150
+}
+
+run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only the failed ones once more
+  local udid="$1" label="$2"; shift 2
+  local bundle="$OUT/$label.xcresult" log="$OUT/$label.log" json="$OUT/$label.json" status=0
+  step "testing $label"
+  xcodebuild test-without-building -destination "id=$udid" -derivedDataPath "$DERIVED" "${common[@]}" \
+    "${minimum[@]+"${minimum[@]}"}" \
+    -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 900 \
+    -resultBundlePath "$bundle" "$@" > "$log" 2>&1 || status=$?
+  failures "$bundle" "$json" || { echo "no result bundle ($status)"; tail -40 "$log"; return 1; }
+  grep -E "Test run with|Restarting after|crashed|Fatal error" "$log" | cut -c1-300 | sort -u | head -20
+  xcrun xcresulttool get test-results tests --path "$bundle" --format json > "$OUT/$label-tests.json"
+  jq -r '.. | objects | select(.nodeType? == "Test Case" and .result? == "Skipped") | "SKIPPED " + (.nodeIdentifier // .name)' \
+    "$OUT/$label-tests.json" | sort -u | head -40
+  local again=()
+  while IFS= read -r t; do [ -n "$t" ] && again+=("-only-testing:KudosTests/$t"); done \
+    < <(jq -r '.testFailures[]?.testIdentifierString' "$json" | sort -u | head -60)
+  if [ ${#again[@]} -gt 0 ] && [ "${AGAIN:-1}" = 1 ]; then
+    step "only the failed ones, again"
+    xcodebuild test-without-building -destination "id=$udid" -derivedDataPath "$DERIVED" "${common[@]}" \
+      "${minimum[@]+"${minimum[@]}"}" \
+      -parallel-testing-enabled NO "${again[@]}" -resultBundlePath "$OUT/$label-again.xcresult" \
+      > "$OUT/$label-again.log" 2>&1
+    failures "$OUT/$label-again.xcresult" "$OUT/$label-again.json" | sed 's/^FAILED/FAILED AGAIN/'
+  fi
+  [ "$(jq -r .failedTests "$json")" = 0 ] && [ "$(jq -r .totalTestCount "$json")" -gt 0 ]
+}
+
+new_simulator() { # <model>, leaves $udid
+  local runtime
+  runtime="$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable and (.name | startswith("iOS")))]
+    | max_by([(.version | split(".") | map(tonumber)), -(.identifier | length)]) | .identifier')"
+  udid="$(xcrun simctl create "Kudos $1" "$1" "$runtime" 2> /dev/null)" || {
+    # A model with a runtime of its own (iPhone Duo).
+    runtime="its own runtime"
+    udid="$(xcrun simctl list devices available -j | jq -r --arg m "$1" \
+      '[.devices | to_entries[] | .value[] | select(.name == $m)] | last | .udid')"
+  }
+  echo "$1 on $runtime: $udid"
+  xcrun simctl bootstatus "$udid" -b > /dev/null
+}
+
+only=()
+while IFS= read -r suite; do [ -n "$suite" ] && only+=("-only-testing:KudosTests/$suite"); done \
+  < <(jq -r '.suites[]?' <<< "$TARGET")
+
+case "$KIND" in
+mac)
+  step "building the Mac app"
+  status=0
+  xcodebuild build -destination 'platform=macOS,arch=arm64' -derivedDataPath "$DERIVED" "${common[@]}" \
+    > "$OUT/mac.log" 2>&1 || status=$?
+  errors "$OUT/mac.log"; tail -3 "$OUT/mac.log"
+  [ "$status" != 0 ] || warnings "$OUT/mac.log"
+  step "done"
+  exit "$status" ;;
+ios|mutate)
+  if [ -n "$(get .minimum)" ]; then
+    step "building with the branch's own minimum"
+    if ! build_tests "$OUT/own.log" "$RUNNER_TEMP/derived-own"; then
+      errors "$OUT/own.log"; tail -3 "$OUT/own.log"; exit 1
+    fi
+    grep -E "IPHONEOS_DEPLOYMENT_TARGET|deployment target" "$OUT/own.log" | sort -u | head
+    tail -2 "$OUT/own.log"
+  fi
+  step "building"
+  if ! build_tests "$OUT/build.log" "$DERIVED" "${minimum[@]+"${minimum[@]}"}"; then
+    errors "$OUT/build.log"; tail -3 "$OUT/build.log"; exit 1
+  fi
+  tail -2 "$OUT/build.log"
+  warnings "$OUT/build.log"
+  if [ -n "$(get .runtime)" ]; then
+    step "downloading the iOS $(get .runtime) simulator"
+    xcodebuild -downloadPlatform iOS -buildVersion "$(get .runtime)" 2>&1 | tr '\r' '\n' | tail -4
+    xcrun simctl list runtimes | grep iOS
+  fi
+  bad=0
+  while IFS= read -r device <&3; do
+    new_simulator "$device"
+    label="$(tr -c 'A-Za-z0-9\n' - <<< "$device")"
+    if [ "$KIND" = ios ]; then
+      run_tests "$udid" "$label" "${only[@]+"${only[@]}"}" || bad=1
+    else
+      # Each patch breaks one thing on purpose. A patch whose suites still pass names a test that proves nothing.
+      for patch in "$TOOL/mutations/$(get .patches)"/*.patch; do
+        name="$(basename "$patch" .patch)"
+        pick=()
+        while IFS= read -r suite; do pick+=("-only-testing:KudosTests/$suite"); done \
+          < <(sed -n 's/^suites: //p' "$patch" | tr ' ' '\n')
+        step "breaking: $name"
+        git apply "$patch" || { echo "MUTANT $name: DOES NOT APPLY"; bad=1; continue; }
+        if build_tests "$OUT/$name.log" "$DERIVED" "${minimum[@]+"${minimum[@]}"}"; then
+          if AGAIN=0 run_tests "$udid" "m-$name" "${pick[@]}"; then
+            echo "MUTANT $name: SURVIVED"; bad=1
+          else
+            echo "MUTANT $name: caught"
+          fi
+        else
+          errors "$OUT/$name.log" | head -10; echo "MUTANT $name: DOES NOT COMPILE"; bad=1
+        fi
+        git apply -R "$patch"
+      done
+    fi
+    xcrun simctl shutdown "$udid" || true
+  done 3< <(jq -r '(.devices // ["iPhone 17"])[]' <<< "$TARGET")
+  step "done"
+  exit "$bad" ;;
+*) echo "no such kind: $KIND"; exit 64 ;;
+esac

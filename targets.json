@@ -1,0 +1,11 @@
+[
+ {"kind": "ios", "name": "ui-lists", "ref": "760af7ab4358cf35e6f695364a99ae27fc89cab8"},
+ {"kind": "ios", "name": "ui-reader", "ref": "fc64588d203f0981ed5e7d5b36ec3c7f9d65c8bb"},
+ {"kind": "ios", "name": "ui-shell", "ref": "8d7b207f41aa7c26c074e2463861f5e24aed1933"},
+ {"kind": "ios", "name": "ios-target-latest", "ref": "5890a58219873dbf0b8a6843abb0c32088032257", "minimum": "27.2", "runtime": "27.3"},
+ {"kind": "ios", "name": "base", "ref": "8999ca50e2603248556df4b2d97437daec507e10", "devices": ["iPhone 17", "iPhone Duo"], "lint": false},
+ {"kind": "mac", "name": "ui-reader", "ref": "fc64588d203f0981ed5e7d5b36ec3c7f9d65c8bb"},
+ {"kind": "mac", "name": "ui-lists", "ref": "760af7ab4358cf35e6f695364a99ae27fc89cab8"},
+ {"kind": "mac", "name": "ui-shell", "ref": "8d7b207f41aa7c26c074e2463861f5e24aed1933"},
+ {"kind": "mac", "name": "ios-target-latest", "ref": "5890a58219873dbf0b8a6843abb0c32088032257"}
+]
