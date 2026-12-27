@@ -28,14 +28,14 @@ for scheme in AO3_App_OpenSource KudosUITests; do
 done
 if [ "$status" -ne 0 ]; then
   grep -E "(error|fatal error): " "$OUT/build.log" | sort -u | head -80 | sed 's/^/::error::/' || true
-  # For an error inside a macro, the line that says where it was used comes after it.
-  grep -A12 -E "error: " "$OUT/build.log" | grep -E "^/.*: note: " | sort -u | head -40 || true
+  # An error inside a macro names only the macro; the lines after it show where that is.
+  grep -A14 -E "^macro expansion .*error: " "$OUT/build.log" | cut -c1-240 | head -120 || true
   tail -25 "$OUT/build.log"
   exit "$status"
 fi
 git diff --exit-code -- AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
-python3 Scripts/ci/compiler_warnings.py check "$OUT/build.log" "$ROOT" || echo LAB
+python3 Scripts/ci/compiler_warnings.py check "$OUT/build.log" "$ROOT"
 
 products="$DERIVED/Build/Products"
 ls "$products"/*.xctestrun > /dev/null

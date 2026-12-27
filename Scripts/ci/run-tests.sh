@@ -81,9 +81,9 @@ if ! xcrun xcresulttool get test-results tests --path "$OUT/$SHARE.xcresult" --f
   exit 1
 fi
 python3 Scripts/ci/results.py collect --job "$SHARE" --commit "$(git rev-parse HEAD)" --tests "$WORK/tests.json" \
-  --log "$OUT/test-$SHARE.log" --exit "$status" ${listed[@]+"${listed[@]}"} --out "$OUT/results-$SHARE.json" || bad=1 # BOOTSTRAP
-grep -E "^Test Suite|^Testing started|^Test session|Test run (started|with)" "$OUT/test-$SHARE.log" | head -20 # BOOTSTRAP
-echo TIMES-START # BOOTSTRAP
-python3 -c 'import json,sys; print(json.dumps({k:[v["seconds"],v["result"],v.get("why","")[:200]] for k,v in json.load(open(sys.argv[1]))["tests"].items() if v["seconds"]>1 or v["result"]!="Passed"}))' "$OUT/results-$SHARE.json" | gzip -9 | base64 -b 4000 # BOOTSTRAP
-echo TIMES-END # BOOTSTRAP
-exit "${bad:-0}" # BOOTSTRAP
+  --log "$OUT/test-$SHARE.log" --exit "$status" ${listed[@]+"${listed[@]}"} --out "$OUT/results-$SHARE.json" || bad=1
+echo "LAB-START $SHARE"
+python3 -c 'import json,sys; print(json.dumps({k:[v["seconds"],v["result"],v.get("why","")[:300]] for k,v in json.load(open(sys.argv[1]))["tests"].items() if v["seconds"]>1 or v["result"]!="Passed"}))' "$OUT/results-$SHARE.json" | gzip -9 | base64 -b 4000
+echo "LAB-END $SHARE"
+if [ -n "${bad:-}" ]; then grep -E "error:|Fatal|crash|issue at" "$OUT/test-$SHARE.log" | cut -c1-900 | sort -u | head -60 || true; fi
+exit "${bad:-0}"

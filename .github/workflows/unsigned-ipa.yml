@@ -1,216 +1,79 @@
-name: Unsigned IPA
+name: Publish a build
 
-# Builds a sideloadable, unsigned .ipa and publishes it to GitHub Releases, so
-# a build can be installed with AltStore / Sideloadly / SideStore without
-# needing a Mac — or a GitHub account.
+# Puts a build on the releases page, where anyone can download it without a GitHub account. Started by hand, and only
+# for a build that CI made (.github/workflows/ci.yml, "Installable build"), so only for a commit that passed
+# everything. Nothing is built here and no code of the repository runs here: this is the one workflow that may write.
 #
-# Releases rather than run artifacts, because an artifact is the wrong shape for
-# a download you hand to someone: it needs a signed-in GitHub account even on a
-# public repo, arrives wrapped in a .zip, hides at the bottom of a run summary,
-# and expires after 30 days. A release asset has none of those problems. The
-# artifact upload stays as well — it is free, and it keeps a per-commit history
-# the rolling release deliberately does not.
-#
-# It is a separate workflow from ci.yml on purpose. ci.yml deliberately omits a
-# build job because this project targets an iOS SDK that GitHub-hosted runner
-# images have historically lagged behind (see the note at the top of that file);
-# keeping the build here means a runner image without the SDK reddens only this
-# workflow, and the lint gate stays meaningful.
-#
-# It also doubles as the compile check for agents working on this repo from a
-# Linux container, where no Swift toolchain exists at all.
-#
-# If hosted runners cannot build this SDK yet, the fix is one of:
-#   - point `runs-on` at a self-hosted macOS runner with the right Xcode, or
-#   - run `Scripts/build-unsigned-ipa.sh` locally, which is what this calls.
-
-# Publishing a release writes to the repository.
-permissions:
-  contents: write
+# The .ipa isn't signed. AltStore, Sideloadly or SideStore sign it with the user's own Apple ID.
 
 on:
-  # Manual only since 2026-12-02 (T-619): the app now needs the iOS 27.1 SDK's hinge APIs (UIHingeInteraction,
-  # reservedRegions(kind:) in the Readium fork), which hosted macOS runners don't have yet, so every push failed and the
-  # red result meant nothing. Put the push trigger back (branches below) once a runner image ships that SDK, or point
-  # runs-on at a self-hosted Mac.
-  # push:
-  #   branches:
-  #     - 'codex/kudos-redesign'
-  #     - 'claude/**'
-  #   # A commit that only touches prose cannot change what the app compiles to; paths-ignore skips a push whose
-  #   # every changed file matches.
-  #   paths-ignore:
-  #     - '**.md'
-  #     - 'docs/**'
-  #     - 'LICENSE'
   workflow_dispatch:
     inputs:
-      ref:
-        description: 'Branch, tag or SHA to build'
-        required: false
-        default: ''
+      run:
+        description: The number of the CI run whose build to publish (the last part of its address)
+        required: true
+        type: string
 
-# Keyed on the commit, not the branch, so every commit really does get its own
-# IPA — which is the point of this workflow.
-#
-# Two earlier attempts got this wrong. `cancel-in-progress: true` killed each run
-# on the next push, so no run ever finished. Setting it to `false` was closer but
-# not enough: GitHub keeps only ONE *pending* run per concurrency group, so a
-# fresh push still supersedes a queued run, and commits pushed in a burst were
-# silently skipped. A per-SHA group has no such collision.
-#
-# The cost is real: runs go in parallel rather than in a queue, and each is
-# several minutes of a macOS runner. The MuPDF cache keeps that to the app build
-# alone after the first run. If the minutes matter more than per-commit
-# artifacts, move back to `${{ github.ref }}` with cancel-in-progress false and
-# accept that only the newest commit of a burst is built.
+permissions: {}
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.sha }}
+  group: publish
   cancel-in-progress: false
 
 jobs:
-  ipa:
-    name: Build unsigned IPA
-    runs-on: macos-26
-    timeout-minutes: 90
+  publish:
+    name: Publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read # the build is an artifact of the CI run
+      contents: write # the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.run }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.ref || github.ref }}
-
-      - name: Select newest Xcode
+      - name: The run passed, on a branch builds are handed out from
+        id: run
         run: |
-          ls /Applications | grep -i '^Xcode' || true
-          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
-          xcodebuild -version
-          xcodebuild -showsdks | grep -i iphoneos || true
-
-      # Both prerequisites are gitignored: MuPDF is ~48 MB of built binaries and
-      # FluidAudio is a patched checkout of a pinned upstream revision. Cache the
-      # expensive one; the other is a clone plus a 106-line patch.
-      - name: Cache MuPDF xcframework
-        id: mupdf-cache
-        uses: actions/cache@v4
-        with:
-          path: Vendor/MuPDF.xcframework
-          key: mupdf-${{ runner.os }}-${{ hashFiles('Scripts/build-mupdf.sh') }}-xcode26
-
-      # build-mupdf.sh writes to build-mupdf/ and deliberately does not install
-      # anywhere — it is normally run by hand. The project links the framework
-      # from Vendor/, so the copy is this workflow's job.
-      - name: Build MuPDF
-        if: steps.mupdf-cache.outputs.cache-hit != 'true'
-        run: |
-          Scripts/build-mupdf.sh
-          mkdir -p Vendor
-          rm -rf Vendor/MuPDF.xcframework
-          cp -R build-mupdf/MuPDF.xcframework Vendor/
-
-      # Each slice's compiler output is redirected to its own log file, so a
-      # failure above prints nothing but an exit code. Surface the tail of every
-      # log — without this the only signal is "exit code 2".
-      - name: MuPDF build logs
-        if: failure()
-        run: |
-          for log in build-mupdf/*.log; do
-            [ -f "$log" ] || continue
-            echo "===== $log (last 80 lines) ====="
-            tail -80 "$log"
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::a run's number has only digits"; exit 1; }
+          gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
+          jq -e --arg repository "$GH_REPO" '
+            .path == ".github/workflows/ci.yml" and .event == "push" and .head_repository.full_name == $repository
+            and .status == "completed" and .conclusion == "success"
+            and (.head_branch == "main" or .head_branch == "claude/kudos-iphone-redesign-74f213")' run.json > /dev/null || {
+            echo "::error::Run $RUN isn't a CI run that passed on main or the redesign branch"; exit 1; }
+          gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" > jobs.json
+          for job in "CI passed" "Installable build"; do
+            jq -e --arg job "$job" 'any(.jobs[]; .name == $job and .conclusion == "success")' jobs.json > /dev/null || {
+              echo "::error::\"$job\" didn't succeed in run $RUN"; exit 1; }
           done
-
-      - name: Fetch FluidAudio
-        run: Scripts/fetch-fluidaudio.sh
-
-      # The app links build/KudosMail.xcframework (gitignored, built from the Rust crate). Without this step
-      # every run since the mail data source landed failed with "There is no XCFramework found".
-      - name: Toolchain versions (cache key)
-        id: toolchain
-        run: echo "v=$(rustc --version | tr -c 'A-Za-z0-9.\n' -)-$(xcodebuild -version | tr '\n' ' ' | tr -c 'A-Za-z0-9.' -)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache KudosMail xcframework
-        id: mail-cache
-        uses: actions/cache@v4
-        with:
-          path: build/KudosMail.xcframework
-          key: kudosmail-${{ runner.os }}-${{ steps.toolchain.outputs.v }}-${{ hashFiles('kudos-mail-core/**', 'Scripts/build-mail-xcframework.sh', 'kudos-ao3-reader/Generated/KudosMail/**') }}
-
-      # The script also regenerates the tracked Swift binding. A diff here means the committed binding is stale,
-      # and a cache hit would have built the app against the old one: fail instead of depending on cache state.
-      - name: Build KudosMail xcframework
-        if: steps.mail-cache.outputs.cache-hit != 'true'
-        run: |
-          Scripts/build-mail-xcframework.sh
-          git diff --exit-code -- kudos-ao3-reader/Generated/KudosMail
-
-      - name: Build unsigned IPA
-        run: Scripts/build-unsigned-ipa.sh
-
-      - name: Upload IPA artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Kudos-unsigned-${{ github.sha }}
-          path: .build/ipa/*.ipa
-          if-no-files-found: warn
-          retention-days: 30
-
-      # One rolling pre-release per branch, replaced on every successful build,
-      # rather than a release per commit: this branch takes a dozen commits a
-      # session and a dozen release entries would bury the real releases under
-      # build noise. The artifact above keeps the per-commit history for anyone
-      # who needs an older build.
-      #
-      # Deleted and recreated rather than edited, because the tag has to move to
-      # the commit that was actually built — `gh release edit --target` does not
-      # move an existing tag — and because recreating leaves exactly one asset
-      # attached instead of accumulating one per build.
-      - name: Publish to Releases
-        if: success()
+          jq -r '"commit=\(.head_sha)\nbranch=\(.head_branch)"' run.json >> "$GITHUB_OUTPUT"
+      - name: The build is the one that run made
         env:
-          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.run.outputs.commit }}
         run: |
-          set -eu
-          IPA="$(ls .build/ipa/*.ipa | head -1)"
-          SHORT_SHA="$(git rev-parse --short HEAD)"
-          # Slashes are legal in a branch name and not in a tag.
-          TAG="build-${GITHUB_REF_NAME//\//-}"
-          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
-
-          # Written with printf into a file rather than composed inline with a
-          # heredoc. A heredoc inside a YAML block scalar is a trap this step
-          # already fell into once: the terminator failed to match on the runner,
-          # bash read the note text as code, and the apostrophe in an English
-          # possessive ended the job with "unexpected EOF while looking for
-          # matching quote". printf has no terminator to lose, and single-quoted
-          # format strings leave backticks and Markdown alone.
+          gh run download "$RUN" --name "Kudos-$COMMIT" --dir build
+          cd build
+          [ "$(jq -r .commit build.json)" = "$COMMIT" ] || { echo "::error::build.json names another commit"; exit 1; }
+          file="$(jq -r .file build.json)"
+          [[ "$file" =~ ^Kudos-[0-9.]+-[0-9]+-[0-9a-f]{9}\.ipa$ ]] && [ -f "$file" ] || { echo "::error::no build inside"; exit 1; }
+          echo "$(jq -r .sha256 build.json)  $file" | sha256sum --check
+      - name: Release it
+        env:
+          COMMIT: ${{ steps.run.outputs.commit }}
+          BRANCH: ${{ steps.run.outputs.branch }}
+        run: |
+          cd build
+          version="$(jq -r .version build.json)"
+          number="$(jq -r .build build.json)"
           {
-            printf 'Unsigned build of `%s` at `%s`.\n\n' "$GITHUB_REF_NAME" "$SHORT_SHA"
-            printf '**This IPA is not signed and will not install as-is.** Sign it with '
-            printf 'AltStore, Sideloadly or SideStore using your own certificate.\n\n'
-            printf 'Nothing in this repository carries an Apple `DEVELOPMENT_TEAM` — that is '
-            printf 'a deliberate rule (see AGENTS.md), so there is no signed build to hand out.\n\n'
-            printf 'This tag is rolling: the next successful build of this branch replaces it. '
-            printf 'For an older commit, take the .ipa artifact from that run of the workflow.\n\n'
-            printf 'Built from %s.\n' "$GITHUB_SHA"
-          } > "$NOTES_FILE"
-
-          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" "$IPA" \
-            --title "Unsigned build — $GITHUB_REF_NAME ($SHORT_SHA)" \
-            --notes-file "$NOTES_FILE" \
-            --prerelease \
-            --target "$GITHUB_SHA"
-          echo "Published $TAG with $(basename "$IPA")"
-
-      # The build log is the useful half when the IPA step fails, and a failed
-      # xcodebuild on this repo is usually a missing SDK rather than bad code.
-      - name: Report
-        if: failure()
-        run: |
-          echo "This job failed. Which step went red decides where to look:"
-          echo "  Build MuPDF        - upstream drift, or a runner without the SDK."
-          echo "                       MUPDF_REF in Scripts/build-mupdf.sh pins the tag."
-          echo "  Build unsigned IPA - a real compile error in the diff, or a missing"
-          echo "                       Vendor/MuPDF.xcframework / Packages/FluidAudio."
-          echo "  Publish to Releases- the app built fine and only publishing failed."
-          echo "                       The artifact from this run is still usable."
+            printf 'Kudos %s, build %s, from commit %s on %s.\n\n' "$version" "$number" "$COMMIT" "$BRANCH"
+            printf 'SHA-256: %s\n\n' "$(jq -r .sha256 build.json)"
+            printf '**This isn'"'"'t signed and won'"'"'t install as it is.** Sign it with AltStore, Sideloadly or SideStore '
+            printf 'and your own Apple ID.\n\n'
+            printf 'Tested and built by https://github.com/%s/actions/runs/%s\n' "$GH_REPO" "$RUN"
+          } > ../notes.md
+          # Every build keeps its own tag, so a release never changes under someone who has its address.
+          gh release create "build-$number-${COMMIT:0:9}" "$(jq -r .file build.json)" SHA256SUMS build.json \
+            --title "Kudos $version ($number)" --notes-file ../notes.md --prerelease --target "$COMMIT"

@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 PASSED_JOB = "CI passed"  # the last job of ci.yml; a run without it, such as the old lint-only CI, proves nothing
-RELEASE = {"main", "claude/kudos-iphone-redesign-74f213", "claude/ci-pipeline-lab2"}  # LAB
+RELEASE = {"main", "claude/kudos-iphone-redesign-74f213"}
 PROSE = re.compile(
     r"^(?:[^/]+\.md|docs/.*\.(?:md|html|png|jpg|jpeg|txt|css|js|svg)|discussions/.*|Design/.*|site/.*|LICENSE)$"
 )

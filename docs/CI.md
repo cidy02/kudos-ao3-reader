@@ -1,0 +1,87 @@
+# CI: what every push has to get past
+
+`.github/workflows/ci.yml` runs on every push and pull request. Look at one result: **CI passed**. It fails when any job
+failed, when one was skipped without the plan saying so, and when a single test is unaccounted for.
+
+## What was not checked before (December 2026)
+
+Before this, a push to GitHub got SwiftLint and one look at the Mac app's signing settings. Everything else ran on one
+Mac, by hand (`Scripts/verify.sh`), or not at all:
+
+| Nothing on GitHub checked | Now |
+|---|---|
+| that the app and its tests build, or add no compiler warning | Build for iPhone |
+| the unit tests, and that all of them ran | Tests, CI passed |
+| that fonts whose names differ only in case are kept apart (skipped unless a special disk is mounted; six had gone out of date) | Tests |
+| sign in, search, download, reading, kudos, comments, sync and backup from end to end | Integration tests |
+| that a library from an older version opens | Integration tests, Tests |
+| the Rust mail core and the editor | Mail core, Editor core |
+| that the editor inside the app is the one in `editor-core/` | Editor core |
+| the Mac app as it is released | Build for Mac |
+| licences and known vulnerabilities of what the app is built from | Checks, Dependencies |
+| secrets in a commit | Checks |
+| that an installable build comes from a commit that passed | Installable build |
+
+Still only by hand: how it looks and feels on an iPhone, Face ID, the real Keychain, Read Aloud's sound, and AO3 itself.
+CI never contacts AO3, so it can't notice that AO3 changed a page (`Scripts/check-otwarchive-drift.sh` watches AO3's
+public code for that).
+
+## The jobs
+
+| Job | Where | What |
+|---|---|---|
+| What this change needs | Linux | `Scripts/ci/plan.py`. A push that changes only prose since the last commit that passed skips the Macs. Android runs only when `android/` changed. |
+| Checks | Linux | the CI's own scripts, small checks, invariants, SwiftLint, scripts and workflows, secrets |
+| Dependencies | Linux | licences and known vulnerabilities. A new vulnerability warns on a branch and stops a build from being handed out. |
+| Mail core, Editor core | Linux | their own tests |
+| Build for iPhone | Mac | one build, used by every test job. A compiler warning that isn't in `Scripts/ci/compiler-warnings.json` fails it. |
+| Tests | Mac | shares from `Scripts/ci/shares.txt`; a suite nobody named runs in `rest` |
+| Integration tests | Mac | the unchanged app against a made-up AO3 (`Scripts/ci/fake-ao3`), one evening tapped through on screen, and a start on an older library |
+| Build for Mac | Mac | only on `main`, on the redesign branch and for pull requests into them: there are only a few hosted Macs |
+| Android | Linux | build, unit tests and lint |
+| CI passed | Linux | `Scripts/ci/results.py` and `Scripts/ci/gate.py` |
+| Installable build | Mac | only on `main` and the redesign branch, only after CI passed, from pinned source without a cache |
+
+**The made-up AO3.** On the runner AO3's names lead to the runner itself (`Scripts/ci/block-ao3.sh`), where a small server
+answers with invented works. The app keeps its real addresses. A test that asks for a page the server doesn't know fails.
+
+**How a red run can't look green.** The tests that exist are listed first, and each must have a result for this commit.
+There must be at least as many as `Scripts/ci/tests-floor.txt` says. A skipped test must be in
+`Scripts/ci/skips-allowed.txt` with its reason. A crashed test process fails the run even if Xcode's last line is
+cheerful. Failed tests aren't tried again.
+
+## When something is red
+
+- **A test:** the job's log names it with its reason. The whole record is under the run, "failed-…", for 7 days.
+- **New compiler warning:** fix it. If it has to stay, run `compiler_warnings.py write` on the build log and say why.
+- **Fewer tests than before:** if you removed some on purpose, lower the floor in the same commit and say why.
+- **A dependency's licence:** `Scripts/checks/dependency-licences/licences.txt` says what to do.
+- **A made-up secret in a test:** add its exact words to `.gitleaks.toml`, never a folder.
+
+## Adding a check
+
+A mistake that was made twice becomes a small check with a sample of the mistake: `Scripts/checks/README.md`.
+
+## Handing out a build
+
+"Installable build" leaves `Kudos-<version>-<build>-<commit>.ipa`, `build.json` and `SHA256SUMS` under the run for 90
+days. The workflow "Publish a build", started by hand with the number of that run, puts it on the releases page. It
+refuses a run that didn't pass.
+
+## Security
+
+- Every job may only read the repository. The one exception, "Publish a build", is started by hand and runs no code of
+  the repository.
+- There are no secrets in this repository's Actions, so a pull request from a fork has nothing to take.
+- Every action is pinned to a commit and every tool to a checksum (`Scripts/ci/tools.sh`).
+
+## For the owner to decide
+
+1. **Protect the branches.** Settings, Branches: require "CI passed" on `main` and the redesign branch. Without it, CI
+   only informs.
+2. **Whether to approve runs of outside contributors** each time (Settings, Actions, General): suggested, "Require
+   approval for all outside collaborators".
+3. **TestFlight.** It needs a paid Apple Developer account, the app registered in App Store Connect, and an App Store
+   Connect API key. The key would go into a GitHub environment named `testflight` that only `main` can use and that asks
+   you before every use, never into the repository. The upload would be one more job after "Installable build". Before
+   that, MuPDF (AGPL) has to be replaced: its licence and the App Store's terms don't go together.

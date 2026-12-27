@@ -59,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # secrets are looked for in every commit
+          fetch-depth: 0 # secrets are looked for in every commit of this branch
           persist-credentials: false
       - run: Scripts/ci/block-ao3.sh
       - run: Scripts/ci/tools.sh "$TOOLS" swiftlint actionlint zizmor gitleaks shellcheck
@@ -106,7 +106,7 @@ jobs:
             echo "::error::gitleaks no longer finds a planted token"; exit 1
           fi
           "$TOOLS/gitleaks" dir . --config .gitleaks.toml --no-banner --redact --verbose
-          "$TOOLS/gitleaks" git . --config .gitleaks.toml --no-banner --redact --verbose
+          "$TOOLS/gitleaks" git . --config .gitleaks.toml --no-banner --redact --verbose --log-opts=HEAD
 
   dependencies:
     name: Dependencies
@@ -275,9 +275,8 @@ jobs:
       - if: failure()
         name: LAB only
         run: |
-          grep -E "error:|failed|Fatal|issue" out/test-integration.log | cut -c1-600 | sort -u | head -80 || true
           tail -260 out/test-screen.log | cut -c1-400 || true
-          tail -40 out/fake-ao3.log || true
+          tail -60 out/fake-ao3.log || true
       - name: The app after an update from an older version
         if: success() || failure()
         run: Scripts/ci/upgrade/launch-on-older-library.sh in/products.tar.zst
