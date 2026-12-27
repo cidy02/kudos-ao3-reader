@@ -87,6 +87,7 @@ class Collecting(Folder):
     def test_passed_only_the_second_time(self):
         self.assertEqual(self.collect(bundle(case("S/b()", "Failed"), case("S/b()")))[0], 1)
         self.assertEqual(self.collect(bundle(case("S/b()"), case("S/b()", "Failed")))[0], 1)
+        self.assertEqual(self.collect(bundle(case("S/b()", "Skipped"), case("S/b()", "Failed")))[0], 1)
 
     def test_nothing_ran(self):
         self.assertEqual(self.collect(bundle())[0], 1)
@@ -149,6 +150,16 @@ class Verifying(Folder):
         self.refuses("skipped without being allowed to: KudosTests/S/c()")
         self.skips = "KudosTests/S/c()  needs a file that only the owner has\n"
         self.assertEqual(self.verify()[0], 0)
+
+    def test_a_known_issue_needs_a_reason_too(self):
+        self.reports["1"]["tests"]["KudosTests/S/c()"]["result"] = "Expected Failure"
+        self.refuses("failed as a known issue without being allowed to: KudosTests/S/c()")
+        self.skips = "KudosTests/S/c()  the simulator can't do it\n"
+        self.assertEqual(self.verify()[0], 0)
+
+    def test_a_skip_that_is_no_longer_needed(self):
+        self.skips = "KudosTests/S/c()  was slow\n"
+        self.refuses("KudosTests/S/c() passes now")
 
     def test_a_skip_that_is_allowed_for_a_test_that_is_gone(self):
         self.skips = "KudosTests/S/z()  was slow\n"
@@ -244,9 +255,24 @@ class Planning(Folder):
                                "-c", "commit.gpgsign=false", *arguments],
                               check=True, capture_output=True, text=True).stdout.strip()
 
+    def commit(self, *paths):
+        for path in paths:
+            self.write(path, path + str(self.count))
+        self.count += 1
+        self.git("add", "-A")
+        self.git("commit", "-qm", " ".join(paths))
+        return self.git("rev-parse", "HEAD")
+
+    def setUp(self):
+        super().setUp()
+        self.count = 0
+        self.git("init", "-q", "-b", "main")
+
     def plan(self, green, event="push", ref="refs/heads/claude/work", base=""):
         """Runs the whole script in a repository of its own, with these commits as the ones that passed."""
         def answer(*command):
+            if green is None:
+                raise subprocess.CalledProcessError(1, command)
             if command[0] != "gh":
                 return subprocess.run(command, check=True, capture_output=True, text=True, cwd=self.folder).stdout
             if "/workflows/" in command[2]:
@@ -262,27 +288,46 @@ class Planning(Folder):
             run(plan.main)
         return dict(line.split("=") for line in out.read_text().split())
 
+    PASSED, WITH_MAC_APP = ["CI passed"], ["CI passed", "Build for Mac"]
+    REDESIGN = "refs/heads/claude/kudos-iphone-redesign-74f213"
+
     def test_prose_after_a_broken_push_still_builds(self):
-        self.git("init", "-q")
-        commits = []
-        for path in ("App.swift", "App2.swift", "NOTES.md"):
-            self.write(path, path)
-            self.git("add", "-A")
-            self.git("commit", "-qm", path)
-            commits.append(self.git("rev-parse", "HEAD"))
-        good = ["CI passed"]
-        self.assertEqual(self.plan([(commits[1], good)])["mac"], "false")
-        self.assertEqual(self.plan([(commits[0], good)])["mac"], "true")
-        self.assertEqual(self.plan([])["mac"], "true")
+        commits = [self.commit("App.swift"), self.commit("App2.swift"), self.commit("NOTES.md")]
+        self.assertEqual(self.plan([(commits[1], self.PASSED)])["mac"], "false")
+        self.assertEqual(self.plan([(commits[0], self.PASSED)])["mac"], "true")
         # The lint-only CI of before proves nothing, and neither does a commit of another branch.
         self.assertEqual(self.plan([(commits[1], ["Lint & format"])])["mac"], "true")
-        self.assertEqual(self.plan([("f" * 40, good)])["mac"], "true")
-        self.assertEqual(self.plan([(commits[1], good)], event="schedule")["mac"], "true")
+        self.assertEqual(self.plan([("f" * 40, self.PASSED)])["mac"], "true")
+        self.assertEqual(self.plan([(commits[1], self.PASSED)], event="schedule")["mac"], "true")
 
-        code = [(commits[0], good)]
-        self.assertEqual(self.plan(code)["release"], "false")
-        self.assertEqual(self.plan(code, ref="refs/heads/main")["release"], "true")
-        self.assertEqual(self.plan([(commits[1], good)], ref="refs/heads/main")["release"], "false")
+    def test_with_nothing_to_compare_everything_runs(self):
+        self.commit("App.swift")
+        everything = {"mac": "true", "android": "true", "release": "false"}
+        self.assertEqual(self.plan([]), everything)
+        self.assertEqual(self.plan(None), everything)  # GitHub didn't answer
+
+    def test_a_merge_of_a_branch_that_passed_builds_what_that_branch_did_not(self):
+        released = self.commit("App.swift")
+        self.git("checkout", "-qb", "work")
+        work = self.commit("App2.swift")
+        green = [(work, self.PASSED), (released, self.WITH_MAC_APP)]
+        for merge in (["--ff-only"], ["--no-ff", "-m", "merge"]):
+            self.git("checkout", "-qB", "main", released)
+            self.git("merge", "-q", *merge, "work")
+            for ref in ("refs/heads/main", self.REDESIGN):
+                self.assertEqual(self.plan(green, ref=ref), {"mac": "true", "android": "false", "release": "true"})
+        self.assertEqual(self.plan(green)["mac"], "false")
+        built = self.git("rev-parse", "HEAD")
+        self.commit("TASKS.md")
+        self.assertEqual(self.plan([(built, self.WITH_MAC_APP), *green], ref=self.REDESIGN)["release"], "false")
+
+    def test_a_pull_request_answers_for_the_branch_it_goes_into(self):
+        good = self.commit("App.swift")
+        self.commit("Broken.swift")
+        self.commit("NOTES.md")
+        into = {"event": "pull_request", "ref": "refs/pull/1/merge"}
+        self.assertEqual(self.plan([(good, self.PASSED)], base="claude/other", **into)["mac"], "true")
+        self.assertEqual(self.plan([(good, self.PASSED)], base="main", **into)["release"], "true")
 
 
 class Warnings(Folder):
@@ -304,6 +349,13 @@ class Warnings(Folder):
         self.assertEqual(self.check("/elsewhere/B.swift:1:1: warning: x\n" + done, {}), 0)
         self.assertEqual(self.check("", {}), 1)
 
+    def test_inside_a_macro(self):
+        inside = ("macro expansion #expect:1:22: warning: 'f' was deprecated\n"
+                  "`- ROOT/KudosTests/A.swift:3:17: note: expanded code originates here\n** TEST BUILD SUCCEEDED **\n")
+        self.assertEqual(self.check(inside, {}), 1)
+        self.assertEqual(self.check(inside, {"KudosTests/A.swift: 'f' was deprecated (inside #expect)": 1}), 0)
+        self.assertEqual(self.check(inside.replace("ROOT", "/elsewhere"), {}), 0)
+
 
 class TheFinishedApp(Folder):
     PROJECT = """
@@ -320,18 +372,21 @@ class TheFinishedApp(Folder):
 			};
 """
 
+    @staticmethod
+    def program(processor, made_for):
+        return struct.pack("<IiiIIIII", 0xFEEDFACF, processor, 0, 2, 1, 24, 0, 0) + struct.pack(
+            "<IIIIII", check_ipa.BUILD_VERSION, 24, made_for, 0, 0, 0)
+
     def look(self, info=None, built_for=(check_ipa.ARM64, check_ipa.IPHONE), extra=()):
         plist = {"CFBundleIdentifier": "com.cidy02.Kudos", "CFBundleVersion": "4481", "CFBundleExecutable": "Kudos",
                  "CFBundleShortVersionString": "1.0", "MinimumOSVersion": "26.5", "KudosBuildCommit": COMMIT[:9]}
         plist.update(info or {})
-        program = struct.pack("<IiiIIIII", 0xFEEDFACF, built_for[0], 0, 2, 1, 24, 0, 0)
-        program += struct.pack("<IIIIII", check_ipa.BUILD_VERSION, 24, built_for[1], 0, 0, 0)
         path = self.folder / "Kudos.ipa"
         with zipfile.ZipFile(path, "w") as ipa:
             ipa.writestr("Payload/Kudos.app/Info.plist", plistlib.dumps(plist))
-            ipa.writestr("Payload/Kudos.app/Kudos", program)
+            ipa.writestr("Payload/Kudos.app/Kudos", self.program(*built_for))
             for name in extra:
-                ipa.writestr(name, "x")
+                ipa.writestr(name, extra[name] if isinstance(extra, dict) else "x")
         return check_ipa.look(path, COMMIT, "4481", self.PROJECT)[1]
 
     def test_the_app(self):
@@ -346,6 +401,18 @@ class TheFinishedApp(Folder):
         for name in ("Payload/Kudos.app/embedded.mobileprovision", "Payload/Kudos.app/AuthKey_1.p8",
                      "Payload/Kudos.app/PlugIns/KudosTests.xctest/Info.plist", "notes.txt"):
             self.assertNotEqual(self.look(extra=[name]), [], name)
+
+    def test_the_parts_of_the_app(self):
+        widgets = "Payload/Kudos.app/PlugIns/KudosWidgets.appex/"
+        phone, simulator = (self.program(check_ipa.ARM64, made_for) for made_for in (check_ipa.IPHONE, 7))
+        versions = {"CFBundleVersion": "4481", "CFBundleShortVersionString": "1.0"}
+        good = {widgets + "KudosWidgets": phone, widgets + "Info.plist": plistlib.dumps(versions)}
+        self.assertEqual(self.look(extra=good), [])
+        self.assertEqual(len(self.look(extra={**good, widgets + "KudosWidgets": simulator})), 1)
+        self.assertEqual(len(self.look(extra={"Payload/Kudos.app/Frameworks/a.framework/a": simulator})), 1)
+        old = plistlib.dumps({**versions, "CFBundleVersion": "1"})
+        self.assertEqual(len(self.look(extra={**good, widgets + "Info.plist": old})), 1)
+        self.assertEqual(len(self.look(extra={"Payload/Kudos.app/Kudos.debug.dylib": phone})), 1)
 
 
 if __name__ == "__main__":

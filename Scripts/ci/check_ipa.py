@@ -13,7 +13,8 @@ import sys
 import zipfile
 
 APP = "Payload/Kudos.app/"
-ARM64, IPHONE, ENCRYPTED, BUILD_VERSION = 0x0100000C, 2, 0x2C, 0x32
+ARM64, IPHONE, BUILD_VERSION, OLDER_IPHONE = 0x0100000C, 2, 0x32, 0x25
+PROGRAM, SEVERAL = b"\xcf\xfa\xed\xfe", (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
 
 
 def platform(binary):
@@ -26,8 +27,21 @@ def platform(binary):
         command, size = struct.unpack_from("<II", binary, at)
         if command == BUILD_VERSION:
             return processor, struct.unpack_from("<I", binary, at + 8)[0]
+        if command == OLDER_IPHONE:
+            return processor, IPHONE
         at += size
     return processor, None
+
+
+def programs(ipa):
+    """Every program and library in the app, extensions and frameworks included, by name: what it was built for."""
+    for name in ipa.namelist():
+        with ipa.open(name) as file:
+            start = file.read(4)
+            if start == PROGRAM:
+                yield name, platform(start + file.read())
+            elif start in SEVERAL:
+                raise ValueError(f"{name} is built for more than one processor")
 
 
 def look(path, commit, build, project):
@@ -56,12 +70,21 @@ def look(path, commit, build, project):
         if len(stamp) < 7 or not commit.startswith(stamp):
             problems.append(f"says it was built from {stamp!r}, not {commit}")
         try:
-            if platform(ipa.read(APP + info["CFBundleExecutable"])) != (ARM64, IPHONE):
-                problems.append("the program isn't built for an iPhone")
-        except (KeyError, ValueError, struct.error) as error:
+            built = dict(programs(ipa))
+            if APP + str(info.get("CFBundleExecutable")) not in built:
+                problems.append("the app's own program is missing")
+            problems.extend(f"{name.removeprefix(APP)} isn't built for an iPhone"
+                            for name, made_for in built.items() if made_for != (ARM64, IPHONE))
+        except (ValueError, struct.error) as error:
             problems.append(f"no readable program inside: {error}")
         for name in names:
-            if re.search(r"embedded\.mobileprovision$|/_CodeSignature/|\.xctest/|/XCTest|/Testing\.framework/", name):
+            if re.fullmatch(re.escape(APP) + r"PlugIns/[^/]+\.appex/Info\.plist", name):
+                part = plistlib.loads(ipa.read(name))
+                for key in ("CFBundleVersion", "CFBundleShortVersionString"):
+                    if part.get(key) != info.get(key):
+                        problems.append(f"{name.removeprefix(APP)}: {key} is {part.get(key)!r}, not the app's")
+        for name in names:
+            if re.search(r"embedded\.mobileprovision$|/_CodeSignature/|\.xctest/|/XCTest|/Testing\.framework/|\.debug\.dylib$", name):
                 problems.append(f"{name} doesn't belong in a build that is handed out unsigned")
             if name.endswith((".p8", ".p12", ".mobileprovision", ".cer", ".env")):
                 problems.append(f"{name} looks like a key or a certificate")

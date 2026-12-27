@@ -22,7 +22,9 @@ problems = []
 
 
 def is_permissive(expression):
-    """`A OR B` needs one we may use, `A AND B` needs all."""
+    """`A OR B` needs one we may use, `A AND B` needs all. Both at once is for a person to read."""
+    if " OR " in expression and " AND " in expression:
+        return False
     def one(part):
         return all(p.strip(" ()") in PERMISSIVE for p in part.split(" AND "))
     return any(one(part) for part in expression.strip("()").split(" OR "))
@@ -32,12 +34,12 @@ listed = {}
 for number, line in enumerate(listed_in.read_text().splitlines(), 1):
     if not line.strip() or line.startswith("#"):
         continue
-    words = line.split(None, 3)
     where = f"{listed_in.relative_to(root)}:{number}"
-    if len(words) < 3 or not re.fullmatch(r"[0-9a-f]{40}", words[1]):
+    entry = re.fullmatch(r"(\S+)\s+([0-9a-f]{40})\s+(\S+(?:\s+(?:AND|OR|WITH)\s+\S+)*)(?:\s+(.*))?", line.strip())
+    if not entry:
         problems.append(f"{where}: needs a name, the 40-digit revision whose licence was read, and the licence")
         continue
-    listed[words[0]] = (words[1], words[2], words[3] if len(words) > 3 else "", where)
+    listed[entry[1]] = (entry[2], entry[3], entry[4] or "", where)
 
 pins = {pin["identity"]: pin["state"]["revision"] for pin in json.loads(resolved.read_text())["pins"]}
 for name, revision in sorted(pins.items()):

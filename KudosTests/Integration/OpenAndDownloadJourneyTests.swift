@@ -90,7 +90,8 @@ extension IntegrationSuites {
         /// book that holds AO3's login page.
         @Test func theLoginPageIsNotABook() async throws {
             try await journey { phone in
-                #expect(try await phone.download(Work.membersOnly) == [.failed])
+                let ended = try await phone.download(Work.membersOnly)
+                #expect(ended == [.failed])
                 #expect(try phone.works().isEmpty)
             }
         }

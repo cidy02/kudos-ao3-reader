@@ -43,7 +43,8 @@ extension IntegrationSuites {
                 #expect(try phone.vault.load() == nil)
                 #expect(auth.authenticatedRequest() == nil)
                 // One wrong try is one try: AO3 locks accounts that keep guessing.
-                #expect(try await FakeAO3.requests("POST", "/users/login").count == 1)
+                let tries = try await FakeAO3.requests("POST", "/users/login")
+                #expect(tries.count == 1)
 
                 await auth.login(username: FakeAO3.reader.name, password: FakeAO3.reader.password)
                 #expect(auth.status == .signedIn(username: FakeAO3.reader.name), "\(auth.errorMessage ?? "")")

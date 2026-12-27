@@ -124,7 +124,7 @@ jobs:
           echo "$TOOLS" >> "$GITHUB_PATH"
       # Swift and npm packages: Scripts/checks/dependency-licences.
       - name: Licences and origins of the mail core's crates
-        run: cd kudos-mail-core && cargo deny --locked check licenses bans sources
+        run: cd kudos-mail-core && cargo deny --workspace --locked check licenses bans sources
       - name: Known vulnerabilities
         id: advisories
         run: Scripts/ci/advisories.sh
@@ -179,7 +179,7 @@ jobs:
       - name: The editor in the app is this one
         run: |
           npm run bundle
-          git diff --exit-code -- .. || {
+          git diff --exit-code -- .. && [ -z "$(git status --porcelain -- ../kudos-ao3-reader)" ] || {
             echo "::error::kudos-ao3-reader/Resources/EditorCore isn't what editor-core builds. Run npm run bundle and commit it."
             exit 1
           }
@@ -372,7 +372,11 @@ jobs:
   deliver:
     name: Installable build
     needs: [plan, dependencies, passed]
-    if: github.event_name == 'push' && needs.plan.outputs.release == 'true'
+    # `!cancelled()` because without a function like it GitHub skips a job when any job before it was skipped, and
+    # Android is on most pushes. So the result that counts is named.
+    if: >-
+      !cancelled() && needs.passed.result == 'success'
+      && github.event_name == 'push' && needs.plan.outputs.release == 'true'
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -400,5 +404,6 @@ jobs:
             out/*.ipa
             out/build.json
             out/SHA256SUMS
+          overwrite: true # when the job is run again
           compression-level: 0
           retention-days: 90

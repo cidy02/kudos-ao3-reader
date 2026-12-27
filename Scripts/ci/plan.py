@@ -3,11 +3,12 @@
 
 The Mac jobs may be left out only when nothing but prose changed since a commit whose whole CI passed. "Since the
 last push" would not do: a push that breaks the build and is then replaced by one that edits TASKS.md would show
-green without ever having been built. So a push is compared with its nearest ancestor that passed; with none, or
-when anything about the comparison is unclear, everything runs.
+green without ever having been built. So a push or a pull request is compared with an ancestor that passed; with
+none, or when anything about the comparison is unclear, everything runs.
 
 `release` marks the branches a build is handed out from, and pull requests into them. Only those also build the Mac
-app: GitHub gives an account a handful of hosted Macs at once, and every branch shares them.
+app: GitHub gives an account a handful of hosted Macs at once, and every branch shares them. So on those branches an
+ancestor counts only when its run built the Mac app too. A feature branch that passed didn't, and merging it must.
 """
 
 import json
@@ -17,6 +18,7 @@ import subprocess
 import sys
 
 PASSED_JOB = "CI passed"  # the last job of ci.yml; a run without it, such as the old lint-only CI, proves nothing
+MAC_APP_JOB = "Build for Mac"
 RELEASE = {"main", "claude/kudos-iphone-redesign-74f213"}
 PROSE = re.compile(
     r"^(?:[^/]+\.md|docs/.*\.(?:md|html|png|jpg|jpeg|txt|css|js|svg)|discussions/.*|Design/.*|site/.*|LICENSE)$"
@@ -42,17 +44,20 @@ def is_release(event):
     return os.environ["GITHUB_REF"].removeprefix("refs/heads/") in RELEASE
 
 
-def nearest_green():
+def green_ancestor(release):
+    """The newest earlier commit whose run did, and passed, everything this one would have to do again."""
     repository = os.environ["GITHUB_REPOSITORY"]
+    needed = {PASSED_JOB, MAC_APP_JOB} if release else {PASSED_JOB}
+    # Completed and not only successful ones: a run whose installable build was refused has still passed.
     runs = json.loads(sh(
-        "gh", "api", f"repos/{repository}/actions/workflows/ci.yml/runs?status=success&event=push&per_page=60"
+        "gh", "api", f"repos/{repository}/actions/workflows/ci.yml/runs?status=completed&event=push&per_page=100"
     ))["workflow_runs"]
     ancestors = set(sh("git", "rev-list", "--max-count=400", "HEAD").split())
     for run in runs:
         if run["head_sha"] not in ancestors:
             continue
         jobs = json.loads(sh("gh", "api", f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]
-        if any(job["name"] == PASSED_JOB and job["conclusion"] == "success" for job in jobs):
+        if needed <= {job["name"] for job in jobs if job["conclusion"] == "success"}:
             return run["head_sha"]
     return None
 
@@ -64,26 +69,20 @@ def changed_since(commit):
 
 def main():
     event = os.environ["GITHUB_EVENT_NAME"]
+    release = is_release(event)
     try:
-        if event == "pull_request":
-            base, why = "HEAD^1", "the branch it goes into"
-        elif event == "push":
-            base = nearest_green()
-            why = f"{base[:9]}, the last commit that passed" if base else ""
-        else:
-            base, why = None, ""
+        base = green_ancestor(release) if event in ("push", "pull_request") else None
         paths = changed_since(base) if base else None
     except (subprocess.CalledProcessError, KeyError, ValueError) as error:
         print(f"::warning::couldn't compare with an earlier commit, so everything runs ({error})")
         paths = None
     if paths is None:
-        mac, android = True, event == "pull_request"
-        print("Nothing to compare with: every iPhone and Mac job runs")
+        mac, android = True, True
+        print("Nothing to compare with: everything runs")
     else:
         mac, android = decide(paths)
-        print(f"{len(paths)} files differ from {why}: Mac jobs {'run' if mac else 'are not needed'}, "
+        print(f"{len(paths)} files differ from {base[:9]}, which passed: Mac jobs {'run' if mac else 'are not needed'}, "
               f"Android {'runs' if android else 'is not needed'}")
-    release = is_release(event)
     print("A build can be handed out from here, so the Mac app is built too" if release and mac else
           "The Mac app isn't built on this branch")
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:

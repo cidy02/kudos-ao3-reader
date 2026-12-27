@@ -1,4 +1,4 @@
-# What the mail core may be built from. CI runs `cargo deny check` on every push (docs/CI.md, "Dependencies").
+# What the mail core may be built from. CI runs `cargo deny --workspace check` on every push (docs/CI.md, "Dependencies").
 
 [licenses]
 # Permissive only (owner's rule, December 13), so that Kudos stays free to change its own licence.
@@ -17,6 +17,16 @@ exceptions = [
     # Kudos's own code.
     { allow = ["AGPL-3.0-or-later"], crate = "kudos-mail-core" },
     { allow = ["AGPL-3.0-or-later"], crate = "kudos-mail-ffi" },
+    # UniFFI, which joins the mail core to Swift and Kotlin, was here before the rule. The MPL asks for the source of
+    # its own files and nothing of Kudos's. The owner has yet to decide whether it may stay.
+    { allow = ["MPL-2.0"], crate = "uniffi" },
+    { allow = ["MPL-2.0"], crate = "uniffi_bindgen" },
+    { allow = ["MPL-2.0"], crate = "uniffi_core" },
+    { allow = ["MPL-2.0"], crate = "uniffi_internal_macros" },
+    { allow = ["MPL-2.0"], crate = "uniffi_macros" },
+    { allow = ["MPL-2.0"], crate = "uniffi_meta" },
+    { allow = ["MPL-2.0"], crate = "uniffi_pipeline" },
+    { allow = ["MPL-2.0"], crate = "uniffi_udl" },
 ]
 
 [bans]
@@ -30,3 +40,9 @@ unknown-git = "deny"
 
 [advisories]
 yanked = "warn"
+# Looked at, with the reason. The same ids are in osv-scanner.toml.
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono, through async-imap: unmaintained, no known hole", expiry = "2027-06-30" },
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils, through async-imap: unmaintained, no known hole", expiry = "2027-06-30" },
+    { id = "RUSTSEC-2026-0374", reason = "basic-toml, only in uniffi's code generator: unmaintained, no known hole", expiry = "2027-06-30" },
+]

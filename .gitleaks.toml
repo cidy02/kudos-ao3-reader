@@ -17,7 +17,7 @@ regexes = [
 [[allowlists]]
 description = "The name a setting is stored under, such as `static let holdKey = \"ao3.rate.limit\"`"
 regexTarget = "line"
-regexes = ['''\bstatic let \w+Key = "(?:ao3|kokoro|kudos|library|reader)(?:\.[A-Za-z0-9]{1,30})+"''']
+regexes = ['''^[\s\w()]*\bstatic let \w+Key = "(?:ao3|kokoro|kudos|library|reader)(?:\.[A-Za-z0-9]{1,30})+"\s*$''']
 
 [[allowlists]]
 description = "The public example settings of otwarchive ('do not use the defaults in production'), copied with its tests"
