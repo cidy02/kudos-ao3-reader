@@ -311,6 +311,53 @@ struct AO3AuthorProfileOverviewTests {
         #expect(model.popularWorks.count == 3)
     }
 
+    /// A section that scrolls into view while the page is being read again asks for
+    /// itself, and the page does not ask for it a second time.
+    @Test(arguments: [true, false])
+    func aSectionThatAppearsDuringAReloadIsAskedForOnce(isRefresh: Bool) async throws {
+        let dashboard = try fixture("ao3_author_dashboard")
+        let works = try fixture("ao3_author_works")
+        let about = try fixture("ao3_author_profile")
+        // A pseud switch reads About again only when the first read had not landed.
+        var holdsAbout = !isRefresh
+        var aboutRequests = 0
+        var popularRequests = 0
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
+        let model = AO3AuthorProfileModel(route: route, overviewMode: true) { url, _, _ in
+            if url.path.hasSuffix("/works") {
+                popularRequests += 1
+                return .init(html: works, isStale: false)
+            }
+            guard url.path.hasSuffix("/profile") else { return .init(html: dashboard, isStale: false) }
+            aboutRequests += 1
+            while holdsAbout { try await Task.sleep(for: .milliseconds(5)) }
+            return .init(html: about, isStale: false)
+        }
+        let auth = AO3AuthService()
+        func wait(until isDone: () -> Bool) async throws {
+            for _ in 0..<400 where !isDone() { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        model.activate(auth: auth)
+        try await wait { aboutRequests == 1 }
+        if isRefresh {
+            await model.waitForActiveLoad()
+            holdsAbout = true
+            Task { await model.refresh(auth: auth) }
+        } else {
+            let pseud = try #require(AO3AuthorRoute(username: "Avery_Archive", pseud: "Avery Writes"))
+            model.selectScope(pseud, auth: auth)
+        }
+        try await wait { aboutRequests == 2 }
+        #expect(aboutRequests == 2)
+
+        model.ensureSectionVisible(.popular, auth: auth)
+        try await wait { popularRequests == 1 }
+        holdsAbout = false
+        await model.waitForActiveLoad()
+        #expect(popularRequests == 1)
+        #expect(model.popularPhase == .loaded)
+    }
+
     @Test func failedSectionDoesNotRefetchOnReappearButExplicitRetryDoes() async throws {
         let dashboard = try fixture("ao3_author_dashboard")
         let about = try fixture("ao3_author_profile")
