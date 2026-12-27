@@ -44,7 +44,8 @@ import SwiftData
 /// correction moves the work's clock just past its own last change (`clockStep`), so
 /// Folder Sync carries the corrected count instead of bringing the old, equally dated
 /// one back, while a real edit made on another device since still wins. Dirty is set
-/// before the save, so a kill between them still asks for the upload.
+/// before the save, so a kill between them still asks for the upload. After a pass that
+/// corrected anything, the usual delayed upload is asked for once, if Folder Sync is on.
 @ModelActor
 actor ImportedChapterCountCorrection {
     /// Work id → the file (chapter string, size, modification date) last measured.
@@ -277,6 +278,7 @@ actor ImportedChapterCountCorrection {
             Self.canCorrect(WorkFacts(work))
         }.sorted { $0.dateAdded < $1.dateAdded }
         var opened = 0
+        var corrections = 0
         for work in candidates {
             guard opened < Self.filesPerPass else { break }
             await Task.yield()
@@ -333,13 +335,26 @@ actor ImportedChapterCountCorrection {
             measured.corrected = corrected
             if let record = await commit(measured, defaults: defaults) {
                 checked[measured.key] = record
+                corrections += 1
             }
         }
+        if corrections > 0 { await requestUpload(defaults: defaults) }
         let libraryIDs = Set(try modelContext.fetch(FetchDescriptor<SavedWork>()).map(\.id.uuidString))
         let pruned = checked.filter { libraryIDs.contains($0.key) }
         let storedCount = defaults.dictionary(forKey: Self.checkedKey)?.count ?? 0
         if pruned.count != checked.count || storedCount != pruned.count {
             Self.store(pruned, defaults: defaults)
+        }
+    }
+
+    /// Asks `FolderSyncObserver` for its usual delayed upload. Its own check compares
+    /// whole seconds and can't see `clockStep`, so without this the corrected counts
+    /// would wait for the next change, or for the app to leave the screen.
+    private func requestUpload(defaults: UserDefaults) async {
+        await MainActor.run {
+            let sync = FolderSyncService.snapshot(defaults: defaults)
+            guard sync.isConnected, sync.autoSyncEnabled else { return }
+            NotificationCenter.default.post(name: .kudosSyncRelevantSettingChanged, object: self)
         }
     }
 

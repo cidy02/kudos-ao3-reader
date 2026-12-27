@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 import Testing
 @testable import Kudos
@@ -176,6 +177,76 @@ struct ImportedChapterCountCorrectionTests {
         works = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
         #expect(works.first { $0.id == synced.id }?.chapters == "2/2")
         #expect(works.first { $0.id == pending.id }?.chapters == "2/2")
+    }
+
+    /// Two corrected works ask for one upload, a pass that corrects nothing asks for
+    /// none, and neither does one with Folder Sync off or not automatic.
+    @Test(arguments: [(true, true, 1), (true, false, 0), (false, true, 0)])
+    func aPassAsksForOneUpload(connected: Bool, automatic: Bool, expected: Int) async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let works = try (0..<2).map { _ in try savedWork(in: context, chapters: "3/3", preface: true) }
+        try context.save()
+        defer { for work in works { try? FileManager.default.removeItem(at: work.fileURL) } }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        if connected { defaults.set(Data([1]), forKey: "folderSyncBookmarkData") }
+        FolderSyncService.setAutoSyncEnabled(automatic, defaults: defaults)
+        #expect(FolderSyncService.snapshot(defaults: defaults).isConnected == connected)
+        let posts = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(
+            forName: .kudosSyncRelevantSettingChanged, object: nil, queue: nil
+        ) { note in
+            // Suites outside this umbrella post the same name while this one runs.
+            if note.object is ImportedChapterCountCorrection { posts.withLock { $0 += 1 } }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+        let saved = try ModelContext(container).fetch(FetchDescriptor<SavedWork>())
+        #expect(saved.map(\.chapters) == ["2/2", "2/2"])
+        #expect(posts.withLock { $0 } == expected)
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+        #expect(posts.withLock { $0 } == expected)
+    }
+
+    /// The main context holds an unsaved change of the same work while the correction
+    /// saves in its own. On disk, as in the app. Neither is lost, whichever fields the
+    /// main context changed, and a count it still held is corrected at the next launch.
+    @Test(arguments: [false, true])
+    func anUnsavedChangeAndTheCorrectionBothSurvive(alsoTouchesClock: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("correction-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let schema = try self.container().schema
+        let container = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(schema: schema, url: folder.appendingPathComponent("test.store"))]
+        )
+        let main = container.mainContext
+        main.autosaveEnabled = false
+        let work = try savedWork(in: main, chapters: "3/3", preface: true)
+        try main.save()
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        work.title = "Renamed, not saved yet"
+        if alsoTouchesClock { work.markModified() }
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+        let between = try #require(try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).first)
+        #expect(between.chapters == "2/2")
+        #expect(main.hasChanges)
+        try main.save()
+
+        let saved = try #require(try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).first)
+        #expect(saved.title == "Renamed, not saved yet")
+        #expect(saved.chapters == "2/2")
+        #expect(work.chapters == "2/2")
     }
 
     /// Where a reader can be in a Preface and two chapters, and whether the count may
