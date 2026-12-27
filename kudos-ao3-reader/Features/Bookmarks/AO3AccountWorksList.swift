@@ -130,6 +130,8 @@ struct AO3AccountWorksList: View {
     /// Account to match." It was hardcoded to AO3 Account, so arriving from Home
     /// announced a tab you had not been in.
     var originKicker: String = "AO3 Account"
+    /// Stands in for AO3 in tests. Nil reads the page.
+    var fetchPage: ((Int) async throws -> AO3SearchPage)?
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(AppRouter.self) private var router
@@ -533,7 +535,7 @@ struct AO3AccountWorksList: View {
     private var accountWorksSkeleton: some View {
         List {
             SkeletonRows(rowHeight: AccountWorksLoading.rowHeight) { _ in
-                AO3WorkRowSkeleton()
+                AO3WorkRowSkeleton(hasWaitingSlot: true)
             }
             .skeletonListRows()
         }
@@ -1312,6 +1314,7 @@ extension AO3AccountWorksList {
             let loaded = try await pacingWait.scoped { () async throws -> (
                 AO3SearchPage, [Int: AO3AuthorBookmark], [Int: String]
             ) in
+                if let fetchPage { return (try await fetchPage(page), [:], [:]) }
                 let request = try auth.authenticatedRequest(for: url)
                 if kind == .bookmarks {
                     // 1q: a bookmark row is the work plus a note, tags, a privacy

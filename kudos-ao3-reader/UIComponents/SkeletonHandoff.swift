@@ -218,6 +218,34 @@ struct SkeletonWaitingSlot<Placeholder: View>: View {
     }
 }
 
+/// `AO3WorkRowSkeleton`'s two title bars. They do not grow with the text, so at the
+/// accessibility sizes the line takes the place of both: it would run into the second.
+struct SkeletonWorkRowTitle: View {
+    let hasWaitingSlot: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let first = SkeletonTextLine(height: 17, width: 200)
+        let second = SkeletonTextLine(height: 17, width: 140)
+        VStack(alignment: .leading, spacing: 6) {
+            if !hasWaitingSlot {
+                first
+                second
+            } else if dynamicTypeSize.isAccessibilitySize {
+                SkeletonWaitingSlot {
+                    VStack(alignment: .leading, spacing: 6) {
+                        first
+                        second
+                    }
+                }
+            } else {
+                SkeletonWaitingSlot { first }
+                second.skeletonShimmer()
+            }
+        }
+    }
+}
+
 /// Pure handoff. `LoadingHandoff` calls these with the dates it stored; tests call
 /// the same functions with a clock they choose.
 enum LoadingHandoffState {

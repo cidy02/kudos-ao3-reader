@@ -204,15 +204,26 @@ struct AO3WorkRowSkeleton: View {
     /// The real row's. `.fandomTop` (Search and Browse results) is measured against
     /// that row at every text size; the others share the older, looser shape.
     var presentation: AO3WorkRow.Presentation = .standard
+    /// Whether the title gives way to "Waiting on AO3…". `.fandomTop` always has a
+    /// place for it; a list that does not ask keeps its one pulse.
+    var hasWaitingSlot = false
 
     @AppStorage(WorkSymbolPlacement.storageKey) private var symbolPlacement: WorkSymbolPlacement = .defaultValue
 
     var body: some View {
         if presentation == .fandomTop {
             SearchWorkRowSkeleton()
-        } else {
+        } else if hasWaitingSlot {
             plainRow
+        } else {
+            plainRow.skeletonShimmer()
         }
+    }
+
+    /// Words do not pulse, so beside a waiting slot each part pulses by itself.
+    @ViewBuilder
+    private func pulsing(_ part: some View) -> some View {
+        if hasWaitingSlot { part.skeletonShimmer() } else { part }
     }
 
     private var plainRow: some View {
@@ -224,7 +235,7 @@ struct AO3WorkRowSkeleton: View {
                 if symbolPlacement == .beside {
                     // Same backing inset as `WorkStatusIconGrid`, so this placeholder
                     // is the 63 pt column the separator is aligned to.
-                    Grid(horizontalSpacing: 2.88, verticalSpacing: 2.88) {
+                    pulsing(Grid(horizontalSpacing: 2.88, verticalSpacing: 2.88) {
                         GridRow {
                             SkeletonBlock(height: 24, width: 24, cornerRadius: 5.76)
                             SkeletonBlock(height: 24, width: 24, cornerRadius: 5.76)
@@ -241,38 +252,38 @@ struct AO3WorkRowSkeleton: View {
                             style: .continuous
                         )
                         .fill(.quaternary)
-                    )
+                    ))
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    SkeletonTextLine(height: 17, width: 200)
-                    SkeletonTextLine(height: 17, width: 140)
-                    if symbolPlacement == .underTitle {
-                        HStack(spacing: 2.88) {
-                            ForEach(0..<4, id: \.self) { _ in
-                                SkeletonBlock(height: 24, width: 24, cornerRadius: 5.76)
+                    SkeletonWorkRowTitle(hasWaitingSlot: hasWaitingSlot)
+                    pulsing(VStack(alignment: .leading, spacing: 6) {
+                        if symbolPlacement == .underTitle {
+                            HStack(spacing: 2.88) {
+                                ForEach(0..<4, id: \.self) { _ in
+                                    SkeletonBlock(height: 24, width: 24, cornerRadius: 5.76)
+                                }
                             }
                         }
-                    }
-                    SkeletonTextLine(height: 14, width: 160)
-                    SkeletonTextLine(height: 13, width: 220)
-                    SkeletonTextLine(height: 13, width: 180)
-                    HStack(spacing: 12) {
-                        SkeletonBlock(height: 11, width: 46)
-                        SkeletonBlock(height: 11, width: 58)
-                        SkeletonBlock(height: 11, width: 40)
-                    }
+                        SkeletonTextLine(height: 14, width: 160)
+                        SkeletonTextLine(height: 13, width: 220)
+                        SkeletonTextLine(height: 13, width: 180)
+                        HStack(spacing: 12) {
+                            SkeletonBlock(height: 11, width: 46)
+                            SkeletonBlock(height: 11, width: 58)
+                            SkeletonBlock(height: 11, width: 40)
+                        }
+                    })
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            WorkRowSeparator(
+            pulsing(WorkRowSeparator(
                 inset: WorkRowMetrics.separatorInset(
                     placement: symbolPlacement, stacked: false, wide: false, selectingInset: nil
                 )
-            )
+            ))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .skeletonShimmer()
     }
 }
 
