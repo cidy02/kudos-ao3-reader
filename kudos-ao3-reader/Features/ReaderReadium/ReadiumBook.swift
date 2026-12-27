@@ -669,33 +669,30 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         return locatorForProgressFlush
     }
 
-    /// About a phone page of text.
-    static let longestPinnedPassage = 1500
-
     /// Where a reload of the same file opens. `live` is a share of the chapter's width, and
     /// the reload can change that width: the end-card setting hides or shows the chapter's
     /// trailing note. The share alone then opens on another page, and that page is saved. The
-    /// words on screen don't move, so the reload opens at the first paragraph on this page,
-    /// as the navigator itself does when a fold changes the columns.
+    /// words don't move, so the reload opens at the first ones on this page. Not at the
+    /// paragraph they are in, which can begin a page earlier: each reload would go back one.
     func reloadLocator(from live: Locator, hidingTrailingEndNotes hides: Bool) async -> Locator {
         // Read Aloud is on its way to another place: that one wins, as it does for a flush.
-        guard pendingSpeechLocator == nil,
-              let visible = await navigator?.firstVisibleElementLocator(),
-              let words = visible.text.highlight, !words.isEmpty,
-              ReaderSectionBuilder.hrefKey(visible.href.string) == ReaderSectionBuilder.hrefKey(live.href.string)
+        guard pendingSpeechLocator == nil, let page = await pageText(belowTopBar: false),
+              ReaderSectionBuilder.hrefKey(page.href) == ReaderSectionBuilder.hrefKey(live.href.string)
         else { return live }
-        if hides, let resource = publication?.get(visible.href),
-           let chapter = try? await resource.read().asString().get(),
-           ReaderChapterEndFacts.trailingEndNoteHolds(words, chapterXHTML: chapter) {
+        if hides, let publication, ReadiumPublicationLoader.hidesTrailingEndNote(at: live.href, in: publication),
+           let chapter = try? await publication.get(live.href)?.read().asString().get(),
+           ReaderChapterEndFacts.trailingEndNoteHolds(textAt: page.offset, chapterXHTML: chapter) {
             // Reading the note that is about to go: the end of the chapter's own text.
             return live.copy(locations: { $0 = Locator.Locations(progression: 1) })
         }
-        // It can have started pages ago (a chapter that is one block of text, at its very
-        // beginning), and the reload opens at its start. The share is closer then.
-        guard words.count <= Self.longestPinnedPassage else { return live }
         return live.copy(
-            locations: { $0.otherLocations.merge(visible.locations.otherLocations) { _, new in new } },
-            text: { $0 = visible.text }
+            locations: {
+                // The words are looked for in the whole chapter.
+                $0.fragments = []
+                $0.otherLocations["cssSelector"] = nil
+            },
+            // What leads up to them tells a sentence that comes up more than once apart.
+            text: { $0 = Locator.Text(before: String(page.before.suffix(300)), highlight: String(page.text.prefix(100))) }
         )
     }
 
@@ -2147,9 +2144,10 @@ extension ReadiumBook {
     })();
     """
 
-    /// The text on the page for Read Aloud.
-    func pageText() async -> ReaderPageText? {
-        let top = isPagedReadingMode ? 0
+    /// The text on the page: for Read Aloud what shows below the top bar, which scrolling
+    /// text goes under, and for a reload what the page itself begins with.
+    func pageText(belowTopBar: Bool = true) async -> ReaderPageText? {
+        let top = isPagedReadingMode || !belowTopBar ? 0
             : pageBoxChromeSafeTop - pageBoxCutoutTop + Self.topBarReserve(for: hostRegions)
         guard let navigator, case let .success(value) = await navigator.evaluateJavaScript("""
         (function () {

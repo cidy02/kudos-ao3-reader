@@ -1,3 +1,4 @@
+#if os(iOS)
 import Testing
 @testable import Kudos
 
@@ -50,3 +51,4 @@ struct KokoroAneAvailabilityTests {
         )
     }
 }
+#endif

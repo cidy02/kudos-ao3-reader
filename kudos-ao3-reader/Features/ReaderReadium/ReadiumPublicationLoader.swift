@@ -94,6 +94,15 @@ enum ReadiumPublicationLoader {
         return keys
     }
 
+    /// Whether the chapter-end card takes this chapter's trailing note off the page.
+    static func hidesTrailingEndNote(at href: AnyURL, in publication: Publication) -> Bool {
+        let manifest = publication.manifest
+        let toc = manifest.tableOfContents.isEmpty ? manifest.readingOrder : manifest.tableOfContents
+        return manifest.metadata.layout != .fixed
+            && chapterEndResourceKeys(toc: toc, readingOrder: manifest.readingOrder)
+            .contains(normalizedResourceKey(href))
+    }
+
     nonisolated private static func normalizedResourceKey(_ url: AnyURL) -> String {
         var string = url.removingQuery().removingFragment().normalized.string
         while string.hasPrefix("/") { string.removeFirst() }

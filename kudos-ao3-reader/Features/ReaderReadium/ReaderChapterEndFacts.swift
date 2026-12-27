@@ -128,24 +128,37 @@ enum ReaderChapterEndFacts {
         return injectingHideStyle(note.hideRule, into: marked)
     }
 
-    /// Whether `passage`, as the page shows it, is only in the trailing note the hide rule
-    /// takes off the page. A place there is gone once the note is hidden.
-    nonisolated static func trailingEndNoteHolds(_ passage: String, chapterXHTML xhtml: String) -> Bool {
-        // Spacing differs: the page joins two blocks' text without a space, the parser adds one.
-        func packed(_ text: String) -> String { text.filter { !$0.isWhitespace } }
-        let words = String(packed(passage).prefix(200))
-        guard !words.isEmpty, trailingEndNote(in: xhtml) != nil,
-              let doc = try? SwiftSoup.parse(xhtml), let body = doc.body() else { return false }
+    /// Whether the text that comes `offset` characters into the chapter, not counting spaces, is in the
+    /// trailing note the hide rule takes off the page. A place there is gone once the note is hidden.
+    /// By place, not by wording: a note can repeat a line of the story.
+    nonisolated static func trailingEndNoteHolds(textAt offset: Int, chapterXHTML xhtml: String) -> Bool {
+        guard trailingEndNote(in: xhtml) != nil, let doc = try? SwiftSoup.parse(xhtml), let body = doc.body()
+        else { return false }
         let notes: [Element]
         if let ao3 = try? doc.select(ao3EndNoteSelector).array(), !ao3.isEmpty {
             notes = ao3
         } else {
             notes = convertedTrailingNote(in: doc).map { [$0] } ?? []
         }
-        let noteText = notes.compactMap { try? $0.text() }.joined()
-        for note in notes { try? note.remove() }
-        guard let story = try? body.text() else { return false }
-        return packed(noteText).contains(words) && !packed(story).contains(words)
+        var passed = 0
+        /// Nil until the text at `offset` has gone by.
+        func isInNote(_ node: Node, insideNote: Bool) -> Bool? {
+            if let text = node as? TextNode {
+                // As the page counts it: UTF-16, without what a page and its markup disagree on.
+                passed += text.getWholeText().unicodeScalars.reduce(0) { count, scalar in
+                    let properties = scalar.properties
+                    return properties.isWhitespace || properties.isDefaultIgnorableCodePoint
+                        ? count : count + UTF16.width(scalar)
+                }
+                return passed > offset ? insideNote : nil
+            }
+            let insideNote = insideNote || notes.contains { $0 === node }
+            for child in node.getChildNodes() {
+                if let found = isInNote(child, insideNote: insideNote) { return found }
+            }
+            return nil
+        }
+        return isInNote(body, insideNote: false) ?? false
     }
 
     private nonisolated struct TrailingEndNote {

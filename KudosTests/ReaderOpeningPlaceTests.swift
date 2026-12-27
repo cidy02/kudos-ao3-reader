@@ -172,36 +172,48 @@ struct ReaderOpeningPlaceTests {
 
     /// "Card at chapter ends" shows or hides the chapter's trailing note, and the book opens
     /// again. The same share of a chapter that is now longer or shorter is another page: the
-    /// reload opens at the words that were on screen.
+    /// reload opens on the page that was on screen, though its first paragraph began on the one before.
     @Test(arguments: [true, false], [true, false])
     func theEndCardSettingKeepsThePage(scroll: Bool, hidesAfter: Bool) async throws {
         let epub = Self.epubWithLongNote
         let (book, window) = try await open(epub, scroll: scroll, hides: !hidesAfter, at: .init(progression: 0.6))
-        let before = try await firstMarker(in: book)
+        let before = try await pageStart(in: book)
         let live = try #require(book.locatorForSameFileReload(of: epub))
         let place = await book.reloadLocator(from: live, hidingTrailingEndNotes: hidesAfter)
         window.isHidden = true
 
         let (again, newWindow) = try await open(epub, scroll: scroll, hides: hidesAfter, at: place)
         defer { newWindow.isHidden = true }
-        let after = try await firstMarker(in: again)
-        #expect((before - 1 ... before).contains(after), "was at paragraph \(before), opened at \(after)")
+        let after = try await pageStart(in: again)
+        #expect(after == before, "began at \(before) characters, opened at \(after)")
     }
 
     /// The reader was in the note when the setting hid it: the chapter's own last page.
     @Test func hidingTheNoteBeingReadOpensAtTheChaptersEnd() async throws {
         let epub = Self.epubWithLongNote
         let (book, window) = try await open(epub, scroll: false, hides: false, at: .init(progression: 0.97))
+        defer { window.isHidden = true }
+        let live = try #require(book.locatorForSameFileReload(of: epub))
+        let hidden = await book.reloadLocator(from: live, hidingTrailingEndNotes: true)
+        #expect(hidden.locations.progression == 1)
+        #expect(hidden.text.highlight == nil)
+        // Showing it takes nothing away, so the words themselves are the place.
+        let shown = await book.reloadLocator(from: live, hidingTrailingEndNotes: false)
+        #expect(shown.text.highlight?.isEmpty == false)
+    }
+
+    /// The last chapter has no card, so its note stays on the page whatever the setting is. Going to the
+    /// chapter's end there is going to the end of the work, which finishes it.
+    @Test func hidingNotesLeavesAPlaceInTheLastChaptersNoteAlone() async throws {
+        let epub = Self.epubWithLongNote
+        let (book, window) = try await open(
+            epub, chapter: 2, scroll: false, hides: false, at: .init(progression: 0.9)
+        )
+        defer { window.isHidden = true }
         let live = try #require(book.locatorForSameFileReload(of: epub))
         let place = await book.reloadLocator(from: live, hidingTrailingEndNotes: true)
-        window.isHidden = true
-        #expect(place.locations.progression == 1)
-        #expect(place.text.highlight == nil)
-        // Showing it hides nothing, so the words themselves are the place.
-        let (shown, shownWindow) = try await open(epub, scroll: false, hides: false, at: .init(progression: 0.97))
-        defer { shownWindow.isHidden = true }
-        let same = await shown.reloadLocator(from: live, hidingTrailingEndNotes: false)
-        #expect(same.text.highlight?.contains("Notesentence") == true)
+        #expect(place.locations.progression == live.locations.progression)
+        #expect(place.text.highlight?.isEmpty == false)
     }
 
     private static let epubWithLongNote: URL = {
@@ -222,12 +234,12 @@ struct ReaderOpeningPlaceTests {
     }()
 
     private func open(
-        _ epub: URL, scroll: Bool, hides: Bool, at locations: Locator.Locations
+        _ epub: URL, chapter: Int = 1, scroll: Bool, hides: Bool, at locations: Locator.Locations
     ) async throws -> (ReadiumBook, UIWindow) {
         let publication = try await ReadiumPublicationLoader.openEPUB(at: epub)
-        try #require(publication.readingOrder.indices.contains(1))
+        try #require(publication.readingOrder.indices.contains(chapter))
         return try await open(epub, scroll: scroll, hides: hides, at: Locator(
-            href: publication.readingOrder[1].url(), mediaType: .xhtml, locations: locations
+            href: publication.readingOrder[chapter].url(), mediaType: .xhtml, locations: locations
         ))
     }
 
@@ -262,12 +274,9 @@ struct ReaderOpeningPlaceTests {
         return (book, window)
     }
 
-    /// The number of the first paragraph on the page.
-    private func firstMarker(in book: ReadiumBook) async throws -> Int {
-        let words = try #require(await book.navigator?.firstVisibleElementLocator()?.text.highlight)
-        let number = words.drop { !$0.isNumber }.prefix { $0.isNumber }
-        try #require(words.hasPrefix("Marker"), "the page starts with \(words.prefix(40))")
-        return try #require(Int(number))
+    /// How far into the chapter the page begins, in characters.
+    private func pageStart(in book: ReadiumBook) async throws -> Int {
+        try #require(await book.pageText(belowTopBar: false)).offset
     }
 
     /// Read Aloud jumps to its place as soon as the book is open. The opening

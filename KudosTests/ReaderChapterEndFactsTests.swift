@@ -145,24 +145,33 @@ struct ReaderChapterEndFactsTests {
         #expect(ReaderChapterEndFacts.endNote(fromChapterXHTML: alone) == nil)
     }
 
-    /// Only words that are nowhere in the story itself are the note's. The page joins two
-    /// blocks without a space; the parser puts one there.
-    @Test func theNoteHoldsOnlyItsOwnWords() {
+    /// The note repeats a line of the story here, so only the place says which one is on the page.
+    @Test func theNoteHoldsWhatIsInItAndNothingElse() {
         let xhtml = """
-        <html><body><div class="userstuff"><p>Story text.</p><p>Thank you, she said.</p></div>
+        <html><head><title>One</title></head><body><div class="userstuff"><p>Story text.</p><p>Thank\u{AD} you.</p></div>
         <div class="end notes module" id="endnotes"><h3 class="heading">End Notes:</h3>
-        <blockquote class="userstuff"><p>Thank you, she said.</p><p>More soon.</p></blockquote></div></body></html>
+        <blockquote class="userstuff"><p>Thank you.</p></blockquote></div><p>After it.</p></body></html>
         """
-        func holds(_ words: String) -> Bool {
-            ReaderChapterEndFacts.trailingEndNoteHolds(words, chapterXHTML: xhtml)
+        func holds(_ offset: Int) -> Bool {
+            ReaderChapterEndFacts.trailingEndNoteHolds(textAt: offset, chapterXHTML: xhtml)
         }
-        #expect(holds("End Notes:"))
-        #expect(holds("Thank you, she said.More soon."))
-        #expect(!holds("Thank you, she said."))
-        #expect(!holds("Story text."))
-        #expect(!holds("Not here at all"))
-        #expect(!holds("  "))
-        #expect(!ReaderChapterEndFacts.trailingEndNoteHolds("Story", chapterXHTML: "<html><body><p>Story</p></body></html>"))
+        // "Storytext." is 10 characters, "Thankyou." 9, "EndNotes:" 9.
+        #expect(!holds(0))
+        #expect(!holds(10))
+        #expect(!holds(18))
+        #expect(holds(19))
+        #expect(holds(28))
+        #expect(holds(36))
+        #expect(!holds(37))
+        #expect(!holds(500))
+        let converted = """
+        <html><body><aside class="author-note"><p>First.</p></aside><p>Story.</p>
+        <aside class="author-note"><p>Last.</p></aside></body></html>
+        """
+        #expect(!ReaderChapterEndFacts.trailingEndNoteHolds(textAt: 0, chapterXHTML: converted))
+        #expect(!ReaderChapterEndFacts.trailingEndNoteHolds(textAt: 11, chapterXHTML: converted))
+        #expect(ReaderChapterEndFacts.trailingEndNoteHolds(textAt: 12, chapterXHTML: converted))
+        #expect(!ReaderChapterEndFacts.trailingEndNoteHolds(textAt: 0, chapterXHTML: "<html><body><p>Story</p></body></html>"))
     }
 
     @Test func anOversizedChapterIsNotParsedForANote() {

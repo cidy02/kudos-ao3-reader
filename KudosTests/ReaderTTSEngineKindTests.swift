@@ -1,3 +1,4 @@
+#if os(iOS)
 import Testing
 @testable import Kudos
 
@@ -54,3 +55,4 @@ struct ReaderTTSEngineKindTests {
         )
     }
 }
+#endif
