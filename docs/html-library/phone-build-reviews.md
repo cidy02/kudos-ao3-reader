@@ -1393,6 +1393,24 @@ made Read download again on every tap instead of opening the EPUB.
 The first GitHub run (9ee50a9) built the branch and ran 5,150 tests: 20 failed, though the run
 showed green (fixed in 381e354). A rerun compares the branch with its base.
 
+## Rounds 40 and 41 (2026-12-27)
+
+| Round | Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- | --- |
+| 40 | Compile check of 39's fixes | 0 | 0 | 4 |
+| 40 | Side systems reading EPUB-only state | 1 | 1 | 12 |
+| 41 | Compile check of 40's fixes, and two queue tests that failed on GitHub | 1 (possible) | 1 | 2 |
+| 41 | New chapters end to end, and speed at thousands of works | 0 | 2 | 14 |
+
+Fixed in 931213a and 77dd133: subscription rows skipped an unopened HTML download's adult
+rating (Hide Mature could show a work AO3 had raised to Explicit); Stopped Reading? named the
+EPUB's chapter; usesHTMLPlace called a main-actor helper from code Insights runs off the main
+actor; the chapter-bar cache decoded and rewrote its whole file for every row.
+
+Not fixed yet: the HTML reader has no end-of-work card (a known gap, DESIGN.md); two
+QueueQuickAddTests fail when AO3's shared 429 hold is active in the test process (the hold
+needs a seam in DownloadQueue so tests don't wait on it).
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
