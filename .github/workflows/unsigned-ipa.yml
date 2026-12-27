@@ -33,9 +33,6 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN: ${{ inputs.run }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - name: The run passed, on a branch builds are handed out from
         id: run
         run: |
