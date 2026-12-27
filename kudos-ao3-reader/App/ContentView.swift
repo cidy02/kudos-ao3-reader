@@ -44,7 +44,6 @@ struct ContentView: View {
     /// Persisted independently of SwiftUI's tab chrome so the removed Account tab
     /// can migrate to Home + its sheet on first launch after T-460.
     @AppStorage("selectedAppTab") private var storedTab = AppTab.home.rawValue
-    @State private var didRestoreStoredTab = false
     /// Library Sync Folder onboarding gates — separate from the welcome gate above so
     /// completing one never implies the other. Mirrors FolderSyncOnboardingState's keys
     /// so this view re-renders when either changes (a plain UserDefaults read wouldn't).
@@ -86,10 +85,8 @@ struct ContentView: View {
     /// A file or link opened while the library was still opening, or once it is.
     /// Both paths land here, so one does not lose what the other keeps.
     private func openIncomingURL(_ url: URL) {
-        if AO3Link(url).kind != .notAO3 {
-            router.openAO3Link(url)
-        } else {
-            Task { await externalImport.handle(url) }
+        router.openIncomingURL(url, storedTab: storedTab) { file in
+            Task { await externalImport.handle(file) }
         }
     }
 
@@ -202,13 +199,10 @@ struct ContentView: View {
             // don't re-render the whole TabView (which was hitching Liquid Glass).
             .background { FolderSyncObserver() }
             .task {
+                router.restoreStoredTab(storedTab)
                 let held = heldURLs
                 heldURLs = []
                 held.forEach(openIncomingURL)
-                if !didRestoreStoredTab {
-                    didRestoreStoredTab = true
-                    router.restoreSelection(from: storedTab)
-                }
                 // Yield first so the initial tab chrome (Liquid Glass) can paint before
                 // we burn the main actor on session restore / full-library normalize.
                 await Task.yield()

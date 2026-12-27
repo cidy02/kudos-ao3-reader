@@ -365,6 +365,7 @@ final class AppRouter {
     @ObservationIgnored private var evaluatedAccount: String?
     @ObservationIgnored private var activeAuthenticationScope: String?
     @ObservationIgnored private var restoredWritingSelection = false
+    @ObservationIgnored private var didRestoreStoredTab = false
     @ObservationIgnored private var writingTabObserver: NSObjectProtocol?
 
     init(
@@ -744,6 +745,24 @@ final class AppRouter {
         selection = restored.tab
         isPresentingAccount = restored.presentsAccount
         restoredWritingSelection = wantsWriting && !showsWritingTab
+    }
+
+    /// Once per window, at its start: later the tab is the reader's own choice.
+    func restoreStoredTab(_ rawValue: String?) {
+        guard !didRestoreStoredTab else { return }
+        didRestoreStoredTab = true
+        restoreSelection(from: rawValue)
+    }
+
+    /// A file or link the system hands to this window. The stored tab comes first:
+    /// restored afterwards, it would take the reader away from where the link led.
+    func openIncomingURL(_ url: URL, storedTab: String?, importFile: (URL) -> Void) {
+        restoreStoredTab(storedTab)
+        if AO3Link(url).kind != .notAO3 {
+            openAO3Link(url)
+        } else {
+            importFile(url)
+        }
     }
 
     @discardableResult

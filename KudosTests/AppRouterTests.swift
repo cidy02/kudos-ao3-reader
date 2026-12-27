@@ -577,6 +577,34 @@ struct AppRouterTests {
         #expect(router.pendingURL == nil)
     }
 
+    /// Library was the last tab. The two calls `ContentView` makes at its start, in
+    /// either order: a tag link held while the library opened ends on its works.
+    @Test(arguments: [true, false])
+    func heldTagLinkEndsOnBrowseWithLibraryStored(restoresFirst: Bool) {
+        let router = AppRouter(localDocumentsRoot: noLocalDocuments)
+        let library = AppTab.library.rawValue
+        if restoresFirst {
+            router.restoreStoredTab(library)
+            #expect(router.selection == .library)
+        }
+        router.openIncomingURL(URL(string: "https://archiveofourown.org/tags/Fluff")!, storedTab: library) { _ in
+            Issue.record("took a link for a file")
+        }
+        router.restoreStoredTab(library)
+        #expect(router.selection == .browse)
+        #expect(router.pendingTagWorks?.title == "Fluff")
+    }
+
+    /// A held file is imported over the stored tab.
+    @Test func heldFileGoesToTheImportAndKeepsTheStoredTab() {
+        let router = AppRouter(localDocumentsRoot: noLocalDocuments)
+        let file = URL(fileURLWithPath: "/tmp/Held.epub")
+        var imported: [URL] = []
+        router.openIncomingURL(file, storedTab: AppTab.library.rawValue) { imported.append($0) }
+        #expect(imported == [file])
+        #expect(router.selection == .library)
+    }
+
     @Test func encodedSlashTagInfoURLBecomesAWorksListing() {
         let router = AppRouter(localDocumentsRoot: noLocalDocuments)
         router.openAO3Link(URL(string: "https://archiveofourown.org/tags/A%2FB")!)
