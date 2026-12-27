@@ -316,6 +316,8 @@ struct TagPickerView: View {
     /// Included fandoms used to seed the default list with popular tags and
     /// scope Character / Relationship autocomplete.
     var fandomContext: [String] = []
+    /// Stands in for AO3 in tests. Nil reads the fandom's popular tags.
+    var fetchPopular: ((String) async throws -> [String])?
     @Environment(\.dismiss) private var dismiss
     @Environment(ThemeManager.self) private var theme
 
@@ -635,7 +637,8 @@ struct TagPickerView: View {
         guard popular.isEmpty, hasFandomContext, let fandom = fandomContext.first else { return }
         loadingPopular = true
         popular = await pacingWait.scoped {
-            await (try? AO3Client.shared.popularTags(forFandom: fandom, kind: kind)) ?? []
+            if let fetchPopular { return (try? await fetchPopular(fandom)) ?? [] }
+            return await (try? AO3Client.shared.popularTags(forFandom: fandom, kind: kind)) ?? []
         }
         loadingPopular = false
     }

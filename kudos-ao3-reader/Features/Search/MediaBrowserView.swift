@@ -12,6 +12,8 @@ import SwiftUI
 struct MediaBrowserView: View {
     @Environment(AppRouter.self) private var router
     var preloadedCategories: [AO3MediaCategory]?
+    /// Stands in for AO3 in tests, which then ask for no counts either. Nil reads the page.
+    var fetchCategories: (() async throws -> [AO3MediaCategory])?
     /// Every raw tag to include, and the name to title the page with. A chip
     /// is a family, so it can name several tags; everything else names one.
     var onSelectFandom: (_ names: [String], _ title: String) -> Void
@@ -1028,9 +1030,7 @@ struct MediaBrowserView: View {
         countsSettled = false
         refreshFailure = nil
         do {
-            categories = try await pacingWait.scoped {
-                try await AO3Client.shared.mediaCategories()
-            }
+            categories = try await readCategories()
             phase = .loaded
             // The names land a whole round of requests before the counts do, so
             // `browsePhase` holds the skeleton until the counts arrive and the
@@ -1053,6 +1053,7 @@ struct MediaBrowserView: View {
             }
             // Fill in per-category fandom counts/lists in the background; the cards
             // update as each lands.
+            guard fetchCategories == nil else { return }
             await catalog.loadMissing(for: categories)
         } catch {
             phase = .failed(
@@ -1062,14 +1063,21 @@ struct MediaBrowserView: View {
         }
     }
 
+    /// One read of AO3's categories, as this screen's own wait.
+    private func readCategories() async throws -> [AO3MediaCategory] {
+        try await pacingWait.scoped {
+            if let fetchCategories { return try await fetchCategories() }
+            return try await AO3Client.shared.mediaCategories()
+        }
+    }
+
     private func refresh() async {
         do {
-            let loaded = try await pacingWait.scoped {
-                try await AO3Client.shared.mediaCategories()
-            }
+            let loaded = try await readCategories()
             categories = loaded
             phase = .loaded
             refreshFailure = nil
+            guard fetchCategories == nil else { return }
             // Refresh only category rows currently visible in this list. The catalog
             // keeps existing counts if an individual category request fails.
             let visible = loaded.filter { visibleCategoryIDs.contains($0.id) }
