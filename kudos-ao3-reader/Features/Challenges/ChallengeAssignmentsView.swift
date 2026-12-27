@@ -716,11 +716,10 @@ extension ChallengeAssignmentsView {
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
                     .fixedSize(horizontal: false, vertical: true)
-                    // The bar floats over the list, so this is the system's glass, not a fill.
-                    .contentShape(SubjectMetrics.controlShape(dynamicTypeSize))
-                    .glassEffect(.regular, in: SubjectMetrics.controlShape(dynamicTypeSize))
             }
-            .buttonStyle(.plain)
+            // One glass layer, and the shared disabled opacity. `.plain` does not fade,
+            // and `.buttonStyle(.glass)` would stack a second plate in this bar.
+            .buttonStyle(GlassBarButtonStyle())
             .disabled(reportable.isEmpty || itemInFlight != nil)
 
             Button {
@@ -766,6 +765,21 @@ extension ChallengeAssignmentsView {
             let due = worksDueAt?.dateText.map { ", due \($0)" } ?? ""
             return "You'll be the pinch hitter for \(recipient)'s gift\(due)."
         }
+    }
+}
+
+/// Glass for a bar button, plus the shared disabled opacity. The glass lives here,
+/// not on the label as well: two layers read as a button inside a button.
+private struct GlassBarButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(SubjectMetrics.controlShape(dynamicTypeSize))
+            .glassEffect(.regular, in: SubjectMetrics.controlShape(dynamicTypeSize))
+            .opacity(KudosButtonStyle.disabledOpacity(isEnabled: isEnabled, theme: themeManager?.appTheme))
     }
 }
 
