@@ -120,7 +120,7 @@ struct FolderSyncBackgroundTaskTests {
     }
 }
 
-private final class RefreshLog: @unchecked Sendable {
+private nonisolated final class RefreshLog: @unchecked Sendable {
     private let lock = OSAllocatedUnfairLock(initialState: [String]())
 
     func note(_ line: String) {
@@ -131,9 +131,11 @@ private final class RefreshLog: @unchecked Sendable {
         lock.withLock { $0 }
     }
 
-    /// Until `count` lines are there, or about five seconds have passed.
+    /// Until `count` lines are there, or ten seconds have passed. By the clock: on a
+    /// busy simulator a sleep of a few milliseconds can take half a second.
     func wait(for count: Int) async {
-        for _ in 0 ..< 1000 where lines().count < count {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while lines().count < count, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(5))
         }
     }
