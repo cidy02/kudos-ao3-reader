@@ -3,6 +3,7 @@
 # artifacts can't be read from where the branches are worked on.
 #
 #   kind    ios (build, run the tests) | mac (build the Mac app) | mutate (build, then each patch of a set)
+#           mactest (build the Mac app and its tests, run the suites: the whole set was never written for the Mac)
 #   suites  optional: only these suites
 #   devices optional: simulator models, default ["iPhone 17"]
 #   minimum optional: an IPHONEOS_DEPLOYMENT_TARGET for the test build, for a branch whose minimum is newer
@@ -52,7 +53,7 @@ run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only
   local udid="$1" label="$2"; shift 2
   local bundle="$OUT/$label.xcresult" log="$OUT/$label.log" json="$OUT/$label.json" status=0
   step "testing $label"
-  xcodebuild test-without-building -destination "id=$udid" -derivedDataPath "$DERIVED" "${common[@]}" \
+  xcodebuild test-without-building -destination "$DEST" -derivedDataPath "$DERIVED" "${common[@]}" \
     "${minimum[@]+"${minimum[@]}"}" \
     -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 900 \
     -resultBundlePath "$bundle" "$@" > "$log" 2>&1 || status=$?
@@ -66,7 +67,7 @@ run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only
     < <(jq -r '.testFailures[]?.testIdentifierString' "$json" | sort -u | head -60)
   if [ ${#again[@]} -gt 0 ] && [ "${AGAIN:-1}" = 1 ]; then
     step "only the failed ones, again"
-    xcodebuild test-without-building -destination "id=$udid" -derivedDataPath "$DERIVED" "${common[@]}" \
+    xcodebuild test-without-building -destination "$DEST" -derivedDataPath "$DERIVED" "${common[@]}" \
       "${minimum[@]+"${minimum[@]}"}" \
       -parallel-testing-enabled NO "${again[@]}" -resultBundlePath "$OUT/$label-again.xcresult" \
       > "$OUT/$label-again.log" 2>&1
@@ -103,6 +104,18 @@ mac)
   [ "$status" != 0 ] || warnings "$OUT/mac.log"
   step "done"
   exit "$status" ;;
+mactest)
+  step "building the Mac app and its tests"
+  if ! xcodebuild build-for-testing -destination 'platform=macOS,arch=arm64' -derivedDataPath "$DERIVED" \
+    "${common[@]}" > "$OUT/mac.log" 2>&1; then
+    errors "$OUT/mac.log"; tail -3 "$OUT/mac.log"; exit 1
+  fi
+  tail -2 "$OUT/mac.log"
+  warnings "$OUT/mac.log"
+  DEST='platform=macOS,arch=arm64' status=0
+  run_tests mac mac "${only[@]+"${only[@]}"}" || status=1
+  step "done"
+  exit "$status" ;;
 ios|mutate)
   if [ -n "$(get .minimum)" ]; then
     step "building with the branch's own minimum"
@@ -126,6 +139,7 @@ ios|mutate)
   bad=0
   while IFS= read -r device <&3; do
     new_simulator "$device"
+    DEST="id=$udid"
     label="$(tr -c 'A-Za-z0-9\n' - <<< "$device")"
     if [ "$KIND" = ios ]; then
       run_tests "$udid" "$label" "${only[@]+"${only[@]}"}" || bad=1
