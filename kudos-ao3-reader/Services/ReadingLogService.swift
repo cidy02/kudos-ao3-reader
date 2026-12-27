@@ -9,6 +9,20 @@ import SwiftData
 /// not invent a second progress writer.
 @MainActor
 enum ReadingLogService {
+    /// The chapter a sitting is at. The EPUB reader keeps it in `lastSpineIndex`; the
+    /// HTML reader (phone test build) keeps its place on the device instead, and reports
+    /// the same section index to `noteActivity`.
+    static func spineIndex(for work: SavedWork) -> Int {
+        guard work.usesHTMLPlace, let place = AO3HTMLLibraryStore.progress(forWorkID: work.id) else {
+            return work.lastSpineIndex
+        }
+        return place.chapter
+    }
+
+    /// Where a sitting ended: for the HTML reader, the last chapter it reported.
+    private static func endSpineIndex(for work: SavedWork, session: OpenSession) -> Int {
+        work.usesHTMLPlace ? (session.currentSpine ?? spineIndex(for: work)) : work.lastSpineIndex
+    }
     /// Accidental opens (tap-and-back) are not history.
     static let minimumPersistableDuration: TimeInterval = 15
     static let currentRulesVersion = 1
@@ -154,7 +168,7 @@ enum ReadingLogService {
             tzOffsetSeconds: timeZone.secondsFromGMT(for: now),
             // A stored overall fraction is trustworthy; chapter-count fallbacks are not.
             startProgress: startProgress(for: work),
-            startSpineIndex: work.lastSpineIndex,
+            startSpineIndex: spineIndex(for: work),
             mode: mode,
             playbackRate: mode == .listen ? playbackRate : nil,
             activeSeconds: 0,
@@ -238,7 +252,7 @@ enum ReadingLogService {
             isPaused: session.isPaused,
             tzOffsetSeconds: session.tzOffsetSeconds,
             startProgress: startProgress(for: work),
-            startSpineIndex: work.lastSpineIndex,
+            startSpineIndex: spineIndex(for: work),
             mode: mode,
             playbackRate: mode == .listen ? playbackRate : nil,
             activeSeconds: 0,
@@ -343,7 +357,7 @@ enum ReadingLogService {
             existing.activeSeconds = session.activeSeconds
             existing.modeRaw = session.mode.rawValue
             existing.playbackRate = session.playbackRate
-            existing.lastSpineIndex = work.lastSpineIndex
+            existing.lastSpineIndex = endSpineIndex(for: work, session: session)
             existing.chapterTitle = chapterTitle
             existing.endingProgress = endingProgress
             existing.wordCount = work.wordCount
@@ -371,7 +385,7 @@ enum ReadingLogService {
                 activeSeconds: session.activeSeconds,
                 deviceID: session.deviceID,
                 rulesVersion: currentRulesVersion,
-                lastSpineIndex: work.lastSpineIndex,
+                lastSpineIndex: endSpineIndex(for: work, session: session),
                 chapterTitle: chapterTitle,
                 endingProgress: endingProgress,
                 wordCount: work.wordCount,
@@ -601,7 +615,7 @@ enum ReadingLogService {
             let lookup = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.id == workID })
             if let work = try? context.fetch(lookup).first {
                 session.startProgress = startProgress(for: work)
-                session.startSpineIndex = work.lastSpineIndex
+                session.startSpineIndex = spineIndex(for: work)
                 session.wasFinishedAtStart = work.isFinished
             }
             session.chapterSeconds = [:]

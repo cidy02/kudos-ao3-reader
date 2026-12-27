@@ -97,7 +97,16 @@ enum AO3HTMLLibraryStore {
 
     static func hasReadableHTML(for work: SavedWork) -> Bool {
         // The in-memory index first: most works have no copy, and lists ask for every row.
-        hasCopy(forWorkID: work.id) && FileManager.default.fileExists(atPath: htmlURL(for: work).path)
+        hasCopy(forWorkID: work.id) && isUsableCopyFile(at: htmlURL(for: work))
+    }
+
+    /// A copy file that is there and not empty. An emptied file (a damaged disk, an
+    /// interrupted restore) counts as no copy, so Download fetches it again; the
+    /// install keeps the work's place.
+    nonisolated static func isUsableCopyFile(at url: URL) -> Bool {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber
+        else { return false }
+        return size.int64Value > 0
     }
 
     // MARK: Copy index

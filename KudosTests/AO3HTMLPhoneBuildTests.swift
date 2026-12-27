@@ -519,6 +519,38 @@ struct AO3HTMLPhoneBuildTests {
         #expect(DownloadQueue.holdSubtitle(until: now.addingTimeInterval(30), now: now) == "About a minute")
     }
 
+    /// Unrun (no Swift toolchain where it was written). A damaged copy can be replaced:
+    /// an emptied file isn't a usable copy (so Download fetches it again), and neither
+    /// load error tells the reader to delete the work.
+    @Test func aDamagedCopyIsReplaceableAndItsMessageKeepsTheWork() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let empty = folder.appendingPathComponent("empty.html")
+        try Data().write(to: empty)
+        let full = folder.appendingPathComponent("full.html")
+        try Data("<html></html>".utf8).write(to: full)
+        #expect(!AO3HTMLLibraryStore.isUsableCopyFile(at: empty))
+        #expect(AO3HTMLLibraryStore.isUsableCopyFile(at: full))
+        #expect(!AO3HTMLLibraryStore.isUsableCopyFile(at: folder.appendingPathComponent("missing.html")))
+        #expect(throws: HTMLReaderDocument.LoadError.self) { try HTMLReaderDocument.load(empty) }
+        for error in [HTMLReaderDocument.LoadError.unreadable, .noText] {
+            let message = error.errorDescription ?? ""
+            #expect(message.contains("Download it again"))
+            #expect(!message.contains("Delete"))
+        }
+    }
+
+    /// Unrun (no Swift toolchain where it was written). A sitting in the HTML reader
+    /// starts from the HTML place's chapter, not the EPUB field the HTML reader never
+    /// writes, so Insights counts the chapters it read.
+    @Test func aSittingInTheHTMLReaderStartsAtTheHTMLPlace() {
+        let work = SavedWork(title: "The Lighthouse Almanac", author: "Riley Harbor")
+        work.lastSpineIndex = 7
+        // No HTML copy: the EPUB field.
+        #expect(ReadingLogService.spineIndex(for: work) == 7)
+    }
+
     /// Unrun (no Swift toolchain where it was written).
     @Test func aLongParagraphWithLineBreaksSplitsAtItsLineBreaks() {
         let line = String(repeating: "word ", count: 400)

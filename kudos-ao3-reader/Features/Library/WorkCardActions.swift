@@ -343,7 +343,9 @@ enum WorkReaderPreparation {
     @MainActor
     /// False for a work whose reader opens its HTML copy instead (its EPUB stays).
     static func hasReadableEPUB(for work: SavedWork) -> Bool {
-        hasEPUBFile(for: work) && !AO3HTMLLibraryStore.opensHTML(forWorkID: work.id)
+        // A chosen HTML copy that can't be read (emptied) gives way to the EPUB.
+        hasEPUBFile(for: work)
+            && !(AO3HTMLLibraryStore.opensHTML(forWorkID: work.id) && AO3HTMLLibraryStore.hasReadableHTML(for: work))
     }
 
     /// The EPUB is here, whichever copy the reader opens.

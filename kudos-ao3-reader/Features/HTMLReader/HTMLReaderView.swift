@@ -20,6 +20,9 @@ struct HTMLReaderView: View {
     /// Each section's parts (`HTMLReaderDocument.parts(of:)`), made with the sections.
     @State private var sectionParts: [HTMLReaderDocument.Parts] = []
     @State private var loadError: String?
+    /// Download Again on a copy that couldn't be read is under way.
+    @State private var redownloading = false
+    @State private var reloadToken = 0
     @State private var index = 0
     /// The part of a long section on screen. `fraction` is the place in this part.
     @State private var part = 0
@@ -59,7 +62,8 @@ struct HTMLReaderView: View {
             .background(theme.readerPage.background.ignoresSafeArea())
             .navigationTitle(navigationTitle)
             .toolbar { if isRevealed, let sections { toolbarItems(sections) } }
-            .task(id: work.id) { await load() }
+            // `reloadToken`: Download Again's new copy loads here, only while the reader is shown.
+            .task(id: "\(work.id)|\(reloadToken)") { await load() }
             .sheet(isPresented: $showingContents) {
                 if let sections {
                     contentsSheet(sections).workPrivacyBoundary(privacyTarget, close: { showingContents = false })
@@ -105,6 +109,15 @@ struct HTMLReaderView: View {
                 Label("Couldn't Open Reader", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(loadError)
+            } actions: {
+                if work.ao3WorkID != nil || WorkTags.ao3WorkID(from: work.sourceURL) != nil {
+                    if redownloading {
+                        ProgressView("Downloading")
+                    } else {
+                        Button("Download Again") { Task { await downloadAgain() } }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
             }
         } else {
             ReaderOpeningSkeleton(accessibilityLabel: "Opening")
@@ -360,7 +373,8 @@ struct HTMLReaderView: View {
     private static func nextChapterIndex(
         after place: AO3HTMLLibraryStore.Progress, in sections: [HTMLReaderDocument.Section]
     ) -> (index: Int, pastLast: Bool)? {
-        let wanted = (place.chaptersBefore ?? place.chapterNumber ?? 0) + 1
+        // Clamped: a damaged saved place must not overflow.
+        let wanted = min(max(place.chaptersBefore ?? place.chapterNumber ?? 0, 0), 1_000_000) + 1
         var chapters = 0
         var lastChapter: Int?
         for (offset, section) in sections.enumerated() where section.isChapter {
@@ -416,6 +430,44 @@ struct HTMLReaderView: View {
         work.hiddenFromHistoryAt = nil
         work.markModified()
         context.saveBestEffort(reason: "Returning an HTML work to History failed")
+    }
+
+    /// Replaces a copy that couldn't be read with a new download of the work, which
+    /// keeps the saved place, then opens it.
+    private func downloadAgain() async {
+        guard !redownloading, let context = work.modelContext, !work.isPendingDeletion, isRevealed else { return }
+        redownloading = true
+        defer { redownloading = false }
+        let url = AO3HTMLLibraryStore.htmlURL(for: work)
+        func copyDate() -> Date? {
+            (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        }
+        let before = copyDate()
+        do {
+            try await WorkReaderPreparation.restoreReadableEPUB(
+                for: work, in: context, forReading: false, replacesHTMLCopy: true
+            )
+        } catch is CancellationError {
+            return
+        } catch {
+            // AO3's network errors read better through the app's own wording.
+            let message = error is AO3Error ? UserFacingError.message(for: error)
+                : (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
+            toastCenter?.showNotice(message)
+            return
+        }
+        guard work.modelContext != nil, !work.isPendingDeletion else { return }
+        guard copyDate() != before else {
+            // AO3 sent an EPUB instead: Read opens that from now on.
+            if work.hasEPUB, FileManager.default.fileExists(atPath: work.fileURL.path) {
+                AO3HTMLLibraryStore.setOpensHTML(false, forWorkID: work.id)
+                AO3HTMLLibraryActivity.shared.noteChange()
+                toastCenter?.showNotice("AO3 sent an EPUB this time, so Read opens that copy now.")
+            }
+            return
+        }
+        loadError = nil
+        reloadToken &+= 1
     }
 
     private func load() async {
