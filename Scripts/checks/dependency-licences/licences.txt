@@ -1,0 +1,16 @@
+# Each Swift package Kudos is built from: name, the revision whose licence was read, the licence (SPDX), and for one
+# that isn't permissive the reason it is allowed. The licence texts are in kudos-ao3-reader/Legal/ThirdPartyNotices.txt.
+# Built from source and not listed in Package.resolved: MuPDF (AGPL-3.0, being replaced) and FluidAudio (Apache-2.0).
+bitbytedata e1a5443be67daf0833cbb5f4fa3a06a265ca3105 MIT
+cryptoswift f2a627b84c1ff96f21ac2fcb623ab36142dd5512 Zlib
+differencekit 073b9671ce2b9b5b96398611427a1f929927e428 Apache-2.0
+fuzi 347aab158ff8894966ff80469b384bb5337928cd MIT
+gcdwebserver 584db89a4c3c3be27206cce6afde037b2b6e38d8 BSD-3-Clause
+onnxruntime-libs 1fbef5f2a1b5c2691fe9411243f3a8afe9a0b169 MIT
+sherpa-onnx 1cb484af5e69d3c7803c1eb0b3b5ab8041e0e911 Apache-2.0
+sqlite.swift 964c300fb0736699ce945c9edb56ecd62eba27a3 MIT
+swcompression 03a68e67991815a267e28174a0a01fbe0cff937b MIT
+swift-toolkit f599dd84b1c6ad1dc1001543123f85c44416d04a BSD-3-Clause
+swiftsoup 49dcadd93161f4a44b4994d3a3e8de9f085aface MIT
+zip 67fa55813b9e7b3b9acee9c0ae501def28746d76 MIT
+zipfoundation adb49c8bfe060cc187370b12fa081012a6440b86 MIT

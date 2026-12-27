@@ -1,0 +1,32 @@
+# What the mail core may be built from. CI runs `cargo deny check` on every push (docs/CI.md, "Dependencies").
+
+[licenses]
+# Permissive only (owner's rule, December 13), so that Kudos stays free to change its own licence.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+exceptions = [
+    # Kudos's own code.
+    { allow = ["AGPL-3.0-or-later"], crate = "kudos-mail-core" },
+    { allow = ["AGPL-3.0-or-later"], crate = "kudos-mail-ffi" },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[advisories]
+yanked = "warn"

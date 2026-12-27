@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Every package the app is built from has a licence that Kudos may use, and someone has read it.
+
+The owner's rule (December 13): dependencies are permissive, so that Kudos can change its own licence or go to the App
+Store. licences.txt beside this file names each Swift package with its licence; a package that isn't there, or that
+moved to another revision since its licence was read, fails until someone reads the licence again and says so there.
+npm packages state their licence in editor-core/package-lock.json. Rust crates: kudos-mail-core/deny.toml.
+"""
+import json
+import pathlib
+import re
+import sys
+
+PERMISSIVE = {
+    "0BSD", "Apache-2.0", "BlueOak-1.0.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "ISC", "MIT", "MIT-0", "Zlib",
+}
+root = pathlib.Path(sys.argv[1])
+listed_in = root / "Scripts/checks/dependency-licences/licences.txt"
+resolved = root / "AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+npm = root / "editor-core/package-lock.json"
+problems = []
+
+
+def is_permissive(expression):
+    """`A OR B` needs one we may use, `A AND B` needs all."""
+    def one(part):
+        return all(p.strip(" ()") in PERMISSIVE for p in part.split(" AND "))
+    return any(one(part) for part in expression.strip("()").split(" OR "))
+
+
+listed = {}
+for number, line in enumerate(listed_in.read_text().splitlines(), 1):
+    if not line.strip() or line.startswith("#"):
+        continue
+    words = line.split(None, 3)
+    where = f"{listed_in.relative_to(root)}:{number}"
+    if len(words) < 3 or not re.fullmatch(r"[0-9a-f]{40}", words[1]):
+        problems.append(f"{where}: needs a name, the 40-digit revision whose licence was read, and the licence")
+        continue
+    listed[words[0]] = (words[1], words[2], words[3] if len(words) > 3 else "", where)
+
+pins = {pin["identity"]: pin["state"]["revision"] for pin in json.loads(resolved.read_text())["pins"]}
+for name, revision in sorted(pins.items()):
+    if name not in listed:
+        problems.append(f"{resolved.name}: {name} is new. Read its licence, add it to {listed_in.name}, "
+                        "and its text to ThirdPartyNotices.txt")
+        continue
+    read, licence, reason, where = listed[name]
+    if read != revision:
+        problems.append(f"{where}: {name} moved from {read[:10]} to {revision[:10]}. "
+                        "Look whether its licence changed, then write the new revision here")
+    if not is_permissive(licence) and not reason:
+        problems.append(f"{where}: {name} is {licence}, which isn't permissive. Only the owner decides on an exception")
+for name in sorted(set(listed) - set(pins)):
+    problems.append(f"{listed[name][3]}: {name} is no longer a dependency. Remove its line")
+
+if npm.exists():
+    for path, package in json.loads(npm.read_text())["packages"].items():
+        if path and not is_permissive(package.get("license") or "no licence stated"):
+            problems.append(f"{npm.relative_to(root)}: {path.removeprefix('node_modules/')} is "
+                            f"{package.get('license') or 'without a stated licence'}, which isn't on the permissive list")
+
+print("\n".join(problems))
+sys.exit(1 if problems else 0)

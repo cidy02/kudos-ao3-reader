@@ -1,0 +1,8 @@
+#!/bin/sh
+# `#expect(!try await …)` reads as "must be false", but it doesn't test that: call first, then expect (LESSONS T2).
+cd "$1" || exit 2
+if grep -rnE '#expect\([[:space:]]*![[:space:]]*\(?[[:space:]]*try[?!]?[[:space:]]+await[[:space:]]' --include='*.swift' KudosTests; then
+  echo "Put the call on a line of its own: let answer = try await …; #expect(!answer)"
+  exit 1
+fi
+exit 0

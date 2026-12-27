@@ -1,0 +1,26 @@
+# Secrets that CI looks for in every file and every commit: gitleaks's own list. Below is what it takes for one here
+# and isn't. Each entry names the exact words; never add a whole folder or file type.
+title = "Kudos"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "A type's name, a setting's name and a class name, not keys"
+regexTarget = "secret"
+regexes = [
+  '''^Curve25519\.Signing\.PrivateKey$''',
+  '''^ed25519-signing-key$''',
+  '''^combined-a11y-row$''',
+]
+
+[[allowlists]]
+description = "The public example settings of otwarchive ('do not use the defaults in production'), copied with its tests"
+condition = "AND"
+paths = ['''^editor-core/test/golden/generate/upstream/otwarchive/config\.yml$''']
+regexTarget = "secret"
+regexes = [
+  '''^898f6d0363863ec79d782238cd1c5767636d712cc0d138238bcd5bfc9d2672fb852380050e52c03a0401175d909c09dba48512a119d46b126a84c2dd05716eb5$''',
+  '''^PpLWizzsQHIWnIihtECw8nDHZQd0amzf$''',
+  '''^3S99KdpdEWLnCYudBgUfdCFDBWePWCud$''',
+]

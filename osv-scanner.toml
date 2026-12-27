@@ -1,0 +1,6 @@
+# Known vulnerabilities that were looked at and don't matter for Kudos: the id and why. CI: Scripts/ci/advisories.sh.
+#
+# [[IgnoredVulns]]
+# id = "GHSA-…"
+# reason = "…"
+# ignoreUntil = 2027-03-01
