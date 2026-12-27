@@ -216,7 +216,8 @@ def plain(name):
     return kept
 
 
-SAYS_NOTHING = ("main", "MyApp.$main", "<deduplicated_symbol>", "PersistentModel.persistentBackingData")
+SAYS_NOTHING = ("main", "MyApp.$main", "<deduplicated_symbol>", "PersistentModel.persistentBackingData",
+                "AO3SeriesNavigationStack.body", "View.body")
 
 
 def tree(stacks, names):
@@ -224,7 +225,12 @@ def tree(stacks, names):
     for name in names:
         binary, called = name.split("`", 1)
         owner = next(index for index, (_, _, match) in enumerate(OWNERS) if match.search(binary))
-        parts.append((owner, plain(called) if owner == 0 else OWNERS[owner][1]))
+        title = plain(called) if owner == 0 else OWNERS[owner][1]
+        if "NSKeyValueObserverRegistration" in called:
+            title = "Settings observers"  # what each @AppStorage in a row adds and removes
+        if owner == 0 and re.search(r"\bSpeed(Tour|FrameClock|Monitor|Network)\b", called):
+            title = "The speed test itself"
+        parts.append((owner, title))
     root = [0.0, {}]
     for key, ms in stacks:
         root[0] += ms
@@ -239,8 +245,10 @@ def tree(stacks, names):
             node[0] += ms
             last = part
         if last is None:  # none of the app's own code on the stack: the most telling framework names it
-            owner = min((parts[index][0] or 9 for index in key), default=4)
-            node = node[1].setdefault((min(owner, 4), OWNERS[min(owner, 4)][1]), [0.0, {}])
+            found = [parts[index] for index in key if parts[index][0] != 0]
+            part = next((part for part in found if part[1] == "Settings observers"), None) \
+                or min(found, default=(4, OWNERS[4][1]))
+            node = node[1].setdefault(part, [0.0, {}])
             node[0] += ms
     least = root[0] * 0.002
 
