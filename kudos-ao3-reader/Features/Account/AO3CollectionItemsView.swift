@@ -25,6 +25,8 @@ struct AO3CollectionItemsView: View {
     /// Nil opens every collection's items for the signed-in user.
     let slug: String?
     let title: String
+    /// Stands in for AO3 in tests. Nil reads the page.
+    var fetchItems: ((AO3CollectionItemTab, Int) async throws -> AO3CollectionItemsPage)?
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(ThemeManager.self) private var theme
@@ -40,7 +42,11 @@ struct AO3CollectionItemsView: View {
     @State private var currentPage = 1
     @State private var totalPages = 1
     @State private var staging = AO3CollectionItemStaging()
-    @State private var phase: Phase = .idle
+    /// The phase and the skeleton. Which answer may land is `loadGeneration`'s to say.
+    @State private var board = ChallengeBoardLoad("Collection items", style: .list)
+    @State private var isSubmitting = false
+    /// What "Try Again" asks for: the page that failed, not the one still on screen.
+    @State private var lastRequestedPage = 1
     @State private var loadGeneration = 0
     /// Generation whose rows and drafts are stored. Nil until the load task
     /// binds one. A tab change keeps this value; a new session does not.
@@ -49,8 +55,6 @@ struct AO3CollectionItemsView: View {
     /// next signed-in run cannot treat another account's tab as settled.
     @State private var loadedTab: AO3CollectionItemTab?
     @State private var submitError: String?
-
-    private enum Phase: Equatable { case idle, loading, loaded, submitting, failed(String) }
 
     /// AO3's own default differs by which page this is. A single collection's
     /// items page defaults to "awaiting the collection" (`unreviewed`); the
@@ -118,11 +122,10 @@ struct AO3CollectionItemsView: View {
     private var pendingCount: Int { submittableDrafts.count }
 
     private var itemsPhase: AO3CollectionSessionReload.ItemsPhase {
-        switch phase {
+        switch board.phase {
         case .idle: .idle
         case .loading: .loading
-        case .loaded, .submitting: .settled
-        case .failed: .settled
+        case .loaded, .failed: .settled
         }
     }
 
@@ -143,33 +146,25 @@ struct AO3CollectionItemsView: View {
                     errorCard(AO3CollectionSessionReload.signedOutItemsMessage)
                         .pageBodyRow(top: 14, gutter: SubjectMetrics.accountGutter)
                 }
-            } else if !sessionOwnsScreen {
-                Section { loadingRow.pageBodyRow(top: 20, gutter: SubjectMetrics.accountGutter) }
             } else {
-                switch phase {
-                case .idle, .loading where displayedItems.isEmpty:
-                    Section { loadingRow.pageBodyRow(top: 20, gutter: SubjectMetrics.accountGutter) }
-                case let .failed(message) where displayedItems.isEmpty:
-                    Section {
-                        failureCard(message).pageBodyRow(top: 14, gutter: SubjectMetrics.accountGutter)
-                    }
-                case let .failed(message):
-                    Section {
-                        errorCard(message).pageBodyRow(top: 14, gutter: SubjectMetrics.accountGutter)
-                    }
-                    itemSections
-                default:
-                    itemSections
-                }
-
-                if showPagination {
-                    Section {
-                        paginationBar.pageBodyRow(top: 14, gutter: SubjectMetrics.accountGutter)
-                    }
-                }
+                ChallengeBoardLoadSections(
+                    load: board,
+                    ownsRows: sessionOwnsScreen,
+                    retry: { await load(page: lastRequestedPage, replacing: false) },
+                    content: {
+                        itemSections
+                        if showPagination {
+                            Section {
+                                paginationBar.pageBodyRow(top: 14, gutter: SubjectMetrics.accountGutter)
+                            }
+                        }
+                    },
+                    failure: { failureCard($0) }
+                )
             }
         }
         .cardList()
+        .challengeBoardLoading(board)
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(
             title: ChallengesBoardCopy.collectionItemsTitle(slug: slug),
@@ -194,7 +189,7 @@ struct AO3CollectionItemsView: View {
                 Button("Submit") {
                     Task { await submit() }
                 }
-                .disabled(pendingCount == 0 || phase == .submitting)
+                .disabled(pendingCount == 0 || isSubmitting)
                 .accessibilityLabel(
                     pendingCount == 0
                         ? "Submit staged changes"
@@ -207,7 +202,7 @@ struct AO3CollectionItemsView: View {
                 }
             }
         }
-        .task(id: AO3CollectionItemsLoadID(
+        .task(id: AO3CollectionItemsLoadID.forTask(
             sessionGeneration: auth.sessionGeneration,
             isLoggedIn: auth.isLoggedIn,
             tab: tab
@@ -225,6 +220,10 @@ struct AO3CollectionItemsView: View {
             if decision.clearAccountState {
                 clearLoadedAccount()
                 loadedSessionGeneration = auth.sessionGeneration
+            }
+            if !auth.isLoggedIn {
+                // The signed-out card is on screen: nothing is on its way.
+                board.phase = .failed(AO3CollectionSessionReload.signedOutItemsMessage)
             }
             if decision.loadPageOne {
                 loadedTab = tab
@@ -324,7 +323,7 @@ struct AO3CollectionItemsView: View {
         SearchPaginationBar(
             currentPage: currentPage,
             totalPages: totalPages,
-            isLoading: phase == .loading,
+            isLoading: board.phase == .loading,
             palette: palette
         ) { page in
             Task { await load(page: page, replacing: false) }
@@ -341,7 +340,9 @@ struct AO3CollectionItemsView: View {
     private var itemSections: some View {
         if displayedItems.isEmpty {
             Section {
-                emptyCard.pageBodyRow(top: 14, gutter: SubjectMetrics.accountGutter)
+                emptyCard
+                    .loadingArrivalFocus(board.handoff)
+                    .pageBodyRow(top: 14, gutter: SubjectMetrics.accountGutter)
             }
         } else {
             Section {
@@ -350,6 +351,7 @@ struct AO3CollectionItemsView: View {
                     count: totalPages == 1 ? displayedItems.count : nil,
                     countText: totalPages > 1 ? "\(displayedItems.count) on this page" : nil
                 )
+                .loadingArrivalFocus(board.handoff)
                 .pageBodyRow(top: 16, gutter: SubjectMetrics.accountGutter)
 
                 ForEach(Array(displayedItems.enumerated()), id: \.element.id) { index, item in
@@ -377,14 +379,6 @@ struct AO3CollectionItemsView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .subjectPanel()
-    }
-
-    private var loadingRow: some View {
-        HStack {
-            Spacer()
-            ProgressView().accentFill()
-            Spacer()
-        }
     }
 
     /// The challenge screens' failure card: the page keeps its chrome and offers
@@ -434,8 +428,9 @@ struct AO3CollectionItemsView: View {
         totalPages = cleared.totalPages
         staging = cleared.staging
         submitError = cleared.submitError
+        isSubmitting = false
         loadedTab = nil
-        phase = .idle
+        board.forget()
     }
 
     /// `replacing` clears the rows first. A tab change must not keep the previous
@@ -444,7 +439,7 @@ struct AO3CollectionItemsView: View {
     /// page is not submitted (`pendingDrafts` drops it) and is not discarded.
     private func load(page requestedPage: Int, replacing: Bool) async {
         guard auth.isLoggedIn else {
-            phase = .failed(AO3CollectionSessionReload.signedOutItemsMessage)
+            board.phase = .failed(AO3CollectionSessionReload.signedOutItemsMessage)
             return
         }
         let expectedSessionGeneration = auth.sessionGeneration
@@ -460,29 +455,15 @@ struct AO3CollectionItemsView: View {
         if replacing {
             items = []
             totalPages = 1
+            // Another tab's rows are not this one's to keep: the skeleton again.
+            board.forget()
         }
         currentPage = requestedPage
-        phase = .loading
+        lastRequestedPage = requestedPage
+        board.phase = .loading
         do {
-            let fetched: AO3CollectionItemsPage
-            if let slug {
-                let request = try auth.authenticatedRequest(
-                    for: AO3CollectionURL.items(slug: slug, tab: tab, page: requestedPage)
-                )
-                fetched = try await AO3Client.shared.collectionItems(
-                    slug: slug, tab: tab, page: requestedPage, request: request
-                )
-            } else if let username = auth.username,
-                      let url = AO3CollectionURL.userItems(
-                        username: username, tab: tab, page: requestedPage
-                      ) {
-                let request = try auth.authenticatedRequest(for: url)
-                fetched = try await AO3Client.shared.userCollectionItems(
-                    username: username, tab: tab, page: requestedPage, request: request
-                )
-            } else {
-                phase = .failed(AO3CollectionSessionReload.signedOutItemsMessage)
-                return
+            let fetched = try await board.pacingWait.scoped {
+                try await fetchPage(requestedPage, of: requestedTab)
             }
             guard AO3CollectionSessionReload.shouldApplyLoad(
                 capturedLoadGeneration: generation,
@@ -493,13 +474,14 @@ struct AO3CollectionItemsView: View {
             items = fetched.items
             currentPage = fetched.currentPage
             totalPages = max(fetched.totalPages, 1)
-            phase = .loaded
+            board.phase = .loaded
         } catch AO3Error.authenticationRequired {
             guard generation == loadGeneration else { return }
             guard await auth.sessionDidExpire(expectedGeneration: expectedSessionGeneration) else { return }
             items = []
             currentPage = displayedPage
-            phase = .failed(AO3CollectionSessionReload.signedOutItemsMessage)
+            board.forget()
+            board.phase = .failed(AO3CollectionSessionReload.signedOutItemsMessage)
         } catch is CancellationError {
         } catch let urlError as URLError where urlError.code == .cancelled {
         } catch let error as AO3Error {
@@ -510,7 +492,7 @@ struct AO3CollectionItemsView: View {
                 sessionGeneration: auth.sessionGeneration
             ) else { return }
             currentPage = displayedPage
-            phase = .failed(error.errorDescription ?? "Something went wrong.")
+            board.phase = .failed(error.errorDescription ?? "Something went wrong.")
         } catch {
             guard AO3CollectionSessionReload.shouldApplyLoad(
                 capturedLoadGeneration: generation,
@@ -519,8 +501,26 @@ struct AO3CollectionItemsView: View {
                 sessionGeneration: auth.sessionGeneration
             ) else { return }
             currentPage = displayedPage
-            phase = .failed(UserFacingError.message(for: error))
+            board.phase = .failed(UserFacingError.message(for: error))
         }
+    }
+
+    /// One read of AO3 for this tab and page.
+    private func fetchPage(_ page: Int, of tab: AO3CollectionItemTab) async throws -> AO3CollectionItemsPage {
+        if let fetchItems { return try await fetchItems(tab, page) }
+        if let slug {
+            let request = try auth.authenticatedRequest(
+                for: AO3CollectionURL.items(slug: slug, tab: tab, page: page)
+            )
+            return try await AO3Client.shared.collectionItems(slug: slug, tab: tab, page: page, request: request)
+        }
+        guard let username = auth.username,
+              let url = AO3CollectionURL.userItems(username: username, tab: tab, page: page)
+        else { throw AO3Error.network(AO3CollectionSessionReload.signedOutItemsMessage) }
+        let request = try auth.authenticatedRequest(for: url)
+        return try await AO3Client.shared.userCollectionItems(
+            username: username, tab: tab, page: page, request: request
+        )
     }
 
     /// Sends everything staged in one POST, then reloads.
@@ -539,7 +539,7 @@ struct AO3CollectionItemsView: View {
         ) else { return }
         let drafts = submittableDrafts
         guard !drafts.isEmpty else { return }
-        phase = .submitting
+        isSubmitting = true
         submitError = nil
         do {
             if let slug {
@@ -551,15 +551,16 @@ struct AO3CollectionItemsView: View {
             }
             guard submitStillOwnsScreen(generation) else { return }
             staging.clear(itemIDs: drafts.map(\.itemID))
+            isSubmitting = false
             await load(page: currentPage, replacing: false)
         } catch let error as AO3CollectionWriteError {
             guard submitStillOwnsScreen(generation) else { return }
             submitError = error.errorDescription ?? "Those changes could not be sent."
-            phase = .loaded
+            isSubmitting = false
         } catch {
             guard submitStillOwnsScreen(generation) else { return }
             submitError = UserFacingError.message(for: error)
-            phase = .loaded
+            isSubmitting = false
         }
     }
 

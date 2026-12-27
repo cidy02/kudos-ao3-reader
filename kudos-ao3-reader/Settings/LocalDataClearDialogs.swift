@@ -1,15 +1,19 @@
 import SwiftData
 import SwiftUI
 
-/// The four confirmations behind Privacy and local data's clear actions, shared by
+/// Which clear a `LocalDataClearDialogs` asks about.
+enum LocalDataClearQuestion {
+    case history, downloads, positions, browseCache
+}
+
+/// The confirmations behind Privacy and local data's clear actions, shared by
 /// that page and the Privacy settings page (board 51) so a clear asks the same
-/// question, with the same words, wherever it is started from.
+/// question, with the same words, wherever it is started from. Goes on the button
+/// that asks, because the question opens from the view it is on.
 struct LocalDataClearDialogs: ViewModifier {
+    let question: LocalDataClearQuestion
     let works: [SavedWork]
-    @Binding var confirmHistory: Bool
-    @Binding var confirmDownloads: Bool
-    @Binding var confirmPositions: Bool
-    @Binding var confirmBrowseCache: Bool
+    @Binding var isPresented: Bool
     @Binding var browseCacheCleared: Bool
     /// The cache size as the host prints it ("118 MB", or an em dash before the scan).
     let cacheLabel: String
@@ -35,11 +39,13 @@ struct LocalDataClearDialogs: ViewModifier {
         "\(count) \(noun)\(count == 1 ? "" : "s")"
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
-            .confirmationDialog(
+        switch question {
+        case .history:
+            content.confirmationDialog(
                 "Clear Reading History?",
-                isPresented: $confirmHistory,
+                isPresented: $isPresented,
                 titleVisibility: .visible
             ) {
                 Button("Clear \(countLabel(freedHistory.count, "Work"))", role: .destructive) {
@@ -53,9 +59,10 @@ struct LocalDataClearDialogs: ViewModifier {
                     + "\(PreservedWorkService.recoveryWindowText). Your saved and downloaded works "
                     + "stay where they are, and you can download these works from AO3 again.")
             }
-            .confirmationDialog(
+        case .downloads:
+            content.confirmationDialog(
                 "Free Up Space?",
-                isPresented: $confirmDownloads,
+                isPresented: $isPresented,
                 titleVisibility: .visible
             ) {
                 Button("Free \(countLabel(freeable.count, "File"))", role: .destructive) {
@@ -67,9 +74,10 @@ struct LocalDataClearDialogs: ViewModifier {
                 Text("Removes the copies of works you've finished reading and didn't download, "
                     + "favourite or queue. Kudos gets them again from AO3 if you open them.")
             }
-            .confirmationDialog(
+        case .positions:
+            content.confirmationDialog(
                 "Clear Reading Positions?",
-                isPresented: $confirmPositions,
+                isPresented: $isPresented,
                 titleVisibility: .visible
             ) {
                 Button("Clear \(countLabel(positioned.count, "Position"))", role: .destructive) {
@@ -80,9 +88,10 @@ struct LocalDataClearDialogs: ViewModifier {
                 Text("Clears your place in every work. Your works and their order in Continue Reading "
                     + "stay the same.")
             }
-            .confirmationDialog(
+        case .browseCache:
+            content.confirmationDialog(
                 "Clear Browse Cache?",
-                isPresented: $confirmBrowseCache,
+                isPresented: $isPresented,
                 titleVisibility: .visible
             ) {
                 Button("Clear \(cacheLabel)", role: .destructive) {
@@ -95,5 +104,6 @@ struct LocalDataClearDialogs: ViewModifier {
                 Text("Removes saved fandom and category lists. Your reading, saved works, and "
                     + "downloads stay untouched; Browse rebuilds the lists next time you open it.")
             }
+        }
     }
 }

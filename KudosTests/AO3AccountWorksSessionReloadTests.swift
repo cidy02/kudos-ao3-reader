@@ -25,6 +25,17 @@ struct AO3AccountWorksSessionReloadTests {
         }
     }
 
+    @Test func aSignedOutTaskIDIgnoresTheGenerationBumps() {
+        let signingIn = AO3AccountWorksLoadID.forTask(sessionGeneration: 4, isLoggedIn: false)
+        // login() bumps, then accept() bumps again, both before the flag flips.
+        #expect(signingIn == AO3AccountWorksLoadID.forTask(sessionGeneration: 6, isLoggedIn: false))
+        // finishAccepting sets signed-in and does not bump again.
+        let signedIn = AO3AccountWorksLoadID.forTask(sessionGeneration: 6, isLoggedIn: true)
+        #expect(signingIn != signedIn)
+        // verifySession stays signed in and bumps, so that one still reloads.
+        #expect(signedIn != AO3AccountWorksLoadID.forTask(sessionGeneration: 7, isLoggedIn: true))
+    }
+
     @Test func theLoadIDChangesForANewGenerationAndForTheSignedInFlag() {
         let signedIn = AO3AccountWorksLoadID(sessionGeneration: 4, isLoggedIn: true)
         // verifySession bumps the generation and stays signed in.

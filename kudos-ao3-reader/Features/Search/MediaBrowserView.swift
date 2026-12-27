@@ -12,6 +12,8 @@ import SwiftUI
 struct MediaBrowserView: View {
     @Environment(AppRouter.self) private var router
     var preloadedCategories: [AO3MediaCategory]?
+    /// Stands in for AO3 in tests, which then ask for no counts either. Nil reads the page.
+    var fetchCategories: (() async throws -> [AO3MediaCategory])?
     /// Every raw tag to include, and the name to title the page with. A chip
     /// is a family, so it can name several tags; everything else names one.
     var onSelectFandom: (_ names: [String], _ title: String) -> Void
@@ -57,9 +59,13 @@ struct MediaBrowserView: View {
     @ScaledMetric(relativeTo: .subheadline) private var jumpBackInTitleSize: CGFloat = 15
     @ScaledMetric(relativeTo: .footnote) private var jumpBackInDetailSize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var openWebsiteSize: CGFloat = 13.5
-    /// Set once `cardsReady` has waited as long as it is willing to for counts
+    /// Set once the cards have waited as long as they will for counts
     /// (a warm cache beats it; a cold one does not) — see `load`.
     @State private var countsSettled = false
+    /// This screen's "Waiting on AO3…" token for the category fetch.
+    @State private var pacingWait = AO3PacingWaitToken()
+    /// Set when a refresh fails and the categories already on screen stay there.
+    @State private var refreshFailure: String?
     /// Preserves the visible Browse section/category when switching between split and non-split layouts.
     @State private var scrollAnchors = DuoScrollAnchorStore()
     @Namespace private var browseScrollSpace
@@ -73,37 +79,40 @@ struct MediaBrowserView: View {
 
     private enum Phase: Equatable { case loading, loaded, failed(message: String, systemImage: String) }
 
-    /// Whether the cards can be drawn complete — every category's counts are in,
-    /// or `load`'s grace period has expired and we show what we have (names plus
-    /// a count placeholder) rather than keep the reader on a skeleton.
-    private var cardsReady: Bool {
-        guard !categories.isEmpty else { return false }
-        return countsSettled
-            || categories.allSatisfy { statsByCategory[$0.id]?.fandomCount != nil }
+    /// Skeleton until the cards can be drawn complete, then the grid. A fast
+    /// cache never shows the skeleton. `LoadingHandoff` owns the fade.
+    private var browsePhase: LoadingHandoffPhase {
+        BrowseCategoryLoading.phase(
+            failed: loadFailed,
+            categoryCount: categories.count,
+            countsSettled: countsSettled,
+            everyCountKnown: everyCountKnown
+        )
+    }
+
+    private var loadFailed: Bool {
+        if case .failed = phase { return true }
+        return false
+    }
+
+    private var everyCountKnown: Bool {
+        !categories.isEmpty && categories.allSatisfy { statsByCategory[$0.id]?.fandomCount != nil }
     }
 
     var body: some View {
-        Group {
-            switch phase {
-            case .loading:
-                CategoryCardSkeletonList()
-            case let .failed(message, systemImage):
-                #if os(iOS)
-                // Jump Back In is local: an AO3 failure must not take it away
-                // with the categories (LOOP-v3, offline Browse).
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        jumpBackInSection()
-                        loadFailure(message, systemImage: systemImage).padding(.top, 24)
-                    }
-                }
-                #else
-                loadFailure(message, systemImage: systemImage)
-                #endif
-            case .loaded:
-                if cardsReady { categoryList } else { CategoryCardSkeletonList() }
-            }
-        }
+        // `.list` so the skeleton keeps its own scroll. `.page` would wrap
+        // `CategoryCardSkeletonList` in a second one and pad it twice.
+        LoadingHandoff(
+            phase: browsePhase,
+            sectionName: "categories",
+            layout: .list,
+            waitingOnAO3: pacingWait.isWaiting,
+            refreshWaiting: { pacingWait.refresh() },
+            skeleton: { CategoryCardSkeletonList() },
+            content: { categoryList },
+            failure: { browseFailure },
+            empty: { browseEmpty }
+        )
         .appScreenSurface(.content)
         #if os(iOS)
         .toolbar {
@@ -123,6 +132,49 @@ struct MediaBrowserView: View {
         .task(id: statsToken) { await recomputeStats() }
     }
 
+    @ViewBuilder
+    private var browseFailure: some View {
+        if case let .failed(message, systemImage) = phase {
+            #if os(iOS)
+            // Jump Back In is local: an AO3 failure must not take it away
+            // with the categories (LOOP-v3, offline Browse).
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    jumpBackInSection()
+                    loadFailure(message, systemImage: systemImage).padding(.top, 24)
+                }
+            }
+            #else
+            loadFailure(message, systemImage: systemImage)
+            #endif
+        }
+    }
+
+    /// A settled read that listed nothing. The live parser throws instead, so
+    /// this is the preloaded-empty path. Jump Back In stays: it is local.
+    @ViewBuilder
+    private var browseEmpty: some View {
+        #if os(iOS)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                jumpBackInSection()
+                ContentUnavailableView {
+                    Label("No categories", systemImage: "square.grid.2x2")
+                } description: {
+                    Text("AO3 didn't list any categories.")
+                }
+                .padding(.top, 24)
+            }
+        }
+        #else
+        ContentUnavailableView {
+            Label("No categories", systemImage: "square.grid.2x2")
+        } description: {
+            Text("AO3 didn't list any categories.")
+        }
+        #endif
+    }
+
     private func loadFailure(_ message: String, systemImage: String) -> some View {
         ContentUnavailableView {
             Label("Couldn't load fandoms", systemImage: systemImage)
@@ -130,6 +182,16 @@ struct MediaBrowserView: View {
             Text(message)
         } actions: {
             Button("Try Again") { Task { await load() } }
+        }
+    }
+
+    /// Above the grid when a refresh failed and the cards stayed.
+    @ViewBuilder
+    private var categoryRefreshNotice: some View {
+        if let message = BrowseCategoryLoading.keptRefreshFailure(
+            message: refreshFailure, showingCategories: browsePhase == .loaded
+        ) {
+            RefreshFailedNotice(message: message) { Task { await refresh() } }
         }
     }
 
@@ -187,6 +249,12 @@ struct MediaBrowserView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let message = BrowseCategoryLoading.keptRefreshFailure(
+                        message: refreshFailure, showingCategories: browsePhase == .loaded
+                    ) {
+                        RefreshFailedNotice(message: message) { Task { await refresh() } }
+                            .padding(.horizontal, 16)
+                    }
                     if let ordered, let viewportWidth {
                         DashboardRegionRow(panes: [ordered.leading], width: viewportWidth) {
                             jumpBackInSection(foldPaneWidth: ordered.leading.width)
@@ -458,6 +526,13 @@ struct MediaBrowserView: View {
     #if os(macOS)
     private var categoryListMac: some View {
         List {
+            if BrowseCategoryLoading.keptRefreshFailure(
+                message: refreshFailure, showingCategories: browsePhase == .loaded
+            ) != nil {
+                Section {
+                    categoryRefreshNotice
+                }
+            }
             if !jumpBackInEntries.isEmpty {
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -953,11 +1028,12 @@ struct MediaBrowserView: View {
         }
         phase = .loading
         countsSettled = false
+        refreshFailure = nil
         do {
-            categories = try await AO3Client.shared.mediaCategories()
+            categories = try await readCategories()
             phase = .loaded
             // The names land a whole round of requests before the counts do, so
-            // `cardsReady` holds the skeleton until the counts arrive and the
+            // `browsePhase` holds the skeleton until the counts arrive and the
             // cards can be drawn complete rather than filling in under the
             // reader. That wait has to be bounded, hence the grace below:
             // FandomCatalog serves a warm disk cache almost immediately (and
@@ -977,6 +1053,7 @@ struct MediaBrowserView: View {
             }
             // Fill in per-category fandom counts/lists in the background; the cards
             // update as each lands.
+            guard fetchCategories == nil else { return }
             await catalog.loadMissing(for: categories)
         } catch {
             phase = .failed(
@@ -986,11 +1063,21 @@ struct MediaBrowserView: View {
         }
     }
 
+    /// One read of AO3's categories, as this screen's own wait.
+    private func readCategories() async throws -> [AO3MediaCategory] {
+        try await pacingWait.scoped {
+            if let fetchCategories { return try await fetchCategories() }
+            return try await AO3Client.shared.mediaCategories()
+        }
+    }
+
     private func refresh() async {
         do {
-            let loaded = try await AO3Client.shared.mediaCategories()
+            let loaded = try await readCategories()
             categories = loaded
             phase = .loaded
+            refreshFailure = nil
+            guard fetchCategories == nil else { return }
             // Refresh only category rows currently visible in this list. The catalog
             // keeps existing counts if an individual category request fails.
             let visible = loaded.filter { visibleCategoryIDs.contains($0.id) }
@@ -1002,6 +1089,8 @@ struct MediaBrowserView: View {
                     systemImage: UserFacingError.systemImage(for: error)
                 )
             } else {
+                // The cards stay. The notice is what says the refresh failed.
+                refreshFailure = UserFacingError.message(for: error)
                 Log.network.notice("Browse refresh failed: \(error.localizedDescription, privacy: .public)")
             }
         }

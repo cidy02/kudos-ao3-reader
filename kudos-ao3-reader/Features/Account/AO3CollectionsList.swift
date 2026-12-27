@@ -133,7 +133,7 @@ struct AO3CollectionsList: View {
         .navigationDestination(item: $yourItems) { destination in
             AO3CollectionItemsView(slug: destination.slug, title: destination.title)
         }
-        .task(id: AO3AccountWorksLoadID(
+        .task(id: AO3AccountWorksLoadID.forTask(
             sessionGeneration: auth.sessionGeneration,
             isLoggedIn: auth.isLoggedIn
         )) {
@@ -152,7 +152,7 @@ struct AO3CollectionsList: View {
             }
         }
         .task(id: WholeIndexLoadID(
-            sessionGeneration: auth.sessionGeneration,
+            sessionGeneration: auth.isLoggedIn ? auth.sessionGeneration : 0,
             isLoggedIn: auth.isLoggedIn,
             needsWholeIndex: filters.needsWholeIndex,
             listIsSettled: phase == .loaded,

@@ -13,6 +13,17 @@ struct ChallengeSettingsView: View {
     var viewerIsOwner: Bool
     /// Kind already read from the collection page. Nil keeps the gift-then-meme probe.
     var challengeKind: AO3ChallengeKind?
+    /// Stands in for AO3 in a test. Nil asks the signed-in account.
+    var fetchAnswer: (() async throws -> LoadAnswer)?
+
+    /// What one load reads, held together until the load may store it.
+    struct LoadAnswer {
+        var form: AO3ChallengeSettingsForm
+        var tagSetLinks: [AO3CollectionTagSetLink] = []
+        var signUpTotal: Int?
+        var matchedCount: Int?
+        var unmatchedCount: Int?
+    }
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(ThemeManager.self) private var theme
@@ -29,18 +40,15 @@ struct ChallengeSettingsView: View {
     @State private var signUpTotal: Int?
     @State private var matchedCount: Int?
     @State private var unmatchedCount: Int?
-    @State private var phase: Phase = .idle
+    @State private var board = ChallengeBoardLoad("Challenge", style: .form)
     @State private var showingCollectionSettings = false
     #if DEBUG
     @State private var debugPresented: DebugPresented?
     #endif
 
-    private enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
-    }
+    /// This pass's hub. False for another generation, including the pass that
+    /// sees the sign-out, before the load task has cleared it.
+    private var showsLoadedRows: Bool { board.ownsRows(for: auth) }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
     private var selfGuttered: CGFloat { 0 }
@@ -68,20 +76,16 @@ struct ChallengeSettingsView: View {
                 hubHeader.pageBodyRow(top: 12, gutter: gutter)
             }
 
-            switch phase {
-            case .loading:
-                Section {
-                    loadingRow.pageBodyRow(top: 20, gutter: gutter)
-                }
-            case let .failed(message):
-                Section {
-                    failureCard(message).pageBodyRow(top: 14, gutter: gutter)
-                }
-            case .idle, .loaded:
+            ChallengeBoardLoadSections(
+                load: board, gutter: gutter, ownsRows: showsLoadedRows,
+                signedOutMessage: auth.isLoggedIn ? nil : ChallengeBoardSessionStep.needsSignIn,
+                retry: loadSettings
+            ) {
                 contentSections
-            }
+            } failure: { failureCard($0) }
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: "", palette: palette, role: .grouped)
@@ -118,7 +122,9 @@ struct ChallengeSettingsView: View {
         .navigationDestination(isPresented: $showingCollectionSettings) {
             AO3CollectionFormView(slug: collectionSlug)
         }
-        .task { await loadSettingsIfNeeded() }
+        .task(id: AO3AccountWorksLoadID.forTask(
+            sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
+        )) { await loadSettingsForSession() }
         #if DEBUG
         .task {
             guard DebugLaunchRoute.wantsPush("chsettingsedit") || DebugLaunchRoute.wantsPush("tagset") else { return }
@@ -150,11 +156,14 @@ struct ChallengeSettingsView: View {
     // MARK: - Header (`Challenge.dc.html`)
 
     private var hubHeader: some View {
+        let visibleSettings = showsLoadedRows
+            ? settings
+            : AO3ChallengeSettings(collectionSlug: collectionSlug, kind: challengeKind ?? .giftExchange)
         let subtitle = ChallengesBoardCopy.challengeHubSubtitle(
-            signupOpen: settings.signupOpen,
-            closeDateText: settings.signupsCloseAt.dateText,
-            signUpTotal: isPromptMeme ? nil : signUpTotal,
-            isLoaded: phase == .loaded
+            signupOpen: visibleSettings.signupOpen,
+            closeDateText: visibleSettings.signupsCloseAt.dateText,
+            signUpTotal: showsLoadedRows && !isPromptMeme ? signUpTotal : nil,
+            isLoaded: showsLoadedRows && board.hasContent
         )
         return VStack(alignment: .leading, spacing: 4) {
             Text(ChallengesBoardCopy.challengeKindName(settings.kind))
@@ -227,7 +236,9 @@ struct ChallengeSettingsView: View {
                     id: "signups",
                     systemImage: "person",
                     title: "Sign-ups",
-                    detail: phase == .loaded ? (signUpTotal.map { $0.formatted() } ?? "Couldn't load") : nil
+                    detail: showsLoadedRows && board.hasContent
+                        ? (signUpTotal.map { $0.formatted() } ?? "Couldn't load")
+                        : nil
                 ) {
                     ChallengeSignUpsView(
                         collectionSlug: collectionSlug,
@@ -241,7 +252,7 @@ struct ChallengeSettingsView: View {
                     id: "assignments",
                     systemImage: "envelope",
                     title: "Assignments",
-                    detail: phase == .loaded ? assignmentsSummaryText : nil
+                    detail: showsLoadedRows && board.hasContent ? assignmentsSummaryText : nil
                 ) {
                     assignmentsView
                 }
@@ -316,6 +327,7 @@ struct ChallengeSettingsView: View {
                 .subjectRowNavigation(accessibilityLabel: a11y) {
                     entry.destination()
                 }
+                .loadingArrivalFocus(board.handoff, isFirst: index == 0)
                 .panelSegment(index, of: entries.count, gutter: gutter)
             }
         }
@@ -529,10 +541,6 @@ struct ChallengeSettingsView: View {
 // MARK: - State Cards and loading
 
 private extension ChallengeSettingsView {
-    private var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .form)
-    }
-
     private func failureCard(_ message: String) -> some View {
         VStack(spacing: 8) {
             Text("Couldn't load challenge settings")
@@ -569,51 +577,68 @@ private extension ChallengeSettingsView {
         #endif
     }
 
-    private func loadSettingsIfNeeded() async {
-        guard phase == .idle else { return }
-        await loadSettings()
+    /// A reappearance of the same generation does not refetch. Signed out drops
+    /// the previous account's settings before the failure card.
+    private func loadSettingsForSession() async {
+        await board.followSession(of: auth, drop: dropLoadedSettings, load: loadSettings)
+    }
+
+    private func dropLoadedSettings() {
+        settingsForm = nil
+        tagSetLinks = []
+        signUpTotal = nil
+        matchedCount = nil
+        unmatchedCount = nil
     }
 
     private func loadSettings() async {
-        phase = .loading
-        do {
-            let request = try auth.authenticatedRequest(
-                for: AO3ChallengeURL.giftExchangeEdit(slug: collectionSlug)
-            )
-            let form = try await AO3Client.shared.challengeSettings(
-                slug: collectionSlug, request: request, kind: challengeKind
-            )
-            settingsForm = form
-
-            // Best-effort: a collection with no tag set is the common case, and a
-            // failed profile fetch must not take the whole screen down with it.
-            let profileRequest = try? auth.authenticatedRequest(
-                for: AO3CollectionURL.profile(slug: collectionSlug)
-            )
-            tagSetLinks = (try? await AO3Client.shared.collectionTagSets(
-                slug: collectionSlug, request: profileRequest
-            )) ?? []
-
-            // A prompt meme has no sign-up rows or assignments to count.
-            guard form.settings.kind == .giftExchange else {
-                phase = .loaded
-                return
-            }
-
-            signUpTotal = try? await loadSignUpTotal()
-
-            // The same lists as 1cb, every page. Matched = Complete + Open;
-            // unmatched = defaulted and uncovered; a covered default reappears in
-            // Open with a pinch hitter, so defaults + covered counts each once.
-            let sent = try? await assignmentRows(AO3ChallengeAssignmentList.sent)
-            let defaults = try? await assignmentRows([.defaults])
-            matchedCount = sent?.count
-            unmatchedCount = defaults?.count
-
-            phase = .loaded
-        } catch {
-            phase = .failed(UserFacingError.message(for: error))
+        await board.load(for: auth) { turn in
+            if let fetchAnswer { return try await fetchAnswer() }
+            return try await fetchSettings(turn)
+        } store: { answer in
+            settingsForm = answer.form
+            tagSetLinks = answer.tagSetLinks
+            signUpTotal = answer.signUpTotal
+            matchedCount = answer.matchedCount
+            unmatchedCount = answer.unmatchedCount
         }
+    }
+
+    private func fetchSettings(_ turn: ChallengeBoardTurn) async throws -> LoadAnswer {
+        let request = try auth.authenticatedRequest(
+            for: AO3ChallengeURL.giftExchangeEdit(slug: collectionSlug)
+        )
+        let form = try await AO3Client.shared.challengeSettings(
+            slug: collectionSlug, request: request, kind: challengeKind
+        )
+        try turn.check()
+        var answer = LoadAnswer(form: form)
+
+        // Best-effort: a collection with no tag set is the common case, and a
+        // failed profile fetch must not take the whole screen down with it.
+        let profileRequest = try? auth.authenticatedRequest(
+            for: AO3CollectionURL.profile(slug: collectionSlug)
+        )
+        answer.tagSetLinks = (try? await AO3Client.shared.collectionTagSets(
+            slug: collectionSlug, request: profileRequest
+        )) ?? []
+
+        // A prompt meme has no sign-up rows or assignments to count.
+        guard form.settings.kind == .giftExchange else { return answer }
+
+        try turn.check()
+        answer.signUpTotal = try? await loadSignUpTotal()
+
+        // The same lists as 1cb, every page. Matched = Complete + Open;
+        // unmatched = defaulted and uncovered; a covered default reappears in
+        // Open with a pinch hitter, so defaults + covered counts each once.
+        try turn.check()
+        let sent = try? await assignmentRows(AO3ChallengeAssignmentList.sent)
+        try turn.check()
+        let defaults = try? await assignmentRows([.defaults])
+        answer.matchedCount = sent?.count
+        answer.unmatchedCount = defaults?.count
+        return answer
     }
 
     /// Every page counted, not page 1's twenty.

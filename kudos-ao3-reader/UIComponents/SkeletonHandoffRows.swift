@@ -100,6 +100,7 @@ private struct LoadingHandoffSkeletonLayer: ViewModifier {
     let sectionName: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.loadingFocusObserver) private var observer
     @AccessibilityFocusState private var focused: Bool
 
     func body(content: Content) -> some View {
@@ -120,6 +121,9 @@ private struct LoadingHandoffSkeletonLayer: ViewModifier {
             .accessibilityHidden(!isLead || sectionName == nil || stage != .skeleton)
             .onChange(of: focused) { _, isFocused in
                 if isLead, sectionName != nil { handoff.noteLoadingFocus(isFocused, phase: phase) }
+            }
+            .onAppear {
+                if observer != nil, isLead, sectionName != nil { handoff.noteLoadingFocus(true, phase: phase) }
             }
     }
 
@@ -187,7 +191,6 @@ private struct LoadingHandoffRow<Skeleton: View>: ViewModifier {
     let skeleton: () -> Skeleton
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AccessibilityFocusState private var focused: Bool
 
     func body(content: Content) -> some View {
         let isFading = handoff.stage(for: phase) == .fading
@@ -196,7 +199,7 @@ private struct LoadingHandoffRow<Skeleton: View>: ViewModifier {
         content
             .opacity(visual?.contentOpacity ?? 1)
             .accessibilityHidden(!(visual?.contentAccessible ?? true))
-            .accessibilityFocused($focused)
+            .loadingArrivalFocus(handoff, isFirst: index == 0)
             .overlay(alignment: .top) {
                 // Not if no skeleton was up (a failure inside the show delay).
                 if isFading, handoff.skeletonDidShow, index < count {
@@ -205,13 +208,44 @@ private struct LoadingHandoffRow<Skeleton: View>: ViewModifier {
                     ))
                 }
             }
+    }
+}
+
+/// VoiceOver goes here when it was on the skeleton that this row replaces.
+private struct LoadingArrivalFocus: ViewModifier {
+    let handoff: LoadingHandoffModel
+    let isFirst: Bool
+
+    @Environment(\.loadingFocusObserver) private var observer
+    @AccessibilityFocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityFocused($focused)
             .onChange(of: handoff.contentFocused) { _, wantsFocus in
-                if index == 0 { focused = wantsFocus }
+                if isFirst { focused = wantsFocus }
+            }
+            .background {
+                if isFirst, let observer, handoff.contentFocused {
+                    Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { observer($0) }
+                }
             }
     }
 }
 
+extension EnvironmentValues {
+    /// Set by a test, where VoiceOver is off: a skeleton then counts as having the focus,
+    /// and this hears the frame of the row it was sent to.
+    @Entry var loadingFocusObserver: ((CGRect) -> Void)?
+}
+
 extension View {
+    /// Marks the first real row, for a screen whose rows do not go through `handoffRow`.
+    /// Inside the list-row modifiers.
+    func loadingArrivalFocus(_ handoff: LoadingHandoffModel, isFirst: Bool = true) -> some View {
+        modifier(LoadingArrivalFocus(handoff: handoff, isFirst: isFirst))
+    }
+
     /// `cardRow(chrome: .plain)`'s metrics for a group of skeleton rows. Not `cardRow`
     /// itself: around a group that makes one list row of them all, and a blank one
     /// when the group is empty.

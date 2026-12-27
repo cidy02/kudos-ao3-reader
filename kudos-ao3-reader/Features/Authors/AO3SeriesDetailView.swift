@@ -16,6 +16,12 @@ struct AO3SeriesDetailView: View {
     var initialOrigin: ReadingQueueMembershipOrigin?
     var onPageOneLoaded: (() -> Void)?
     var onOpenAuthor: ((AO3AuthorRoute) -> Void)?
+    /// Stands in for AO3 in tests: a page's HTML. Nil reads the page.
+    var fetchPageHTML: ((Int) async throws -> String)?
+    @State private var handoff = LoadingHandoffModel()
+    @State private var pacingWait = AO3PacingWaitToken()
+    /// The works stay when reading them again fails.
+    @State private var refreshError: String?
     @State private var recordedSeriesView = false
     @State private var didConsumePreloaded = false
     @State private var didNotifyPageOneLoaded = false
@@ -97,6 +103,10 @@ struct AO3SeriesDetailView: View {
             }
         }
         .cardList()
+        .loadingHandoff(
+            handoff, phase: worksPhase, sectionName: "Works", waitingOnAO3: pacingWait.isWaiting,
+            refreshWaiting: { pacingWait.refresh() }
+        )
         .subjectWash(seriesPalette)
         .navigationTitle("Series")
         #if os(iOS)
@@ -187,6 +197,7 @@ struct AO3SeriesDetailView: View {
                 totalPages = 1
                 phase = .idle
                 loadMoreError = nil
+                refreshError = nil
                 isShowingStaleCache = false
                 await load(page: 1, replace: true)
             }
@@ -426,44 +437,67 @@ struct AO3SeriesDetailView: View {
         theme.appTheme.subjectPalette(hue: CoverArt.hue(for: shownSeries.title))
     }
 
+    /// Works on screen stay through a reload. Idle is the load about to start.
+    private var worksPhase: LoadingHandoffPhase {
+        guard works.isEmpty else { return .loaded }
+        switch phase {
+        case .idle, .loading: return .loading
+        case .loaded: return .empty
+        case .failed: return .failed
+        }
+    }
+
+    /// AO3 already said how many works there are; a long series fills the screen.
+    private var worksSkeletonCount: Int {
+        let screenful = handoff.skeletonCount(key: nil, rowHeight: AccountWorksLoading.rowHeight)
+        return SkeletonRowCount.clamped(shownSeries.workCount ?? screenful, screenful: screenful)
+    }
+
+    private func landing(_ row: some View, index: Int) -> some View {
+        row.handoffRow(handoff, phase: worksPhase, index: index, count: worksSkeletonCount) {
+            AO3WorkRowSkeleton(hasWaitingSlot: true)
+        }
+    }
+
     @ViewBuilder
     private var worksContent: some View {
-        if phase == .loading, works.isEmpty {
-            AO3AuthorLoadingRows()
-        } else if case let .failed(message) = phase, works.isEmpty {
-            AO3ProfileMessageRow(
+        if case let .failed(message) = phase, works.isEmpty {
+            landing(AO3ProfileMessageRow(
                 title: "Couldn't load series",
                 systemImage: "exclamationmark.triangle",
                 message: message,
                 actionTitle: "Try Again",
                 action: { startLoad(page: 1, replace: true, bypassCache: true) }
-            )
+            ), index: 0)
             .cardRow()
         } else if phase == .loaded, works.isEmpty {
-            AO3ProfileMessageRow(
+            landing(AO3ProfileMessageRow(
                 title: "No visible works",
                 systemImage: "books.vertical",
                 message: "No works in this series are visible to you on AO3."
-            )
+            ), index: 0)
             .cardRow()
-        } else {
-            if case let .failed(message) = phase {
-                AO3AuthorInlineErrorRow(message: message)
+        } else if !works.isEmpty {
+            if let refreshError {
+                RefreshFailedNotice(message: refreshError) {
+                    startLoad(page: 1, replace: true, bypassCache: true)
+                }
+                .bareListRow(verticalPadding: 4)
             }
-            ForEach(workEntries) { entry in
+            ForEach(Array(workEntries.enumerated()), id: \.element.id) { index, entry in
                 if bulkSelection.isSelecting, let remote = entry.remote {
                     // Every entry is remote-led, so selection runs over the AO3
                     // summaries — the list the bulk bar acts on.
                     let isCovered = gate.isBlurred(remote, enabled: hideMature, mode: matureMode)
                         || gate.isHidden(remote, enabled: hideMature, mode: matureMode)
                     let partNumber = Self.partNumber(for: remote, seriesID: series.id, isCovered: isCovered)
-                    SelectableAO3WorkRow(
+                    landing(SelectableAO3WorkRow(
                         work: remote,
                         expandAll: expandAll,
                         controller: bulkSelection,
                         showsSummary: showSummaries,
                         accessibilityPosition: partNumber.map { "Part \($0)" }
-                    )
+                    ), index: index)
                         .cardRow(
                             isSelected: bulkSelection.selection.contains(remote.id),
                             leadingNumber: partNumber,
@@ -481,16 +515,18 @@ struct AO3SeriesDetailView: View {
                     // internally (MatureContent.swift) for its non-blurred, non-selecting
                     // branch — re-wrapping it stacks a second, unhidden, real-titled
                     // NavigationLink behind the blurred branch's reveal gate.
-                    SensitiveWorkRow(
+                    landing(SensitiveWorkRow(
                         work: work, expandAll: expandAll, showsSummary: showSummaries, twin: entry.remote
-                    )
+                    ), index: index)
                         .cardRow(leadingNumber: partNumber, chrome: .plain)
                         .accessibilityValue(partNumber.map { "Part \($0)" } ?? "")
                 } else if let remote = entry.remote {
                     let isCovered = gate.isBlurred(remote, enabled: hideMature, mode: matureMode)
                         || gate.isHidden(remote, enabled: hideMature, mode: matureMode)
                     let partNumber = Self.partNumber(for: remote, seriesID: series.id, isCovered: isCovered)
-                    SensitiveWorkRow(work: remote, expandAll: expandAll, showsSummary: showSummaries)
+                    landing(
+                        SensitiveWorkRow(work: remote, expandAll: expandAll, showsSummary: showSummaries), index: index
+                    )
                         .cardRow(leadingNumber: partNumber, chrome: .plain)
                         .accessibilityValue(partNumber.map { "Part \($0)" } ?? "")
                 }
@@ -503,6 +539,12 @@ struct AO3SeriesDetailView: View {
                 totalPages: totalPages,
                 loadMore: { startLoad(page: currentPage + 1, replace: false) }
             )
+        }
+        LoadingHandoffSkeletonRows(
+            handoff, phase: worksPhase, sectionName: "Works",
+            count: worksSkeletonCount, landed: max(workEntries.count, 1)
+        ) { _ in
+            AO3WorkRowSkeleton(hasWaitingSlot: true).cardRow(chrome: .plain)
         }
     }
 
@@ -558,6 +600,7 @@ struct AO3SeriesDetailView: View {
         if replace, works.isEmpty { phase = .loading }
         if !replace { isLoadingMore = true }
         loadMoreError = nil
+        if replace { refreshError = nil }
         defer { isLoadingMore = false }
         do {
             guard let url = AO3Client.seriesPageURL(series.url, page: page) else {
@@ -570,16 +613,21 @@ struct AO3SeriesDetailView: View {
                 cached = AO3AuthorProfileFetcher.Page(html: html, isStale: false)
             } else {
                 didConsumePreloaded = true
-                cached = try await AO3AuthorProfileFetcher.page(
-                    at: url,
-                    auth: auth,
-                    cacheScope: expectedCacheScope,
-                    isCurrent: {
-                        authenticationScope == expectedAuthenticationScope
-                            && auth.sessionGeneration == expectedSessionGeneration
-                    },
-                    bypassCache: bypassCache
-                )
+                cached = try await pacingWait.scoped {
+                    if let fetchPageHTML {
+                        return AO3AuthorProfileFetcher.Page(html: try await fetchPageHTML(page), isStale: false)
+                    }
+                    return try await AO3AuthorProfileFetcher.page(
+                        at: url,
+                        auth: auth,
+                        cacheScope: expectedCacheScope,
+                        isCurrent: {
+                            authenticationScope == expectedAuthenticationScope
+                                && auth.sessionGeneration == expectedSessionGeneration
+                        },
+                        bypassCache: bypassCache
+                    )
+                }
             }
             let seriesID = series.id
             let isLoggedIn = auth.isLoggedIn
@@ -644,6 +692,8 @@ struct AO3SeriesDetailView: View {
             let message = (error as? AO3Error)?.errorDescription ?? UserFacingError.message(for: error)
             if replace, works.isEmpty {
                 phase = .failed(message)
+            } else if replace {
+                refreshError = message
             } else {
                 loadMoreError = message
             }
@@ -854,6 +904,13 @@ final class AO3SeriesSubscribeModel {
     }
 }
 
+/// Signed out is one value, so the generation bumps during sign-in do not
+/// drop the run that happens once `isLoggedIn` flips.
+private struct SeriesManageLoadID: Equatable {
+    var session: AO3AccountWorksLoadID
+    var retry: Int
+}
+
 /// Loads the series manage page, then hands the works to `SeriesRemoveWorksView`
 /// directly from the series screen's `•••` menu (`Series.dc.html`).
 private struct SeriesRemoveWorksDestination: View {
@@ -869,7 +926,7 @@ private struct SeriesRemoveWorksDestination: View {
 
     var body: some View {
         Group {
-            if let rows, loadedGeneration == auth.sessionGeneration {
+            if auth.isLoggedIn, let rows, loadedGeneration == auth.sessionGeneration {
                 SeriesRemoveWorksView(
                     seriesID: seriesID,
                     seriesTitle: seriesTitle,
@@ -881,7 +938,19 @@ private struct SeriesRemoveWorksDestination: View {
                 WritingLoaderPage(title: "Remove Works", message: errorMessage) { retry += 1 }
             }
         }
-        .task(id: "\(auth.sessionGeneration):\(retry)") {
+        .task(id: SeriesManageLoadID(
+            session: AO3AccountWorksLoadID.forTask(
+                sessionGeneration: auth.sessionGeneration,
+                isLoggedIn: auth.isLoggedIn
+            ),
+            retry: retry
+        )) {
+            guard auth.isLoggedIn else {
+                rows = nil
+                loadedGeneration = nil
+                errorMessage = AO3AuthenticatedRequestError.notAuthenticated.errorDescription
+                return
+            }
             if rows != nil, loadedGeneration == auth.sessionGeneration { return }
             rows = nil
             errorMessage = nil

@@ -8,6 +8,8 @@ import SwiftUI
 struct CollectionMaintainersView: View {
     let collectionSlug: String
     var collectionTitle: String = ""
+    /// Stands in for AO3 in a test. Nil asks the signed-in account.
+    var fetchParticipants: (() async throws -> [AO3CollectionParticipant])?
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(ThemeManager.self) private var theme
@@ -22,7 +24,7 @@ struct CollectionMaintainersView: View {
     @ScaledMetric(relativeTo: .footnote) private var failureBodySize: CGFloat = 13
 
     @State private var participants: [AO3CollectionParticipant] = []
-    @State private var phase: Phase = .idle
+    @State private var board = ChallengeBoardLoad("Maintainers", style: .list)
     @State private var showingInviteSheet: Bool = false
     @State private var inviteUsername: String = ""
     @State private var inviteRole: AO3CollectionParticipantRole = .moderator
@@ -34,12 +36,9 @@ struct CollectionMaintainersView: View {
     @State private var isLeaving: Bool = false
     @State private var showLastOwnerAlert: Bool = false
 
-    private enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
-    }
+    /// This pass's rows. False for another generation, including the pass that
+    /// sees the sign-out, before the load task has cleared them.
+    private var showsLoadedRows: Bool { board.ownsRows(for: auth) }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
     private var selfGuttered: CGFloat { 0 }
@@ -88,13 +87,16 @@ struct CollectionMaintainersView: View {
         List {
             Section {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
-                if phase == .loaded {
-                    ChallengeBoardStatStrip(cells: statCells, surface: .list)
-                        .pageBodyRow(top: 14, gutter: gutter)
+                if showsLoadedRows, board.hasContent {
+                    ChallengeBoardArriving(
+                        load: board,
+                        content: ChallengeBoardStatStrip(cells: statCells, surface: .list)
+                    )
+                    .pageBodyRow(top: 14, gutter: gutter)
                 }
             }
 
-            if let inviteSuccessNotice {
+            if showsLoadedRows, let inviteSuccessNotice {
                 Section {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle")
@@ -111,20 +113,16 @@ struct CollectionMaintainersView: View {
                 }
             }
 
-            switch phase {
-            case .loading:
-                Section {
-                    loadingRow.pageBodyRow(top: 20, gutter: gutter)
-                }
-            case let .failed(message):
-                Section {
-                    failureCard(message).pageBodyRow(top: 14, gutter: gutter)
-                }
-            case .idle, .loaded:
+            ChallengeBoardLoadSections(
+                load: board, gutter: gutter, ownsRows: showsLoadedRows,
+                signedOutMessage: auth.isLoggedIn ? nil : ChallengeBoardSessionStep.needsSignIn,
+                retry: loadMaintainers
+            ) {
                 contentSections
-            }
+            } failure: { failureCard($0) }
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: "Maintainers", palette: palette, role: .content)
@@ -142,27 +140,14 @@ struct CollectionMaintainersView: View {
         .sheet(isPresented: $showingInviteSheet) {
             inviteSheet
         }
-        .task { await loadMaintainersIfNeeded() }
+        .task(id: AO3AccountWorksLoadID.forTask(
+            sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
+        )) { await loadMaintainersForSession() }
         .refreshable { await loadMaintainers() }
         .alert("Cannot Step Down", isPresented: $showLastOwnerAlert) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("You're the last owner. Appoint another owner before you step down.")
-        }
-        .confirmationDialog(
-            isCurrentUserOwner ? "Step down as owner?" : "Leave collection?",
-            isPresented: $confirmLeave,
-            titleVisibility: .visible
-        ) {
-            Button(isCurrentUserOwner ? "Step Down" : "Leave", role: .destructive) {
-                Task { await performLeave() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(isCurrentUserOwner
-                ? "You will relinquish owner privileges for \(effectiveTitle). "
-                    + "Another owner must maintain the collection."
-                : "You will no longer be a moderator for \(effectiveTitle).")
         }
             .screenTint(palette)
     }
@@ -215,6 +200,7 @@ struct CollectionMaintainersView: View {
                     title: ChallengesBoardCopy.maintainersSectionTitle,
                     count: maintainerRoster.count
                 )
+                .loadingArrivalFocus(board.handoff)
                 .pageBodyRow(top: 18, gutter: gutter)
 
                 ForEach(Array(maintainerRoster.enumerated()), id: \.element.id) { index, participant in
@@ -233,6 +219,7 @@ struct CollectionMaintainersView: View {
                     title: ChallengesBoardCopy.maintainersMembersSectionTitle,
                     count: members.count
                 )
+                .loadingArrivalFocus(board.handoff, isFirst: maintainerRoster.isEmpty)
                 .pageBodyRow(top: 18, gutter: gutter)
 
                 ForEach(Array(members.enumerated()), id: \.element.id) { index, member in
@@ -247,6 +234,7 @@ struct CollectionMaintainersView: View {
 
         Section {
             ChallengeBoardListSectionHeader(title: "Leave")
+                .loadingArrivalFocus(board.handoff, isFirst: maintainerRoster.isEmpty && members.isEmpty)
                 .pageBodyRow(top: 18, gutter: gutter)
             leavePanel.pageBodyRow(top: 8, gutter: gutter)
             if let leaveErrorMessage {
@@ -498,6 +486,21 @@ struct CollectionMaintainersView: View {
             }
             .buttonStyle(.plain)
             .disabled(isLeaving)
+            .confirmationDialog(
+                isCurrentUserOwner ? "Step down as owner?" : "Leave collection?",
+                isPresented: $confirmLeave,
+                titleVisibility: .visible
+            ) {
+                Button(isCurrentUserOwner ? "Step Down" : "Leave", role: .destructive) {
+                    Task { await performLeave() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(isCurrentUserOwner
+                    ? "You will relinquish owner privileges for \(effectiveTitle). "
+                        + "Another owner must maintain the collection."
+                    : "You will no longer be a moderator for \(effectiveTitle).")
+            }
         }
         .subjectPanel()
     }
@@ -511,10 +514,6 @@ struct CollectionMaintainersView: View {
     }
 
     // MARK: - State Cards
-
-    private var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .list)
-    }
 
     private func failureCard(_ message: String) -> some View {
         VStack(spacing: 8) {
@@ -544,20 +543,24 @@ struct CollectionMaintainersView: View {
         return !loggedIn.isEmpty && pseud.lowercased() == loggedIn
     }
 
-    private func loadMaintainersIfNeeded() async {
-        guard phase == .idle else { return }
-        await loadMaintainers()
+    /// Same session rule as sign-ups: a reappearance does not refetch, and a
+    /// signed-out pass drops the previous account's maintainers.
+    private func loadMaintainersForSession() async {
+        await board.followSession(of: auth, drop: dropLoadedMaintainers, load: loadMaintainers)
+    }
+
+    private func dropLoadedMaintainers() {
+        participants = []
+        inviteSuccessNotice = nil
     }
 
     private func loadMaintainers() async {
-        phase = .loading
-        do {
+        await board.load(for: auth) { _ in
+            if let fetchParticipants { return try await fetchParticipants() }
             let request = try auth.authenticatedRequest(for: AO3CollectionURL.participants(slug: collectionSlug))
-            let loaded = try await AO3Client.shared.collectionParticipants(slug: collectionSlug, request: request)
+            return try await AO3Client.shared.collectionParticipants(slug: collectionSlug, request: request)
+        } store: { loaded in
             participants = loaded
-            phase = .loaded
-        } catch {
-            phase = .failed(UserFacingError.message(for: error))
         }
     }
 
@@ -567,16 +570,20 @@ struct CollectionMaintainersView: View {
         isInviting = true
         inviteErrorMessage = nil
         inviteSuccessNotice = nil
+        defer { isInviting = false }
+        // The next account's page neither says this was sent nor reloads for it.
+        let session = auth.sessionGeneration
         do {
             try await auth.inviteMaintainer(slug: collectionSlug, byline: username)
+            guard auth.sessionGeneration == session else { return }
             inviteSuccessNotice = "Invitation sent to \(username)."
             inviteUsername = ""
             showingInviteSheet = false
             await loadMaintainers()
         } catch {
+            guard auth.sessionGeneration == session else { return }
             inviteErrorMessage = UserFacingError.message(for: error)
         }
-        isInviting = false
     }
 
     private func handleLeaveTap() {

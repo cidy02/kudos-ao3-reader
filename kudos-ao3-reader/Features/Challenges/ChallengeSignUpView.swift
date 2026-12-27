@@ -10,6 +10,8 @@ struct ChallengeSignUpView: View {
     let collectionSlug: String
     var collectionTitle: String = ""
     var existingSignUpID: Int?
+    /// Stands in for AO3 in a test. Nil asks the signed-in account.
+    var fetchForm: (() async throws -> AO3ChallengeSignUpForm)?
 
     @Environment(AO3AuthService.self) var auth
     @Environment(ThemeManager.self) var theme
@@ -26,7 +28,9 @@ struct ChallengeSignUpView: View {
     @ScaledMetric(relativeTo: .caption) private var promptFootnoteSize: CGFloat = 11.5
 
     @State var form: AO3ChallengeSignUpForm?
-    @State var phase: Phase = .idle
+    /// `form` as AO3 last gave it, before any edit.
+    @State private var loadedForm: AO3ChallengeSignUpForm?
+    @State var board = ChallengeBoardLoad("Sign-up", style: .form)
     @State var isSubmitting: Bool = false
     @State var isWithdrawing: Bool = false
     @State var confirmWithdraw: Bool = false
@@ -43,12 +47,11 @@ struct ChallengeSignUpView: View {
         var id: String { "\(kind.rawValue)\(promptID)" }
     }
 
-    enum Phase: Equatable {
-        case idle
-        case loading
-        case loaded
-        case failed(String)
-    }
+    /// This pass's form. False for another generation, including the pass that
+    /// sees the sign-out, before the load task has cleared it.
+    var showsLoadedForm: Bool { board.ownsRows(for: auth) }
+
+    var phase: ChallengeBoardPhase { board.phase }
 
     var gutter: CGFloat { SubjectMetrics.accountGutter }
     var selfGuttered: CGFloat { 0 }
@@ -83,13 +86,13 @@ struct ChallengeSignUpView: View {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
             }
 
-            if let notice = statusNotice {
+            if showsLoadedForm, let notice = statusNotice {
                 Section {
                     noticeCard(notice).pageBodyRow(top: 8, gutter: gutter)
                 }
             }
 
-            if let generalErrors = form?.generalErrors, !generalErrors.isEmpty {
+            if showsLoadedForm, let generalErrors = form?.generalErrors, !generalErrors.isEmpty {
                 Section {
                     ForEach(generalErrors, id: \.self) { error in
                         errorCard(error).pageBodyRow(top: 6, gutter: gutter)
@@ -97,20 +100,16 @@ struct ChallengeSignUpView: View {
                 }
             }
 
-            switch phase {
-            case .loading:
-                Section {
-                    loadingRow.pageBodyRow(top: 20, gutter: gutter)
-                }
-            case let .failed(message):
-                Section {
-                    failureCard(message).pageBodyRow(top: 14, gutter: gutter)
-                }
-            case .idle, .loaded:
+            ChallengeBoardLoadSections(
+                load: board, gutter: gutter, ownsRows: showsLoadedForm,
+                signedOutMessage: auth.isLoggedIn ? nil : ChallengeBoardSessionStep.needsSignIn,
+                retry: loadSignUp
+            ) {
                 contentSections
-            }
+            } failure: { failureCard($0) }
         }
         .cardList()
+        .challengeBoardLoading(board)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: ChallengesBoardCopy.signUpTitle, palette: palette, role: .grouped)
@@ -119,31 +118,19 @@ struct ChallengeSignUpView: View {
                 ChallengeBoardConfirmToolbarButton(
                     title: "Submit",
                     isBusy: isSubmitting,
-                    isDisabled: form == nil || isSubmitting
+                    isDisabled: !showsLoadedForm || form == nil || isSubmitting
                 ) {
                     Task { await submitSignUp() }
                 }
             }
         }
-        .task { await loadSignUpIfNeeded() }
+        .task(id: AO3AccountWorksLoadID.forTask(
+            sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
+        )) { await loadSignUpForSession() }
         #if DEBUG
         .task { await openPromptTagsIfRequested() }
         #endif
         .refreshable { await loadSignUp() }
-        .confirmationDialog(
-            "Withdraw this sign-up?",
-            isPresented: $confirmWithdraw,
-            titleVisibility: .visible
-        ) {
-            Button("Withdraw Sign-Up", role: .destructive) {
-                Task { await performWithdraw() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            // Withdrawing after close is a different AO3 write (a default on the
-            // assignment) that this screen does not make yet, so it isn't promised.
-            Text("Withdrawing removes your requests and offers from \(effectiveTitle).")
-        }
         .sheet(item: $editingPrompt) { editing in
             promptTagsEditor(editing)
         }
@@ -209,6 +196,7 @@ struct ChallengeSignUpView: View {
         ForEach(Array(liveRequests.enumerated()), id: \.element.id) { index, request in
             Section {
                 ChallengeBoardSectionHeader(title: "Request \(index + 1)")
+                    .loadingArrivalFocus(board.handoff, isFirst: index == 0)
                     .pageBodyRow(top: 18, gutter: selfGuttered)
                 if let tagError = form?.fieldErrors[AO3ChallengeSignUpForm.errorKey(for: request)] {
                     errorCard(tagError).pageBodyRow(top: 6, gutter: gutter)
@@ -224,6 +212,7 @@ struct ChallengeSignUpView: View {
                     addNewRequest()
                 }
                 .disabled(form == nil || isSubmitting)
+                .loadingArrivalFocus(board.handoff, isFirst: liveRequests.isEmpty)
                 .pageBodyRow(top: 12, gutter: gutter)
             }
         }
@@ -561,6 +550,20 @@ extension ChallengeSignUpView {
                 .buttonStyle(.plain)
                 .disabled(isWithdrawing)
                 .accessibilityLabel("Withdraw Sign-Up")
+                .confirmationDialog(
+                    "Withdraw this sign-up?",
+                    isPresented: $confirmWithdraw,
+                    titleVisibility: .visible
+                ) {
+                    Button("Withdraw Sign-Up", role: .destructive) {
+                        Task { await performWithdraw() }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    // Withdrawing after close is a different AO3 write (a default on the
+                    // assignment) that this screen does not make yet, so it isn't promised.
+                    Text("Withdrawing removes your requests and offers from \(effectiveTitle).")
+                }
             }
         }
         .challengeBoardCard()
@@ -601,10 +604,6 @@ extension ChallengeSignUpView {
         .challengeBoardCard()
     }
 
-    var loadingRow: some View {
-        ChallengeBoardLoadingSkeleton(style: .form)
-    }
-
     func failureCard(_ message: String) -> some View {
         VStack(spacing: 8) {
             Text("Couldn't load sign-up")
@@ -629,46 +628,56 @@ extension ChallengeSignUpView {
 
 extension ChallengeSignUpView {
 
-    func loadSignUpIfNeeded() async {
-        guard phase == .idle else { return }
-        await loadSignUp()
+    /// A reappearance of the same generation does not refetch. Signed out drops
+    /// the previous account's form before the failure card.
+    func loadSignUpForSession() async {
+        await board.followSession(of: auth, drop: dropLoadedSignUp, load: loadSignUp)
+    }
+
+    private func dropLoadedSignUp() {
+        form = nil
+        loadedForm = nil
+        statusNotice = nil
+        editingPrompt = nil
     }
 
     func loadSignUp() async {
-        phase = .loading
         statusNotice = nil
-        do {
-            if let existingID = existingSignUpID {
-                let request = try auth.authenticatedRequest(
-                    for: AO3ChallengeURL.editSignUp(slug: collectionSlug, id: existingID)
-                )
-                form = try await AO3Client.shared.challengeSignUpForm(
-                    slug: collectionSlug, id: existingID, request: request
-                )
-            } else {
-                let request = try auth.authenticatedRequest(
-                    for: AO3ChallengeURL.newSignUp(slug: collectionSlug)
-                )
-                form = try await AO3Client.shared.ownChallengeSignUp(
-                    slug: collectionSlug, request: request
-                )
-            }
-            ensureMinimumPrompts()
-            phase = .loaded
-        } catch {
-            phase = .failed(UserFacingError.message(for: error))
+        let before = ChallengeFormSnapshot(form: form?.withoutMessages, loaded: loadedForm)
+        await board.load(for: auth) { _ in
+            try await fetchSignUp()
+        } store: { answer in
+            guard before.takesAnswer(form: form?.withoutMessages, loaded: loadedForm) else { return }
+            let loaded = Self.withMinimumPrompts(answer)
+            form = loaded
+            loadedForm = loaded.withoutMessages
         }
     }
 
-    func ensureMinimumPrompts() {
-        guard var currentForm = form else { return }
-        if currentForm.requests.isEmpty {
-            currentForm.requests.append(AO3ChallengePrompt(id: currentForm.nextDraftPromptID, kind: .request))
+    private func fetchSignUp() async throws -> AO3ChallengeSignUpForm {
+        if let fetchForm { return try await fetchForm() }
+        if let existingID = existingSignUpID {
+            let request = try auth.authenticatedRequest(
+                for: AO3ChallengeURL.editSignUp(slug: collectionSlug, id: existingID)
+            )
+            return try await AO3Client.shared.challengeSignUpForm(
+                slug: collectionSlug, id: existingID, request: request
+            )
         }
-        if currentForm.offers.isEmpty, currentForm.takesOffers {
-            currentForm.offers.append(AO3ChallengePrompt(id: currentForm.nextDraftPromptID, kind: .offer))
+        let request = try auth.authenticatedRequest(for: AO3ChallengeURL.newSignUp(slug: collectionSlug))
+        return try await AO3Client.shared.ownChallengeSignUp(slug: collectionSlug, request: request)
+    }
+
+    /// One blank request, and one blank offer where the challenge takes them.
+    static func withMinimumPrompts(_ loaded: AO3ChallengeSignUpForm) -> AO3ChallengeSignUpForm {
+        var form = loaded
+        if form.requests.isEmpty {
+            form.requests.append(AO3ChallengePrompt(id: form.nextDraftPromptID, kind: .request))
         }
-        form = currentForm
+        if form.offers.isEmpty, form.takesOffers {
+            form.offers.append(AO3ChallengePrompt(id: form.nextDraftPromptID, kind: .offer))
+        }
+        return form
     }
 
     func addNewRequest() {
@@ -693,34 +702,45 @@ extension ChallengeSignUpView {
         }
 
         isSubmitting = true
+        defer { isSubmitting = false }
+        // AO3's answer belongs to the account that sent the form.
+        let session = auth.sessionGeneration
         do {
             let result = try await auth.saveChallengeSignUp(validated)
+            guard auth.sessionGeneration == session else { return }
             form = result
             if result.isValid {
+                loadedForm = result.withoutMessages
                 statusNotice = "Sign-up submitted successfully!"
                 NotificationCenter.default.post(name: .ao3CollectionChanged, object: collectionSlug)
             }
         } catch {
+            guard auth.sessionGeneration == session else { return }
             currentForm.generalErrors = [UserFacingError.message(for: error)]
             form = currentForm
         }
-        isSubmitting = false
     }
 
     func performWithdraw() async {
         guard let currentForm = form, let signUpID = currentForm.signUpID else { return }
         isWithdrawing = true
         statusNotice = nil
+        let session = auth.sessionGeneration
         do {
             try await auth.withdrawSignUp(slug: collectionSlug, signUpID: signUpID)
+            guard auth.sessionGeneration == session else {
+                isWithdrawing = false
+                return
+            }
             statusNotice = "Sign-up withdrawn."
             NotificationCenter.default.post(name: .ao3CollectionChanged, object: collectionSlug)
             dismiss()
         } catch {
+            isWithdrawing = false
+            guard auth.sessionGeneration == session else { return }
             var updated = currentForm
             updated.generalErrors = [UserFacingError.message(for: error)]
             form = updated
-            isWithdrawing = false
         }
     }
 }
