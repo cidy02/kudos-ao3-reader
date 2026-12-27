@@ -54,9 +54,11 @@ struct HandoffScreenHost {
 
         let waiting = "Loading \(section). Waiting on AO3."
         #expect(try await host.window.read(until: waiting, attempts: 40).contains(waiting))
-        // Past the line's own fade.
-        try await Task.sleep(for: .milliseconds(300))
-        let skeleton = try await host.window.read(until: "Waiting on AO3…")
+        // The line fades in after VoiceOver has it, so wait for it to be drawn.
+        var skeleton = try await host.window.read(until: "Waiting on AO3…")
+        for _ in 0..<20 where !skeleton.paint.contains(where: { $0.contains("Waiting on") }) {
+            skeleton = try await host.window.read(until: "Waiting on AO3…")
+        }
         #expect(skeleton.paint.contains { $0.contains("Waiting on") }, "\(skeleton.paint)")
         #expect(!skeleton.contains(ChallengeAnswers.alice))
         #expect(host.heard.texts.isEmpty)
