@@ -1064,11 +1064,11 @@ extension LibraryStoreOpenerTests {
         #expect(LibraryStoreOpenOutcome.cannotMoveSavedSearch.container == nil)
     }
 
-    /// Two of `MyApp`'s windows. Someone who still waits for the first open goes on
-    /// after Try Again began: both windows keep saying the library is opening.
-    @Test func aLateWaiterOfTheFirstOpenDoesNotEndTheRetryOnScreen() async throws {
+    /// Both windows show the retry opening, even after the first result is awaited.
+    @Test func retryShowsOpeningInBothWindowsUntilSecondOpenEnds() async throws {
         let opens = OSAllocatedUnfairLock(initialState: 0)
         let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
         let launch = LibraryLaunch {
             let count = opens.withLock { count -> Int in
                 count += 1
@@ -1124,13 +1124,19 @@ extension LibraryStoreOpenerTests {
             return MyApp.openLaunchStore(inMemory: true)
         }
         let opening = launch.start()
+        var receive: ((URL) -> Void)?
         // The window that got the file is shown last, so the other has every chance to take it.
         let other = try SweepWindow(root: AnyView(LibraryWindow(launch: launch).defaultAppStorage(defaults)))
         defer { other.close() }
         let receiver = try SweepWindow(
-            root: AnyView(LibraryWindow(launch: launch, heldURLs: [file]).defaultAppStorage(defaults))
+            root: AnyView(LibraryWindow(launch: launch, registerURLReceiver: { receive = $0 })
+                .defaultAppStorage(defaults))
         )
         defer { receiver.close() }
+        let screen = try await receiver.read(until: LibraryOpeningScreen.title, attempts: 20)
+        #expect(screen.contains(LibraryOpeningScreen.title))
+        let deliver = try #require(receive)
+        deliver(file)
         release.signal()
         #expect(await opening.value.container != nil)
         let asked = try await receiver.read(until: "Confirm Import", attempts: 40, minimumSheetDepth: 1)
@@ -1138,6 +1144,10 @@ extension LibraryStoreOpenerTests {
         let quiet = try await other.read(attempts: 5)
         #expect(quiet.sheetDepth == 0)
         #expect(!quiet.contains("Confirm Import"))
+        #expect(try await receiver.activate("Cancel"))
+        try await receiver.waitForSheetDepth(0)
+        let after = try await receiver.read(attempts: 5)
+        #expect(!after.contains("Confirm Import"))
     }
 
     /// The window `MyApp` shows for each closed outcome, and a press on Try Again.

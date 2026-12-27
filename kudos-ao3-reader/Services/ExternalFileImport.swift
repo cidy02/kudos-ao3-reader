@@ -29,14 +29,19 @@ final class ExternalFileImport {
     var notice: Notice?
     private(set) var pendingImport: PendingDocumentImport?
     /// Opened files that are not asked about yet, in the order they came.
-    private var waiting: [URL] = []
+    private(set) var waiting: [URL] = []
 
     /// Takes a file opened from outside the app. Several can come at once, and each
     /// is asked about on its own, one after the other.
     func handle(_ url: URL) async {
+        enqueue(url)
+        await startNext()
+    }
+
+    /// Record receipt before scheduling any asynchronous inspection.
+    func enqueue(_ url: URL) {
         guard url.isFileURL else { return }
         waiting.append(url)
-        await startNext()
     }
 
     /// Inspects the next waiting file, then lets the root view ask the reader to

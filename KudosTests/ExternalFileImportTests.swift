@@ -10,6 +10,14 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct ExternalFileImportTests {
+    @Test func incomingFilesAreQueuedBeforeInspectionStarts() {
+        let importer = ExternalFileImport()
+        let view = ContentView(externalImport: importer)
+        let files = [URL(fileURLWithPath: "/tmp/first.txt"), URL(fileURLWithPath: "/tmp/second.txt")]
+        view.openIncomingURLs(files)
+        #expect(importer.waiting == files)
+    }
+
     /// Three files at once, held while the library opened or opened while the first is
     /// asked about. Cancel the first, let the second fail, and the third is still asked
     /// about. Only the sheets drive this: each has to ask for the next file.

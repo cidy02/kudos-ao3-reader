@@ -10,6 +10,7 @@ import SwiftUI
     @ObservationIgnored private var flight: Task<LibraryStoreOpenOutcome, Never>?
     /// What the last open found. Nil while `flight` runs, and set in the step that
     /// ends it, before anyone who waits for it goes on.
+    /// A retry starts only after this write, so an earlier answer cannot arrive late.
     private(set) var outcome: LibraryStoreOpenOutcome?
 
     init(open: @escaping @Sendable () -> LibraryStoreOpenOutcome) {
@@ -42,13 +43,23 @@ import SwiftUI
 /// One window. It keeps no copy of what `launch` found, so no window can be behind.
 struct LibraryWindow: View {
     let launch: LibraryLaunch
+    private let registerURLReceiver: ((@escaping (URL) -> Void) -> Void)?
     /// Files and links this window got before the library was open. `ContentView`,
     /// which opens them, is not there yet. No other window sees them.
     @State private var heldURLs: [URL]
 
-    init(launch: LibraryLaunch, heldURLs: [URL] = []) {
+    init(
+        launch: LibraryLaunch,
+        heldURLs: [URL] = [],
+        registerURLReceiver: ((@escaping (URL) -> Void) -> Void)? = nil
+    ) {
         self.launch = launch
+        self.registerURLReceiver = registerURLReceiver
         _heldURLs = State(initialValue: heldURLs)
+    }
+
+    private func receiveURL(_ url: URL) {
+        heldURLs.append(url)
     }
 
     var body: some View {
@@ -62,7 +73,8 @@ struct LibraryWindow: View {
                     LibraryOpeningScreen()
                 }
             }
-            .onOpenURL { heldURLs.append($0) }
+            .onOpenURL(perform: receiveURL)
+            .onAppear { registerURLReceiver?(receiveURL) }
         }
     }
 }

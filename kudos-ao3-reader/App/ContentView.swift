@@ -84,10 +84,19 @@ struct ContentView: View {
 
     /// A file or link opened while the library was still opening, or once it is.
     /// Both paths land here, so one does not lose what the other keeps.
-    private func openIncomingURL(_ url: URL) {
-        router.openIncomingURL(url, storedTab: storedTab) { file in
-            Task { await externalImport.handle(file) }
+    func openIncomingURL(_ url: URL) {
+        openIncomingURLs([url])
+    }
+
+    func openIncomingURLs(_ urls: [URL]) {
+        var queuedFile = false
+        for url in urls {
+            router.openIncomingURL(url, storedTab: storedTab) { file in
+                externalImport.enqueue(file)
+                queuedFile = queuedFile || file.isFileURL
+            }
         }
+        if queuedFile { Task { await externalImport.startNext() } }
     }
 
     var body: some View {
@@ -202,7 +211,7 @@ struct ContentView: View {
                 router.restoreStoredTab(storedTab)
                 let held = heldURLs
                 heldURLs = []
-                held.forEach(openIncomingURL)
+                openIncomingURLs(held)
                 // Yield first so the initial tab chrome (Liquid Glass) can paint before
                 // we burn the main actor on session restore / full-library normalize.
                 await Task.yield()
