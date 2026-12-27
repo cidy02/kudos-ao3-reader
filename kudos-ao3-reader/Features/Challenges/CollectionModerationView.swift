@@ -64,6 +64,16 @@ struct CollectionModerationView: View {
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
 
+    /// This pass's rows. False for another generation, including the pass that
+    /// sees the sign-out, before the load task has cleared them.
+    private var showsLoadedRows: Bool {
+        ChallengeBoardLoad.showsRows(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: auth.sessionGeneration,
+            isLoggedIn: auth.isLoggedIn
+        )
+    }
+
     private var palette: SubjectPalette {
         theme.appTheme.subjectPalette(hue: CoverArt.workHue(fandoms: [], title: effectiveTitle))
     }
@@ -81,7 +91,7 @@ struct CollectionModerationView: View {
         List {
             Section {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
-                if board.hasContent {
+                if showsLoadedRows, board.hasContent {
                     ChallengeBoardArriving(
                         load: board,
                         content: ChallengeBoardStatStrip(cells: statCells, surface: .list)
@@ -91,7 +101,11 @@ struct CollectionModerationView: View {
                 statusChipRail.pageBodyRow(top: 14, gutter: 0)
             }
 
-            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: load) {
+            ChallengeBoardLoadSections(
+                load: board, gutter: gutter, ownsRows: showsLoadedRows,
+                signedOutMessage: auth.isLoggedIn ? nil : ChallengeBoardSessionStep.needsSignIn,
+                retry: load
+            ) {
                 contentSections
             } failure: { failureCard($0) }
         }
@@ -111,7 +125,7 @@ struct CollectionModerationView: View {
         .navigationDestination(item: $itemsDestinationTab) { tab in
             AO3CollectionItemsView(slug: collectionSlug, title: effectiveTitle, initialTab: tab)
         }
-        .task(id: AO3AccountWorksLoadID(
+        .task(id: AO3AccountWorksLoadID.forTask(
             sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
         )) { await load() }
         .refreshable { await load() }

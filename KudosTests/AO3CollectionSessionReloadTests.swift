@@ -225,6 +225,21 @@ struct AO3CollectionSessionReloadTests {
         #expect(AO3CollectionSessionReload.signedOutItemsMessage == "Log in to AO3 to manage collection items.")
     }
 
+    @Test func aSignedOutItemsTaskIDKeepsTheTabAndDropsTheGeneration() {
+        let approved = AO3CollectionItemsLoadID.forTask(
+            sessionGeneration: 4, isLoggedIn: false, tab: .approved
+        )
+        #expect(approved == AO3CollectionItemsLoadID.forTask(
+            sessionGeneration: 6, isLoggedIn: false, tab: .approved
+        ))
+        #expect(approved != AO3CollectionItemsLoadID.forTask(
+            sessionGeneration: 6, isLoggedIn: false, tab: .rejected
+        ))
+        #expect(approved != AO3CollectionItemsLoadID.forTask(
+            sessionGeneration: 6, isLoggedIn: true, tab: .approved
+        ))
+    }
+
     @Test func ownsScreenIsFalseUntilTheBoundGenerationIsCurrent() {
         #expect(!AO3CollectionSessionReload.ownsScreen(boundGeneration: nil, sessionGeneration: 4))
         #expect(!AO3CollectionSessionReload.ownsScreen(boundGeneration: 4, sessionGeneration: 5))

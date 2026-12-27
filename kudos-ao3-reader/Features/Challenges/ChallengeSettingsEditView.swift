@@ -67,6 +67,16 @@ struct ChallengeSettingsEditView: View {
     }
 
     var gutter: CGFloat { SubjectMetrics.accountGutter }
+
+    /// This pass's form. False for another generation, including the pass that
+    /// sees the sign-out, before the load task has cleared it.
+    private var showsLoadedRows: Bool {
+        ChallengeBoardLoad.showsRows(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: auth.sessionGeneration,
+            isLoggedIn: auth.isLoggedIn
+        )
+    }
     private var selfGuttered: CGFloat { 0 }
 
     var palette: SubjectPalette {
@@ -93,13 +103,13 @@ struct ChallengeSettingsEditView: View {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
             }
 
-            if let saveNotice {
+            if showsLoadedRows, let saveNotice {
                 Section {
                     noticeCard(saveNotice).pageBodyRow(top: 8, gutter: gutter)
                 }
             }
 
-            if let generalErrors = form?.generalErrors, !generalErrors.isEmpty {
+            if showsLoadedRows, let generalErrors = form?.generalErrors, !generalErrors.isEmpty {
                 Section {
                     ForEach(generalErrors, id: \.self) { error in
                         errorCard(error).pageBodyRow(top: 6, gutter: gutter)
@@ -107,7 +117,11 @@ struct ChallengeSettingsEditView: View {
                 }
             }
 
-            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: load) {
+            ChallengeBoardLoadSections(
+                load: board, gutter: gutter, ownsRows: showsLoadedRows,
+                signedOutMessage: auth.isLoggedIn ? nil : ChallengeBoardSessionStep.needsSignIn,
+                retry: load
+            ) {
                 contentSections
             } failure: { failureCard($0) }
         }
@@ -121,14 +135,15 @@ struct ChallengeSettingsEditView: View {
                 ChallengeBoardConfirmToolbarButton(
                     title: "Save",
                     isBusy: isSaving,
-                    isDisabled: !AO3CollectionOwnerControls.areVisible(viewerIsOwner: viewerIsOwner)
+                    isDisabled: !showsLoadedRows
+                        || !AO3CollectionOwnerControls.areVisible(viewerIsOwner: viewerIsOwner)
                         || !Self.canStartSave(isSaving: isSaving, hasForm: form != nil)
                 ) {
                     saveTapped()
                 }
             }
         }
-        .task(id: AO3AccountWorksLoadID(
+        .task(id: AO3AccountWorksLoadID.forTask(
             sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
         )) { await load() }
         .refreshable { await load() }

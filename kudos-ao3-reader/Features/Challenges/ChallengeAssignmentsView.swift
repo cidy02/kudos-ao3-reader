@@ -74,6 +74,16 @@ struct ChallengeAssignmentsView: View {
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
 
+    /// This pass's rows. False for another generation, including the pass that
+    /// sees the sign-out, before the load task has cleared them.
+    private var showsLoadedRows: Bool {
+        ChallengeBoardLoad.showsRows(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: auth.sessionGeneration,
+            isLoggedIn: auth.isLoggedIn
+        )
+    }
+
     private var palette: SubjectPalette {
         theme.appTheme.subjectPalette(hue: CoverArt.workHue(fandoms: [], title: effectiveTitle))
     }
@@ -84,7 +94,7 @@ struct ChallengeAssignmentsView: View {
         List {
             Section {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
-                if board.hasContent, !statCells.isEmpty {
+                if showsLoadedRows, board.hasContent, !statCells.isEmpty {
                     ChallengeBoardArriving(
                         load: board,
                         content: ChallengeBoardStatStrip(cells: statCells, surface: .list)
@@ -94,7 +104,11 @@ struct ChallengeAssignmentsView: View {
                 segmentStrip.pageBodyRow(top: 14, gutter: gutter)
             }
 
-            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: load) {
+            ChallengeBoardLoadSections(
+                load: board, gutter: gutter, ownsRows: showsLoadedRows,
+                signedOutMessage: auth.isLoggedIn ? nil : "Sign in to AO3 to view assignments.",
+                retry: load
+            ) {
                 contentSections
             } failure: { failureCard($0) }
         }
@@ -109,7 +123,7 @@ struct ChallengeAssignmentsView: View {
                 bottomActionBar
             }
         }
-        .task(id: AO3AccountWorksLoadID(
+        .task(id: AO3AccountWorksLoadID.forTask(
             sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
         )) { await load() }
         .refreshable { await load() }

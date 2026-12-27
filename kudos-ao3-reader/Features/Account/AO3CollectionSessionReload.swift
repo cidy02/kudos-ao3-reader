@@ -8,6 +8,18 @@ struct AO3CollectionItemsLoadID: Equatable, Sendable {
     var sessionGeneration: Int
     var isLoggedIn: Bool
     var tab: AO3CollectionItemTab
+
+    /// See `AO3AccountWorksLoadID.forTask`. The tab stays, so a tab change still
+    /// reloads. The generation does not, while signed out.
+    static func forTask(
+        sessionGeneration: Int, isLoggedIn: Bool, tab: AO3CollectionItemTab
+    ) -> AO3CollectionItemsLoadID {
+        AO3CollectionItemsLoadID(
+            sessionGeneration: isLoggedIn ? sessionGeneration : 0,
+            isLoggedIn: isLoggedIn,
+            tab: tab
+        )
+    }
 }
 
 /// Rows and drafts the collections screens drop when the AO3 session changes.

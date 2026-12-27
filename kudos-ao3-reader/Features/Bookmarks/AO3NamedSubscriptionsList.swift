@@ -101,11 +101,21 @@ struct AO3NamedSubscriptionsList: View {
         let message: String
     }
 
-    /// A new scope, page or session is a new fetch.
+    /// A new scope, page or session is a new fetch. The generation here is the
+    /// real one: a stored page whose key is not current is not drawn.
     private struct LoadKey: Hashable {
         let scope: AO3SubscriptionsScope
         let page: Int
         let generation: Int
+    }
+
+    /// What restarts the fetch. Signed out is one value, whatever the
+    /// generation: `login()` and `accept()` each bump it before the flag
+    /// flips, and a key that moves on each bump can lose the flip.
+    private struct LoadTaskID: Equatable {
+        var scope: AO3SubscriptionsScope
+        var page: Int
+        var session: AO3AccountWorksLoadID
     }
 
     private var loaded: AO3NamedSubscriptionsPage? {
@@ -147,7 +157,15 @@ struct AO3NamedSubscriptionsList: View {
         .onChange(of: scope) { page = 1 }
         // Another account can subscribe to the same series path.
         .onChange(of: auth.sessionGeneration) { unsubscribed = [] }
-        .task(id: LoadKey(scope: scope, page: page, generation: auth.sessionGeneration)) {
+        .task(id: LoadTaskID(
+            scope: scope,
+            page: page,
+            session: AO3AccountWorksLoadID.forTask(
+                sessionGeneration: auth.sessionGeneration,
+                isLoggedIn: auth.isLoggedIn
+            )
+        )) {
+            guard auth.isLoggedIn else { return }
             await load()
         }
         .destructiveConfirmation(
@@ -172,7 +190,18 @@ struct AO3NamedSubscriptionsList: View {
 
     @ViewBuilder
     private var content: some View {
-        if let loaded {
+        if !auth.isLoggedIn {
+            // The pass that sees the sign-out. `loaded` can still be the
+            // previous account until the task runs; it is not drawn.
+            Section {
+                ContentUnavailableView {
+                    Label("Couldn't load your list", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("Log in to AO3 to see your subscriptions.")
+                }
+                .bareListRow()
+            }
+        } else if let loaded {
             if loaded.totalPages > 1 { Section { paginationBar(loaded) } }
             if loaded.rows.isEmpty {
                 let copy = AO3NamedSubscriptionsCopy.empty(scope)

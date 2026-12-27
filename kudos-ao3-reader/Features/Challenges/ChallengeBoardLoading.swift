@@ -6,6 +6,23 @@ import SwiftUI
 // is one row on the way in and a copy lying over the list, where that row was, on the
 // way out.
 
+/// What a challenge screen's session task does before it touches AO3.
+enum ChallengeBoardSessionStep: Equatable {
+    /// This signed-in generation has not loaded. Drop the previous one first.
+    case reload
+    /// This generation is already on screen. Appearing again must not refetch.
+    case keep
+    /// Signed out. Drop the previous account and say so.
+    case signedOut(String)
+
+    /// What `authenticatedRequest` throws when there is no session. A one-frame
+    /// card and the load that follows it say the same sentence.
+    static var needsSignIn: String {
+        AO3AuthenticatedRequestError.notAuthenticated.errorDescription
+            ?? "Log in to AO3 before using this feature."
+    }
+}
+
 /// What `ChallengeBoardLoadSections` puts under the header.
 enum ChallengeBoardPresentation: Equatable {
     /// Nothing loaded yet, including the moment before the skeleton appears.
@@ -76,6 +93,55 @@ final class ChallengeBoardLoad {
         return .content(refreshFailure: refreshFailure)
     }
 
+    /// The rows were loaded for this signed-in generation. Nil has loaded none.
+    /// A sign-out fails it in the same pass that observes the sign-out, so the
+    /// previous account's rows are not drawn while the task catches up.
+    static func showsRows(loadedGeneration: Int?, sessionGeneration: Int, isLoggedIn: Bool) -> Bool {
+        isLoggedIn && loadedGeneration == sessionGeneration
+    }
+
+    /// The load task should run. Signed out does not fetch. A generation that
+    /// already loaded does not fetch again just because the screen appeared.
+    static func shouldFetch(loadedGeneration: Int?, sessionGeneration: Int, isLoggedIn: Bool) -> Bool {
+        isLoggedIn && loadedGeneration != sessionGeneration
+    }
+
+    /// What a `.task(id:)` does with the generation it captured. Signed out
+    /// never fetches. A generation that already loaded is a reappearance.
+    static func sessionStep(
+        loadedGeneration: Int?,
+        sessionGeneration: Int,
+        isLoggedIn: Bool,
+        signedOutMessage: String
+    ) -> ChallengeBoardSessionStep {
+        if !isLoggedIn { return .signedOut(signedOutMessage) }
+        if shouldFetch(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: sessionGeneration,
+            isLoggedIn: true
+        ) {
+            return .reload
+        }
+        return .keep
+    }
+
+    /// What one list pass draws. Another session's `.content` is not drawn:
+    /// signed out is the failure card, and a generation that has not loaded
+    /// yet is the skeleton. The task then clears the stored rows.
+    static func shown(
+        _ presentation: ChallengeBoardPresentation,
+        ownsRows: Bool,
+        signedOutMessage: String?
+    ) -> ChallengeBoardPresentation {
+        if let signedOutMessage, case .content = presentation {
+            return .failure(signedOutMessage)
+        }
+        if !ownsRows, case .content = presentation {
+            return .skeleton
+        }
+        return presentation
+    }
+
     /// For another account: nothing on screen is this one's, and what the last load's
     /// skeleton did must not make the next one fade or speak.
     func forget() {
@@ -96,18 +162,34 @@ struct ChallengeBoardLoadSections<Content: View, Failure: View>: View {
     let load: ChallengeBoardLoad
     var gutter: CGFloat = SubjectMetrics.accountGutter
     var refreshFailedTitle = "Couldn't refresh"
+    /// False when the stored rows belong to another generation. That pass draws
+    /// the skeleton, not those rows. The task then clears them.
+    var ownsRows = true
+    /// Set while signed out. A `.content` pass becomes this failure, so the
+    /// previous account's rows are not on screen for even one frame.
+    var signedOutMessage: String? = nil
     let retry: () async -> Void
     @ViewBuilder let content: () -> Content
     @ViewBuilder let failure: (String) -> Failure
 
+    /// What this pass draws. The load's own presentation still describes the
+    /// stored phase; this one refuses another session's rows.
+    private var shown: ChallengeBoardPresentation {
+        ChallengeBoardLoad.shown(
+            load.presentation,
+            ownsRows: ownsRows,
+            signedOutMessage: signedOutMessage
+        )
+    }
+
     var body: some View {
-        if case let .content(message?) = load.presentation {
+        if case let .content(message?) = shown {
             Section {
                 RefreshFailedNotice(title: refreshFailedTitle, message: message) { Task { await retry() } }
                     .pageBodyRow(top: 8, gutter: gutter)
             }
         }
-        switch load.presentation {
+        switch shown {
         case .skeleton:
             Section {
                 LoadingHandoffSkeletonRows(

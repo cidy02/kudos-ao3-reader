@@ -207,7 +207,7 @@ struct AO3CollectionItemsView: View {
                 }
             }
         }
-        .task(id: AO3CollectionItemsLoadID(
+        .task(id: AO3CollectionItemsLoadID.forTask(
             sessionGeneration: auth.sessionGeneration,
             isLoggedIn: auth.isLoggedIn,
             tab: tab

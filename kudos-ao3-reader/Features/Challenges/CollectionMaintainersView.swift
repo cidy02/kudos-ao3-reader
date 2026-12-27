@@ -23,6 +23,8 @@ struct CollectionMaintainersView: View {
 
     @State private var participants: [AO3CollectionParticipant] = []
     @State private var board = ChallengeBoardLoad("Maintainers", style: .list)
+    /// The generation `participants` was loaded for. Nil has loaded none.
+    @State private var loadedGeneration: Int?
     @State private var showingInviteSheet: Bool = false
     @State private var inviteUsername: String = ""
     @State private var inviteRole: AO3CollectionParticipantRole = .moderator
@@ -37,6 +39,16 @@ struct CollectionMaintainersView: View {
     private var phase: ChallengeBoardPhase {
         get { board.phase }
         nonmutating set { board.phase = newValue }
+    }
+
+    /// This pass's rows. False for another generation, including the pass that
+    /// sees the sign-out, before the load task has cleared them.
+    private var showsLoadedRows: Bool {
+        ChallengeBoardLoad.showsRows(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: auth.sessionGeneration,
+            isLoggedIn: auth.isLoggedIn
+        )
     }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
@@ -86,7 +98,7 @@ struct CollectionMaintainersView: View {
         List {
             Section {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
-                if board.hasContent {
+                if showsLoadedRows, board.hasContent {
                     ChallengeBoardArriving(
                         load: board,
                         content: ChallengeBoardStatStrip(cells: statCells, surface: .list)
@@ -95,7 +107,7 @@ struct CollectionMaintainersView: View {
                 }
             }
 
-            if let inviteSuccessNotice {
+            if showsLoadedRows, let inviteSuccessNotice {
                 Section {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle")
@@ -112,7 +124,11 @@ struct CollectionMaintainersView: View {
                 }
             }
 
-            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: loadMaintainers) {
+            ChallengeBoardLoadSections(
+                load: board, gutter: gutter, ownsRows: showsLoadedRows,
+                signedOutMessage: auth.isLoggedIn ? nil : ChallengeBoardSessionStep.needsSignIn,
+                retry: loadMaintainers
+            ) {
                 contentSections
             } failure: { failureCard($0) }
         }
@@ -135,7 +151,9 @@ struct CollectionMaintainersView: View {
         .sheet(isPresented: $showingInviteSheet) {
             inviteSheet
         }
-        .task { await loadMaintainersIfNeeded() }
+        .task(id: AO3AccountWorksLoadID.forTask(
+            sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
+        )) { await loadMaintainersForSession() }
         .refreshable { await loadMaintainers() }
         .alert("Cannot Step Down", isPresented: $showLastOwnerAlert) {
             Button("OK", role: .cancel) {}
@@ -533,9 +551,34 @@ struct CollectionMaintainersView: View {
         return !loggedIn.isEmpty && pseud.lowercased() == loggedIn
     }
 
-    private func loadMaintainersIfNeeded() async {
-        guard phase == .idle else { return }
-        await loadMaintainers()
+    /// Same session rule as sign-ups: a reappearance does not refetch, and a
+    /// signed-out pass drops the previous account's maintainers.
+    private func loadMaintainersForSession() async {
+        let captured = auth.sessionGeneration
+        switch ChallengeBoardLoad.sessionStep(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: captured,
+            isLoggedIn: auth.isLoggedIn,
+            signedOutMessage: ChallengeBoardSessionStep.needsSignIn
+        ) {
+        case .keep:
+            return
+        case let .signedOut(message):
+            dropLoadedMaintainers()
+            phase = .failed(message)
+        case .reload:
+            dropLoadedMaintainers()
+            await loadMaintainers()
+            guard !Task.isCancelled, auth.sessionGeneration == captured, auth.isLoggedIn else { return }
+            loadedGeneration = captured
+        }
+    }
+
+    private func dropLoadedMaintainers() {
+        loadedGeneration = nil
+        participants = []
+        inviteSuccessNotice = nil
+        board.forget()
     }
 
     private func loadMaintainers() async {

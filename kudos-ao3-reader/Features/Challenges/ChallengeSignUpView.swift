@@ -27,6 +27,8 @@ struct ChallengeSignUpView: View {
 
     @State var form: AO3ChallengeSignUpForm?
     @State var board = ChallengeBoardLoad("Sign-up", style: .form)
+    /// The generation `form` was loaded for. Nil has loaded none.
+    @State var loadedGeneration: Int?
     @State var isSubmitting: Bool = false
     @State var isWithdrawing: Bool = false
     @State var confirmWithdraw: Bool = false
@@ -41,6 +43,16 @@ struct ChallengeSignUpView: View {
         /// 0-based position among the live prompts, for the sheet's "Request 2".
         let position: Int
         var id: String { "\(kind.rawValue)\(promptID)" }
+    }
+
+    /// This pass's form. False for another generation, including the pass that
+    /// sees the sign-out, before the load task has cleared it.
+    var showsLoadedForm: Bool {
+        ChallengeBoardLoad.showsRows(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: auth.sessionGeneration,
+            isLoggedIn: auth.isLoggedIn
+        )
     }
 
     var phase: ChallengeBoardPhase {
@@ -81,13 +93,13 @@ struct ChallengeSignUpView: View {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
             }
 
-            if let notice = statusNotice {
+            if showsLoadedForm, let notice = statusNotice {
                 Section {
                     noticeCard(notice).pageBodyRow(top: 8, gutter: gutter)
                 }
             }
 
-            if let generalErrors = form?.generalErrors, !generalErrors.isEmpty {
+            if showsLoadedForm, let generalErrors = form?.generalErrors, !generalErrors.isEmpty {
                 Section {
                     ForEach(generalErrors, id: \.self) { error in
                         errorCard(error).pageBodyRow(top: 6, gutter: gutter)
@@ -95,7 +107,11 @@ struct ChallengeSignUpView: View {
                 }
             }
 
-            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: loadSignUp) {
+            ChallengeBoardLoadSections(
+                load: board, gutter: gutter, ownsRows: showsLoadedForm,
+                signedOutMessage: auth.isLoggedIn ? nil : ChallengeBoardSessionStep.needsSignIn,
+                retry: loadSignUp
+            ) {
                 contentSections
             } failure: { failureCard($0) }
         }
@@ -109,13 +125,15 @@ struct ChallengeSignUpView: View {
                 ChallengeBoardConfirmToolbarButton(
                     title: "Submit",
                     isBusy: isSubmitting,
-                    isDisabled: form == nil || isSubmitting
+                    isDisabled: !showsLoadedForm || form == nil || isSubmitting
                 ) {
                     Task { await submitSignUp() }
                 }
             }
         }
-        .task { await loadSignUpIfNeeded() }
+        .task(id: AO3AccountWorksLoadID.forTask(
+            sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
+        )) { await loadSignUpForSession() }
         #if DEBUG
         .task { await openPromptTagsIfRequested() }
         #endif
@@ -615,9 +633,35 @@ extension ChallengeSignUpView {
 
 extension ChallengeSignUpView {
 
-    func loadSignUpIfNeeded() async {
-        guard phase == .idle else { return }
-        await loadSignUp()
+    /// A reappearance of the same generation does not refetch. Signed out drops
+    /// the previous account's form before the failure card.
+    func loadSignUpForSession() async {
+        let captured = auth.sessionGeneration
+        switch ChallengeBoardLoad.sessionStep(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: captured,
+            isLoggedIn: auth.isLoggedIn,
+            signedOutMessage: ChallengeBoardSessionStep.needsSignIn
+        ) {
+        case .keep:
+            return
+        case let .signedOut(message):
+            dropLoadedSignUp()
+            phase = .failed(message)
+        case .reload:
+            dropLoadedSignUp()
+            await loadSignUp()
+            guard !Task.isCancelled, auth.sessionGeneration == captured, auth.isLoggedIn else { return }
+            loadedGeneration = captured
+        }
+    }
+
+    private func dropLoadedSignUp() {
+        loadedGeneration = nil
+        form = nil
+        statusNotice = nil
+        editingPrompt = nil
+        board.forget()
     }
 
     func loadSignUp() async {

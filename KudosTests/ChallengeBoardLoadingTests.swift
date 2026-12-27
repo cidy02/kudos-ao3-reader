@@ -70,4 +70,51 @@ struct ChallengeBoardLoadingTests {
         #expect(slow.handoff.stage(for: slow.handoffPhase) == .fading)
         #expect(slow.handoff.visual(phase: slow.handoffPhase, reduceMotion: true).contentOpacity < 1)
     }
+
+    /// The list pass calls `showsRows` and `shown`. Signed out, and a generation
+    /// that has not loaded, are not a content pass.
+    @Test func anotherSessionsRowsAreNotDrawn() {
+        let rows = ChallengeBoardPresentation.content(refreshFailure: nil)
+        let signedOut = ChallengeBoardSessionStep.needsSignIn
+        #expect(!ChallengeBoardLoad.showsRows(
+            loadedGeneration: 4, sessionGeneration: 4, isLoggedIn: false
+        ))
+        #expect(!ChallengeBoardLoad.showsRows(
+            loadedGeneration: 4, sessionGeneration: 5, isLoggedIn: true
+        ))
+        #expect(ChallengeBoardLoad.showsRows(
+            loadedGeneration: 5, sessionGeneration: 5, isLoggedIn: true
+        ))
+        #expect(ChallengeBoardLoad.shown(rows, ownsRows: false, signedOutMessage: nil) == .skeleton)
+        #expect(ChallengeBoardLoad.shown(rows, ownsRows: true, signedOutMessage: signedOut) == .failure(signedOut))
+        #expect(ChallengeBoardLoad.shown(.skeleton, ownsRows: false, signedOutMessage: signedOut) == .skeleton)
+        #expect(
+            ChallengeBoardLoad.shown(.content(refreshFailure: "offline"), ownsRows: true, signedOutMessage: nil)
+                == .content(refreshFailure: "offline")
+        )
+    }
+
+    /// Sign-ups, maintainers, settings and the sign-up form call `sessionStep`.
+    /// A reappearance does not refetch. Signed out does not fetch.
+    @Test func aReappearanceDoesNotRefetchAndSignedOutDoesNot() {
+        let message = ChallengeBoardSessionStep.needsSignIn
+        #expect(ChallengeBoardLoad.sessionStep(
+            loadedGeneration: 5, sessionGeneration: 5, isLoggedIn: true, signedOutMessage: message
+        ) == .keep)
+        #expect(ChallengeBoardLoad.sessionStep(
+            loadedGeneration: nil, sessionGeneration: 5, isLoggedIn: true, signedOutMessage: message
+        ) == .reload)
+        #expect(ChallengeBoardLoad.sessionStep(
+            loadedGeneration: 4, sessionGeneration: 5, isLoggedIn: true, signedOutMessage: message
+        ) == .reload)
+        #expect(ChallengeBoardLoad.sessionStep(
+            loadedGeneration: 4, sessionGeneration: 5, isLoggedIn: false, signedOutMessage: message
+        ) == .signedOut(message))
+        #expect(!ChallengeBoardLoad.shouldFetch(
+            loadedGeneration: nil, sessionGeneration: 5, isLoggedIn: false
+        ))
+        #expect(ChallengeBoardLoad.shouldFetch(
+            loadedGeneration: nil, sessionGeneration: 5, isLoggedIn: true
+        ))
+    }
 }

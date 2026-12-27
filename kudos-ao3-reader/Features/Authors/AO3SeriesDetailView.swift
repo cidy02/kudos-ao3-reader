@@ -854,6 +854,13 @@ final class AO3SeriesSubscribeModel {
     }
 }
 
+/// Signed out is one value, so the generation bumps during sign-in do not
+/// drop the run that happens once `isLoggedIn` flips.
+private struct SeriesManageLoadID: Equatable {
+    var session: AO3AccountWorksLoadID
+    var retry: Int
+}
+
 /// Loads the series manage page, then hands the works to `SeriesRemoveWorksView`
 /// directly from the series screen's `•••` menu (`Series.dc.html`).
 private struct SeriesRemoveWorksDestination: View {
@@ -869,7 +876,7 @@ private struct SeriesRemoveWorksDestination: View {
 
     var body: some View {
         Group {
-            if let rows, loadedGeneration == auth.sessionGeneration {
+            if auth.isLoggedIn, let rows, loadedGeneration == auth.sessionGeneration {
                 SeriesRemoveWorksView(
                     seriesID: seriesID,
                     seriesTitle: seriesTitle,
@@ -881,7 +888,19 @@ private struct SeriesRemoveWorksDestination: View {
                 WritingLoaderPage(title: "Remove Works", message: errorMessage) { retry += 1 }
             }
         }
-        .task(id: "\(auth.sessionGeneration):\(retry)") {
+        .task(id: SeriesManageLoadID(
+            session: AO3AccountWorksLoadID.forTask(
+                sessionGeneration: auth.sessionGeneration,
+                isLoggedIn: auth.isLoggedIn
+            ),
+            retry: retry
+        )) {
+            guard auth.isLoggedIn else {
+                rows = nil
+                loadedGeneration = nil
+                errorMessage = AO3AuthenticatedRequestError.notAuthenticated.errorDescription
+                return
+            }
             if rows != nil, loadedGeneration == auth.sessionGeneration { return }
             rows = nil
             errorMessage = nil

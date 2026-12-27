@@ -30,6 +30,8 @@ struct ChallengeSettingsView: View {
     @State private var matchedCount: Int?
     @State private var unmatchedCount: Int?
     @State private var board = ChallengeBoardLoad("Challenge", style: .form)
+    /// The generation the hub was loaded for. Nil has loaded none.
+    @State private var loadedGeneration: Int?
     @State private var showingCollectionSettings = false
     #if DEBUG
     @State private var debugPresented: DebugPresented?
@@ -38,6 +40,16 @@ struct ChallengeSettingsView: View {
     private var phase: ChallengeBoardPhase {
         get { board.phase }
         nonmutating set { board.phase = newValue }
+    }
+
+    /// This pass's hub. False for another generation, including the pass that
+    /// sees the sign-out, before the load task has cleared it.
+    private var showsLoadedRows: Bool {
+        ChallengeBoardLoad.showsRows(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: auth.sessionGeneration,
+            isLoggedIn: auth.isLoggedIn
+        )
     }
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
@@ -66,7 +78,11 @@ struct ChallengeSettingsView: View {
                 hubHeader.pageBodyRow(top: 12, gutter: gutter)
             }
 
-            ChallengeBoardLoadSections(load: board, gutter: gutter, retry: loadSettings) {
+            ChallengeBoardLoadSections(
+                load: board, gutter: gutter, ownsRows: showsLoadedRows,
+                signedOutMessage: auth.isLoggedIn ? nil : ChallengeBoardSessionStep.needsSignIn,
+                retry: loadSettings
+            ) {
                 contentSections
             } failure: { failureCard($0) }
         }
@@ -108,7 +124,9 @@ struct ChallengeSettingsView: View {
         .navigationDestination(isPresented: $showingCollectionSettings) {
             AO3CollectionFormView(slug: collectionSlug)
         }
-        .task { await loadSettingsIfNeeded() }
+        .task(id: AO3AccountWorksLoadID.forTask(
+            sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
+        )) { await loadSettingsForSession() }
         #if DEBUG
         .task {
             guard DebugLaunchRoute.wantsPush("chsettingsedit") || DebugLaunchRoute.wantsPush("tagset") else { return }
@@ -140,11 +158,14 @@ struct ChallengeSettingsView: View {
     // MARK: - Header (`Challenge.dc.html`)
 
     private var hubHeader: some View {
+        let visibleSettings = showsLoadedRows
+            ? settings
+            : AO3ChallengeSettings(collectionSlug: collectionSlug, kind: challengeKind ?? .giftExchange)
         let subtitle = ChallengesBoardCopy.challengeHubSubtitle(
-            signupOpen: settings.signupOpen,
-            closeDateText: settings.signupsCloseAt.dateText,
-            signUpTotal: isPromptMeme ? nil : signUpTotal,
-            isLoaded: board.hasContent
+            signupOpen: visibleSettings.signupOpen,
+            closeDateText: visibleSettings.signupsCloseAt.dateText,
+            signUpTotal: showsLoadedRows && !isPromptMeme ? signUpTotal : nil,
+            isLoaded: showsLoadedRows && board.hasContent
         )
         return VStack(alignment: .leading, spacing: 4) {
             Text(ChallengesBoardCopy.challengeKindName(settings.kind))
@@ -217,7 +238,9 @@ struct ChallengeSettingsView: View {
                     id: "signups",
                     systemImage: "person",
                     title: "Sign-ups",
-                    detail: board.hasContent ? (signUpTotal.map { $0.formatted() } ?? "Couldn't load") : nil
+                    detail: showsLoadedRows && board.hasContent
+                        ? (signUpTotal.map { $0.formatted() } ?? "Couldn't load")
+                        : nil
                 ) {
                     ChallengeSignUpsView(
                         collectionSlug: collectionSlug,
@@ -231,7 +254,7 @@ struct ChallengeSettingsView: View {
                     id: "assignments",
                     systemImage: "envelope",
                     title: "Assignments",
-                    detail: board.hasContent ? assignmentsSummaryText : nil
+                    detail: showsLoadedRows && board.hasContent ? assignmentsSummaryText : nil
                 ) {
                     assignmentsView
                 }
@@ -555,9 +578,37 @@ private extension ChallengeSettingsView {
         #endif
     }
 
-    private func loadSettingsIfNeeded() async {
-        guard phase == .idle else { return }
-        await loadSettings()
+    /// A reappearance of the same generation does not refetch. Signed out drops
+    /// the previous account's settings before the failure card.
+    private func loadSettingsForSession() async {
+        let captured = auth.sessionGeneration
+        switch ChallengeBoardLoad.sessionStep(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: captured,
+            isLoggedIn: auth.isLoggedIn,
+            signedOutMessage: ChallengeBoardSessionStep.needsSignIn
+        ) {
+        case .keep:
+            return
+        case let .signedOut(message):
+            dropLoadedSettings()
+            phase = .failed(message)
+        case .reload:
+            dropLoadedSettings()
+            await loadSettings()
+            guard !Task.isCancelled, auth.sessionGeneration == captured, auth.isLoggedIn else { return }
+            loadedGeneration = captured
+        }
+    }
+
+    private func dropLoadedSettings() {
+        loadedGeneration = nil
+        settingsForm = nil
+        tagSetLinks = []
+        signUpTotal = nil
+        matchedCount = nil
+        unmatchedCount = nil
+        board.forget()
     }
 
     private func loadSettings() async {

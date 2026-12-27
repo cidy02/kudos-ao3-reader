@@ -15,6 +15,18 @@ import Foundation
 struct AO3AccountWorksLoadID: Equatable, Sendable {
     var sessionGeneration: Int
     var isLoggedIn: Bool
+
+    /// The `.task(id:)` value. Signed out is one value, whatever the generation.
+    /// `login()` and `accept()` each bump it before `isLoggedIn` flips, and a
+    /// key that moves on each bump can lose the flip: SwiftUI drops a change
+    /// when the key has already changed in that frame, and the one it drops is
+    /// "signed in", so the list stays empty.
+    static func forTask(sessionGeneration: Int, isLoggedIn: Bool) -> AO3AccountWorksLoadID {
+        AO3AccountWorksLoadID(
+            sessionGeneration: isLoggedIn ? sessionGeneration : 0,
+            isLoggedIn: isLoggedIn
+        )
+    }
 }
 
 /// Whether the rows on screen belong to this generation, and what is left

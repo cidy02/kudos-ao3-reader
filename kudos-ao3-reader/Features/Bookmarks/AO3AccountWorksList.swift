@@ -229,7 +229,17 @@ struct AO3AccountWorksList: View {
     /// The loaded page narrowed by the active refine filters. Subscriptions judges
     /// each row on its work-page summary once fetched, and keeps a row nothing is
     /// known about yet — see `AO3SubscriptionsRefine`.
+    /// Nil until the load task binds a generation. The pass that sees a new
+    /// one draws no rows: the task has not cleared the previous account yet.
+    private var sessionOwnsRows: Bool {
+        AO3CollectionSessionReload.ownsScreen(
+            boundGeneration: loadedSessionGeneration,
+            sessionGeneration: auth.sessionGeneration
+        )
+    }
+
     private var visibleWorks: [AO3WorkSummary] {
+        guard sessionOwnsRows else { return [] }
         guard kind == .subscriptions else { return filters.apply(to: works) }
         return AO3SubscriptionsRefine.visible(
             works: works,
@@ -391,7 +401,7 @@ struct AO3AccountWorksList: View {
                 )
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 380)
             }
-            .task(id: AO3AccountWorksLoadID(
+            .task(id: AO3AccountWorksLoadID.forTask(
                 sessionGeneration: auth.sessionGeneration,
                 isLoggedIn: auth.isLoggedIn
             )) {
@@ -502,14 +512,16 @@ struct AO3AccountWorksList: View {
         // The first page fades in. A page already loaded stays, including while
         // the next one is asked for: the pager says it is busy.
         LoadingHandoff(
-            phase: AccountWorksLoading.handoffPhase(
-                phase, hasWorks: !works.isEmpty, keepsEmptyScreen: keepsEmptyScreen
-            ),
+            phase: sessionOwnsRows
+                ? AccountWorksLoading.handoffPhase(
+                    phase, hasWorks: !works.isEmpty, keepsEmptyScreen: keepsEmptyScreen
+                )
+                : .loading,
             sectionName: kind.title,
             layout: .list,
             waitingOnAO3: pacingWait.isWaiting,
             countKey: AccountWorksLoading.countKey(kind),
-            rowCount: works.count,
+            rowCount: sessionOwnsRows ? works.count : 0,
             refreshWaiting: { pacingWait.refresh() },
             skeleton: { accountWorksSkeleton },
             content: { worksKeepingRows },

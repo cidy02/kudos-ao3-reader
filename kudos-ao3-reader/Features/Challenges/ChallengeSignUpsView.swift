@@ -27,6 +27,9 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
     @State private var pages = AO3LoadMorePages<AO3ChallengeSignUp>()
     @State private var filterSelection: SignUpFilter = .all
     @State private var board = ChallengeBoardLoad("Sign-ups", style: .list)
+    /// The generation `pages` was loaded for. Nil has loaded none, including a
+    /// failure, until that attempt finishes and binds it.
+    @State private var loadedGeneration: Int?
     @State private var closeDateText: String = ""
     @State private var rawCloseDateText: String?
     @State private var worksDueDateText: String?
@@ -55,6 +58,16 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
 
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
 
+    /// This pass's rows. False for another generation, including the pass that
+    /// sees the sign-out, before the load task has cleared them.
+    private var showsLoadedRows: Bool {
+        ChallengeBoardLoad.showsRows(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: auth.sessionGeneration,
+            isLoggedIn: auth.isLoggedIn
+        )
+    }
+
     private var palette: SubjectPalette {
         theme.appTheme.subjectPalette(
             hue: CoverArt.workHue(fandoms: [], title: collectionTitle.isEmpty ? collectionSlug : collectionTitle)
@@ -65,7 +78,9 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
         collectionTitle.isEmpty ? collectionSlug : collectionTitle
     }
 
-    private var signUps: [AO3ChallengeSignUp] { pages.rows }
+    private var signUps: [AO3ChallengeSignUp] {
+        showsLoadedRows ? pages.rows : []
+    }
 
     private func matchState(_ signUp: AO3ChallengeSignUp) -> AO3ChallengeSignUpMatching.State {
         AO3ChallengeSignUpMatching.state(of: signUp, assignments: assignments)
@@ -98,7 +113,7 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
         List {
             Section {
                 contextCard.pageBodyRow(top: 12, gutter: gutter)
-                if board.hasContent, !statCells.isEmpty {
+                if showsLoadedRows, board.hasContent, !statCells.isEmpty {
                     ChallengeBoardArriving(
                         load: board,
                         content: ChallengeBoardStatStrip(cells: statCells, surface: .list)
@@ -112,6 +127,8 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
             // says so above them. The first load is the skeleton or the card.
             ChallengeBoardLoadSections(
                 load: board, gutter: gutter, refreshFailedTitle: "Couldn't load sign-ups",
+                ownsRows: showsLoadedRows,
+                signedOutMessage: auth.isLoggedIn ? nil : ChallengeBoardSessionStep.needsSignIn,
                 retry: { await loadSignUps(resetPage: true) },
                 content: { contentSections },
                 failure: { failureCard($0) }
@@ -123,7 +140,9 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(title: ChallengesBoardCopy.signUpsTitle, palette: palette, role: .content)
         .safeAreaBar(edge: .bottom, spacing: 0) { bottomActionBar }
-        .task { await loadSignUpsIfNeeded() }
+        .task(id: AO3AccountWorksLoadID.forTask(
+            sessionGeneration: auth.sessionGeneration, isLoggedIn: auth.isLoggedIn
+        )) { await loadSignUpsForSession() }
         #if DEBUG
         .task {
             guard DebugLaunchRoute.wantsPush("chsignupdetail") else { return }
@@ -196,7 +215,7 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
     }
 
     private func chipLabel(for option: SignUpFilter) -> String {
-        guard option != .all, !pages.hasMore, let assignments, !assignments.isEmpty else {
+        guard showsLoadedRows, option != .all, !pages.hasMore, let assignments, !assignments.isEmpty else {
             return option.rawValue
         }
         let count = signUps.filter {
@@ -503,9 +522,43 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
 
     // MARK: - Actions
 
-    private func loadSignUpsIfNeeded() async {
-        guard phase == .idle else { return }
-        await loadSignUps(resetPage: true)
+    /// Reloads when the session changes. A reappearance of the same generation
+    /// does not: that used to be `phase == .idle`, and a failure stays put
+    /// until Try Again. Signed out drops the pages in this task, and the body
+    /// already refuses them for the pass before it runs.
+    private func loadSignUpsForSession() async {
+        let captured = auth.sessionGeneration
+        switch ChallengeBoardLoad.sessionStep(
+            loadedGeneration: loadedGeneration,
+            sessionGeneration: captured,
+            isLoggedIn: auth.isLoggedIn,
+            signedOutMessage: ChallengeBoardSessionStep.needsSignIn
+        ) {
+        case .keep:
+            return
+        case let .signedOut(message):
+            dropLoadedSignUps()
+            phase = .failed(message)
+        case .reload:
+            dropLoadedSignUps()
+            await loadSignUps(resetPage: true)
+            guard !Task.isCancelled, auth.sessionGeneration == captured, auth.isLoggedIn else { return }
+            loadedGeneration = captured
+        }
+    }
+
+    private func dropLoadedSignUps() {
+        loadedGeneration = nil
+        board.forget()
+        pages = AO3LoadMorePages()
+        assignments = nil
+        signUpTotal = nil
+        matchError = nil
+        closeDateText = ""
+        rawCloseDateText = nil
+        worksDueDateText = nil
+        closeDateInstant = nil
+        signUpsAreOpen = false
     }
 
     private func loadSignUps(resetPage: Bool) async {
