@@ -849,22 +849,22 @@ extension LibraryStoreOpenerTests {
         try writeCurrentStore(at: url)
     }
 
-    /// Stop a first launch, start it, stop it again. The second stop leaves a WAL
-    /// whose frames never committed. A kill between the new salt and that commit
-    /// makes the salts disagree. SQLite ignores those frames. Try Again must open.
-    /// A commit mark is a library even then: opening would throw that WAL away.
+    /// Stop a first launch, start it, stop it again during the commit. The WAL
+    /// then has frames and no commit record. A kill that rewrites the header salt
+    /// first makes those frames' salts disagree. SQLite ignores them. Try Again opens.
     @Test(arguments: [false, true])
     func firstLaunchStoppedTwiceOpens(saltMismatches: Bool) throws {
-        let (url, directory) = try twiceStoppedFirstLaunch(saltMismatches: saltMismatches)
+        let (url, directory) = try twiceStoppedFirstLaunch(saltMismatches: saltMismatches, dropCommit: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         #expect(try tableCount(url) == 0)
         try writeCurrentStore(at: url)
     }
 
+    /// The same two stops, but the commit record was written. Salt mismatch does
+    /// not make that a first launch: the WAL may be the only copy of the library.
     @Test func twiceStoppedLaunchWithACommitMarkIsNotOpenedAndKeepsBytes() throws {
-        let (url, directory) = try twiceStoppedFirstLaunch(saltMismatches: true)
+        let (url, directory) = try twiceStoppedFirstLaunch(saltMismatches: true, dropCommit: false)
         defer { try? FileManager.default.removeItem(at: directory) }
-        try markFirstWALFrameCommitted(at: url)
         try expectNotOpenedUnchanged(url, in: directory)
     }
 
@@ -1152,9 +1152,13 @@ extension LibraryStoreOpenerTests {
     }
 
     /// A first launch stopped during its rollback journal, started again, and stopped
-    /// once more while a WAL transaction had not committed. SQLite keeps none of
-    /// those frames. `saltMismatches` is the kill that rewrites the header salt first.
-    private func twiceStoppedFirstLaunch(saltMismatches: Bool) throws -> (URL, URL) {
+    /// during the commit of the next transaction. This SQLite writes WAL frames at
+    /// commit, so the copy is taken then and, when `dropCommit` is set, cut before
+    /// the frame that carries the commit size. What remains never committed.
+    /// `saltMismatches` rewrites the header salt, which a kill can do before that
+    /// commit survives. The `-shm` is dropped: SQLite rebuilds it, and the one taken
+    /// mid-commit is not durable.
+    private func twiceStoppedFirstLaunch(saltMismatches: Bool, dropCommit: Bool) throws -> (URL, URL) {
         let directory = try makeDirectory()
         let liveURL = directory.appendingPathComponent("Library.store")
         try Data().write(to: liveURL)
@@ -1174,22 +1178,69 @@ extension LibraryStoreOpenerTests {
             }
         }
         try exec("PRAGMA journal_mode=WAL;")
-        try exec("PRAGMA cache_size=1;")
+        guard try pragma(db2, "PRAGMA journal_mode") == "wal" else {
+            throw StoreFixtureError("second launch did not turn WAL on")
+        }
         try exec("PRAGMA wal_autocheckpoint=0;")
+        let rolledBack = try Data(contentsOf: restarted)
+        guard rolledBack.count <= 4096 else {
+            throw StoreFixtureError("rolled-back store is \(rolledBack.count) bytes")
+        }
         try exec("BEGIN;")
-        for index in 0 ..< 8 {
+        for index in 0 ..< 4 {
             try exec("CREATE TABLE U\(index)(A);")
             try exec("INSERT INTO U\(index) VALUES (zeroblob(20000));")
         }
+        try exec("COMMIT;")
         let second = directory.appendingPathComponent("second", isDirectory: true)
         try copyFixtureStore(from: restarted, to: second)
         let url = second.appendingPathComponent("Library.store")
+        try rolledBack.write(to: url)
+        let shm = URL(fileURLWithPath: url.path + "-shm")
+        if FileManager.default.fileExists(atPath: shm.path) {
+            try FileManager.default.removeItem(at: shm)
+        }
+        if dropCommit { try dropWALCommitFrames(at: url) }
         let commits = try walCommitSizes(url)
-        guard commits.allSatisfy({ $0 == 0 }) else {
-            throw StoreFixtureError("second stop already committed \(commits)")
+        if dropCommit {
+            guard commits.allSatisfy({ $0 == 0 }) else {
+                throw StoreFixtureError("commit record survived \(commits)")
+            }
+        } else {
+            guard commits.contains(where: { $0 != 0 }) else {
+                throw StoreFixtureError("wal has no commit record \(commits)")
+            }
         }
         if saltMismatches { try mismatchWALSalt(at: url) }
         return (url, directory)
+    }
+
+    /// Cut the WAL at the first frame whose commit size is not 0. Earlier frames
+    /// are what a commit had written when the process was killed.
+    private func dropWALCommitFrames(at url: URL) throws {
+        let walURL = URL(fileURLWithPath: url.path + "-wal")
+        var wal = try Data(contentsOf: walURL)
+        let pageSize = Int(bigEndian(wal, 8))
+        var frame = 32
+        var end = 32
+        while frame + 24 + pageSize <= wal.count {
+            if bigEndian(wal, frame + 4) != 0 { break }
+            frame += 24 + pageSize
+            end = frame
+        }
+        guard end > 32 else { throw StoreFixtureError("no frame before the commit record") }
+        wal.removeSubrange(end ..< wal.count)
+        try wal.write(to: walURL)
+    }
+
+    private func pragma(_ db: OpaquePointer, _ sql: String) throws -> String {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement,
+              sqlite3_step(statement) == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else {
+            throw StoreFixtureError("no result for \(sql)")
+        }
+        return String(cString: text)
     }
 
     private func walCommitSizes(_ url: URL) throws -> [UInt32] {
@@ -1219,13 +1270,6 @@ extension LibraryStoreOpenerTests {
         let walURL = URL(fileURLWithPath: url.path + "-wal")
         var wal = try Data(contentsOf: walURL)
         wal[16] ^= 0xFF
-        try wal.write(to: walURL)
-    }
-
-    private func markFirstWALFrameCommitted(at url: URL) throws {
-        let walURL = URL(fileURLWithPath: url.path + "-wal")
-        var wal = try Data(contentsOf: walURL)
-        wal.replaceSubrange(36 ..< 40, with: [0, 0, 0, 1])
         try wal.write(to: walURL)
     }
 
