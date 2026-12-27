@@ -16,6 +16,8 @@ private final class FakeAO3 {
     /// loads, or the error AO3 answers with.
     var beforePage: (() async throws -> Void)?
     var beforeDownload: (() async throws -> Void)?
+    /// When each work page was asked for.
+    private(set) var pageTimes: [ContinuousClock.Instant] = []
 
     /// The HTML-only menu page for `id`, rated `rating`.
     init(id: Int, rating: String = "General Audiences") throws {
@@ -35,6 +37,7 @@ private final class FakeAO3 {
 
     private func page() async throws -> (html: String, finalURL: URL?) {
         pages += 1
+        pageTimes.append(.now)
         try await beforePage?()
         return (pageHTML, finalURL)
     }
@@ -405,7 +408,149 @@ struct HTMLDownloadPathTests {
         #expect(baseline.hasChanges(on: work, in: context))
     }
 
+    /// Finished syncs, so a Download (not a Read) leaves it alone.
+    @Test func downloadLeavesFinishedAndReadStartsAgain() async throws {
+        let id = 910_000_016
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        work.isFinished = true
+        let ao3 = try FakeAO3(id: id)
+        try await WorkReaderPreparation.restoreReadableEPUB(
+            for: work, in: context, signedIn: false, forReading: false, requests: ao3.requests
+        )
+        #expect(work.isFinished)
+
+        AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+        try await WorkReaderPreparation.restoreReadableEPUB(
+            for: work, in: context, signedIn: false, forReading: true, requests: ao3.requests
+        )
+        #expect(!work.isFinished)
+    }
+
+    /// A work whose EPUB was read and freed long ago, downloaded again as HTML: its date
+    /// moves, so another device's Clear Reading History sees it may be read here.
+    @Test func aFirstHTMLCopyCountsAsANewDownload() async throws {
+        let id = 910_000_017
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        work.epubDigest = "abc"
+        work.downloadedAt = LocalDataClearDialogs.firstHTMLDownloads.addingTimeInterval(-90 * 86_400)
+        #expect(LocalDataClearDialogs.freedHistory(from: [work]).map(\.id) == [work.id])
+        let baseline = RevivedWorkBaseline.capture(work, in: context)
+        let ao3 = try FakeAO3(id: id)
+        try await WorkReaderPreparation.restoreReadableEPUB(
+            for: work, in: context, signedIn: false, forReading: false, requests: ao3.requests
+        )
+        #expect(try #require(work.downloadedAt) >= LocalDataClearDialogs.firstHTMLDownloads)
+        // The date is the download's doing, not the reader's.
+        #expect(!baseline.hasChanges(on: work, in: context))
+        // As the other device has it: the record, and no copy.
+        AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+        #expect(LocalDataClearDialogs.freedHistory(from: [work]).isEmpty)
+    }
+
+    // MARK: New chapters
+
+    @Test func anUpdateThatComesAsHTMLIsTheCopyThatOpens() async throws {
+        let id = 910_000_018
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        work.hasEPUB = true
+        work.chapters = "2/2"
+        work.knownChapterCount = 1
+        try Data("an invented EPUB".utf8).write(to: work.fileURL)
+        let ao3 = try FakeAO3(id: id)
+        ao3.copy = Data(try FakeAO3.fixture("ao3_download_multi_chapter").utf8)
+
+        let cameAsHTML = try await WorkReaderPreparation.updateDownloadedEPUB(
+            for: work, in: context, requests: ao3.requests
+        )
+        #expect(cameAsHTML)
+        #expect(AO3HTMLLibraryStore.opensHTML(forWorkID: work.id))
+        #expect(!WorkReaderPreparation.hasReadableEPUB(for: work))
+        #expect(!work.hasUpdate)
+        // The EPUB and its highlights stay beside it.
+        #expect(work.hasEPUB)
+        #expect(FileManager.default.fileExists(atPath: work.fileURL.path))
+    }
+
+    @Test func updateOnAnHTMLCopyFetchesTheChaptersItLacks() async throws {
+        let id = 910_000_019
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        work.chapters = "1/?"
+        let ao3 = try FakeAO3(id: id)
+        try await WorkReaderPreparation.restoreReadableEPUB(
+            for: work, in: context, signedIn: false, forReading: false, requests: ao3.requests
+        )
+        // A work that came without a count starts with the copy's.
+        #expect(work.knownChapterCount == 1)
+        #expect(!work.hasUpdate)
+        AO3HTMLLibraryStore.setProgress(
+            .init(chapter: 1, fraction: 0.4, readAt: nil, chapterNumber: 1, chapterCount: 1), forWorkID: work.id
+        )
+
+        // Chapter 2 is posted, and another device has fetched it: its count synced here.
+        work.chapters = "2/?"
+        work.knownChapterCount = 2
+        #expect(work.hasUpdate)
+        #expect(work.newChapterCount == 1)
+        // Opening the copy doesn't mark the chapter it lacks as seen.
+        HomeView.markUpdateSeen(work, in: context)
+        #expect(work.hasUpdate)
+
+        ao3.copy = Data(try FakeAO3.fixture("ao3_download_multi_chapter").utf8)
+        try await WorkReaderPreparation.updateHTMLCopy(for: work, in: context, requests: ao3.requests)
+        #expect(ao3.downloads == 2)
+        #expect(!work.hasUpdate)
+        let place = try #require(AO3HTMLLibraryStore.progress(forWorkID: work.id))
+        #expect(place.chapterNumber == 1)
+        #expect(place.fraction == 0.4)
+        #expect(place.chapterCount == 2)
+    }
+
     // MARK: Runs over many works
+
+    /// AO3 asking for a pause ends a run: the next work isn't asked for.
+    @Test func aBulkRunStopsWhenAO3AsksForAPause() async throws {
+        let id = 910_000_020
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let works = [record(id, in: context), record(id, in: context)]
+        let ao3 = try FakeAO3(id: id)
+        ao3.beforePage = { throw AO3Error.rateLimited(retryAfter: 60) }
+        let outcome = await WorkDownload.downloadCopies(
+            works, in: context, queue: nil, marksSaved: true, requests: ao3.requests, allowsWork: { _ in true }
+        )
+        #expect(ao3.pages == 1)
+        #expect(outcome.saved == 0)
+        #expect(outcome.stoppedBy as? AO3Error == .rateLimited(retryAfter: 60))
+    }
+
+    @Test func aBulkRunLeavesTwoSecondsBetweenWorks() async throws {
+        let id = 910_000_021
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let works = [record(id, in: context), record(id, in: context)]
+        let ao3 = try FakeAO3(id: id)
+        let outcome = await WorkDownload.downloadCopies(
+            works, in: context, queue: nil, marksSaved: true, requests: ao3.requests, allowsWork: { _ in true }
+        )
+        #expect(outcome.saved == 2)
+        try #require(ao3.pageTimes.count == 2)
+        #expect(ao3.pageTimes[1] - ao3.pageTimes[0] >= .seconds(2))
+    }
+
+    /// A full disk fails every work the same way, two requests each.
+    @Test func aFullDiskEndsARunAndAnUnreadableWorkDoesNot() {
+        #expect(!WorkDownload.bulkDownloadContinues(after: AO3HTMLLibraryStore.InstallError.couldNotSave))
+        #expect(WorkDownload.bulkDownloadContinues(after: AO3HTMLLibraryStore.InstallError.noReadableChapters))
+    }
+
 
     @Test func aBulkRunSaysWhyAndCountsNothingHidden() async throws {
         let id = 910_000_013

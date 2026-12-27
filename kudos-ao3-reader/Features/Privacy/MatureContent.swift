@@ -333,6 +333,11 @@ final class PrivacyGate {
         work.isAdult || AO3LearnedRatings.shared.isAdult(work.id)
     }
 
+    /// A record a newer rating couldn't be written to (one in Recently Deleted, say).
+    private func isAdult(_ work: SavedWork) -> Bool {
+        work.isAdult || (work.ao3WorkID.map { AO3LearnedRatings.shared.isAdult($0) } ?? false)
+    }
+
     nonisolated static func isBlankRating(_ rating: String) -> Bool {
         rating.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -393,7 +398,7 @@ final class PrivacyGate {
 
     /// Whether this work should be omitted from a list right now (Hide mode only).
     func isHidden(_ work: SavedWork, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
-        enabled && work.isAdult && mode == .hide && !isRevealed(work)
+        enabled && isAdult(work) && mode == .hide && !isRevealed(work)
     }
 
     func isHidden(_ work: AO3WorkSummary, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
@@ -403,7 +408,7 @@ final class PrivacyGate {
     /// Whether this work is drawn blurred right now (Blur mode only): until it is revealed,
     /// nothing may open it or name it.
     func isBlurred(_ work: SavedWork, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
-        (enabled && work.isAdult && mode == .obscure && !isRevealed(work))
+        (enabled && isAdult(work) && mode == .obscure && !isRevealed(work))
             || isPrivacyUndetermined(work, enabled: enabled)
     }
 
@@ -431,7 +436,7 @@ final class PrivacyGate {
     }
 
     private func needsReveal(_ work: SavedWork) -> Bool {
-        work.isAdult || hasUndeterminedRating(work)
+        isAdult(work) || hasUndeterminedRating(work)
     }
 
     func isConcealed(_ work: AO3WorkSummary, enabled: Bool) -> Bool {

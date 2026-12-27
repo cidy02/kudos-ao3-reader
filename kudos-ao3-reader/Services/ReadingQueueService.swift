@@ -1632,9 +1632,10 @@ enum ReadingQueueService {
             work.verifiedAuthorIdentities = summary.authorIdentities
         }
         if work.workFandoms.isEmpty { work.workFandoms = summary.fandoms }
-        if work.rating.isEmpty {
-            work.rating = AO3LearnedRatings.shared.current(summary.rating, forWorkID: summary.id)
-        }
+        // A rating AO3 has since raised replaces the stored one; a lower one doesn't, as a
+        // listing may be older than the record.
+        let rating = AO3LearnedRatings.shared.current(summary.rating, forWorkID: summary.id)
+        if work.rating.isEmpty || work.isBelowAdult(rating) { work.rating = rating }
         if work.workWarnings.isEmpty { work.workWarnings = summary.warnings }
         if work.workCategories.isEmpty { work.workCategories = summary.categories }
         if work.workRelationships.isEmpty { work.workRelationships = summary.relationships }

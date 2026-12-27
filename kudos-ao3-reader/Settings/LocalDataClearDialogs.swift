@@ -31,12 +31,10 @@ struct LocalDataClearDialogs: ViewModifier {
     /// their places stay on the device that made them.
     static let firstHTMLDownloads = Date(timeIntervalSince1970: 1_796_342_400)
 
-    /// A work downloaded since then whose EPUB this device never held: another device may
-    /// be reading its HTML copy, which nothing here can see. Clearing it here would sync
-    /// and take it off that device too.
+    /// A work downloaded since then: another device may be reading its HTML copy, which
+    /// nothing here can see. Clearing it here would sync and take it off that device too.
     static func mayHaveCopyElsewhere(_ work: SavedWork) -> Bool {
-        guard AO3HTMLLibraryGate.isEnabled, work.epubDigest.isEmpty, let downloaded = work.downloadedAt
-        else { return false }
+        guard AO3HTMLLibraryGate.isEnabled, let downloaded = work.downloadedAt else { return false }
         return downloaded >= firstHTMLDownloads
     }
 

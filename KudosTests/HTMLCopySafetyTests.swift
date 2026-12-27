@@ -73,17 +73,18 @@ struct HTMLCopySafetyTests {
         elsewhere.downloadedAt = LocalDataClearDialogs.firstHTMLDownloads.addingTimeInterval(3_600)
         #expect(LocalDataClearDialogs.freedHistory(from: [elsewhere]).isEmpty)
 
-        // Before that day every download was an EPUB, and those sync.
+        // Before that day every download was an EPUB, and those sync (a first HTML copy
+        // moves the date).
         let older = work(920_000_003, in: context)
         older.downloadedAt = LocalDataClearDialogs.firstHTMLDownloads.addingTimeInterval(-3_600)
-        // An EPUB this device held and freed.
+        // An EPUB this device held once doesn't say what another holds now.
         let freed = work(920_000_004, in: context)
         freed.downloadedAt = LocalDataClearDialogs.firstHTMLDownloads.addingTimeInterval(3_600)
         freed.epubDigest = "abc"
         // Never downloaded.
         let opened = work(920_000_005, in: context)
         let cleared = LocalDataClearDialogs.freedHistory(from: [older, freed, opened, elsewhere])
-        #expect(Set(cleared.map(\.id)) == [older.id, freed.id, opened.id])
+        #expect(Set(cleared.map(\.id)) == [older.id, opened.id])
     }
 
     /// The sync merge itself, not only the rule it asks: a restored backup that still says
@@ -215,6 +216,208 @@ struct HTMLCopySafetyTests {
         #expect(again.work.id == work.id)
         #expect(!AO3HTMLLibraryStore.opensHTML(forWorkID: work.id))
         #expect(WorkReaderPreparation.hasReadableEPUB(for: work))
+    }
+
+    /// The launch clean-up takes copies whose work is gone, and no other.
+    @Test func onlyACopyWithoutItsWorkIsCleanedUp() async throws {
+        let context = try makeContext()
+        let kept = try await htmlWork(920_000_012, in: context)
+        let gone = try await htmlWork(920_000_013, in: context)
+        let (keptID, goneID) = (kept.id, gone.id)
+        defer { for id in [keptID, goneID] { AO3HTMLLibraryStore.removeCopy(forWorkID: id) } }
+        context.delete(gone)
+        try context.save()
+        let orphans = AO3HTMLLibraryStore.orphanedCopies(in: context)
+        #expect(orphans.contains(goneID))
+        #expect(!orphans.contains(keptID))
+    }
+
+    /// What a relaunch finds: the copy, its place, the choice and its chapters are on the
+    /// disk, not only in memory.
+    @Test func theCopyAndItsPlaceOutliveARelaunch() async throws {
+        let context = try makeContext()
+        let work = try await htmlWork(920_000_014, in: context)
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        let place = AO3HTMLLibraryStore.Progress(
+            chapter: 2, fraction: 0.4, readAt: Date(timeIntervalSince1970: 1_796_600_000),
+            chapterNumber: 2, chapterCount: 2
+        )
+        AO3HTMLLibraryStore.setProgress(place, forWorkID: work.id)
+        AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: work.id)
+        let chapters = try #require(AO3HTMLLibraryStore.copyChapters(forWorkID: work.id))
+        AO3HTMLLibraryStore.forgetCaches()
+        #expect(AO3HTMLLibraryStore.hasCopy(forWorkID: work.id))
+        #expect(AO3HTMLLibraryStore.progress(forWorkID: work.id) == place)
+        #expect(AO3HTMLLibraryStore.opensHTML(forWorkID: work.id))
+        #expect(AO3HTMLLibraryStore.copyChapters(forWorkID: work.id)?.count == chapters.count)
+    }
+
+    /// A work half read as HTML shows in Reading Now and in History, by its own read time,
+    /// and never writes the date that syncs.
+    @Test func aWorkReadAsHTMLIsStartedAndOrderedByItsOwnTime() async throws {
+        let context = try makeContext()
+        let work = try await htmlWork(920_000_015, in: context)
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        #expect(!work.hasStartedReading)
+        let read = Date(timeIntervalSince1970: 1_796_600_000)
+        AO3HTMLLibraryStore.setProgress(
+            .init(chapter: 1, fraction: 0.5, readAt: read, chapterNumber: 1, chapterCount: 2), forWorkID: work.id
+        )
+        #expect(work.hasStartedReading)
+        #expect(work.shelfLastReadDate == read)
+        #expect(work.lastReadDate == nil)
+
+        // Clear Reading Positions forgets the place and keeps the shelf.
+        #expect(LocalDataClearing.selectReadingPositions(from: [work]).map(\.id) == [work.id])
+        #expect(LocalDataClearing.clearReadingPositions(from: [work], in: context) == 1)
+        #expect(!AO3HTMLLibraryStore.hasPlace(forWorkID: work.id))
+        #expect(work.shelfLastReadDate == read)
+    }
+
+    /// "New chapters" counts from the copy on this device. `knownChapterCount` syncs, so
+    /// another device's Update would hide them here.
+    @Test func newChaptersCountFromThisDevicesCopy() async throws {
+        let context = try makeContext()
+        let work = work(920_000_016, in: context)
+        work.chapters = "2/?"
+        try await AO3HTMLLibraryStore.install(fixture("ao3_download_multi_chapter"), updatedAt: 1, for: work)
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        #expect(!work.hasUpdate)
+        work.chapters = "3/?"
+        work.knownChapterCount = 3
+        #expect(work.hasUpdate)
+        #expect(work.newChapterCount == 1)
+        #expect(work.seenChapterCount == 2)
+        // Without a copy here the synced count is all there is.
+        AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+        #expect(!work.hasUpdate)
+    }
+
+    /// The author took two chapters down and the library still says 4: the new copy has
+    /// all there is, so Update doesn't come back for ever. A later chapter does count.
+    @Test func aCopyShorterThanAnOldCountIsNotBehind() async throws {
+        let context = try makeContext()
+        let work = work(920_000_017, in: context)
+        work.chapters = "4/4"
+        work.knownChapterCount = 3
+        try await AO3HTMLLibraryStore.install(fixture("ao3_download_multi_chapter"), updatedAt: 1, for: work)
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        #expect(!work.hasUpdate)
+        work.chapters = "3/4"
+        #expect(work.hasUpdate)
+    }
+
+    @Test func aLongerChapterListKeepsThePlannedTotal() {
+        let work = SavedWork(title: "The Lighthouse Almanac", author: "Riley Harbor")
+        for (before, posted, after) in [
+            ("5/?", 6, "6/?"), ("5/12", 6, "6/12"), ("5/5", 6, "6/?"), ("6/12", 5, "6/12"), ("", 2, "2/?")
+        ] {
+            work.chapters = before
+            work.notePostedChapters(posted)
+            #expect(work.chapters == after)
+        }
+    }
+
+    /// Chapters only the HTML copy has are words read, though the word counts come from
+    /// the older EPUB. A sitting in that EPUB is counted as before.
+    @Test func newChaptersReadAsHTMLCountTheirWords() async throws {
+        let context = try makeContext()
+        let work = work(920_000_018, in: context)
+        work.chapterWordCounts = Array(repeating: 5_000, count: 10)
+        work.wordCount = 60_000
+        work.chapters = "12/?"
+        try await AO3HTMLLibraryStore.install(fixture("ao3_download_multi_chapter"), updatedAt: 1, for: work)
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        let now = Date()
+        func sitting(_ offset: TimeInterval, from start: Double, to end: Double, words: Int, of chapters: Int)
+            -> ReadingSession {
+            ReadingSession(
+                workID: work.id, startedAt: now.addingTimeInterval(offset),
+                endedAt: now.addingTimeInterval(offset + 600), durationSeconds: 600,
+                startProgress: start, endingProgress: end, wordCount: words, chapterCountAtVisit: chapters
+            )
+        }
+        let epub = sitting(-86_400, from: 0, to: 1, words: 50_000, of: 10)
+        let html = sitting(3_600, from: 10.0 / 12.0, to: 1, words: 60_000, of: 12)
+        let read = ReadingLogService.wordsRead(sessions: [epub, html], works: [work])
+        #expect(read[epub.id] == 50_000)
+        #expect(read[html.id] == 10_000)
+
+        // The old EPUB opened again after AO3 grew, before the HTML copy came.
+        let stale = sitting(-3_600, from: 0.5, to: 1, words: 60_000, of: 12)
+        let mixed = ReadingLogService.wordsRead(sessions: [epub, stale, html], works: [work])
+        #expect(mixed[stale.id] == 0)
+        #expect(mixed[html.id] == 10_000)
+    }
+
+    /// Notes and the Afterword aren't chapters: a saved chapter opens at its own section.
+    @Test func aSavedChapterOpensAtItsOwnSection() {
+        func section(_ title: String, _ isChapter: Bool) -> HTMLReaderDocument.Section {
+            HTMLReaderDocument.Section(title: title, isChapter: isChapter, blocks: [])
+        }
+        let sections = [
+            section("About This Work", false), section("One", true), section("Two", true), section("Afterword", false)
+        ]
+        func index(number: Int?, before: Int?) -> Int? {
+            HTMLReaderView.sectionIndex(
+                for: .init(
+                    chapter: 0, fraction: 0, readAt: nil, chapterNumber: number, chapterCount: 2, chaptersBefore: before
+                ),
+                in: sections
+            )
+        }
+        #expect(index(number: 1, before: nil) == 1)
+        #expect(index(number: 2, before: nil) == 2)
+        #expect(index(number: nil, before: 0) == 0)
+        #expect(index(number: nil, before: 2) == 3)
+        #expect(index(number: 3, before: nil) == nil)
+    }
+
+    // MARK: Ratings
+
+    /// A stricter rating replaces the stored one; a lower one, from a listing that may be
+    /// older than the record, doesn't.
+    @Test func aStoredRatingIsRaisedNeverLowered() async throws {
+        let context = try makeContext()
+        let work = work(920_000_019, in: context)
+        work.rating = "Teen And Up Audiences"
+        var listing = AO3WorkSummary.subscription(id: 920_000_019, title: work.title, authors: ["riley"])
+        listing.rating = "General Audiences"
+        ReadingQueueService.applyRemoteMetadata(listing, to: work)
+        #expect(work.rating == "Teen And Up Audiences")
+        listing.rating = "Explicit"
+        ReadingQueueService.applyRemoteMetadata(listing, to: work)
+        #expect(work.rating == "Explicit")
+        listing.rating = "General Audiences"
+        ReadingQueueService.applyRemoteMetadata(listing, to: work)
+        #expect(work.rating == "Explicit")
+
+        // The work's own page, read in the background for its tags.
+        let other = self.work(920_000_020, in: context)
+        other.rating = "Teen And Up Audiences"
+        await WorkTags.refreshFromAO3(for: other, in: context) { id in
+            var page = AO3WorkMetadata(id: id, title: "The Lighthouse Almanac", authors: ["riley"], fandoms: ["Original Work"])
+            page.rating = "Mature"
+            return page
+        }
+        #expect(other.rating == "Mature")
+    }
+
+    /// Deleted while its page loaded, so the new rating never reached the record: Recently
+    /// Deleted covers it all the same.
+    @Test func aRatingLearnedAfterADeleteCoversTheRecordToo() throws {
+        let id = 920_000_021
+        let context = try makeContext()
+        let work = work(id, in: context)
+        work.rating = "General Audiences"
+        PreservedWorkService.softDelete(work, in: context)
+        let gate = PrivacyGate()
+        #expect(!gate.isConcealed(work, enabled: true))
+        AO3LearnedRatings.shared.note("Explicit", forWorkID: id)
+        defer { AO3LearnedRatings.shared.note("General Audiences", forWorkID: id) }
+        #expect(gate.isHidden(work, enabled: true, mode: .hide))
+        #expect(gate.isBlurred(work, enabled: true, mode: .obscure))
+        #expect(gate.isConcealed(work, enabled: true))
     }
 
     // MARK: Subscriptions

@@ -45,6 +45,8 @@ enum WorkTags {
             // A record made from an id alone (a copy kept while orphaning works) has no names.
             if work.title.isEmpty { work.title = metadata.title }
             if work.author.isEmpty { work.author = metadata.authorText }
+            // The work's own page: a rating AO3 raised since covers the work here too.
+            if work.isBelowAdult(metadata.rating) { work.rating = metadata.rating }
             if !metadata.authorIdentities.isEmpty {
                 work.verifiedAuthorIdentities = metadata.authorIdentities
             }

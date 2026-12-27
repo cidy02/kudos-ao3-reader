@@ -8,7 +8,8 @@ HTML when AO3 answers an EPUB Update with HTML.
 It may land as `true` only when all of these hold:
 
 1. **Backups carry HTML copies.** A Settings backup includes each HTML file, its
-   reading place (`htmlReader.progress.<uuid>`) and the copy choice
+   reading place (`htmlReader.progress.<uuid>`), its chapter count
+   (`htmlReader.chapters.<uuid>`) and the copy choice
    (`htmlReader.opensHTML.<uuid>`), and a restore (merge and replace) brings them
    back to the right work.
 2. **Folder Sync carries them**, or Settings says plainly on every device that HTML
@@ -16,7 +17,9 @@ It may land as `true` only when all of these hold:
    Folder Sync pages only add a note when this device has HTML copies.
 3. **A copy's chapter count travels with it.** After a restore or sync,
    `knownChapterCount` must not say chapters were seen that no copy on this device
-   holds (see round 24 in `phone-build-reviews.md`).
+   holds (see round 24 in `phone-build-reviews.md`). Since round 43 each HTML copy keeps
+   its own count (`htmlReader.chapters.<uuid>`) and "new chapters" uses it, so what is
+   left is carrying that count with the copy in a backup.
 4. **The HTML reader reaches parity** for what a switched work loses: highlights,
    bookmarks and Read Aloud (task: HTML reader parity, `claude/html-reader-parity`),
    or the copy menu stays the way to reach the EPUB for them.

@@ -434,4 +434,26 @@ struct WorkUpdateCheckerTests {
         #expect(await asked.count == 1)
         #expect(works.allSatisfy { $0.lastUpdateCheck == nil })
     }
+
+    /// Offline, or AO3 failing: nothing was learned, so nothing is stamped, and the pass
+    /// ends after two in a row. A page that did come and couldn't be read waits its turn.
+    @Test func aPassWithNoAnswersMarksNothingAsChecked() async throws {
+        let context = try makeContext()
+        for error in [URLError(.notConnectedToInternet) as any Error, AO3Error.server(status: 503)] {
+            let works = (601...605).map { makeWIP(id: $0, in: context) }
+            let asked = FetchCounter()
+            await WorkUpdateChecker.checkForUpdates(among: works, in: context, fetchTags: { _ in
+                await asked.increment()
+                throw error
+            })
+            #expect(await asked.count == 2)
+            #expect(works.allSatisfy { $0.lastUpdateCheck == nil })
+        }
+
+        let unreadable = (611...613).map { makeWIP(id: $0, in: context) }
+        await WorkUpdateChecker.checkForUpdates(among: unreadable, in: context, fetchTags: { _ in
+            throw AO3Error.parse
+        })
+        #expect(unreadable.allSatisfy { $0.lastUpdateCheck != nil })
+    }
 }
