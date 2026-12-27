@@ -98,6 +98,9 @@ final class DownloadQueue {
     @ObservationIgnored private let sleep: Sleeper
     @ObservationIgnored private var lastDownloadStartedAt: Date?
     @ObservationIgnored private var spacingTask: Task<Void, Error>?
+    /// The wait for AO3's 429 hold to end, so Cancel can stop it at once instead of
+    /// leaving the run (and the accessory) up until the hold ends.
+    @ObservationIgnored private var holdTask: Task<Void, Error>?
 
     init(
         downloadEPUB: EPUBDownload? = nil,
@@ -381,6 +384,8 @@ final class DownloadQueue {
         items.removeAll { $0.status == .queued }
         spacingTask?.cancel()
         spacingTask = nil
+        holdTask?.cancel()
+        holdTask = nil
     }
 
     /// What an already-existing match means for a queued item — separated from
@@ -434,14 +439,26 @@ final class DownloadQueue {
             // each item that is left. The list can change while waiting (a cancel),
             // so the next item is looked up after the wait.
             if let remaining = await AO3Client.shared.rateLimitHoldRemaining {
+                // A Cancel during that await leaves nothing to wait for.
+                guard items.contains(where: { $0.status == .queued }) else { break }
                 holdingUntil = Date().addingTimeInterval(remaining)
-            }
-            do {
-                try await AO3Client.shared.waitOutRateLimitHold()
-                holdingUntil = nil
-            } catch {
-                holdingUntil = nil
-                break
+                let hold = Task { try await AO3Client.shared.waitOutRateLimitHold() }
+                holdTask = hold
+                do {
+                    try await withTaskCancellationHandler {
+                        try await hold.value
+                    } onCancel: {
+                        hold.cancel()
+                    }
+                    holdingUntil = nil
+                    if holdTask == hold { holdTask = nil }
+                } catch {
+                    holdingUntil = nil
+                    if holdTask == hold { holdTask = nil }
+                    if Task.isCancelled { break }
+                    // Cancel stopped the wait: anything queued since waits for the hold again.
+                    continue
+                }
             }
             guard let index = items.firstIndex(where: { $0.status == .queued }) else { break }
             let id = items[index].id

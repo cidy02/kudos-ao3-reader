@@ -1703,7 +1703,7 @@ struct ReadiumReaderView: View {
     }
 
     private func endKind(_ end: ReaderEndState.Boundary) -> ReaderEndState.Kind {
-        end.kind(isComplete: work.isComplete, copyBehind: end == .publication && !work.isComplete && copyBehindAO3)
+        end.kind(isComplete: endsWork, copyBehind: end == .publication && !endsWork && copyBehindAO3)
     }
 
     /// Only one slider is visible. The transport row stays in place under any of the three bars.
@@ -1792,7 +1792,13 @@ struct ReadiumReaderView: View {
         return ao3Actions.knownSubscribed(workID: ao3WorkID, generation: auth.sessionGeneration)
     }
 
-    /// AO3 has posted more chapters than the loaded EPUB holds.
+    /// The end of this book is the end of the work. Where Update brought an HTML copy with
+    /// more chapters than the open book, even a complete work ends as "End of this copy".
+    private var endsWork: Bool {
+        work.isComplete && !(copyBehindAO3 && AO3HTMLLibraryStore.hasCopy(forWorkID: work.id))
+    }
+
+    /// AO3 has posted more chapters than the open book holds.
     private var copyBehindAO3: Bool {
         ReaderChapterEndFacts.isCopyBehind(
             postedChapters: work.postedChapterCount,
@@ -1823,7 +1829,7 @@ struct ReadiumReaderView: View {
         let bookmarkEnabled = ao3WorkID != nil ? !ao3Actions.isWorking : currentReadingPosition != nil
         return ReaderEndCard(
             title: work.title,
-            isComplete: work.isComplete,
+            isComplete: endsWork,
             log: endCardLog,
             isFinished: work.isFinished,
             showsAO3Actions: ao3WorkID != nil,
@@ -1838,7 +1844,7 @@ struct ReadiumReaderView: View {
                 updated: work.dateUpdated,
                 copyBehind: copyBehindAO3
             ),
-            copyBehind: chapter == nil && !work.isComplete && copyBehindAO3,
+            copyBehind: chapter == nil && !endsWork && copyBehindAO3,
             offersSubscribe: !work.isComplete,
             isSubscribed: knownSubscribedState == true,
             subscribeEnabled: !ao3Actions.isWorking,

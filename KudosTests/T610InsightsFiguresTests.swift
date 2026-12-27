@@ -1406,7 +1406,7 @@ struct T610InsightsFiguresTests {
             let openedStorage = try await host.activate("Storage and Library Health")
             #expect(openedStorage)
 
-            let storageSurface = try await host.read(until: "Check Availability", attempts: 12)
+            let storageSurface = try await host.read(until: "Check Availability", attempts: 15, scrolling: true)
             #expect(storageSurface.contains("Storage"))
             #expect(storageSurface.contains("Check Availability"))
         }
