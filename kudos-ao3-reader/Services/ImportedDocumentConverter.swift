@@ -50,7 +50,8 @@ nonisolated enum ImportedDocumentConverter {
     ///       so the reader's Rebuild pill and Work Details treated every converted work as current.
     /// - 11 — short, capitalized chapter titles with multiple sentences are kept in PDF and plain-text imports (T-579g).
     /// - 12 — scanned PDFs keep their scene breaks: pages are read at a higher resolution (iOS 27.3 dropped a
-    ///       typed `* * *`), and a line of symbols such as `~~~` no longer joins the paragraph before it.
+    ///       typed `* * *`), a line of symbols such as `~~~` no longer joins the paragraph before it, and a word such as
+    ///       "Oooo—" on a line of its own is no longer replaced with a break.
     static let converterVersion = 12
 
     enum ConversionError: LocalizedError, Equatable {

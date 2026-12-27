@@ -7,19 +7,25 @@ nonisolated struct PDFStyledBlock: Equatable, Sendable {
     var boldRanges: [NSRange]
     var isCentered: Bool
     var isLargerThanBody: Bool
+    /// Whether the block is a scene break, when whoever made it already knows. `PDFWorkConverter.ocrParagraphs` does:
+    /// it saw the line's neighbours, so a word such as "Oooo" standing alone stays that word. Nil leaves it to
+    /// `PDFParagraphRepair.isSeparator`, which has only the text to go by.
+    var isSceneBreak: Bool?
 
     init(
         text: String,
         italicRanges: [NSRange] = [],
         boldRanges: [NSRange] = [],
         isCentered: Bool = false,
-        isLargerThanBody: Bool = false
+        isLargerThanBody: Bool = false,
+        isSceneBreak: Bool? = nil
     ) {
         self.text = text
         self.italicRanges = italicRanges
         self.boldRanges = boldRanges
         self.isCentered = isCentered
         self.isLargerThanBody = isLargerThanBody
+        self.isSceneBreak = isSceneBreak
     }
 
     init(_ block: KudosPDFBlock) {
@@ -58,7 +64,8 @@ nonisolated struct PDFStyledBlock: Equatable, Sendable {
             italicRanges: Self.shiftedAndClamped(italicRanges, by: -leadingUTF16, limit: keptLength),
             boldRanges: Self.shiftedAndClamped(boldRanges, by: -leadingUTF16, limit: keptLength),
             isCentered: isCentered,
-            isLargerThanBody: isLargerThanBody
+            isLargerThanBody: isLargerThanBody,
+            isSceneBreak: isSceneBreak
         )
     }
 
@@ -145,6 +152,7 @@ nonisolated enum PDFParagraphRepair {
     /// lines before a capital stay separate so titles and headings survive.
     private static let longParagraphThreshold = 60
 
+    /// The longest break that has letters in it. A rule typed with symbols only can run the width of the page.
     private static let maxSeparatorLength = 30
     private static let maxPureOrnamentLength = 12
 
@@ -299,7 +307,7 @@ nonisolated enum PDFParagraphRepair {
                 guard !block.text.isEmpty else { continue }
 
                 defer { placedOnThisPage = true }
-                if isSeparator(block.text) {
+                if block.isSceneBreak ?? isSeparator(block.text) {
                     result[pageIndex].append(PDFStyledBlock(text: normalizedSeparator))
                     lastPageIndex = pageIndex
                     continue
@@ -328,12 +336,12 @@ nonisolated enum PDFParagraphRepair {
     /// Whether `text` is a scene-break divider (`* * *`, `~~~`, `o0o`, `❦`, `-x-x-x-`, `Line Break`, …).
     static func isSeparator(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= maxSeparatorLength, !trimmed.contains("\n") else {
-            return false
-        }
+        guard !trimmed.isEmpty, !trimmed.contains("\n") else { return false }
+        if isSymbolSeparator(trimmed) { return true }
+        guard trimmed.count <= maxSeparatorLength else { return false }
         let collapsed = trimmed.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         if collapsed.lowercased() == "line break" { return true }
-        return isSymbolSeparator(trimmed) || isOrnamentSeparator(trimmed)
+        return isOrnamentSeparator(trimmed)
     }
 
     /// Whether `second` continues the sentence/paragraph started in `first`.

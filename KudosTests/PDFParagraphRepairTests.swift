@@ -179,7 +179,8 @@ struct PDFParagraphRepairTests {
     }
 
     @Test func separatorVariantsSurviveHeaderFilterAndNormaliseToAsterisks() {
-        let variants = ["* * *", "~~~", "***", "o0o", "oOo", "xXx", "❦", "-x-x-x-", "✦ ✦ ✦", "⁂", "—", "---"]
+        let variants = ["* * *", "~~~", "***", "o0o", "oOo", "xXx", "❦", "-x-x-x-", "✦ ✦ ✦", "⁂", "—", "---",
+                        String(repeating: "_", count: 72)]
         for variant in variants {
             #expect(PDFParagraphRepair.isSeparator(variant), "expected separator: \(variant)")
         }
