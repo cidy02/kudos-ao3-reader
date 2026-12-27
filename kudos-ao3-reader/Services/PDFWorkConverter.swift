@@ -650,7 +650,7 @@ nonisolated extension PDFWorkConverter {
         var lastParagraphWasBreak = false
         // Lone marks or one-case words right after a break ("•", "• Oooo"), held to start the next
         // paragraph. They are carried past a blank line, and with no paragraph before the break, past
-        // another break too, so only a prose line takes them. Never past a heading.
+        // another break too, so only a prose line takes them. Past a heading only if they have letters.
         var pendingLead = ""
 
         func flush() {
@@ -665,8 +665,9 @@ nonisolated extension PDFWorkConverter {
         // A held lead that a break, a heading or the page end comes before goes back onto the paragraph
         // before its break: standing alone, `PDFParagraphRepair` would make it a break and lose it. With
         // no paragraph before the break (the break opens the page, or follows another break or a
-        // heading), it stays held for the next prose line. Only at a heading or the end of such a page
-        // does it stand alone, and the repair pass makes it one break.
+        // heading), it stays held for the next prose line. Only at a heading (if it has no letters) or the
+        // end of such a page does it stand alone, and the repair pass makes it one break. Carried past a
+        // heading that ends the page, it goes back before the heading, so the next chapter opens on no break.
         func releaseLead(atPageEnd: Bool = false) {
             guard !pendingLead.isEmpty else { return }
             let before = result.count - 4
@@ -675,8 +676,9 @@ nonisolated extension PDFWorkConverter {
                !PlainTextWorkConverter.isChapterHeading(result[before]) {
                 result[before] += " " + pendingLead
             } else if atPageEnd {
-                result.append(pendingLead)
-                result.append("")
+                let afterHeading = result.count >= 2
+                    && PlainTextWorkConverter.isChapterHeading(result[result.count - 2])
+                result.insert(contentsOf: [pendingLead, ""], at: afterHeading ? result.count - 2 : result.count)
             } else {
                 return
             }
@@ -727,11 +729,13 @@ nonisolated extension PDFWorkConverter {
             // A heading always stands alone. Without this, "Chapter 2" followed
             // immediately by prose merges into one block and the chapter split later
             // mistakes the whole first sentence for the chapter's title.
-            // A held lead stays with the chapter before it, like at the page end.
+            // A held lead stays with the chapter before it, like at the page end. With no paragraph
+            // there, one with letters ("Oooo") would stand alone as a break and lose the word, so it
+            // waits for the prose after the heading; only a letterless one stands alone.
             let isHeading = PlainTextWorkConverter.isChapterHeading(line)
             if isHeading {
                 flush()
-                releaseLead(atPageEnd: true)
+                releaseLead(atPageEnd: !pendingLead.contains(where: { $0.isLetter }))
             }
 
             // A trailing hyphen means a word was split across lines: rejoin it with
