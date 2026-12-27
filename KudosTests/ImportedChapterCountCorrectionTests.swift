@@ -212,11 +212,12 @@ struct ImportedChapterCountCorrectionTests {
         #expect(posts.withLock { $0 } == expected)
     }
 
-    /// The main context holds an unsaved change of the same work while the correction
-    /// saves in its own. On disk, as in the app. Neither is lost, whichever fields the
-    /// main context changed, and a count it still held is corrected at the next launch.
-    @Test(arguments: [false, true])
-    func anUnsavedChangeAndTheCorrectionBothSurvive(alsoTouchesClock: Bool) async throws {
+    /// The app's own context has the work loaded, and changes its title before the
+    /// correction (not saved yet) or after it. On disk, as in the app. A save there
+    /// stores every field, so with an unsaved change the correction waits for the next
+    /// launch; either way both changes are in the store in the end.
+    @Test(arguments: [true, false])
+    func aChangeInTheAppsContextAndTheCorrectionBothSurvive(changedFirst: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("correction-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -235,18 +236,21 @@ struct ImportedChapterCountCorrectionTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        work.title = "Renamed, not saved yet"
-        if alsoTouchesClock { work.markModified() }
-        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
-        let between = try #require(try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).first)
-        #expect(between.chapters == "2/2")
-        #expect(main.hasChanges)
-        try main.save()
+        func stored() throws -> SavedWork {
+            try #require(try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).first)
+        }
 
-        let saved = try #require(try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).first)
-        #expect(saved.title == "Renamed, not saved yet")
-        #expect(saved.chapters == "2/2")
-        #expect(work.chapters == "2/2")
+        if changedFirst { work.title = "Renamed" }
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+        #expect(try stored().chapters == (changedFirst ? "3/3" : "2/2"))
+        if !changedFirst { work.title = "Renamed" }
+        try main.save()
+        #expect(try stored().title == "Renamed")
+        #expect(try stored().chapters == (changedFirst ? "3/3" : "2/2"))
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+        #expect(try stored().title == "Renamed")
+        #expect(try stored().chapters == "2/2")
     }
 
     /// Where a reader can be in a Preface and two chapters, and whether the count may

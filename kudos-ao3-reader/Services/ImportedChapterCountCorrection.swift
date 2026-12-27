@@ -33,7 +33,8 @@ import SwiftData
 /// or to measure is tried again. After three failures of that same size and date it
 /// rests for seven days (`failureRest`), then takes a slot again; a changed size or
 /// date is tried at once. A file that changes between the measurement and the save,
-/// or a work that has become an AO3 work, is left for a later launch.
+/// a work that has become an AO3 work, or one the app holds an unsaved change of, is
+/// left for a later launch.
 ///
 /// The files are opened outside the migration gate. The correction itself is one
 /// synchronous block on the main actor, with no await in it: take the gate, read the
@@ -369,6 +370,12 @@ actor ImportedChapterCountCorrection {
             guard PersistenceOperationGate.begin(.migration) else { return nil }
             defer { PersistenceOperationGate.end(.migration) }
             Self.duringRereadForTesting?()
+            // An unsaved change of this work in the app's own context would write its old
+            // count back when it is saved (a save stores every field), and may be the
+            // reader's new place. Leave the work for a later launch.
+            guard !container.mainContext.changedModelsArray.contains(where: {
+                ($0 as? SavedWork)?.id == measured.id
+            }) else { return nil }
             guard let live = try? Self.storedWork(id: measured.id, in: container),
                   Self.stillMeasured(
                     WorkFacts(live.work), stamp: Self.fileStamp(at: live.work.fileURL), measured
