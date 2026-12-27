@@ -68,6 +68,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     @State var totalPages = 1
     /// AO3's own result-count heading for the current results, when it sent one.
     @State private var resultSummary: AO3ResultSummary?
+    /// Sidebar facets from the page just loaded. Insights reads these; nothing fetches them again.
+    @State private var facets = AO3SearchFacets()
+    @State private var showingInsights = false
     @State var phase: Phase = .idle
     @State var lastAppendError: String?
     @State private var path = NavigationPath()
@@ -169,6 +172,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         /// verbatim, and a hero card left over from the level we're leaving would
         /// state a total that belongs to a different search.
         let summary: AO3ResultSummary?
+        let facets: AO3SearchFacets
     }
 
     // Multi-select / bulk actions over AO3 search results — the same shared
@@ -249,12 +253,25 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 // neither draws over the other (a stack-outer inset never reduced the inner safe area).
                 // Applied inside the leading fold inset & before `.filterPanelPresentation` so
                 // the pagination pill stays centred in the leading pane and never crosses the fold.
-                .remoteWorkSelectionChrome(bulkSelection, showsBottomAccessory: showPagination) {
-                    paginationBar.padding(.horizontal, SubjectMetrics.gutter)
+                .remoteWorkSelectionChrome(bulkSelection, showsBottomAccessory: showsResultsBottomAccessory) {
+                    resultsBottomAccessory
                 }
                 .padding(.trailing, searchLeadingTrailingInset)
-                .background(searchBackdrop.ignoresSafeArea())
-                .scrollAwayTopChrome()
+                .background(
+                    (showsCompactResultsChrome ? themeManager.appTheme.cardBackdrop : searchBackdrop)
+                        .ignoresSafeArea()
+                )
+                .searchScrollAwayChrome(keepsBar: showsCompactResultsChrome)
+                .searchResultsTopBar(isShown: showsCompactResultsChrome) {
+                    SearchResultsControlRow(
+                        sort: resultsSort,
+                        sortOptions: SearchSortByView.displayedColumns(allowsRelevanceSort: true),
+                        chips: resultFilterChips,
+                        showsClear: showsClearFilters,
+                        onOpenFilters: openResultsFilters,
+                        onClear: clearAllFilters
+                    )
+                }
                 .task { await FandomCatalog.shared.warmCache() }
                 #if DEBUG
                 .task {
@@ -296,7 +313,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     consumeQueueSearch()
                 }
                 .onChange(of: savedSearches.map(\.id)) { _, _ in consumeQueueSearch() }
-                .navigationTitle(isFiltersDocked ? "" : "Search")
+                .navigationTitle(showsCompactResultsChrome || isFiltersDocked ? "" : "Search")
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -362,13 +379,18 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                             .accessibilityLabel(phase != .idle && filterHistory.isEmpty ? "Back to Search" : "Back")
                         }
                         #endif
-                        if !isFiltersDocked {
+                        if showsCompactResultsChrome {
+                            ToolbarItem(placement: .principal) { compactResultsTitle }
+                        } else if !isFiltersDocked {
                             ToolbarItem(placement: .principal) { searchField }
                         }
                         // Save and Filter sit directly visible after the search field —
                         // everything else (Select, Expand/Collapse) lives behind "...".
+                        // Compact results move Save Search into that menu (one item, so it
+                        // can move again) and put the title where the field was.
                         ActionToolbar(items: [
-                            (!results.isEmpty && (phase == .loaded || phase == .loading))
+                            (!showsCompactResultsChrome && !results.isEmpty
+                                && (phase == .loaded || phase == .loading))
                                 ? AnyView(ToolbarIconButton(
                                     title: "Save Search",
                                     // Board 18's bookmark glyph. ("bookmark.badge.plus" is not an SF
@@ -387,6 +409,20 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                                                        badgeCount: SearchFilterBadge.count(for: filters))),
                             (!results.isEmpty && (phase == .loaded || phase == .loading))
                                 ? AnyView(WorkListMoreMenu {
+                                    // Insights is its own group, then Save Search (compact only —
+                                    // iPad and Mac keep the bookmark). Today's items stay below.
+                                    if let insightsMenuTitle {
+                                        Button {
+                                            showingInsights = true
+                                        } label: {
+                                            Label(insightsMenuTitle, systemImage: "chart.bar")
+                                        }
+                                        Divider()
+                                    }
+                                    if let saveSearchMenuTitle {
+                                        Button(saveSearchMenuTitle, action: presentResultsSaveDialog)
+                                        Divider()
+                                    }
                                     if hideMature {
                                         MatureRevealToggle()
                                     }
@@ -422,7 +458,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     }
                 }
             #if os(iOS)
-                .toolbar((isSelectingLocal || bulkSelection.isSelecting) ? .hidden : .automatic, for: .tabBar)
+                .toolbar(hidesSearchTabBar ? .hidden : .automatic, for: .tabBar)
                 // Focused Search has a custom Back button (results → Browse → previous
                 // tab, not a navigation pop), so mirror it with a left-edge swipe.
                 // Only at the root — pushed detail pages use the normal swipe-to-pop.
@@ -497,6 +533,11 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                         .presentationDetents([.medium, .large])
                         .presentationDragIndicator(.visible)
                 }
+                .sheet(isPresented: $showingInsights) {
+                    SearchInsightsSheet(facets: facets, onSelect: addInsightFilter)
+                        .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
+                }
                 .environment(\.queueMembershipOrigin, bulkSelection.origin)
                 .onChange(of: router.selection) { _, selection in
                     if selection != .search {
@@ -544,7 +585,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 }
 
                 // The total is context for the whole list rather than one loaded page.
-                if let heroSummary {
+                if let heroSummary, !showsCompactResultsChrome {
                     Section {
                         resultsHeroView(heroSummary)
                             // Its own gutters, like every page header: bareListRow's
@@ -676,6 +717,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             // Card-based list: each result is a fully-rounded card with ~12pt
             // spacing, over the themed backdrop (replaces the grouped style).
             .cardList()
+            .environment(\.resultsListCanvas, compactResultsCanvas)
             .appScreenSurface(.content)
             .refreshable { await refreshCurrentResults() }
             // The other half of the cancellation story: `TabView` keeps this
@@ -1094,14 +1136,15 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         resetRankTop100()
         loadedFilters = nil
         requestedFilters = nil
+        facets = AO3SearchFacets()
     }
 
     /// Resets every filter (keeping the query) and refreshes — shared by the
     /// long-press confirmation and mirroring the sidebar's "Reset Filters".
-    private func clearAllFilters() {
+    func clearAllFilters() {
         filterHistory.removeAll()
         isLibraryExpanded = false
-        filters = AO3SearchFilters(query: filters.query)
+        filters = SearchResultsChrome.clearedFilters(keepingQueryOf: filters)
         dockedDraftFilters = filters
         if filters.isSearchable {
             runSearch()
@@ -1111,6 +1154,179 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             forgetSearch()
             router.panel = .none
         }
+    }
+
+    var showsAO3Results: Bool { phase != .idle }
+
+    /// Phone results at the Search root. Docked Duo filters and a pushed work keep
+    /// the in-list heading, and the tab bar comes back with them.
+    var showsCompactResultsChrome: Bool {
+        SearchResultsChrome.usesCompactTop(
+            isPhone: SearchResultsChrome.isPhone,
+            isFiltersDocked: isFiltersDocked,
+            pathIsEmpty: path.isEmpty,
+            showsAO3Results: showsAO3Results
+        )
+    }
+
+    var hidesSearchTabBar: Bool {
+        SearchResultsChrome.hidesTabBar(
+            showsCompactResults: showsCompactResultsChrome,
+            isSelectingLocal: isSelectingLocal,
+            isSelectingRemote: bulkSelection.isSelecting
+        )
+    }
+
+    var resultFilterChips: [AO3SearchFilters.SummaryLabel] {
+        SearchResultsChrome.chips(for: filters)
+    }
+
+    var showsClearFilters: Bool {
+        SearchResultsChrome.showsClear(filters)
+    }
+
+    var insightsMenuTitle: String? {
+        SearchResultsChrome.insightsTitle(hasFacets: !facets.isEmpty)
+    }
+
+    var saveSearchMenuTitle: String? {
+        SearchResultsChrome.saveSearchMenuTitle(usesCompactTop: showsCompactResultsChrome)
+    }
+
+    /// Nil off the compact results list, so other card lists keep their own ground.
+    var compactResultsCanvas: Color? {
+        showsCompactResultsChrome ? themeManager.appTheme.cardSurface : nil
+    }
+
+    var uprightResultsBackdrop: Color {
+        showsCompactResultsChrome
+            ? themeManager.appTheme.cardSurface
+            : themeManager.appTheme.contentBackdrop
+    }
+
+    var resultsSort: Binding<AO3SearchFilters.Sort> {
+        Binding(
+            get: { filters.sort },
+            set: { sort in
+                guard filters.sort != sort else { return }
+                filters.sort = sort
+                dockedDraftFilters = filters
+                bulkSelection.selection.removeAll()
+                runSearch()
+            }
+        )
+    }
+
+    func openResultsFilters() {
+        if SearchDockedFilterDraft.shouldOpenRouterPanel(isFiltersDocked: isFiltersDocked) {
+            router.panel = .searchFilters
+        } else {
+            filterPanelPresented.wrappedValue = true
+            dockedFiltersRevealToken &+= 1
+        }
+    }
+
+    /// A tapped Insights chip. Same include the Filters sheet would set, then the
+    /// search the user just asked for — the facets themselves were already loaded.
+    func addInsightFilter(_ entry: AO3FacetEntry, _ kind: AO3SearchFacets.Kind) {
+        guard phase != .loading else { return }
+        let updated = filters.including(entry, as: kind)
+        guard updated != filters else { return }
+        filters = updated
+        dockedDraftFilters = filters
+        bulkSelection.selection.removeAll()
+        showingInsights = false
+        runSearch()
+    }
+
+    private var showsCompactBottomChrome: Bool {
+        showsCompactResultsChrome && !bulkSelection.isSelecting && !isSelectingLocal
+    }
+
+    var showsResultsBottomAccessory: Bool {
+        showPagination || showsCompactBottomChrome
+    }
+
+    @ViewBuilder
+    var resultsBottomAccessory: some View {
+        VStack(spacing: 8) {
+            if showPagination {
+                paginationBar.padding(.horizontal, SubjectMetrics.gutter)
+            }
+            if showsCompactBottomChrome {
+                compactBottomChrome
+            }
+        }
+    }
+
+    /// Browse returns to the idle screen, which is when the tab bar comes back.
+    /// At accessibility sizes the field drops under the button so neither is cut.
+    @ViewBuilder
+    private var compactBottomChrome: some View {
+        let browse = Button(action: returnToBrowse) {
+            Label("Browse", systemImage: "safari")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+        }
+        .buttonStyle(.plain)
+        .tint(Color.primary)
+        .accessibilityLabel("Browse")
+        .accessibilityHint("Leaves these results and shows the tab bar")
+        let field = searchField
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .glassEffect(.regular.interactive(), in: .capsule)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    browse
+                    field
+                }
+            } else {
+                HStack(spacing: 8) {
+                    browse
+                    field
+                }
+            }
+        }
+        .padding(.horizontal, SubjectMetrics.gutter)
+        .padding(.bottom, 8)
+    }
+
+    /// Title and "1–20 of N works" the compact bar shows and speaks.
+    var compactResultsHeading: (title: String, count: String?, spoken: String) {
+        let title = SearchResultsChrome.barTitle(
+            subject: heroSummary?.subject ?? filters.searchSubject.text,
+            query: filters.query,
+            hasLibrarySections: hasLibrarySections
+        )
+        let count = SearchResultsChrome.barCount(
+            total: heroSummary?.total,
+            range: heroSummary?.range,
+            rankedCount: showsRankedResults ? results.count : nil
+        )
+        return (title, count, SearchResultsChrome.spokenTitle(title, count: count))
+    }
+
+    private var compactResultsTitle: some View {
+        let heading = compactResultsHeading
+        return VStack(spacing: 0) {
+            Text(heading.title)
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            if let count = heading.count {
+                Text(count)
+                    .font(.caption2)
+                    .foregroundStyle(.secondaryInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+        }
+        .layoutPriority(-1)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityLabel(heading.spoken)
     }
 
     func resultsHeroView(_ heroSummary: AO3ResultSummary) -> some View {
@@ -1123,26 +1339,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             subjectField: filters.searchSubject.field ?? heroSummary.subjectField(inAnyOf: results),
             // On the Duo, open the pane's root without setting `.searchFilters` (which would
             // leave `AppRouter.openAO3Link` waiting for a dismissal).
-            onEditFilters: {
-                if SearchDockedFilterDraft.shouldOpenRouterPanel(isFiltersDocked: isFiltersDocked) {
-                    router.panel = .searchFilters
-                } else {
-                    filterPanelPresented.wrappedValue = true
-                    dockedFiltersRevealToken &+= 1
-                }
-            },
+            onEditFilters: openResultsFilters,
             presentation: .subjectPage,
             // This menu applies immediately; the filter panel keeps its separate Apply action.
-            sortSelection: Binding(
-                get: { filters.sort },
-                set: { sort in
-                    guard filters.sort != sort else { return }
-                    filters.sort = sort
-                    dockedDraftFilters = filters
-                    bulkSelection.selection.removeAll()
-                    runSearch()
-                }
-            ),
+            sortSelection: resultsSort,
             // Same column order as Sort By. The hero's own default is `Sort.allCases`,
             // which lists Creator before the dates.
             sortOptions: SearchSortByView.displayedColumns(allowsRelevanceSort: true),
@@ -1233,6 +1433,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             currentPage = previous.page
             totalPages = previous.totalPages
             resultSummary = previous.summary
+            facets = previous.facets
             phase = .loaded
         } else if phase == .idle {
             router.exitSearch()
@@ -1310,6 +1511,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         currentPage = 1
         totalPages = 1
         resultSummary = nil
+        facets = AO3SearchFacets()
         isLibraryExpanded = false
         localMatches = computeLocalMatches()
         resetRankTop100()
@@ -1361,7 +1563,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 page: currentPage,
                 results: results,
                 totalPages: totalPages,
-                summary: resultSummary
+                summary: resultSummary,
+                facets: facets
             ))
         }
         filters = new
@@ -1477,6 +1680,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             currentPage = cachedPage.currentPage
             totalPages = AO3ResultListPaging.clampedTotalPages(cachedPage.totalPages)
             resultSummary = cachedPage.summary
+            facets = cachedPage.facets
             loadedFilters = saved.filters
             requestedFilters = saved.filters
             requestedPage = nil
@@ -1563,6 +1767,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 currentPage = result.currentPage
                 totalPages = AO3ResultListPaging.clampedTotalPages(result.totalPages)
                 resultSummary = result.summary
+                facets = result.facets
                 loadedFilters = current
                 requestedPage = nil
                 failedPage = nil

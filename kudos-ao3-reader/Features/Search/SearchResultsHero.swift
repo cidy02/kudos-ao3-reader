@@ -285,30 +285,7 @@ struct SearchResultsHero: View {
     @ViewBuilder
     private var sortControl: some View {
         if let sortSelection {
-            Menu {
-                Picker("Sort", selection: sortSelection) {
-                    ForEach(sortOptions) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(sortLabelText)
-                        .font(.subheadline)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondaryInk)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(minHeight: 32)
-                .background(themeManager.appTheme.glassFill(0.12))
-                .foregroundStyle(Color.primary)
-                .clipShape(SubjectMetrics.controlShape(dynamicTypeSize))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Sort by: \(sortLabelText)")
+            SearchResultsSortMenu(selection: sortSelection, options: sortOptions, title: sortLabelText)
         } else if !sortLabelText.isEmpty {
             HStack(spacing: 4) {
                 Text(sortLabelText)

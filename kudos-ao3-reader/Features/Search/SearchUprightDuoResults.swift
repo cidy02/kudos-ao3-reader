@@ -65,7 +65,7 @@ extension SearchView {
                     uprightLibrarySections
                 }
 
-                if let heroSummary {
+                if let heroSummary, !showsCompactResultsChrome {
                     resultsHeroView(heroSummary).padding(.top, 8)
                 } else if phase == .loading && hasLibrarySections {
                     VStack(alignment: .leading, spacing: 4) {
@@ -96,7 +96,8 @@ extension SearchView {
             }
             .padding(.bottom, 16)
         }
-        .appScreenSurface(.content)
+        .background(uprightResultsBackdrop.ignoresSafeArea())
+        .environment(\.subjectScreenRole, .content)
         .refreshable { await refreshCurrentResults() }
         .cancelRefreshOnTabChange($loadTask)
         .overlay { statusOverlay }

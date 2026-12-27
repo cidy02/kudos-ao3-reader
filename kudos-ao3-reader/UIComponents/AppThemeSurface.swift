@@ -260,20 +260,34 @@ enum CardListMetrics {
 
 /// Makes a List render as plain (ungrouped) over the themed backdrop, so each row's
 /// `.cardRow()` background reads as a free-standing card.
+private struct ResultsListCanvasKey: EnvironmentKey {
+    static let defaultValue: Color? = nil
+}
+
+extension EnvironmentValues {
+    /// When set, a card list paints this instead of the content or grouped page.
+    /// Search results use the theme's card colour under the compact chrome's hairline.
+    var resultsListCanvas: Color? {
+        get { self[ResultsListCanvasKey.self] }
+        set { self[ResultsListCanvasKey.self] = newValue }
+    }
+}
+
 private struct CardList: ViewModifier {
     @Environment(ThemeManager.self) private var theme
     @Environment(\.isOnSubjectWash) private var isOnSubjectWash
     @Environment(\.subjectScreenRole) private var screenRole
     @Environment(\.subjectWashScroll) private var subjectWashScroll
+    @Environment(\.resultsListCanvas) private var resultsListCanvas
     @State private var swipeTracker = ListSwipeTracker()
 
     @ViewBuilder
     func body(content: Content) -> some View {
         let backdrop = isOnSubjectWash
             ? Color.clear
-            : screenRole.baseSurface == .content
+            : resultsListCanvas ?? (screenRole.baseSurface == .content
                 ? theme.appTheme.contentBackdrop
-                : theme.appTheme.cardBackdrop
+                : theme.appTheme.cardBackdrop)
         let list = content
             .environment(\.subjectWashScroll, nil)
             .environment(\.listSwipeTracker, swipeTracker)

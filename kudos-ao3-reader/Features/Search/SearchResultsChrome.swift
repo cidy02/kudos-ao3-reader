@@ -1,0 +1,299 @@
+import SwiftUI
+
+/// Compact search-results chrome (T-683, board SR-Top-E).
+///
+/// iPhone results put the title and the "1–20 of N works" line in the top bar,
+/// pin Sort / the active filters / Clear under it, and hide the tab bar. iPad,
+/// Mac, and the Duo's docked Filters pane keep the in-list heading. The page
+/// picker is not part of this type: it stays `SearchPaginationBar`.
+enum SearchResultsChrome {
+    /// Phone results at the root of Search, and not the Duo's docked Filters split.
+    static func usesCompactTop(
+        isPhone: Bool,
+        isFiltersDocked: Bool,
+        pathIsEmpty: Bool,
+        showsAO3Results: Bool
+    ) -> Bool {
+        isPhone && !isFiltersDocked && pathIsEmpty && showsAO3Results
+    }
+
+    /// Hidden for the whole compact results screen, and still while selecting
+    /// (the selection bar occupies the bottom). A pushed work is not compact —
+    /// `pathIsEmpty` is false — so the bar comes back on the way in and on the
+    /// way out. Leaving results (Browse, Back to the idle screen) is
+    /// `showsAO3Results: false`.
+    static func hidesTabBar(
+        showsCompactResults: Bool,
+        isSelectingLocal: Bool,
+        isSelectingRemote: Bool
+    ) -> Bool {
+        showsCompactResults || isSelectingLocal || isSelectingRemote
+    }
+
+    #if os(iOS)
+    static var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    #else
+    static var isPhone: Bool { false }
+    #endif
+
+    /// Active filters under the bar. Sort has its own control. The subject the
+    /// heading already names is not repeated.
+    static func chips(for filters: AO3SearchFilters) -> [AO3SearchFilters.SummaryLabel] {
+        filters.summaryLabels(excluding: filters.searchSubject.text, includesSort: false)
+    }
+
+    static func showsClear(_ filters: AO3SearchFilters) -> Bool {
+        filters.hasActiveFilters
+    }
+
+    /// Every filter off, including sort. The typed query stays.
+    static func clearedFilters(keepingQueryOf filters: AO3SearchFilters) -> AO3SearchFilters {
+        AO3SearchFilters(query: filters.query)
+    }
+
+    static func barTitle(subject: String?, query: String?, hasLibrarySections: Bool) -> String {
+        AO3ResultListPaging.title(
+            subject: subject, query: query, hasLibrarySections: hasLibrarySections
+        )
+    }
+
+    /// "1–20 of N works". Nil until a result total exists.
+    static func barCount(total: Int?, range: ClosedRange<Int>?, rankedCount: Int?) -> String? {
+        guard let total else { return nil }
+        let works = total == 1 ? "work" : "works"
+        if let rankedCount, total > 0, rankedCount > 0 {
+            let upper = min(rankedCount, total)
+            return "1–\(upper.formatted()) of \(total.formatted()) \(works)"
+        }
+        if let range {
+            return "\(range.lowerBound.formatted())–\(range.upperBound.formatted()) of "
+                + "\(total.formatted()) \(works)"
+        }
+        return "\(total.formatted()) \(works)"
+    }
+
+    static func spokenTitle(_ title: String, count: String?) -> String {
+        guard let count else { return title }
+        return "\(title), \(count.replacingOccurrences(of: "–", with: " to "))"
+    }
+
+    /// Nil hides the menu item. Facets ride on the page already loaded.
+    static func insightsTitle(hasFacets: Bool) -> String? {
+        hasFacets ? "Insights" : nil
+    }
+
+    /// Compact results only. Docked / iPad / Mac keep the toolbar bookmark.
+    static func saveSearchMenuTitle(usesCompactTop: Bool) -> String? {
+        usesCompactTop ? "Save Search" : nil
+    }
+}
+
+/// The sort menu beside a results heading and in the pinned filter row.
+/// One control so the two cannot pick different orders or a different shape.
+struct SearchResultsSortMenu: View {
+    @Binding var selection: AO3SearchFilters.Sort
+    var options: [AO3SearchFilters.Sort]
+    var title: String
+
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        Menu {
+            Picker("Sort", selection: $selection) {
+                ForEach(options) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondaryInk)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
+            .background(themeManager.appTheme.glassFill(0.12))
+            .foregroundStyle(Color.primary)
+            .clipShape(SubjectMetrics.controlShape(dynamicTypeSize))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Sort by: \(title)")
+    }
+}
+
+/// Sort, the active-filter chips, and Clear, pinned under the top bar.
+/// Grouped grey, with a hairline where the white results begin.
+struct SearchResultsControlRow: View {
+    @Binding var sort: AO3SearchFilters.Sort
+    var sortOptions: [AO3SearchFilters.Sort]
+    var chips: [AO3SearchFilters.SummaryLabel]
+    var showsClear: Bool
+    var onOpenFilters: () -> Void
+    var onClear: () -> Void
+
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    // The ordinary line was tried first: at AX5 the chips were
+                    // clipped at the trailing edge. Wrapping keeps every chip
+                    // on screen; nothing here uses a fixed height. Each control
+                    // is a direct child: one opaque view would not wrap.
+                    FlowLayout(spacing: 8, rowSpacing: 8) {
+                        sortMenu
+                        chipButtons
+                        clearButton
+                    }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            sortMenu
+                            chipButtons
+                            clearButton
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                sortMenu
+                                chipButtons
+                                clearButton
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, SubjectMetrics.gutter)
+            .padding(.vertical, 8)
+            Divider()
+        }
+        .background(themeManager.appTheme.cardBackdrop)
+    }
+
+    private var sortMenu: some View {
+        SearchResultsSortMenu(selection: $sort, options: sortOptions, title: sort.title)
+    }
+
+    private var chipButtons: some View {
+        ForEach(chips, id: \.self) { label in
+            SearchResultsFilterChip(
+                label: label, wraps: dynamicTypeSize.isAccessibilitySize, action: onOpenFilters
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var clearButton: some View {
+        if showsClear {
+            Button(action: onClear) {
+                Text("Clear")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .padding(.horizontal, 4)
+                    .frame(minHeight: 32)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.accentInk)
+            .accessibilityLabel("Clear all filters")
+            .accessibilityHint("Removes every filter and keeps the search text")
+        }
+    }
+}
+
+/// One active filter. A tap opens Filters; there is no remove glyph.
+private struct SearchResultsFilterChip: View {
+    let label: AO3SearchFilters.SummaryLabel
+    var wraps: Bool
+    var action: () -> Void
+
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let symbol = label.symbol {
+                    Image(systemName: symbol)
+                        .font(.caption2)
+                }
+                Text(label.text)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(wraps ? nil : 1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(minHeight: 30)
+            .background(themeManager.appTheme.glassFill(0.12))
+            .foregroundStyle(Color.primary)
+            .clipShape(SubjectMetrics.controlShape(dynamicTypeSize))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label.text), opens Filters")
+        .accessibilityHint("Opens Filters")
+    }
+}
+
+extension View {
+    /// Pins the filter row. Omitted off the compact results screen so a pushed
+    /// work does not inherit the inset.
+    @ViewBuilder
+    func searchResultsTopBar<Bar: View>(isShown: Bool, @ViewBuilder bar: () -> Bar) -> some View {
+        #if os(iOS)
+        if isShown {
+            safeAreaBar(edge: .top, spacing: 0, content: bar)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// Compact results have no second title in the list, so the bar must stay.
+    /// Everywhere else the app still hides the top chrome while scrolling.
+    @ViewBuilder
+    func searchScrollAwayChrome(keepsBar: Bool) -> some View {
+        if keepsBar {
+            self
+        } else {
+            scrollAwayTopChrome()
+        }
+    }
+}
+
+/// Insights from the facets the results page already carried. No extra request.
+struct SearchInsightsSheet: View {
+    let facets: AO3SearchFacets
+    var onSelect: (AO3FacetEntry, AO3SearchFacets.Kind) -> Void
+
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                InsightsRow(
+                    facets: facets,
+                    palette: themeManager.scopePalette,
+                    onSelect: { entry, kind in
+                        dismiss()
+                        onSelect(entry, kind)
+                    }
+                )
+                .padding(.vertical, 12)
+            }
+            .appThemedScroll()
+            .navigationTitle("Insights")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+        }
+    }
+}

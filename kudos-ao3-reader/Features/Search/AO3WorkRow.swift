@@ -788,14 +788,17 @@ struct AO3WorkRow: View {
     private func inlineTagGroup(_ label: String, _ tags: [String], field: AO3TagSearch.Field) -> some View {
         if !tags.isEmpty {
             if dynamicTypeSize.isAccessibilitySize {
+                // A fixed 84pt label column beside the values truncated the label
+                // at accessibility sizes ("Relation…"). The label stays above.
                 VStack(alignment: .leading, spacing: 0) {
                     inlineTagLabel(label)
                     WorkDetailTagLinks(tags: tags, field: field)
                 }
             } else {
-                HStack(alignment: .top, spacing: 10) {
+                // Same stack at the default size: the label reads as the group's
+                // heading, not a column fighting the tags for width (T-683).
+                VStack(alignment: .leading, spacing: 2) {
                     inlineTagLabel(label)
-                        .frame(width: 84, alignment: .leading)
                     WorkDetailTagLinks(tags: tags, field: field)
                 }
             }

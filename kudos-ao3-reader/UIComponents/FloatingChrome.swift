@@ -3,6 +3,8 @@ import SwiftUI
 /// Visibility policy for the app's floating tab bar introduced by T-482.
 /// The tab bar stays visible on pushed screens, hiding only under modals,
 /// the reader, selection mode, and full-screen editors (Board 42 / 43).
+/// Search results are the other hide: `SearchResultsChrome` on the phone
+/// results root. A push, Browse, or leaving those results shows it again.
 enum FloatingTabBarPolicy {
     static func hidesTabBar(
         isModal: Bool = false,
