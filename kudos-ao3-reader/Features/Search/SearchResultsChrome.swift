@@ -194,6 +194,7 @@ struct SearchResultsSaveButton: View {
         .buttonStyle(.plain)
         .padding(.vertical, -6)
         .accessibilityLabel("Save Search")
+        .accessibilityHint("Saves the current search and its applied filters")
     }
 }
 

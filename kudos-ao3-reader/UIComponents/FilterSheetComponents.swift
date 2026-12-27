@@ -572,6 +572,7 @@ struct FilterResultsBar: View {
                     .buttonStyle(UndimmedButtonStyle())
                     .disabled(isSaveDisabled)
                     .accessibilityLabel("Save Search")
+                    .accessibilityHint("Saves the filters selected here, including changes you haven't applied")
                 }
 
                 confirmButton

@@ -457,10 +457,15 @@ struct SearchResultsChromeHostTests {
             await task.value
             try await settle()
             #expect(search.showsCompactResultsChrome != docked)
-            let surface = try await host.read(until: "Save Search", attempts: 12)
-            let save = try #require(surface.named["Save Search"]?.first?.accessibilityFrame)
+            let surface = try await host.read(
+                until: "Sort by: \(AO3SearchFilters.Sort.relevance.title)", attempts: 12
+            )
             let sort = try #require(surface.named["Sort by: \(AO3SearchFilters.Sort.relevance.title)"]?
                 .first?.accessibilityFrame)
+            let save = try #require(surface.named["Save Search"]?.first(where: {
+                let frame = $0.accessibilityFrame
+                return frame.minX >= sort.maxX && abs(frame.midY - sort.midY) < 10
+            })?.accessibilityFrame)
             #expect(save.minX >= sort.maxX)
             #expect(abs(save.midY - sort.midY) < 10)
 
@@ -478,10 +483,13 @@ struct SearchResultsChromeHostTests {
             menus.hosted = nil
             try await settle()
 
+            if docked { search.dockedDraftFilters.characters = "Unapplied Character" }
             let tapped = try await HostedTap.send(at: CGPoint(x: save.midX, y: save.midY), in: host.window)
             let sheet = try await host.read(until: "Search name", attempts: 20, minimumSheetDepth: 1)
             #expect(sheet.sheetDepth == 1, "Save Search tap: \(tapped)")
             #expect(sheet.accessibility.contains("Search name"))
+            #expect(search.showingResultsSaveDialog)
+            if docked { #expect(!sheet.contains("Unapplied Character")) }
         }
     }
 

@@ -45,7 +45,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     @State var ranking = SearchRankingSession()
     /// Name-entry alert for saving the current search.
     @State private var showingSaveDialog = false
-    @State private var showingResultsSaveDialog = false
+    @State private(set) var showingResultsSaveDialog = false
     @State private var saveName = ""
     @State var results: [AO3WorkSummary] = []
     @State var rankTop100 = RankTop100Controller()
