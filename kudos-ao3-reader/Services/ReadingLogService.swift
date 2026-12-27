@@ -1095,6 +1095,21 @@ extension ReadingLogService {
                 continue
             }
 
+            if hasChapterMismatch, session.wordCount > 0,
+               ChapterTiming.decodeList(session.reachedStoryChaptersJSON).contains(where: { $0 > chapterCounts.count }) {
+                // It read chapters these counts don't have: an HTML copy that Update brought
+                // beside a shorter EPUB. Laid over the EPUB's chapters it would earn nothing.
+                let recordedWords = session.chapterWords
+                let skimmedWords = session.skimmedChapters.reduce(0) { $0 + (recordedWords[$1] ?? 0) }
+                let words = Int(((endFraction - startFraction) * Double(session.wordCount)).rounded())
+                read[session.id] = max(0, words - skimmedWords)
+                previousEndFraction = endFraction
+                previousWords = session.wordCount
+                previousChapterCount = activeCount
+                previousFinished = session.didFinish
+                continue
+            }
+
             let differsBeyondTenPercent = session.wordCount > 0
                 && abs(Double(prefixSum - session.wordCount)) > Double(session.wordCount) * 0.10
             // Never scale up across a chapter mismatch (counts.count < session.chapterCountAtVisit),

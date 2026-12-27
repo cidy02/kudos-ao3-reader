@@ -196,13 +196,20 @@ extension ReaderSpeechPreferences {
 
     /// Resolves the stored preference to a concrete voice id. Empty preference
     /// → best-quality voice for `language` (or the device language).
+    ///
+    /// With `onlyInLanguage` the work is known to be in `language`, so a preferred voice for
+    /// another one gives way to one that can read it, where the device has any.
     static func resolvedVoiceIdentifier(
         preferredID: String = voiceIdentifier,
         language: Language? = nil,
-        voices: [TTSVoice] = catalogVoices()
+        voices: [TTSVoice] = catalogVoices(),
+        onlyInLanguage: Bool = false
     ) -> String? {
-        if !preferredID.isEmpty, voices.contains(where: { $0.identifier == preferredID }) {
-            return preferredID
+        if !preferredID.isEmpty, let preferred = voices.first(where: { $0.identifier == preferredID }) {
+            let spoken = language?.removingRegion()
+            guard onlyInLanguage, let spoken, preferred.language.removingRegion() != spoken,
+                  voices.contains(where: { $0.language.removingRegion() == spoken })
+            else { return preferredID }
         }
         return bestVoice(for: language, from: voices)?.identifier
     }

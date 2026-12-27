@@ -86,7 +86,8 @@ nonisolated enum AO3HTMLPictures {
     }
 
     static func isAO3(_ host: String) -> Bool {
-        [AO3DownloadPlan.archiveHost, "ao3.org"].contains { host == $0 || host.hasSuffix(".\($0)") }
+        // Whatever it ends in: AO3 answers at archiveofourown.com and .net too.
+        host == "ao3.org" || host.hasSuffix(".ao3.org") || host.split(separator: ".").contains("archiveofourown")
     }
 
     private static let localEndings: Set<String> = [
@@ -247,6 +248,7 @@ nonisolated extension AO3HTMLPictures {
     struct Collector {
         private(set) var pictures: [Picture] = []
         private var names: Set<String> = []
+        private var asked = 0
         private let asks: Bool
         private let saved: Set<String>
 
@@ -265,7 +267,11 @@ nonisolated extension AO3HTMLPictures {
             guard asks || !saved.isEmpty, let url = AO3HTMLPictures.address(for: source) else { return nil }
             let name = AO3HTMLPictures.name(for: url)
             if names.contains(name) { return name }
-            guard asks || saved.contains(name), pictures.count < AO3HTMLPictures.maxPerWork else { return nil }
+            // One that is here already stays, however many new ones come before it.
+            if !saved.contains(name) {
+                guard asks, asked < AO3HTMLPictures.maxPerWork - saved.count else { return nil }
+                asked += 1
+            }
             names.insert(name)
             pictures.append(Picture(name: name, url: url))
             return name

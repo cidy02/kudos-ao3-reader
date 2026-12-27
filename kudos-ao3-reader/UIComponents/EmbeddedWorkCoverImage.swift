@@ -22,6 +22,9 @@ nonisolated enum EmbeddedWorkCoverImage {
 
     static func accepts(width: Int, height: Int) -> Bool {
         guard width > 0, height > 0, width <= 20_000, height <= 20_000 else { return false }
+        // Drawn small, but some kinds are decoded whole for that: a flat 20,000 by 20,000 PNG is
+        // two megabytes in a file and over a gigabyte in memory.
+        guard width * height <= 50_000_000 else { return false }
         return min(width, height) >= 320 && (0.40...1.85).contains(Double(width) / Double(height))
     }
 

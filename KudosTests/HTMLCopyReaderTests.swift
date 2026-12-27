@@ -160,6 +160,35 @@ struct HTMLCopyReaderTests {
         #expect(await ask("String(window.kudosRan === true)") == "false")
     }
 
+    /// Readium writes a link's place into a line of script as it is. A synced place and an
+    /// EPUB's own links reach it without this app having written them.
+    @Test func aPlaceThatIsScriptNeverRuns() async throws {
+        let name = "x');document.title='owned';//"
+        let locator = try locator("kudos-html-chapter-2.html", 0.5).copy(locations: { $0.fragments = [name] })
+        let book = ReadiumBook()
+        await open(try longBook(), in: book, at: locator)
+        let navigator = try #require(book.navigator)
+        let window = show(navigator)
+        defer { window.isHidden = true }
+        try await wait { book.settledLocationCount > 0 }
+        func title() async -> String { ((try? await navigator.evaluateJavaScript("document.title").get()) as? String) ?? "" }
+        #expect(await title() == "Chapter 2")
+
+        let link = ReadiumShared.Link(href: "kudos-html-chapter-2.html#x');document.title='owned';//", mediaType: .html)
+        #expect(!book.navigator(navigator, shouldNavigateToLink: link))
+        book.go(to: link)
+        book.go(to: locator)
+        try await Task.sleep(for: .seconds(1))
+        #expect(await title() == "Chapter 2")
+
+        #expect(link.withSafeAnchor.href == "kudos-html-chapter-2.html")
+        #expect(locator.withSafeAnchors.locations.fragments.isEmpty)
+        #expect(locator.withSafeAnchors.locations.progression == 0.5)
+        let plain = ReadiumShared.Link(href: "kudos-html-chapter-2.html#fn:1", mediaType: .html)
+        #expect(plain.withSafeAnchor == plain)
+        #expect(book.navigator(navigator, shouldNavigateToLink: plain))
+    }
+
     /// Changing a setting opens the copy again. When that is called off, the page that was
     /// there comes back and its places are still kept.
     @Test func aReopenThatIsCalledOffStillReportsPlaces() async throws {

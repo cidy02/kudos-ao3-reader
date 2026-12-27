@@ -49,6 +49,13 @@ nonisolated struct ReaderChapterTitles: Sendable {
         }
     }
 
+    /// The one chapter here with the name in `title`; nil when it has none, or several do.
+    func numberByName(_ title: String) -> Int? {
+        guard let name = Self.name(in: title) else { return nil }
+        let named = titles.indices.filter { Self.name(in: titles[$0]) == name }
+        return named.count == 1 ? named[0] + 1 : nil
+    }
+
     /// The title names a chapter, and no chapter here has that name.
     func lacksName(in title: String) -> Bool {
         guard let name = Self.name(in: title) else { return false }

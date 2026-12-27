@@ -398,12 +398,18 @@ struct HTMLReaderView: View {
         let inRange = sections.indices.contains(index)
         let chaptersSoFar = inRange ? sections[...index].count(where: \.isChapter) : 0
         let chapterNumber = inRange && sections[index].isChapter ? chaptersSoFar : nil
+        // With the chapter's name, which finds it again when an Update moves it.
+        let locator = chapterNumber.map {
+            AO3HTMLBook.locator(
+                href: AO3HTMLBook.href(ofChapter: $0), title: sections[index].title, progression: sectionFraction
+            )
+        }
         AO3HTMLLibraryStore.setProgress(
             .init(
                 chapter: index, fraction: sectionFraction, readAt: Date(),
                 chapterNumber: chapterNumber, chapterCount: chapterCount,
                 chaptersBefore: chapterNumber == nil && inRange ? chaptersSoFar : nil,
-                part: part, partCount: partCount, partFraction: min(max(fraction, 0), 1)
+                part: part, partCount: partCount, partFraction: min(max(fraction, 0), 1), locator: locator
             ),
             forWorkID: work.id
         )
@@ -478,7 +484,6 @@ struct HTMLReaderView: View {
             return
         }
         // Read before the wait: the work can be deleted while the file loads.
-        let workUUID = work.id
         let url = AO3HTMLLibraryStore.htmlURL(for: work)
         let parse = Task.detached(priority: .userInitiated) {
             Result { () throws -> ([HTMLReaderDocument.Section], [HTMLReaderDocument.Parts]) in
@@ -500,7 +505,10 @@ struct HTMLReaderView: View {
             let linked = startChapter.flatMap {
                 Self.sectionIndex(for: .init(chapter: 0, fraction: 0, readAt: nil, chapterNumber: $0), in: loaded)
             }
-            let saved = linked != nil ? nil : AO3HTMLLibraryStore.progress(forWorkID: workUUID).flatMap { place in
+            // Until this copy has been read, that is where the EPUB is.
+            let titles = loaded.filter(\.isChapter).map(\.title)
+            let stored = AO3HTMLLibraryStore.placeToOpen(for: work, chapterTitles: titles)?.moved(toChapters: titles)
+            let saved = linked != nil ? nil : stored.flatMap { place in
                 // The top of About This Work is a place too (it counts no chapters before it).
                 place.chapter > 0 || place.fraction > 0 || place.chaptersBefore != nil ? place : nil
             }

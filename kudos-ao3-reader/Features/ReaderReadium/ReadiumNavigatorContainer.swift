@@ -593,7 +593,7 @@ extension Locator {
               let json = JSONValue(any),
               let locator = try? Locator(json: json, warnings: nil)
         else { return nil }
-        self = locator
+        self = locator.withSafeAnchors
     }
 }
 

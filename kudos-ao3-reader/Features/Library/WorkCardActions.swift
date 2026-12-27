@@ -642,10 +642,11 @@ enum WorkReaderPreparation {
 
     /// Phone test build: Update on a work read from an HTML copy. Downloads the work
     /// again from its menu over the copy (signed in, one work), which keeps the place.
-    @MainActor
-    static func updateHTMLCopy(for work: SavedWork, in context: ModelContext) async throws {
+    /// False when AO3 sent an EPUB instead, which is beside the copy now.
+    @MainActor @discardableResult
+    static func updateHTMLCopy(for work: SavedWork, in context: ModelContext) async throws -> Bool {
         guard AO3HTMLLibraryGate.isEnabled, work.modelContext != nil, work.hasUpdate,
-              !hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) else { return }
+              !hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) else { return true }
         let previous = work.knownChapterCount
         let copyURL = AO3HTMLLibraryStore.htmlURL(for: work)
         func copyDate() -> Date? {
@@ -653,11 +654,11 @@ enum WorkReaderPreparation {
         }
         let before = copyDate()
         try await restoreReadableEPUB(for: work, in: context, forReading: false, replacesHTMLCopy: true)
-        guard work.modelContext != nil, !work.isPendingDeletion else { return }
+        guard work.modelContext != nil, !work.isPendingDeletion else { return true }
         // Only an HTML copy actually written counts its chapters as seen: an EPUB that
         // came instead sits beside it, in the copy menu, and the copy that opens is
         // still behind.
-        guard copyDate() != before else { return }
+        guard copyDate() != before else { return false }
         // The chapters the copy holds, which AO3's last count may trail or lead.
         // The install already counted the copy's chapters (`knownChapterCount`).
         let posted = max(previous, work.knownChapterCount)
@@ -670,6 +671,7 @@ enum WorkReaderPreparation {
                 posted: posted, detectedAt: Date(), postedDate: nil, in: context.container
             )
         }
+        return true
     }
 
     /// Rescales whole-book percents (`locations.totalProgression` and non-nil

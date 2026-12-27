@@ -315,6 +315,144 @@ struct AO3HTMLReadingPlaceTests {
         #expect(try #require(try opened(book(chapters: 3), read)) == ("kudos-html-chapter-3.html", 0.99))
     }
 
+    // MARK: An Update that changes the chapters, seen by their text
+
+    private typealias Chapter = (title: String, text: String)
+
+    /// Where a reader at `fraction` of page `page` (0 is the preface) is after an Update.
+    @MainActor
+    private func updated(
+        _ before: [Chapter], _ page: Int, _ fraction: Double, to after: [Chapter]
+    ) async throws -> (href: String, progression: Double) {
+        let (work, context) = try work("")
+        defer { withExtendedLifetime(context) {} }
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        let old = try AO3HTMLDownloadSample.saved(chapters: before)
+        try await AO3HTMLLibraryStore.install(old, updatedAt: 1, for: work)
+        let locator = try AO3HTMLBook.locator(
+            href: AO3HTMLBook(data: old).pages[page].href, title: AO3HTMLBook(data: old).pages[page].title,
+            progression: fraction
+        )
+        AO3HTMLLibraryStore.setProgress(try #require(Place(
+            href: AO3HTMLBook(data: old).pages[page].href, progression: fraction, locator: locator,
+            sections: AO3HTMLBook(data: old).sections, replacing: nil, at: Date()
+        )), forWorkID: work.id)
+        let new = try AO3HTMLDownloadSample.saved(chapters: after)
+        try await AO3HTMLLibraryStore.install(new, updatedAt: 2, for: work)
+        return try #require(try opened(AO3HTMLBook(data: new), AO3HTMLLibraryStore.progress(forWorkID: work.id)))
+    }
+
+    private func unnamed(_ texts: String...) -> [Chapter] {
+        texts.enumerated().map { ("Chapter \($0 + 1)", "<p>\($1) text.</p>") }
+    }
+
+    @MainActor
+    @Test func anUnnamedChapterIsFoundByItsText() async throws {
+        let before = unnamed("A", "B", "C", "D", "E")
+        #expect(try await updated(before, 4, 0.5, to: unnamed("A", "C", "D", "E")) == ("kudos-html-chapter-3.html", 0.5))
+        #expect(try await updated(before, 4, 0.5, to: unnamed("New", "A", "B", "C", "D", "E"))
+            == ("kudos-html-chapter-5.html", 0.5))
+        // Edited where it was: the same chapter, though its text is another.
+        #expect(try await updated(before, 3, 0.5, to: unnamed("New", "A", "B", "C edited", "D", "E"))
+            == ("kudos-html-chapter-4.html", 0.5))
+        // The chapter itself taken down: the start of what follows it.
+        #expect(try await updated(before, 3, 0.5, to: unnamed("A", "B", "D", "E")) == ("kudos-html-chapter-3.html", 0))
+        #expect(try await updated(before, 5, 0.5, to: unnamed("A", "B", "C", "D")) == ("kudos-html-chapter-4.html", 1))
+    }
+
+    @MainActor
+    @Test func chaptersMadeIntoFewerKeepAboutTheSamePlace() async throws {
+        let place = try await updated(unnamed("A", "B", "C", "D", "E"), 2, 0.5, to: [("Whole Story", "<p>All.</p>")])
+        #expect(place.href == "kudos-html-chapter-1.html")
+        #expect(abs(place.progression - 0.3) < 0.001)
+    }
+
+    @MainActor
+    @Test func aNoteSwappedForTheNextChapterDoesNotCountAsReadingIt() async throws {
+        let before: [Chapter] = [
+            ("Chapter 1: Lamp", "<p>L</p>"), ("Chapter 2: Step", "<p>S</p>"), ("Chapter 3: Author's Note", "<p>Soon.</p>")
+        ]
+        let after: [Chapter] = [
+            before[0], before[1], ("Chapter 3: Door", "<p>D</p>"), ("Chapter 4: Rain", "<p>R</p>")
+        ]
+        // From the note's last page, and from the Afterword.
+        #expect(try await updated(before, 3, 1, to: after) == ("kudos-html-chapter-3.html", 0))
+        #expect(try await updated(before, 4, 0.5, to: after) == ("kudos-html-chapter-3.html", 0))
+        // Edited and given another name is still the chapter being read.
+        #expect(try await updated(before, 2, 0.4, to: [
+            before[0], ("Chapter 2: Stair", "<p>S edited</p>"), before[2]
+        ]) == ("kudos-html-chapter-2.html", 0.4))
+    }
+
+    @MainActor
+    @Test func twoChaptersWithOneNameAreToldApart() async throws {
+        let before: [Chapter] = [
+            ("Chapter 1: A", "<p>a</p>"), ("Chapter 2: B", "<p>b</p>"), ("Chapter 3: Interlude", "<p>First.</p>"),
+            ("Chapter 4: C", "<p>c</p>"), ("Chapter 5: Interlude", "<p>Second.</p>")
+        ]
+        let after: [Chapter] = [
+            ("Chapter 1: B", "<p>b</p>"), ("Chapter 2: Interlude", "<p>First.</p>"), ("Chapter 3: C", "<p>c</p>"),
+            ("Chapter 4: Interlude", "<p>Second.</p>")
+        ]
+        #expect(try await updated(before, 3, 0.4, to: after) == ("kudos-html-chapter-2.html", 0.4))
+        #expect(try await updated(before, 5, 0.4, to: after) == ("kudos-html-chapter-4.html", 0.4))
+    }
+
+    /// Readers who had read it all stay there when nothing is new.
+    @MainActor
+    @Test func renamingEveryChapterDoesNotUnreadThem() async throws {
+        let before: [Chapter] = [("Chapter 1: A", "<p>a</p>"), ("Chapter 2: B", "<p>b</p>")]
+        let after: [Chapter] = [("Chapter 1: C", "<p>a.</p>"), ("Chapter 2: D", "<p>b</p>")]
+        #expect(try await updated(before, 3, 0.5, to: after).href == "kudos-html-afterword.html")
+    }
+
+    @Test func aRenamedChapterIsLookedForByItsNewName() throws {
+        let place = Place(inChapter: 2, title: "Chapter 2: Step", fraction: 0.4, chapterCount: 2)
+        let renamed = place.moved(toChapters: ["Chapter 1: Lamp", "Chapter 2: Stair"])
+        #expect(renamed.chapterNumber == 2 && renamed.fraction == 0.4)
+        let titles = ["Chapter 1: Prologue", "Chapter 2: Lamp", "Chapter 3: Stair"]
+        #expect(renamed.moved(toChapters: titles).chapterNumber == 3)
+    }
+
+    /// The book that was open before an Update has the old number of chapters.
+    @MainActor
+    @Test func openingAgainDoesNotCountTheOldBooksChapters() async throws {
+        let (work, context) = try work(epubPlace("Chapter 2", 0.4))
+        defer { withExtendedLifetime(context) {} }
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(5), updatedAt: 1, for: work)
+        AO3HTMLLibraryStore.noteOpened(forWorkID: work.id, chapterCount: 3)
+        #expect(AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterCount == 5)
+    }
+
+    /// The EPUB is read to its end after the Update that brought two chapters it lacks.
+    @MainActor
+    @Test func theEPUBsEndIsStillShortOfTheNewChapters() async throws {
+        let (work, context) = try work(epubPlace("Chapter 1", 0.2))
+        defer { withExtendedLifetime(context) {} }
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        work.knownChapterCount = 3
+        try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(5), updatedAt: 1, for: work)
+        work.knownChapterCount = 5
+        work.readiumLocator = epubPlace("Afterword", 1, total: 1)
+        let book = try book(chapters: 5)
+        let place = AO3HTMLLibraryStore.placeToOpen(for: work, chapterTitles: book.chapterTitles)
+        #expect(try #require(try opened(book, place)) == ("kudos-html-chapter-4.html", 0))
+        // And an Update of the copy before it is opened doesn't lose that.
+        try await AO3HTMLLibraryStore.install(AO3HTMLDownloadSample.numbered(6), updatedAt: 2, for: work)
+        let titles = try self.book(chapters: 6).chapterTitles
+        #expect(AO3HTMLLibraryStore.placeToOpen(for: work, chapterTitles: titles)?.chaptersBefore == 3)
+    }
+
+    @MainActor
+    @Test func aPlaceWithNoChapterCountsTheLongOnesAsLong() throws {
+        let (work, context) = try work(epubPlace("Section 9", 0.5, total: 0.6))
+        defer { withExtendedLifetime(context) {} }
+        work.chapterWordCounts = [2_000, 60_000] + Array(repeating: 2_000, count: 8)
+        let titles = (1 ... 10).map { "Chapter \($0)" }
+        #expect(AO3HTMLLibraryStore.seededPlace(from: work, chapterTitles: titles)?.chapterNumber == 2)
+    }
+
     @MainActor
     @Test func thePlaceCarriedOverStandsUntilTheEPUBIsReadOn() async throws {
         let (work, context) = try work(epubPlace("Chapter 1", 0.2))

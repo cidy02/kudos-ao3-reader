@@ -1937,9 +1937,19 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             do {
                 if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
                     // Phone test build: an HTML copy gets its new chapters by downloading again.
-                    try await WorkReaderPreparation.updateHTMLCopy(for: work, in: context)
+                    let updated = try await WorkReaderPreparation.updateHTMLCopy(for: work, in: context)
                     queue.noteUpdateDownloadProgress(1, for: workID)
-                    noteOpenBookIsBehind(work)
+                    copyChoiceRevision &+= 1
+                    if updated {
+                        noteOpenBookIsBehind(work)
+                    } else if WorkReaderPreparation.hasEPUBFile(for: work) {
+                        let note = "AO3 sent the new chapters as an EPUB this time. "
+                        if openedFromReader {
+                            openBookNote = note + "Close the book and choose the EPUB under Opens to read them."
+                        } else {
+                            toastCenter?.showNotice(note + "Choose it under Opens to read them.")
+                        }
+                    }
                 } else {
                     let wasHTML = AO3HTMLLibraryStore.opensHTML(forWorkID: workID)
                     let cameAsHTML = try await WorkReaderPreparation.updateDownloadedEPUB(
