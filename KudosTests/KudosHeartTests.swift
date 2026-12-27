@@ -28,7 +28,7 @@ struct KudosHeartTests {
         }
     }
 
-    private func signedInAuth() async -> AO3AuthService {
+    private func signedInAuth(as username: String = "alice") async -> AO3AuthService {
         let auth = AO3AuthService(
             vault: MemoryAO3SessionVault(),
             validator: InboxTestSessionValidator(),
@@ -36,7 +36,7 @@ struct KudosHeartTests {
             cookieManager: MockAO3CookieManager(),
             removalTracker: MemoryAO3SessionRemovalTracker()
         )
-        await auth.login(username: "alice", password: "pw")
+        await auth.login(username: username, password: "pw")
         return auth
     }
 
@@ -118,6 +118,64 @@ struct KudosHeartTests {
         #expect(write.sent == 2)
         #expect(model.kudosPhase(workID: 42, auth: auth, saved: false) == .given)
         #expect(saves == 0)
+    }
+
+    /// The reader's fan and menus close on the tap: with no place for the reason, a failure is
+    /// said in the host's alert. The heart still says so where one shows it.
+    @Test func aFailureWithNoPlaceOnScreenIsSaidInTheAlert() async {
+        let auth = await signedInAuth()
+        let write = HeldWrite()
+        let model = model(write, KudosLedger())
+        model.giveKudos(workID: 42, auth: auth, failureShowsInPlace: false)
+        await write.waitUntilSent()
+        write.answer(.failure(AO3WriteError.rejected("AO3 is busy.")))
+        await model.waitForCurrentTask()
+        let reason = model.kudosPhase(workID: 42, auth: auth, saved: false).failureMessage
+        #expect(reason?.isEmpty == false)
+        #expect(model.banner == reason.map { "Kudos not sent. " + $0 })
+        #expect(model.writeFailures == 1)
+    }
+
+    /// Two windows, each with an auth service of its own at the same generation. The same account
+    /// sees one heart in both; another account sees its own, and no answer meant for the first.
+    @Test func eachAccountsHeartIsItsOwnAcrossWindows() async {
+        let alice = await signedInAuth(), aliceToo = await signedInAuth(), bob = await signedInAuth(as: "bob")
+        #expect(alice.sessionGeneration == bob.sessionGeneration)
+        let aliceWrite = HeldWrite(), bobWrite = HeldWrite(), ledger = KudosLedger()
+        let aliceModel = model(aliceWrite, ledger), bobModel = model(bobWrite, ledger)
+        func phase(_ auth: AO3AuthService) -> KudosPhase {
+            aliceModel.kudosPhase(workID: 42, auth: auth, saved: false)
+        }
+
+        aliceModel.giveKudos(workID: 42, auth: alice)
+        #expect(phase(alice) == .pending)
+        #expect(phase(aliceToo) == .pending)
+        #expect(phase(bob) == .notGiven)
+        await aliceWrite.waitUntilSent()
+
+        bobModel.giveKudos(workID: 42, auth: bob)
+        await bobWrite.waitUntilSent()
+        aliceWrite.answer(.success("Kudos left."))
+        await aliceModel.waitForCurrentTask()
+        #expect(phase(bob) == .pending)
+        bobWrite.answer(.failure(AO3WriteError.rejected("AO3 is busy.")))
+        await bobModel.waitForCurrentTask()
+        #expect(phase(bob).failureMessage != nil)
+        #expect(phase(aliceToo) == .notGiven)
+    }
+
+    /// The reader opened straight from the library: no screen has shown the count yet, so the
+    /// library's own is what one is added to.
+    @Test func aKudosGivenBeforeAnyCountWasShownStillAddsOne() async {
+        let auth = await signedInAuth()
+        let write = HeldWrite(), ledger = KudosLedger()
+        let model = model(write, ledger)
+        model.giveKudos(workID: 42, auth: auth, savedCount: 20)
+        await write.waitUntilSent()
+        write.answer(.success("Kudos left."))
+        await model.waitForCurrentTask()
+        #expect(ledger.count(fetched: 20, workID: 42) == 21)
+        #expect(ledger.count(fetched: 21, workID: 42) == 21)
     }
 
     /// A failed kudos stops saying so after a while, but its timer never ends the retry that

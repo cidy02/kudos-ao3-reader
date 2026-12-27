@@ -83,13 +83,14 @@ struct ReaderPositionCard: View {
         self.animatesNumericChanges = animatesNumericChanges
     }
 
-    /// Full string for accessibility / value readout. Mirrors `pageTitleLabel`'s
+    /// Full string for accessibility / value readout, from the slider: VoiceOver reads it right
+    /// after its own swipe, before the page has turned. Mirrors `pageTitleLabel`'s
     /// own "not ready yet" guard — without it VoiceOver announced the nonsense
     /// "Page 0 of 1" during the swipe-scale measuring window instead of a
     /// sentence that matches what's visually shown ("Page …").
     private var pageAccessibilityLabel: String {
         guard page >= 1, pageCount >= 1 else { return "Measuring pages" }
-        return "Page \(page) of \(pageCount)"
+        return "Page \(ReaderChapterScrub.page(sliderValue: sliderValue, pageCount: pageCount)) of \(pageCount)"
     }
 
     /// Slider binding that snaps onto the origin `|` as soon as the preview page matches the
@@ -120,7 +121,6 @@ struct ReaderPositionCard: View {
     /// short chapter put every step back on the page it started from.
     private var accessibleSlider: some View {
         scrubSlider
-            .disabled(!sliderEnabled)
             .animation(nil, value: sliderValue)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Seek within chapter")
@@ -132,6 +132,8 @@ struct ReaderPositionCard: View {
                 @unknown default: break
                 }
             }
+            // Outside the element, so VoiceOver calls it dimmed too.
+            .disabled(!sliderEnabled)
     }
 
     var body: some View {

@@ -147,8 +147,8 @@ struct ReaderControllerSkeletonTests {
     }
 
     /// A dead page can't turn, so the host reloads the chapter (keeping a pending last-page
-    /// landing) and the skeleton stays. If that reload's process dies too before it finishes,
-    /// the skeleton lifts instead of reloading again.
+    /// landing) and the skeleton stays. If that reload's process dies too, the skeleton lifts
+    /// instead of reloading again.
     @Test func aDeadContentProcessAsksTheHostToReloadOnce() throws {
         let controller = ReaderController()
         controller.layoutTimeout = .seconds(120)
@@ -165,6 +165,65 @@ struct ReaderControllerSkeletonTests {
         controller.webViewWebContentProcessDidTerminate(controller.webView)
         #expect(reloads == [true])
         #expect(controller.hasLaidOutPage)
+    }
+
+    /// A chapter whose layout kills the process: every reload finishes, then dies. It is tried
+    /// once, not for ever; turning the page tries again, and so does another chapter.
+    @Test func aChapterThatKeepsKillingItsProcessIsNotReloadedForever() throws {
+        let controller = ReaderController()
+        controller.layoutTimeout = .seconds(120)
+        let (first, second, root) = try chapters()
+        var reloads = 0
+        controller.onWebContentProcessTerminated = { landOnLast in
+            reloads += 1
+            controller.load(first, readAccess: root, landOnLast: landOnLast)
+        }
+        controller.load(first, readAccess: root, landOnLast: false)
+        for _ in 0 ..< 5 {
+            controller.webView(controller.webView, didFinish: controller.loadNavigation)
+            controller.webViewWebContentProcessDidTerminate(controller.webView)
+        }
+        #expect(reloads == 1)
+        #expect(controller.isPageDead)
+
+        controller.nextPage()
+        #expect(reloads == 2)
+        #expect(!controller.isPageDead)
+
+        // Another chapter's first death is its own.
+        controller.load(second, readAccess: root, landOnLast: false)
+        controller.webViewWebContentProcessDidTerminate(controller.webView)
+        #expect(reloads == 3)
+
+        controller.webViewWebContentProcessDidTerminate(controller.webView)
+        #expect(reloads == 4)
+
+        // So is one long after the last in the same chapter.
+        controller.processDeathReloadInterval = .zero
+        controller.webViewWebContentProcessDidTerminate(controller.webView)
+        #expect(reloads == 5)
+    }
+
+    /// The replaced load reports that it finished after the next one started: the place is
+    /// restored, and the skeleton lifted, by the load that is on its way.
+    @Test func aReplacedLoadThatFinishesLateRestoresNothing() async throws {
+        let controller = ReaderController()
+        controller.layoutTimeout = .seconds(120)
+        let (first, _, root) = try chapters()
+        let tall = root.appendingPathComponent("tall.xhtml")
+        try ("<html><body>" + String(repeating: "<p>The rain kept on.</p>", count: 400) + "</body></html>")
+            .write(to: tall, atomically: true, encoding: .utf8)
+        controller.webView.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        controller.load(first, readAccess: root, landOnLast: false)
+        let replaced = try #require(controller.loadNavigation)
+        controller.load(tall, readAccess: root, landOnLast: false, restoreFraction: 0.5)
+        controller.webView(controller.webView, didFinish: replaced)
+        #expect(!controller.hasLaidOutPage)
+        for _ in 0 ..< 200 where !controller.hasLaidOutPage {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let offset = (try? await controller.webView.evaluateJavaScript("window.scrollY")) as? Double
+        #expect((offset ?? 0) > 1_000)
     }
 
     /// After teardown there is no load to recover; the reappearing reader's own load starts fresh.

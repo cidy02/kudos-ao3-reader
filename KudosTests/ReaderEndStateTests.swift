@@ -19,8 +19,12 @@ struct ReaderEndStateTests {
     }
 
     private func firstChapter() throws -> ReaderEndState.Boundary {
-        try #require(ReaderEndState.Boundary.resolve(
+        // The map has no contents entry of its own: chapter 1 ends after it, not before it.
+        #expect(ReaderEndState.Boundary.resolve(
             atPublicationEnd: false, endingSpineIndex: 1, sections: sections
+        ) == nil)
+        return try #require(ReaderEndState.Boundary.resolve(
+            atPublicationEnd: false, endingSpineIndex: 2, sections: sections
         ))
     }
 

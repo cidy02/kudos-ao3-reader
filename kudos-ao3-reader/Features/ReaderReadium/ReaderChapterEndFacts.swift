@@ -17,14 +17,18 @@ enum ReaderChapterEndFacts {
     /// Only a real story chapter with another story chapter after it qualifies: Preface,
     /// Summary, a lone Afterword, and the publication's final page (the end-of-work card's)
     /// never do.
+    ///
+    /// A long chapter can be split over several files, of which the contents list only the
+    /// first; the rest are `.other`. The chapter ends with the last of them, so the card
+    /// only ever turns to the very next file and never skips one the reader hasn't seen.
     static func chapterEnd(endingSpineIndex: Int?, sections: [ReaderSection]) -> ChapterEnd? {
         guard let index = endingSpineIndex,
-              sections.indices.contains(index),
-              sections[index].kind == .chapter,
-              let story = sections[index].storyChapterIndex,
-              let next = sections[(index + 1)...].first(where: { $0.kind == .chapter }),
-              let nextStory = next.storyChapterIndex
+              sections.indices.contains(index), sections.indices.contains(index + 1),
+              sections[index].kind == .chapter || sections[index].kind == .other,
+              let story = sections[...index].last(where: { $0.kind != .other })?.storyChapterIndex,
+              let nextStory = sections[index + 1].storyChapterIndex
         else { return nil }
+        let next = sections[index + 1]
         return ChapterEnd(
             spineIndex: index, storyChapter: story,
             nextSpineIndex: next.spineIndex, nextStoryChapter: nextStory
@@ -122,6 +126,26 @@ enum ReaderChapterEndFacts {
         guard hideTrailingEndNote, let note = trailingEndNote(in: xhtml) else { return xhtml }
         let marked = note.kind == .convertedAside ? markingTrailingAside(in: xhtml) : xhtml
         return injectingHideStyle(note.hideRule, into: marked)
+    }
+
+    /// Whether `passage`, as the page shows it, is only in the trailing note the hide rule
+    /// takes off the page. A place there is gone once the note is hidden.
+    nonisolated static func trailingEndNoteHolds(_ passage: String, chapterXHTML xhtml: String) -> Bool {
+        // Spacing differs: the page joins two blocks' text without a space, the parser adds one.
+        func packed(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+        let words = String(packed(passage).prefix(200))
+        guard !words.isEmpty, trailingEndNote(in: xhtml) != nil,
+              let doc = try? SwiftSoup.parse(xhtml), let body = doc.body() else { return false }
+        let notes: [Element]
+        if let ao3 = try? doc.select(ao3EndNoteSelector).array(), !ao3.isEmpty {
+            notes = ao3
+        } else {
+            notes = convertedTrailingNote(in: doc).map { [$0] } ?? []
+        }
+        let noteText = notes.compactMap { try? $0.text() }.joined()
+        for note in notes { try? note.remove() }
+        guard let story = try? body.text() else { return false }
+        return packed(noteText).contains(words) && !packed(story).contains(words)
     }
 
     private nonisolated struct TrailingEndNote {

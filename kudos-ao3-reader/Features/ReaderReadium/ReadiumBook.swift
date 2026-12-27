@@ -669,6 +669,36 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         return locatorForProgressFlush
     }
 
+    /// About a phone page of text.
+    static let longestPinnedPassage = 1500
+
+    /// Where a reload of the same file opens. `live` is a share of the chapter's width, and
+    /// the reload can change that width: the end-card setting hides or shows the chapter's
+    /// trailing note. The share alone then opens on another page, and that page is saved. The
+    /// words on screen don't move, so the reload opens at the first paragraph on this page,
+    /// as the navigator itself does when a fold changes the columns.
+    func reloadLocator(from live: Locator, hidingTrailingEndNotes hides: Bool) async -> Locator {
+        // Read Aloud is on its way to another place: that one wins, as it does for a flush.
+        guard pendingSpeechLocator == nil,
+              let visible = await navigator?.firstVisibleElementLocator(),
+              let words = visible.text.highlight, !words.isEmpty,
+              ReaderSectionBuilder.hrefKey(visible.href.string) == ReaderSectionBuilder.hrefKey(live.href.string)
+        else { return live }
+        if hides, let resource = publication?.get(visible.href),
+           let chapter = try? await resource.read().asString().get(),
+           ReaderChapterEndFacts.trailingEndNoteHolds(words, chapterXHTML: chapter) {
+            // Reading the note that is about to go: the end of the chapter's own text.
+            return live.copy(locations: { $0 = Locator.Locations(progression: 1) })
+        }
+        // It can have started pages ago (a chapter that is one block of text, at its very
+        // beginning), and the reload opens at its start. The share is closer then.
+        guard words.count <= Self.longestPinnedPassage else { return live }
+        return live.copy(
+            locations: { $0.otherLocations.merge(visible.locations.otherLocations) { _, new in new } },
+            text: { $0 = visible.text }
+        )
+    }
+
     /// Opens the work's EPUB and builds the navigator at `initialLocator` with the
     /// given configuration (preferences + custom-font declarations). The file
     /// already lives in the app sandbox, so (unlike the POC) it's opened in place.

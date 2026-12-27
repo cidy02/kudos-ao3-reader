@@ -293,7 +293,8 @@ struct ReaderView: View {
                 if newIndex < chapterCount - 1 {
                     isAtEnd = false
                 }
-                if !isLoading { loadCurrentChapter() }
+                // Opening the book sets the index and loads its chapter itself.
+                if !isLoading, !isShowingChapter(newIndex) { loadCurrentChapter() }
             }
             .navigationDestination(item: $nextWorkDestination) { destination in
                 LocalWorkDestinationView(destination: destination)
@@ -423,7 +424,10 @@ struct ReaderView: View {
             ),
             onKudos: {
                 if let ao3ID {
-                    workActions.giveKudos(workID: ao3ID, auth: auth, onSuccess: markKudosGiven)
+                    workActions.giveKudos(
+                        workID: ao3ID, auth: auth, savedCount: work.kudos > 0 ? work.kudos : nil,
+                        onSuccess: markKudosGiven
+                    )
                 }
             },
             onComment: {
@@ -701,6 +705,11 @@ struct ReaderView: View {
 // MARK: Intra-chapter position persistence
 
 private extension ReaderView {
+    func isShowingChapter(_ index: Int) -> Bool {
+        guard let document, document.spineURLs.indices.contains(index) else { return false }
+        return controller.isShowing(document.spineURLs[index])
+    }
+
     func loadCurrentChapter() {
         guard let document, let readRoot, document.spineURLs.indices.contains(currentIndex) else { return }
         // Revisits restore the chapter's remembered position; first visits (and

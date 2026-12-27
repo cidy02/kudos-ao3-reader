@@ -28,9 +28,42 @@ struct ReaderChapterEndFactsTests {
         #expect(ReaderChapterEndFacts.chapterEnd(endingSpineIndex: 9, sections: sections) == nil)
     }
 
-    @Test func chapterEndSkipsNonChapterSectionsBetweenChapters() {
-        let spine = [section(0, .chapter, story: 1), section(1, .other), section(2, .chapter, story: 2)]
-        #expect(ReaderChapterEndFacts.chapterEnd(endingSpineIndex: 0, sections: spine)?.nextSpineIndex == 2)
+    /// A chapter split over three files: only the first is in the contents. The card used to
+    /// open at the first file's end and turn straight to chapter 2, over the other two.
+    @Test func aSplitChapterEndsWithItsLastFile() {
+        let spine = [
+            section(0, .preface), section(1, .chapter, story: 1), section(2, .other), section(3, .other),
+            section(4, .chapter, story: 2), section(5, .other), section(6, .afterword)
+        ]
+        func end(_ index: Int) -> ReaderChapterEndFacts.ChapterEnd? {
+            ReaderChapterEndFacts.chapterEnd(endingSpineIndex: index, sections: spine)
+        }
+        #expect(end(1) == nil)
+        #expect(end(2) == nil)
+        #expect(end(3) == .init(spineIndex: 3, storyChapter: 1, nextSpineIndex: 4, nextStoryChapter: 2))
+        // The last chapter's own files, and a file that belongs to no chapter.
+        #expect(end(4) == nil)
+        #expect(end(5) == nil)
+        let front = [section(0, .preface), section(1, .other), section(2, .chapter, story: 1)]
+        #expect(ReaderChapterEndFacts.chapterEnd(endingSpineIndex: 1, sections: front) == nil)
+    }
+
+    /// Whatever the spine holds, a card's Continue turns to the very next file.
+    @Test func theCardNeverSkipsAFile() {
+        let kinds: [ReaderSectionKind] = [.preface, .summary, .chapter, .other, .afterword]
+        for a in kinds { for b in kinds { for c in kinds { for d in kinds {
+            var story = 0
+            let spine = [a, b, c, d].enumerated().map { index, kind in
+                if kind == .chapter { story += 1 }
+                return section(index, kind, story: kind == .chapter ? story : nil)
+            }
+            for index in spine.indices {
+                guard let end = ReaderChapterEndFacts.chapterEnd(endingSpineIndex: index, sections: spine)
+                else { continue }
+                #expect(end.spineIndex == index && end.nextSpineIndex == index + 1)
+                #expect(end.nextStoryChapter == end.storyChapter + 1)
+            }
+        } } } }
     }
 
     @Test func nextChapterTitleKeepsAnExistingChapterPrefix() {
@@ -110,6 +143,26 @@ struct ReaderChapterEndFactsTests {
         #expect(ReaderChapterEndFacts.endNote(fromChapterXHTML: leading) == nil)
         let alone = "<html><body><aside class=\"author-note\"><p>Only.</p></aside></body></html>"
         #expect(ReaderChapterEndFacts.endNote(fromChapterXHTML: alone) == nil)
+    }
+
+    /// Only words that are nowhere in the story itself are the note's. The page joins two
+    /// blocks without a space; the parser puts one there.
+    @Test func theNoteHoldsOnlyItsOwnWords() {
+        let xhtml = """
+        <html><body><div class="userstuff"><p>Story text.</p><p>Thank you, she said.</p></div>
+        <div class="end notes module" id="endnotes"><h3 class="heading">End Notes:</h3>
+        <blockquote class="userstuff"><p>Thank you, she said.</p><p>More soon.</p></blockquote></div></body></html>
+        """
+        func holds(_ words: String) -> Bool {
+            ReaderChapterEndFacts.trailingEndNoteHolds(words, chapterXHTML: xhtml)
+        }
+        #expect(holds("End Notes:"))
+        #expect(holds("Thank you, she said.More soon."))
+        #expect(!holds("Thank you, she said."))
+        #expect(!holds("Story text."))
+        #expect(!holds("Not here at all"))
+        #expect(!holds("  "))
+        #expect(!ReaderChapterEndFacts.trailingEndNoteHolds("Story", chapterXHTML: "<html><body><p>Story</p></body></html>"))
     }
 
     @Test func anOversizedChapterIsNotParsedForANote() {

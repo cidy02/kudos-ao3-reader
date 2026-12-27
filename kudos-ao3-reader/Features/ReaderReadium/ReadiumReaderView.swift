@@ -2238,7 +2238,13 @@ struct ReadiumReaderView: View {
             // native screen where one exists; everything else opens the in-app web view.
             router.openAO3Link(url)
         }
-        let initialLocator = resume.locator
+        let hidesTrailingEndNote = chapterCards && allowsEndCard
+        var initialLocator = resume.locator
+        if let liveLocator, initialLocator == liveLocator {
+            initialLocator = await book.reloadLocator(
+                from: liveLocator, hidingTrailingEndNotes: hidesTrailingEndNote
+            )
+        }
         let fallbackSpineIndex = resume.fallbackSpineIndex
         let config = EPUBNavigatorViewController.Configuration(
             preferences: preferences,
@@ -2255,7 +2261,7 @@ struct ReadiumReaderView: View {
         await book.open(
             fileURL: work.fileURL, initialLocator: initialLocator,
             fallbackSpineIndex: fallbackSpineIndex, config: config,
-            hideTrailingEndNotes: chapterCards && allowsEndCard
+            hideTrailingEndNotes: hidesTrailingEndNote
         )
         if preferencesToken != tokenAtOpen {
             applyReaderPreferences()
@@ -2818,11 +2824,17 @@ extension ReadiumReaderView {
     private func giveKudos(workID: Int) {
         guard privacy.allows(privacyTarget), !work.hasGivenKudos else { return }
         let work = work, modelContext = modelContext
-        ao3Actions.giveKudos(workID: workID, auth: auth) {
+        ao3Actions.giveKudos(
+            workID: workID, auth: auth, savedCount: work.kudos > 0 ? work.kudos : nil,
+            // The end card says why; the fan and the Duo's menu can't.
+            failureShowsInPlace: book.endCard.presented != nil
+        ) {
             // "Kudos left." and "already left kudos here" both land here: AO3 has it, so save it.
             guard work.modelContext != nil else { return }
             work.hasGivenKudos = true
-            try? modelContext.save()
+            // AO3 can answer after the reader has closed: folder sync notices only this stamp.
+            work.markModified()
+            modelContext.saveBestEffort(reason: "Saving kudos state failed")
         }
     }
 

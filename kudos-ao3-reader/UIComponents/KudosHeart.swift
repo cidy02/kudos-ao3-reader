@@ -48,7 +48,9 @@ final class KudosLedger {
     private struct Entry {
         /// Tells a retry's entry from the failed one it replaced.
         let id: Int
-        let generation: Int
+        /// The sign-in that sent it, told apart across windows: each has an auth service of its
+        /// own, and two can count the same `sessionGeneration`.
+        let session: String
         let account: String?
         var phase: KudosPhase = .pending
         /// The count on screen when the reader tapped.
@@ -70,38 +72,36 @@ final class KudosLedger {
         self.failureLifetime = failureLifetime
     }
 
-    /// A pending or failed heart belongs to the sign-in that sent it and a given one to its
-    /// account, so signing out or switching never shows someone else's.
+    /// A heart belongs to the account that tapped it, in every window signed in to it, so
+    /// signing out or switching never shows someone else's.
     func phase(workID: Int, auth: AO3AuthService) -> KudosPhase {
-        guard let entry = entries[workID] else { return .notGiven }
-        let isCurrent = entry.phase == .given
-            ? auth.isLoggedIn && entry.account == auth.username
-            : entry.generation == auth.sessionGeneration
-        return isCurrent ? entry.phase : .notGiven
+        guard let entry = entries[workID], auth.isLoggedIn, entry.account == auth.username
+        else { return .notGiven }
+        return entry.phase
     }
 
     /// False when there is nothing to send: one is on its way, or already given.
-    func begin(workID: Int, auth: AO3AuthService) -> Bool {
+    func begin(workID: Int, auth: AO3AuthService, savedCount: Int? = nil) -> Bool {
         guard !phase(workID: workID, auth: auth).isFilled else { return false }
         lastEntryID += 1
         entries[workID] = Entry(
-            id: lastEntryID, generation: auth.sessionGeneration, account: auth.username,
-            countBefore: shownCounts[workID]
+            id: lastEntryID, session: auth.writeSessionStamp, account: auth.username,
+            countBefore: shownCounts[workID] ?? savedCount
         )
         return true
     }
 
-    func confirm(workID: Int, generation: Int, isNew: Bool) {
-        update(workID, generation) {
+    func confirm(workID: Int, session: String, isNew: Bool) {
+        update(workID, session) {
             $0.phase = .given
             $0.isNew = isNew
         }
     }
 
     /// The failure shows on every screen for a while, then the heart is plain again.
-    func fail(workID: Int, generation: Int, message: String) {
+    func fail(workID: Int, session: String, message: String) {
         guard let id = entries[workID]?.id else { return }
-        update(workID, generation) { $0.phase = .failed(message) }
+        update(workID, session) { $0.phase = .failed(message) }
         let lifetime = failureLifetime
         Task {
             try? await Task.sleep(for: lifetime)
@@ -112,14 +112,14 @@ final class KudosLedger {
     }
 
     /// Ends a request that finished without an answer (cancelled, or the session went away).
-    func dropPending(workID: Int, generation: Int) {
-        guard let entry = entries[workID], entry.generation == generation, entry.phase == .pending else { return }
+    func dropPending(workID: Int, session: String) {
+        guard let entry = entries[workID], entry.session == session, entry.phase == .pending else { return }
         entries[workID] = nil
     }
 
-    private func update(_ workID: Int, _ generation: Int, _ change: (inout Entry) -> Void) {
+    private func update(_ workID: Int, _ session: String, _ change: (inout Entry) -> Void) {
         // An older session's answer must not touch the heart that replaced it.
-        guard var entry = entries[workID], entry.generation == generation, entry.phase == .pending else { return }
+        guard var entry = entries[workID], entry.session == session, entry.phase == .pending else { return }
         change(&entry)
         entries[workID] = entry
     }

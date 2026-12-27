@@ -65,11 +65,20 @@ final class ReaderController: NSObject {
     /// The navigation the latest `load()` started. A cancel of any other one means a newer load
     /// replaced it; a cancel of this one (its own policy check refused it) is a failure.
     @ObservationIgnored private(set) var loadNavigation: WKNavigation?
+    /// Loads a newer one (or teardown) took over from. One can still report that it finished.
+    @ObservationIgnored private let replacedLoads = NSHashTable<WKNavigation>.weakObjects()
+    /// False from `load()` until its page is there. Until then the web view may still hold the
+    /// previous chapter, whose layout would answer for this one.
+    @ObservationIgnored private var hasPage = false
     /// The latest load's safety timeout; a new load and teardown cancel it.
     @ObservationIgnored private var layoutTimeoutTask: Task<Void, Never>?
-    /// The load a process-death reload started. If its process dies too before it finishes, the
-    /// skeleton lifts instead of reloading again, so a chapter that kills it can't loop.
-    @ObservationIgnored private var reloadGeneration: Int?
+    /// The chapter whose web process died last, and when. If it dies again this soon the chapter
+    /// itself is likely what kills it (some only do once laid out), so it isn't reloaded in a loop.
+    @ObservationIgnored private var lastProcessDeath: (url: URL?, at: ContinuousClock.Instant)?
+    @ObservationIgnored var processDeathReloadInterval: Duration = .seconds(30)
+    /// The process died and the chapter was not loaded again: the page is blank until the reader
+    /// turns it, which tries once more, or picks another chapter.
+    @ObservationIgnored private(set) var isPageDead = false
     private var css = ""
     private var mode: ReadingMode = .scroll
     private var columns = 1
@@ -100,7 +109,8 @@ final class ReaderController: NSObject {
         self.margin = margin
         self.safeTop = safeTop
         self.safeBottom = safeBottom
-        if loadedURL != nil { inject() }
+        // A load still on its way lays out with these settings when it finishes.
+        if hasPage { inject() }
     }
 
     /// Loads a chapter. `landOnLast` (backward paging) wins over
@@ -114,8 +124,21 @@ final class ReaderController: NSObject {
         publicationRoot = readAccess
         page = 1
         pageTotal = 1
+        isPageDead = false
+        hasPage = false
+        forgetLoad()
         loadNavigation = webView.loadFileURL(url, allowingReadAccessTo: readAccess)
         scheduleLayoutTimeout()
+    }
+
+    /// Whether `url` is the chapter loaded, or on its way.
+    func isShowing(_ url: URL) -> Bool {
+        loadedURL == url
+    }
+
+    private func forgetLoad() {
+        if let loadNavigation { replacedLoads.add(loadNavigation) }
+        loadNavigation = nil
     }
 
     /// Lifts the skeleton after `layoutTimeout` unless a newer load or teardown has come since.
@@ -136,15 +159,23 @@ final class ReaderController: NSObject {
     }
 
     func nextPage() {
+        guard !reloadsDeadPage() else { return }
         webView.evaluateJavaScript("window.readerStep(1)") { [weak self] result, _ in
             if (result as? String) == "end" { self?.onReachedEnd?() }
         }
     }
 
     func prevPage() {
+        guard !reloadsDeadPage() else { return }
         webView.evaluateJavaScript("window.readerStep(-1)") { [weak self] result, _ in
             if (result as? String) == "start" { self?.onReachedStart?() }
         }
+    }
+
+    private func reloadsDeadPage() -> Bool {
+        guard isPageDead, let onWebContentProcessTerminated else { return false }
+        onWebContentProcessTerminated(landOnLast)
+        return true
     }
 
     fileprivate func handleMessage(_ body: Any) {
@@ -200,14 +231,22 @@ final class ReaderController: NSObject {
         layoutTimeoutTask = nil
         // The cancel below is no failure: forgetting the load first keeps that late cancel from
         // lifting the skeleton of a reappearing reader still parsing its EPUB.
-        loadNavigation = nil
+        forgetLoad()
         webView.stopLoading()
     }
 }
 
 extension ReaderController: WKNavigationDelegate {
-    func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
-        reloadGeneration = nil
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // A replaced load can still report that it finished. It must not use up the place the
+        // latest one restores, nor lift the skeleton before that one is laid out.
+        guard navigation.map({ !replacedLoads.contains($0) }) ?? true else { return }
+        hasPage = true
+        // Set before the first layout: that one already reports its page, and at the chapter's
+        // start it would be saved over the place the restore is about to open.
+        if mode == .paged, let place = landOnLast ? 1 : pendingRestoreFraction {
+            webView.evaluateJavaScript("window.__fraction = \(place);")
+        }
         inject()
         if landOnLast {
             landOnLast = false
@@ -221,22 +260,29 @@ extension ReaderController: WKNavigationDelegate {
         guard !hasLaidOutPage else { return }
         // Scripts run in order, so this one answers once the layout and the restore have run.
         let loadGeneration = generation
-        webView.evaluateJavaScript("true") { [weak self] _, _ in self?.markLaidOut(generation: loadGeneration) }
+        // Without an answer there is no page: its process died, which is handled below.
+        webView.evaluateJavaScript("true") { [weak self] answer, _ in
+            if answer != nil { self?.markLaidOut(generation: loadGeneration) }
+        }
     }
 
     /// The page's process ended (often mid-load): no navigation callback will come, and Next and
     /// Previous do nothing in a dead page. The host reloads the chapter at its place; without a
-    /// host, or when that reload's process died too, the skeleton lifts rather than stay up.
-    /// After teardown there is no load to recover: the next `load()` starts fresh.
+    /// host, or when the same chapter's process died moments ago too, the skeleton lifts rather
+    /// than stay up. After teardown there is no load to recover: the next `load()` starts fresh.
     func webViewWebContentProcessDidTerminate(_: WKWebView) {
         guard loadNavigation != nil else { return }
-        let deadGeneration = generation
-        guard let onWebContentProcessTerminated, reloadGeneration != deadGeneration else {
-            markLaidOut(generation: deadGeneration)
+        let now = ContinuousClock.now
+        let diedJustNow = lastProcessDeath.map {
+            $0.url == loadedURL && $0.at.duration(to: now) < processDeathReloadInterval
+        } ?? false
+        lastProcessDeath = (loadedURL, now)
+        guard let onWebContentProcessTerminated, !diedJustNow else {
+            isPageDead = true
+            markLaidOut(generation: generation)
             return
         }
         onWebContentProcessTerminated(landOnLast)
-        reloadGeneration = generation
     }
 
     /// A chapter that cannot load must not leave the skeleton up for good. A load that a newer

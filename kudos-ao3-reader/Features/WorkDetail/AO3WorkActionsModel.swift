@@ -224,9 +224,15 @@ final class AO3WorkActionsModel {
 
     /// Fills the heart at once and sends one kudos. `onSuccess` (the save) runs only once AO3
     /// has confirmed, whether or not the screen is still there.
+    ///
+    /// `savedCount` is the library's count, for a kudos given before any screen showed one.
+    /// Pass `failureShowsInPlace: false` from a menu or fan: it closes on the tap or has no room
+    /// for the reason, so a failure is said in the host's alert instead of nowhere.
     func giveKudos(
         workID: Int,
         auth: AO3AuthService,
+        savedCount: Int? = nil,
+        failureShowsInPlace: Bool = true,
         onSuccess: (() -> Void)? = nil
     ) {
         guard !isWorking else { return }
@@ -236,14 +242,14 @@ final class AO3WorkActionsModel {
             writeFailures += 1
             return
         }
-        guard kudosLedger.begin(workID: workID, auth: auth) else { return }
+        guard kudosLedger.begin(workID: workID, auth: auth, savedCount: savedCount) else { return }
         kudosTaps += 1
-        let expectedGeneration = auth.sessionGeneration
-        run(auth: auth, kudosWorkID: workID) {
+        let expectedGeneration = auth.sessionGeneration, session = auth.writeSessionStamp
+        run(auth: auth, kudosWorkID: workID, failureShowsInPlace: failureShowsInPlace) {
             let message = try await self.kudosHandler(workID, auth)
             guard auth.sessionGeneration == expectedGeneration else { throw CancellationError() }
             self.kudosLedger.confirm(
-                workID: workID, generation: expectedGeneration, isNew: message == Self.newKudosMessage
+                workID: workID, session: session, isNew: message == Self.newKudosMessage
             )
             onSuccess?()
             return message
@@ -285,17 +291,18 @@ final class AO3WorkActionsModel {
     private func run(
         auth: AO3AuthService,
         kudosWorkID: Int? = nil,
+        failureShowsInPlace: Bool = false,
         _ action: @escaping () async throws -> String
     ) {
         guard !isWorking else { return }
-        let expectedGeneration = auth.sessionGeneration
+        let expectedGeneration = auth.sessionGeneration, session = auth.writeSessionStamp
         isWorking = true
         activeTask = Task {
             defer {
                 isWorking = false
                 activeTask = nil
                 if let kudosWorkID {
-                    kudosLedger.dropPending(workID: kudosWorkID, generation: expectedGeneration)
+                    kudosLedger.dropPending(workID: kudosWorkID, session: session)
                 }
             }
             do {
@@ -327,8 +334,13 @@ final class AO3WorkActionsModel {
                 guard auth.sessionGeneration == expectedGeneration else { return }
                 let message = Self.message(for: error)
                 if let kudosWorkID {
-                    kudosLedger.fail(workID: kudosWorkID, generation: expectedGeneration, message: message)
-                    AccessibilityNotification.Announcement("Kudos not sent. " + message).post()
+                    kudosLedger.fail(workID: kudosWorkID, session: session, message: message)
+                    if failureShowsInPlace {
+                        AccessibilityNotification.Announcement("Kudos not sent. " + message).post()
+                    } else {
+                        banner = "Kudos not sent. " + message
+                        writeFailures += 1
+                    }
                 } else {
                     banner = message
                     writeFailures += 1
