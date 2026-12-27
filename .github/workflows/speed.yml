@@ -138,6 +138,7 @@ jobs:
         run: |
           [ "$(cat Scripts/speed/record.txt)" != no ] || exit 0
           export KUDOS_SPEED_ONLY="$(grep -v '^all$' Scripts/speed/record.txt || true)"
+          export KUDOS_SPEED_SECONDS=1800
           for name in $(jq -r '.[].name' <<< "$BUILDS"); do
             Scripts/speed/speed.sh record "results/recording-$name" "$name" || true
           done
