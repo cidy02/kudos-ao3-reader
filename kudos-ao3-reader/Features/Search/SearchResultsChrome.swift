@@ -149,21 +149,21 @@ struct SearchResultsControlRow: View {
                     // is a direct child: one opaque view would not wrap.
                     FlowLayout(spacing: 8, rowSpacing: 8) {
                         sortMenu
-                        chipButtons
+                        ForEach(chips, id: \.self) { chip($0) }
                         clearButton
                     }
                 } else {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
                             sortMenu
-                            chipButtons
+                            ForEach(chips, id: \.self) { chip($0) }
                             clearButton
                         }
                         .fixedSize(horizontal: true, vertical: false)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 sortMenu
-                                chipButtons
+                                ForEach(chips, id: \.self) { chip($0) }
                                 clearButton
                             }
                         }
@@ -181,12 +181,10 @@ struct SearchResultsControlRow: View {
         SearchResultsSortMenu(selection: $sort, options: sortOptions, title: sort.title)
     }
 
-    private var chipButtons: some View {
-        ForEach(chips, id: \.self) { label in
-            SearchResultsFilterChip(
-                label: label, wraps: dynamicTypeSize.isAccessibilitySize, action: onOpenFilters
-            )
-        }
+    private func chip(_ label: AO3SearchFilters.SummaryLabel) -> some View {
+        SearchResultsFilterChip(
+            label: label, wraps: dynamicTypeSize.isAccessibilitySize, action: onOpenFilters
+        )
     }
 
     @ViewBuilder
