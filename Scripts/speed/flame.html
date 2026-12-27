@@ -37,6 +37,7 @@ footer{height:64px}
 </style></head><body>
 <header><h1 id="title"></h1><p id="lead"></p></header>
 <section><h2>How long each action keeps you waiting</h2><p class="soft" id="ranknote"></p><div class="rows" id="rows"></div></section>
+<section><h2>How much of each second scrolling stands still</h2><p class="soft" id="scrollnote"></p><div class="rows" id="scrolls"></div></section>
 <section id="flames"><h2>Where that time goes</h2>
 <p>The full width is all the time the app's main thread worked during the action. A wider block took more of it, and the blocks under it are what it was busy with. Tap a block to zoom in.</p>
 <div class="bar"><select id="pick" aria-label="Action"></select><button id="out" type="button">Zoom out</button></div>
@@ -50,16 +51,18 @@ $('title').textContent=D.title;$('lead').textContent=D.lead;$('ranknote').textCo
 $('causes').innerHTML=D.causes.map(c=>`<li><strong>${esc(c[0])}</strong><div><h3>${esc(c[1])}</h3><p>${esc(c[2])}</p></div></li>`).join('');
 $('how').innerHTML=D.how.map(t=>`<p>${esc(t)}</p>`).join('');
 $('key').innerHTML=D.owners.map(o=>`<li><i class="${o[0]}"></i>${esc(o[1])}</li>`).join('');
-const rank=[...D.steps].sort((a,b)=>b.wait-a.wait),most=rank[0].wait||1;let step=rank[0],zoom=[];
-$('rows').innerHTML=rank.map(s=>`<button type="button" data-id="${esc(s.id)}" class="${s.wait>=D.slow?'slow':''}"><span>${esc(s.title)}</span><u><i style="width:${s.wait/most*100}%"></i></u><b>${ms(s.wait)}</b></button>`).join('');
+const timed=s=>!/-scroll$|^search-type|^rest$/.test(s.id),rank=[...D.steps].sort((a,b)=>timed(b)-timed(a)||b.wait-a.wait),most=rank[0].wait||1;let step=rank[0],zoom=[];
+$('scrollnote').textContent=D.scrollnote;
+$('scrolls').innerHTML=D.steps.filter(s=>s.hitch!=null).sort((a,b)=>b.hitch-a.hitch).map(s=>`<button type="button" data-id="${esc(s.id)}" class="${s.hitch>10?'slow':''}"><span>${esc(s.title)}</span><u><i style="width:${Math.min(100,s.hitch/10)}%"></i></u><b>${Math.round(s.hitch/10)}%</b></button>`).join('');
+$('rows').innerHTML=rank.filter(timed).map(s=>`<button type="button" data-id="${esc(s.id)}" class="${s.wait>=D.slow?'slow':''}"><span>${esc(s.title)}</span><u><i style="width:${s.wait/most*100}%"></i></u><b>${ms(s.wait)}</b></button>`).join('');
 $('pick').innerHTML=rank.map(s=>`<option value="${esc(s.id)}">${esc(s.title)}</option>`).join('');
 const say=n=>{const all=step.total;$('told').textContent=n?`${n[1]}: ${ms(n[2])}, ${Math.round(n[2]/all*100)}% of “${step.title}”.`:`“${step.title}”: ${ms(all)} of work on the main thread${step.hitch==null?'':`, and frames came ${Math.round(step.hitch)} ms late in each second`}.`};
 const draw=()=>{const g=$('graph'),w=g.clientWidth,out=[],at=[];const root=zoom.length?zoom[zoom.length-1]:[0,step.title,step.total,step.blocks];let deep=0;
  const put=(n,x,width,row,own)=>{if(width<2)return;deep=Math.max(deep,row);at.push(n);out.push(`<button type="button" class="${own}" style="left:${x}px;top:${row*26}px;width:${width}px" title="${esc(n[1])}: ${ms(n[2])}">${width>34?esc(n[1]):''}</button>`);let left=x;for(const c of n[3]){const cw=width*c[2]/n[2];put(c,left,cw,row+1,D.owners[c[0]][0]);left+=cw}};
  put(root,0,w,0,zoom.length?D.owners[root[0]][0]:'system');g.innerHTML=out.join('');g.style.height=(deep+1)*26+'px';$('out').disabled=!zoom.length;
  [...g.children].forEach((b,i)=>{b.onclick=()=>{if(i===0){zoom.pop()}else{zoom.push(at[i])}draw();say(zoom[zoom.length-1])};b.onmouseenter=()=>say(at[i]===root&&!zoom.length?null:at[i])})};
-const open=id=>{step=D.steps.find(s=>s.id===id);zoom=[];$('pick').value=id;for(const b of $('rows').children)b.setAttribute('aria-pressed',b.dataset.id===id);draw();say()};
-$('rows').onclick=e=>{const b=e.target.closest('button');if(b){open(b.dataset.id);$('flames').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}};
+const open=id=>{step=D.steps.find(s=>s.id===id);zoom=[];$('pick').value=id;for(const b of document.querySelectorAll('.rows button'))b.setAttribute('aria-pressed',b.dataset.id===id);draw();say()};
+$('rows').onclick=$('scrolls').onclick=e=>{const b=e.target.closest('button');if(b){open(b.dataset.id);$('flames').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}};
 $('pick').onchange=e=>open(e.target.value);$('out').onclick=()=>{zoom.pop();draw();say(zoom[zoom.length-1])};
 const size=new ResizeObserver(draw);open(step.id);size.observe($('graph'))
 }</script></body></html>

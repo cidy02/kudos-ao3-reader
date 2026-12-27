@@ -1,10 +1,41 @@
 {
- "title": "",
- "lead": "",
+ "title": "Kudos spends most of its time redoing work on your library",
+ "lead": "This is Kudos before any speed fix, with 2,000 invented works. The seconds come from a slow shared Mac at GitHub, so trust the order and not the size: your iPhone should be quicker.",
  "ranknote": "Red is a wait that a person notices: a tenth of a second or more. Tap an action to see what it was doing.",
  "slow": 100,
- "causes": [],
- "how": [],
+ "causes": [
+  [
+   "33%",
+   "Home and Library keep working behind every other screen",
+   "Once you've visited them they stay loaded. Each small change, even one tap on Favorite, makes both go through all your works again, while you look at something else."
+  ],
+  [
+   "18%",
+   "A reading queue sorts itself again for every row",
+   "This is a queue of only 100 works. The cost grows much faster than the length: 200 took three to four times as much, and a queue of 1,000 never opened in 15 minutes."
+  ],
+  [
+   "8%",
+   "AO3 results search your whole library for every row",
+   "Each result, and the page of a work you haven't saved, builds its own list of all your works to find out whether you own it."
+  ],
+  [
+   "9%",
+   "Rows in long lists carry too much",
+   "Every row prepares its full menu before anyone asks for it. In All Works each row also watches your settings on its own, and taking those watchers away again is part of why leaving that list is slower than opening it."
+  ],
+  [
+   "6 min",
+   "A long list of fandoms checks every fandom against every work",
+   "Timed separately and not in the graph: a list of 2,000 fandoms took about six minutes of work to open. AO3's biggest lists are longer."
+  ]
+ ],
+ "how": [
+  "The same script walks through the app every time on an iPhone 17 simulator with iOS 27.2: it opens screens, scrolls, types and goes back. Every work, name and AO3 page is invented, and AO3 is never contacted.",
+  "The waits are the middle of 12 runs of the same version. Compared with itself, the app showed no false change in any of 195 figures. That Mac was busy with other things during those runs, which stretches the waits.",
+  "The graph is one recording that notes a thousand times a second what the app is doing. The percentages are shares of all its main-thread work, about 157 seconds.",
+  "Still missing: reading a book, turning pages, the fandom lists, a library of 10,000, and a real iPhone in Low Power Mode."
+ ],
  "steps": {
   "launch": "Opening the app",
   "home-scroll": "Scrolling Home",
@@ -51,5 +82,6 @@
   "fandoms-2000-scroll": "Scrolling the fandoms",
   "fandoms-2000-back": "Leaving the fandoms",
   "rest": "Ten seconds on Home, doing nothing"
- }
+ },
+ "scrollnote": "The share of each second in which the picture was late. Apple calls more than 1% bad."
 }
