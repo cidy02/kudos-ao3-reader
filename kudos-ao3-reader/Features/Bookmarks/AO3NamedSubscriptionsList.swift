@@ -81,10 +81,14 @@ struct AO3NamedSubscriptionsList: View {
     let scope: AO3SubscriptionsScope
     let palette: SubjectPalette
     let kicker: String
+    /// Stands in for AO3 in tests. Nil reads the page.
+    var fetchPage: ((AO3SubscriptionsScope, Int) async throws -> AO3NamedSubscriptionsPage?)?
 
     @Environment(AO3AuthService.self) private var auth
-    @ScaledMetric(relativeTo: .headline) private var rowTitleSize: CGFloat = 15
-    @ScaledMetric(relativeTo: .footnote) private var rowSubtitleSize: CGFloat = 12.5
+    @State private var handoff = LoadingHandoffModel()
+    @State private var pacingWait = AO3PacingWaitToken()
+    /// Rows stay when reading them again fails. Tagged like `result`.
+    @State private var refreshFailure: (key: LoadKey, message: String)?
     @State private var page = 1
     /// Tagged with the key it was fetched for. A page or error whose key is
     /// not the current one is not drawn, so a scope or account switch never
@@ -130,6 +134,25 @@ struct AO3NamedSubscriptionsList: View {
         return failure.message
     }
 
+    private var refreshError: String? {
+        guard let refreshFailure, refreshFailure.key == currentKey else { return nil }
+        return refreshFailure.message
+    }
+
+    private var phase: LoadingHandoffPhase {
+        if !auth.isLoggedIn || loadError != nil { return .failed }
+        guard let loaded else { return .loading }
+        return loaded.rows.isEmpty ? .empty : .loaded
+    }
+
+    private var countKey: String { "account.subscriptions.\(scope.rawValue)" }
+
+    private var skeletonCount: Int {
+        handoff.skeletonCount(
+            key: countKey, rowHeight: AO3NamedSubscriptionSkeleton.rowHeight(hasByline: scope == .series)
+        )
+    }
+
     var body: some View {
         List {
             Section {
@@ -153,6 +176,10 @@ struct AO3NamedSubscriptionsList: View {
             content
         }
         .cardList()
+        .loadingHandoff(
+            handoff, phase: phase, sectionName: scope.title, waitingOnAO3: pacingWait.isWaiting,
+            countKey: countKey, rowCount: loaded?.rows.count, refreshWaiting: { pacingWait.refresh() }
+        )
         .subjectScreenWash(palette: palette, role: .content)
         .onChange(of: scope) { page = 1 }
         // Another account can subscribe to the same series path.
@@ -201,36 +228,57 @@ struct AO3NamedSubscriptionsList: View {
                 }
                 .bareListRow()
             }
-        } else if let loaded {
-            if loaded.totalPages > 1 { Section { paginationBar(loaded) } }
-            if loaded.rows.isEmpty {
-                let copy = AO3NamedSubscriptionsCopy.empty(scope)
+        } else {
+            if let refreshError {
                 Section {
-                    ContentUnavailableView(copy.title, systemImage: "bell", description: Text(copy.message))
-                        .bareListRow()
-                }
-            } else {
-                Section {
-                    ForEach(loaded.rows) { row in
-                        rowLink(row)
-                    }
+                    RefreshFailedNotice(message: refreshError) { Task { await load() } }
+                        .bareListRow(verticalPadding: 4)
                 }
             }
-            if loaded.totalPages > 1 { Section { paginationBar(loaded) } }
-        } else if let loadError {
-            Section {
+            if let loaded, loaded.totalPages > 1 { Section { paginationBar(loaded) } }
+            rowsSection
+            if let loaded, loaded.totalPages > 1 { Section { paginationBar(loaded) } }
+        }
+    }
+
+    /// The rows, or the one message, fading in over the skeleton they replace.
+    private var rowsSection: some View {
+        let phase = phase
+        let count = skeletonCount
+        let rows = loaded?.rows ?? []
+        return Section {
+            if let loadError {
                 ContentUnavailableView {
                     Label("Couldn't load your list", systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(loadError)
                 } actions: {
-                    Button("Try Again") { Task { await load() } }
+                    Button("Try Again") {
+                        // The skeleton again, not the old error while AO3 answers.
+                        result = nil
+                        Task { await load() }
+                    }
                 }
+                .handoffRow(handoff, phase: phase, index: 0, count: count) { rowSkeleton }
                 .bareListRow()
+            } else if phase == .empty {
+                let copy = AO3NamedSubscriptionsCopy.empty(scope)
+                ContentUnavailableView(copy.title, systemImage: "bell", description: Text(copy.message))
+                    .handoffRow(handoff, phase: phase, index: 0, count: count) { rowSkeleton }
+                    .bareListRow()
+            } else {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    rowLink(row, index: index, count: count)
+                }
             }
-        } else {
-            Section { ProgressView().frame(maxWidth: .infinity).bareListRow().accentFill() }
+            LoadingHandoffSkeletonRows(
+                handoff, phase: phase, sectionName: scope.title, count: count, landed: max(rows.count, 1)
+            ) { _ in rowSkeleton.cardRow() }
         }
+    }
+
+    private var rowSkeleton: some View {
+        AO3NamedSubscriptionSkeleton(hasByline: scope == .series)
     }
 
     private func paginationBar(_ loaded: AO3NamedSubscriptionsPage) -> some View {
@@ -243,7 +291,7 @@ struct AO3NamedSubscriptionsList: View {
     }
 
     @ViewBuilder
-    private func rowLink(_ row: AO3NamedSubscription) -> some View {
+    private func rowLink(_ row: AO3NamedSubscription, index: Int, count: Int) -> some View {
         Group {
             if let series = row.seriesSummary {
                 NavigationLink(value: series) { rowLabel(row) }
@@ -253,6 +301,7 @@ struct AO3NamedSubscriptionsList: View {
                 rowLabel(row)
             }
         }
+        .handoffRow(handoff, phase: phase, index: index, count: count) { rowSkeleton }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if row.unsubscribePath != nil {
                 Button(role: .destructive) {
@@ -266,24 +315,17 @@ struct AO3NamedSubscriptionsList: View {
     }
 
     private func rowLabel(_ row: AO3NamedSubscription) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(row.name)
-                .font(.system(size: rowTitleSize, weight: .semibold))
-                .foregroundStyle(.primary)
-            if !row.creators.isEmpty {
-                Text("by " + row.creators.map(\.displayName).joined(separator: ", "))
-                    .font(.system(size: rowSubtitleSize))
-                    .foregroundStyle(.secondaryInk)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        AO3NamedSubscriptionLabel(row: row)
     }
 
     private func load() async {
         let requested = currentKey
+        refreshFailure = nil
         do {
-            let page = try await auth.accountNamedSubscriptions(scope: requested.scope, page: requested.page)
+            let page = try await pacingWait.scoped {
+                if let fetchPage { return try await fetchPage(requested.scope, requested.page) }
+                return try await auth.accountNamedSubscriptions(scope: requested.scope, page: requested.page)
+            }
             guard !Task.isCancelled, requested == currentKey else { return }
             if let page {
                 result = (requested, .success(page))
@@ -295,7 +337,11 @@ struct AO3NamedSubscriptionsList: View {
         } catch {
             guard !Task.isCancelled, requested == currentKey else { return }
             let message = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
-            result = (requested, .failure(LoadFailure(message: message)))
+            if loaded != nil {
+                refreshFailure = (requested, message)
+            } else {
+                result = (requested, .failure(LoadFailure(message: message)))
+            }
         }
     }
 
@@ -321,5 +367,55 @@ struct AO3NamedSubscriptionsList: View {
             guard auth.sessionGeneration == generation else { return }
             writeError = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
         }
+    }
+}
+
+/// A name row: the name, and a series' byline.
+/// `AO3NamedSubscriptionSkeleton` is this shape; change them together.
+struct AO3NamedSubscriptionLabel: View {
+    let row: AO3NamedSubscription
+
+    @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .footnote) private var subtitleSize: CGFloat = 12.5
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(row.name)
+                .font(.system(size: titleSize, weight: .semibold))
+                .foregroundStyle(.primary)
+            if !row.creators.isEmpty {
+                Text("by " + row.creators.map(\.displayName).joined(separator: ", "))
+                    .font(.system(size: subtitleSize))
+                    .foregroundStyle(.secondaryInk)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A name row's skeleton, as tall as the row.
+struct AO3NamedSubscriptionSkeleton: View {
+    let hasByline: Bool
+
+    @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .footnote) private var subtitleSize: CGFloat = 12.5
+
+    /// With `cardRow`'s insets, at the default text size.
+    static func rowHeight(hasByline: Bool) -> CGFloat { hasByline ? 80 : 62 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            SkeletonWaitingSlot {
+                SkeletonLineBox(
+                    font: .system(size: titleSize, weight: .semibold), height: titleSize * 0.8, width: 180
+                )
+            }
+            if hasByline {
+                SkeletonLineBox(font: .system(size: subtitleSize), height: subtitleSize * 0.8, width: 120)
+                    .skeletonShimmer()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
