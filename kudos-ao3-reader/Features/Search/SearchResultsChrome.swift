@@ -131,6 +131,9 @@ struct SearchResultsSortMenu: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    /// Above and below the glass, up to a 44pt tap.
+    private static let tapMargin: CGFloat = 6
+
     var body: some View {
         Menu {
             Picker("Sort", selection: $selection) {
@@ -153,11 +156,14 @@ struct SearchResultsSortMenu: View {
             .background(themeManager.appTheme.glassFill(0.12))
             .foregroundStyle(Color.primary)
             .clipShape(SubjectMetrics.controlShape(dynamicTypeSize))
+            .padding(.vertical, Self.tapMargin)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // The glass stays 32pt. The hit shape grows to 44 without lengthening the row.
-        // A Menu has no action to hand to `layoutFreeHitTarget`.
-        .contentShape(Rectangle().inset(by: -6))
+        // The glass stays 32pt and the row its height, but the menu itself is 44pt. It is a
+        // UIKit button that only gets touches inside its own frame, so a content shape
+        // larger than it did nothing, and it has no action to hand to `layoutFreeHitTarget`.
+        .padding(.vertical, -Self.tapMargin)
         .accessibilityLabel("Sort by: \(title)")
     }
 }
@@ -174,6 +180,8 @@ struct SearchResultsControlRow: View {
 
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private static let verticalPadding: CGFloat = 8
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -202,12 +210,16 @@ struct SearchResultsControlRow: View {
                                 ForEach(chips, id: \.self) { chip($0) }
                                 clearButton
                             }
+                            .padding(.vertical, Self.verticalPadding)
                         }
+                        // The scroll view takes the row's own padding: it gets no
+                        // touches outside its frame, and the tap areas reach there.
+                        .padding(.vertical, -Self.verticalPadding)
                     }
                 }
             }
             .padding(.horizontal, SubjectMetrics.gutter)
-            .padding(.vertical, 8)
+            .padding(.vertical, Self.verticalPadding)
             // Claim the bar's width so the gutter stays inside it. A row that
             // only wraps its chips is placed on the leading edge, padding and all.
             .frame(maxWidth: .infinity, alignment: .leading)

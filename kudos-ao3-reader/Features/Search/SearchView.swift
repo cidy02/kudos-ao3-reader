@@ -73,7 +73,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     @State private var showingInsights = false
     @State var phase: Phase = .idle
     @State var lastAppendError: String?
-    @State private var path = NavigationPath()
+    @State var path = NavigationPath()
     /// Drives the toolbar "expand/collapse all" toggle for the result cards.
     @State var expandAllCards = false
     @AppStorage(WorkListKeys.searchShowSummaries) var showSummaries = true
@@ -332,9 +332,6 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 .navigationDestination(for: WorkCollection.self) { collection in
                     CollectionDetailView(collection: collection)
                 }
-                #if DEBUG
-                .navigationDestination(for: SearchResultsPathProbe.self) { _ in Color.clear }
-                #endif
                 .ao3AuthorNavigation(path: $path, tab: .search)
                 .toolbar {
                     if bulkSelection.isSelecting {
@@ -599,14 +596,14 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                             // card insets on top of them pushed it 26pt right of the cards.
                             .pageBodyRow(top: 8, gutter: 0)
                     }
-                } else if phase == .loading && hasLibrarySections && showsCompactResultsChrome {
+                } else if showsAO3LoadingSection && showsCompactResultsChrome {
                     Section {
                         ForEach(0 ..< 5, id: \.self) { _ in AO3WorkRowSkeleton() }
                             .cardRow(chrome: .plain)
                     } header: {
                         compactAO3Heading
                     }
-                } else if phase == .loading && hasLibrarySections {
+                } else if showsAO3LoadingSection {
                     Section("On AO3") {
                         ForEach(0 ..< 5, id: \.self) { _ in AO3WorkRowSkeleton() }
                             .cardRow(chrome: .plain)
@@ -614,7 +611,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 }
 
                 if phase == .loading && results.isEmpty {
-                    if heroSummary != nil {
+                    if heroSummary != nil, !showsCompactResultsChrome {
                         Section {
                             ForEach(0 ..< 5, id: \.self) { _ in AO3WorkRowSkeleton() }
                                 .cardRow(chrome: .plain)
@@ -1196,10 +1193,12 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     /// Phone results, including while a work is pushed on top. Docked Duo filters
     /// keep the in-list heading. The tab bar is the part that comes back on a push.
+    /// The split, not `isFiltersDocked`: that one ends while a page is pushed or works are
+    /// being selected, which traded the open Duo's heading for this row and back.
     var showsCompactResultsChrome: Bool {
         SearchResultsChrome.usesCompactTop(
             isPhone: SearchResultsChrome.isPhone,
-            isFiltersDocked: isFiltersDocked,
+            isFiltersDocked: duoInspectorSplit != nil,
             showsAO3Results: showsAO3Results
         )
     }
@@ -1236,23 +1235,20 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         )
     }
 
+    /// "On AO3" over placeholder rows, while a search loads under library matches. The
+    /// in-list heading takes its place once there is a total. Compact results have no such
+    /// heading, so there it goes as soon as there are works: changing the page put it and
+    /// five placeholders above the page still on screen.
+    var showsAO3LoadingSection: Bool {
+        phase == .loading && hasLibrarySections && (results.isEmpty || !showsCompactResultsChrome)
+    }
+
     @ViewBuilder
     var compactAO3Heading: some View {
         if let title = compactAO3SectionTitle {
             combinedHeader(title)
         }
     }
-
-    #if DEBUG
-    /// A hosted test pushes and pops this so the results list stays mounted.
-    func probeResultsPath() {
-        if path.isEmpty {
-            path.append(SearchResultsPathProbe())
-        } else {
-            path = NavigationPath()
-        }
-    }
-    #endif
 
     var insightsMenuTitle: String? {
         SearchResultsChrome.insightsTitle(hasFacets: !facets.isEmpty)
@@ -2022,12 +2018,6 @@ enum SearchRetry {
         return requested ?? current
     }
 }
-
-#if DEBUG
-/// Pushed by `SearchView.probeResultsPath`. Not a work, so the results list stays
-/// the screen underneath and a test can read its scroll position on the way back.
-struct SearchResultsPathProbe: Hashable {}
-#endif
 
 /// Pure rules separating the docked Duo Filters draft from the applied search on screen:
 /// panel edits stay in `draft` until Show Works commits them, while results, pagination,

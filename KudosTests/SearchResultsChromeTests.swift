@@ -205,28 +205,180 @@ struct SearchResultsChromeHostTests {
         )
         try await withSearch(fetch: { _, _, _ in longPage }) { search, _, task in
             await task.value
-            let window = try #require(UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .flatMap(\.windows)
-                .first { $0.isKeyWindow })
+            let window = try #require(keyWindow())
             window.layoutIfNeeded()
             let list = try #require(resultsList(in: window), "Results list did not scroll")
-            list.setContentOffset(CGPoint(x: 0, y: list.contentOffset.y + 180), animated: false)
+            // The bars above the list make its resting offset negative.
+            let start = list.contentOffset.y
+            list.setContentOffset(CGPoint(x: 0, y: start + 180), animated: false)
             window.layoutIfNeeded()
             let before = list.contentOffset.y
-            try #require(before > 40)
+            try #require(abs(before - start - 180) < 1)
 
-            search.probeResultsPath()
-            try await Task.sleep(for: .milliseconds(50))
+            // A destination Search already has, and one that asks AO3 for nothing.
+            search.path.append(WorkCollection(name: "Pushed"))
+            try await settle { navigationDepth(in: window) == 2 }
+            try #require(navigationDepth(in: window) == 2, "The collection page was not pushed")
             #expect(search.showsCompactResultsChrome)
             #expect(!search.hidesSearchTabBar)
-            search.probeResultsPath()
-            try await Task.sleep(for: .milliseconds(50))
+
+            search.path = NavigationPath()
+            try await settle { navigationDepth(in: window) == 1 }
+            try await settle()
             window.layoutIfNeeded()
             let after = try #require(resultsList(in: window))
+            #expect(after === list, "The push rebuilt the results list")
             #expect(after.contentOffset.y == before)
             #expect(search.hidesSearchTabBar)
         }
+    }
+
+    /// The open Duo keeps the in-list heading, also while a page is pushed or works are
+    /// being selected: both hide the docked pane.
+    @Test func theOpenDuoNeverTakesTheCompactTop() async throws {
+        try await withSearch(layout: openDuo, fetch: { _, _, _ in page }) { search, _, task in
+            await task.value
+            try #require(search.isFiltersDocked)
+            #expect(!search.showsCompactResultsChrome)
+
+            search.path.append(WorkCollection(name: "Pushed"))
+            #expect(!search.isFiltersDocked)
+            #expect(!search.showsCompactResultsChrome)
+            search.path = NavigationPath()
+
+            search.bulkSelection.isSelecting = true
+            #expect(!search.isFiltersDocked)
+            #expect(!search.showsCompactResultsChrome)
+        }
+    }
+
+    /// Changing the page keeps the works on screen. With library matches above them the
+    /// first load's "On AO3" and placeholder rows must not come back over them.
+    @Test func changingThePageAddsNoPlaceholdersOverTheResults() async throws {
+        let gate = PageGate()
+        try await withSearch(seed: { $0.insert(WorkCollection(name: "rain")) }, fetch: { _, number, _ in
+            if number == 2 { await gate.pause() }
+            return page
+        }) { search, _, task in
+            await task.value
+            var typed = AO3SearchFilters(query: "rain")
+            typed.completion = .complete
+            search.filters = typed
+            search.clearFiltersKeepingSubject()
+            try #require(search.hasLibrarySections)
+            #expect(search.phase == .loading && search.results.isEmpty)
+            #expect(search.showsAO3LoadingSection)
+            await search.loadTask?.value
+            try #require(search.phase == .loaded)
+
+            search.retryFailedPage() // Asks for the page after this one.
+            try #require(search.phase == .loading && !search.results.isEmpty)
+            #expect(!search.showsAO3LoadingSection)
+            #expect(search.compactAO3SectionTitle == "On AO3")
+            gate.release()
+            await search.loadTask?.value
+        }
+    }
+
+    // MARK: The empty bar
+
+    /// `searchResultsTopBar` is on every Search screen. With nothing in it, a list under it
+    /// starts exactly where the same list without it does.
+    @Test func anEmptyTopBarTakesNoRoom() async throws {
+        let shown = false
+        let bare = try await topInset { $0 }
+        let empty = try await topInset { list in
+            list.searchResultsTopBar { if shown { Text("Bar") } }
+        }
+        let filled = try await topInset { list in
+            list.searchResultsTopBar { Text("Bar").frame(height: 48) }
+        }
+        #expect(empty == bare)
+        #expect(filled == bare + 48)
+    }
+
+    /// Search's own first screen and the docked results: nothing between the navigation
+    /// bar (and the docked field) and the list.
+    @Test(arguments: [false, true])
+    func searchWithoutTheCompactTopHasNoExtraInset(docked: Bool) async throws {
+        try await withSearch(
+            layout: docked ? openDuo : DuoLayoutSignal(),
+            seed: { $0.insert(SavedSearch(name: "Rain", filters: AO3SearchFilters(query: "rain"))) },
+            fetch: { _, _, _ in page }
+        ) { search, _, task in
+            await task.value
+            if !docked { search.goBack() }
+            try #require(!search.showsCompactResultsChrome)
+            try await settle()
+            let window = try #require(keyWindow())
+            window.layoutIfNeeded()
+            let list = try #require(scrollViews(in: window).filter {
+                $0.bounds.height > 100 && $0.contentSize.height > 0
+            }.min { windowFrame(of: $0).minX < windowFrame(of: $1).minX })
+            var barsEnd = windowFrame(of: try #require(navigationController(in: window)?.navigationBar)).maxY
+            if docked {
+                // 44pt of glass around the field and 8pt below it.
+                barsEnd = windowFrame(of: try #require(textField(in: window))).midY + 22 + 8
+            }
+            let listStart = windowFrame(of: list).minY + list.adjustedContentInset.top
+            #expect(abs(listStart - barsEnd) < 1, "The list starts at \(listStart), the bars end at \(barsEnd)")
+        }
+    }
+
+    // MARK: Tap areas
+
+    /// Sort, a chip and Clear are drawn 30 to 32pt high. Each takes a tap 5pt above and
+    /// below what it draws, on the row that fits and on the one that scrolls.
+    @Test(arguments: [1, 9])
+    func everyPinnedControlTakesATallTap(chipCount: Int) async throws {
+        var opened = 0
+        var cleared = 0
+        let chips = (1 ... chipCount).map { AO3SearchFilters.SummaryLabel(text: "Filter \($0)", symbol: nil) }
+        let row = VStack(spacing: 0) {
+            SearchResultsControlRow(
+                sort: .constant(.relevance), sortOptions: AO3SearchFilters.Sort.allCases,
+                chips: chips, showsClear: true,
+                onOpenFilters: { opened += 1 }, onClear: { cleared += 1 }
+            )
+            Spacer()
+        }
+        .padding(.top, 60)
+        .environment(ThemeManager())
+        let host = try SweepWindow(root: AnyView(row))
+        defer { host.close() }
+        try await settle()
+
+        // The menu is a UIKit control, so the hit test itself says who gets the touch.
+        let sort = try await frame(of: "Sort by: \(AO3SearchFilters.Sort.relevance.title)", in: host)
+        let menu = try #require(host.window.hitTest(CGPoint(x: sort.midX, y: sort.midY), with: nil))
+        try #require(menu !== host.window.hitTest(CGPoint(x: sort.midX, y: sort.midY + 80), with: nil))
+        for offset in [-21.0, 21] {
+            let hit = host.window.hitTest(CGPoint(x: sort.midX, y: sort.midY + offset), with: nil)
+            // Not `hit === menu` in the macro: a failure would print the whole view graph.
+            let isMenu = hit === menu
+            #expect(isMenu, "Sort is not hit \(offset)pt from its middle")
+        }
+
+        let chip = try await frame(of: "Filter 1", in: host)
+        for offset in [0.0, -20, 20] {
+            let before = opened
+            let sent = HostedTap.send(at: CGPoint(x: chip.midX, y: chip.midY + offset), in: host.window)
+            #expect(opened == before + 1, "Chip at \(offset): \(sent)")
+        }
+
+        if let scroll = scrollViews(in: host.window).first(where: { $0.contentSize.width > $0.bounds.width }) {
+            scroll.setContentOffset(CGPoint(x: scroll.contentSize.width - scroll.bounds.width, y: 0), animated: false)
+            try await settle()
+        }
+        let clear = try await frame(of: "Clear all filters", in: host)
+        for offset in [0.0, -21, 21] {
+            let before = cleared
+            let sent = HostedTap.send(at: CGPoint(x: clear.midX, y: clear.midY + offset), in: host.window)
+            #expect(cleared == before + 1, "Clear at \(offset): \(sent)")
+        }
+        let taps = opened + cleared
+        _ = HostedTap.send(at: CGPoint(x: clear.midX, y: clear.midY + 40), in: host.window)
+        #expect(opened + cleared == taps, "A tap below the row reached it")
     }
 
     @Test func insightsComeFromTheLoadedPageAndBackRestoresThem() async throws {
@@ -265,7 +417,16 @@ struct SearchResultsChromeHostTests {
         }
     }
 
+    /// Filters docked beside the results.
+    private var openDuo: DuoLayoutSignal {
+        var regions = ReaderHostRegions(verticalBar: .right)
+        regions.fold = CGRect(x: 455, y: 0, width: 40, height: 669)
+        return DuoLayoutSignal(regions: regions, width: 951)
+    }
+
     private func withSearch(
+        layout: DuoLayoutSignal = DuoLayoutSignal(),
+        seed: (ModelContext) -> Void = { _ in },
         fetch: @escaping SearchView.PageFetch,
         _ test: (SearchView, AppRouter, Task<Void, Never>) async throws -> Void
     ) async throws {
@@ -273,6 +434,8 @@ struct SearchResultsChromeHostTests {
         let container = try ModelContainer(
             for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
         )
+        seed(container.mainContext)
+        try container.mainContext.save()
         let router = AppRouter()
         router.searchAO3(.freeform, "Time Travel")
         var mounted: SearchView?
@@ -286,6 +449,7 @@ struct SearchResultsChromeHostTests {
             .environment(PrivacyGate())
             .environment(DownloadQueue())
             .environment(ActionToastCenter())
+            .environment(\.duoLayout, layout)
             .modelContainer(container)
         let host = try SweepWindow(root: AnyView(root))
         defer {
@@ -298,6 +462,62 @@ struct SearchResultsChromeHostTests {
         let screen = try #require(mounted, "Search did not mount")
         let task = try #require(screen.loadTask, "Search did not start the tag request")
         try await test(screen, router, task)
+    }
+
+    private func keyWindow() -> UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first { $0.isKeyWindow }
+    }
+
+    /// Gives SwiftUI half a second to commit, less once `done` holds.
+    private func settle(until done: () -> Bool = { false }) async throws {
+        for _ in 0 ..< 25 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    private func topInset(@ViewBuilder _ bar: (AnyView) -> some View) async throws -> CGFloat {
+        let list = AnyView(List(1 ..< 40, id: \.self) { Text("Row \($0)") })
+        let host = try SweepWindow(root: AnyView(NavigationStack {
+            bar(list).navigationTitle("Search").navigationBarTitleDisplayMode(.inline)
+        }))
+        defer { host.close() }
+        try await settle()
+        host.window.layoutIfNeeded()
+        return try #require(resultsList(in: host.window)).adjustedContentInset.top
+    }
+
+    /// Where VoiceOver finds the control.
+    private func frame(of label: String, in host: SweepWindow) async throws -> CGRect {
+        let surface = try await host.read(until: label, attempts: 5)
+        return try #require(surface.named[label]?.first?.accessibilityFrame, "\(label) is not on screen")
+    }
+
+    /// Not `convert(bounds)`: a scroll view's bounds move with its content.
+    private func windowFrame(of view: UIView) -> CGRect {
+        view.superview?.convert(view.frame, to: nil) ?? view.frame
+    }
+
+    private func navigationController(in window: UIWindow) -> UINavigationController? {
+        var queue = [window.rootViewController].compactMap { $0 }
+        while !queue.isEmpty {
+            let next = queue.removeFirst()
+            if let navigation = next as? UINavigationController { return navigation }
+            queue += next.children
+        }
+        return nil
+    }
+
+    private func navigationDepth(in window: UIWindow) -> Int {
+        navigationController(in: window)?.viewControllers.count ?? 0
+    }
+
+    private func textField(in view: UIView) -> UITextField? {
+        if let field = view as? UITextField { return field }
+        for subview in view.subviews {
+            if let field = textField(in: subview) { return field }
+        }
+        return nil
     }
 
     private func resultsList(in window: UIWindow) -> UIScrollView? {
@@ -313,6 +533,24 @@ struct SearchResultsChromeHostTests {
             found.append(contentsOf: scrollViews(in: subview))
         }
         return found
+    }
+}
+
+/// Holds one page request until the test lets it answer.
+@MainActor
+private final class PageGate {
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var isOpen = false
+
+    func pause() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func release() {
+        isOpen = true
+        waiter?.resume()
+        waiter = nil
     }
 }
 #endif

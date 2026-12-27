@@ -67,7 +67,7 @@ extension SearchView {
 
                 if let heroSummary, !showsCompactResultsChrome {
                     resultsHeroView(heroSummary).padding(.top, 8)
-                } else if phase == .loading && hasLibrarySections {
+                } else if showsAO3LoadingSection {
                     VStack(alignment: .leading, spacing: 4) {
                         SectionRuleHeader(title: "On AO3")
                         uprightSkeletonGrid(columns: twoColumns)
@@ -75,7 +75,7 @@ extension SearchView {
                 }
 
                 if phase == .loading && results.isEmpty {
-                    if heroSummary != nil {
+                    if heroSummary != nil, !showsCompactResultsChrome {
                         uprightSkeletonGrid(columns: twoColumns)
                     }
                 } else if phase == .loaded && results.isEmpty && hasLibrarySections {
