@@ -28,19 +28,28 @@ final class ExternalFileImport {
     private(set) var isImporting = false
     var notice: Notice?
     private(set) var pendingImport: PendingDocumentImport?
+    /// Opened files that are not asked about yet, in the order they came.
+    private var waiting: [URL] = []
 
-    /// Inspects a file opened from outside the app, then lets the root view ask
-    /// the reader to confirm or change the detected download date.
+    /// Takes a file opened from outside the app. Several can come at once, and each
+    /// is asked about on its own, one after the other.
+    func handle(_ url: URL) async {
+        guard url.isFileURL else { return }
+        waiting.append(url)
+        await startNext()
+    }
+
+    /// Inspects the next waiting file, then lets the root view ask the reader to
+    /// confirm or change the detected download date. Does nothing while the file
+    /// before it is still asked about, imported, or has a result nobody closed: the
+    /// root view calls this again when a sheet of the import has closed.
     ///
     /// Files arriving this way are usually already local (iOS copies them into
     /// `Documents/Inbox` for a document type the app claims), but an iCloud Drive
     /// URL can still be a placeholder, which `UserDocumentImport` waits out.
-    func handle(_ url: URL) async {
-        guard url.isFileURL else { return }
-        guard !isImporting, pendingImport == nil else {
-            Log.library.notice("Ignoring an opened file while another import is in flight")
-            return
-        }
+    func startNext() async {
+        guard !isImporting, pendingImport == nil, notice == nil, !waiting.isEmpty else { return }
+        let url = waiting.removeFirst()
         isImporting = true
         defer { isImporting = false }
 

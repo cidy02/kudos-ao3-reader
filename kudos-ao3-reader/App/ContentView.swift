@@ -237,7 +237,10 @@ struct ContentView: View {
             .sheet(isPresented: Binding(
                 get: { !readerCoverIsUp && externalImport.pendingImport != nil },
                 set: { _ in }
-            ), onDismiss: { importConfirmationOnScreen = false }) {
+            ), onDismiss: {
+                importConfirmationOnScreen = false
+                importNextFile()
+            }) {
                 if let pending = externalImport.pendingImport {
                     DownloadDateImportConfirmation(
                         imports: [pending],
@@ -384,6 +387,8 @@ struct ContentView: View {
                 // Wait until the result sheet has closed before opening the reader.
                 importedReader = pendingImportedReader
                 pendingImportedReader = nil
+                // Read Now: the next file waits until that book is closed.
+                if importedReader == nil { importNextFile() }
             }) { notice in
                 ExternalImportResultView(notice: notice, onDone: { externalImport.notice = nil }) { request in
                     pendingImportedReader = request
@@ -391,13 +396,20 @@ struct ContentView: View {
                 }
             }
             #if os(iOS)
-            .fullScreenCover(item: $importedReader, onDismiss: { readerCoverOnScreen = false }) { request in
+            .fullScreenCover(item: $importedReader, onDismiss: {
+                readerCoverOnScreen = false
+                importNextFile()
+            }) { request in
                 importedReaderView(request)
                     .onAppear { readerCoverOnScreen = true }
             }
             #else
-            .sheet(item: $importedReader) { request in importedReaderView(request) }
+            .sheet(item: $importedReader, onDismiss: importNextFile) { request in importedReaderView(request) }
             #endif
+    }
+
+    private func importNextFile() {
+        Task { await externalImport.startNext() }
     }
 
     private var importResult: Binding<ExternalFileImport.Notice?> {

@@ -406,10 +406,10 @@ final class ConcealedWorkSweepFixture {
         return ExternalImportResultView(notice: notice, onDone: {}, onRead: { _ in })
     }
 
-    func appRoot(externalImport: ExternalFileImport) -> some View {
+    func appRoot(externalImport: ExternalFileImport, heldURLs: [URL] = []) -> some View {
         defaults.set(true, forKey: "hasCompletedOnboarding")
         defaults.set(true, forKey: FolderSyncOnboardingState.permanentlyDismissedKey)
-        return ContentView(externalImport: externalImport, auth: auth)
+        return ContentView(externalImport: externalImport, auth: auth, heldURLs: heldURLs)
             .modelContainer(container)
             .defaultAppStorage(defaults)
     }
