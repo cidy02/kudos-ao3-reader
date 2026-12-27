@@ -1,0 +1,5 @@
+# How the tests are split over the hosted Macs: <share> <suite>.
+# Every suite that isn't named here runs in the share `rest`, so a new suite needs no line. Move the slowest ones
+# around when the shares drift apart ("Slowest suites" in the log of the job "CI passed").
+1 ConcealedWorkSweepTests
+1 ReaderOpeningPlaceTests

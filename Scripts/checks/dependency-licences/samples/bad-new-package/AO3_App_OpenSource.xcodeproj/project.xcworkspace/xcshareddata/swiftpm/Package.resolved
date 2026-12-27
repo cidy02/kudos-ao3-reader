@@ -1,0 +1,16 @@
+{
+ "pins": [
+  {
+   "identity": "lamp",
+   "state": {
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "identity": "wick",
+   "state": {
+    "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+   }
+  }
+ ]
+}

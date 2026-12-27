@@ -479,7 +479,7 @@ struct ConcealedWorkSweepTests {
         #expect(revealedAgain.values[explicit] == off)
         let returned = try await host.activate("Done")
         try #require(returned)
-        let stillPruned = try await host.read(until: "Rating, General", attempts: 8)
+        let stillPruned = try await host.read(until: "Rating, General", without: explicit, attempts: 8)
         #expect(stillPruned.accessibility.contains("Rating, General"))
         #expect(stillPruned.buttons[explicit] == nil)
     }
@@ -2515,13 +2515,18 @@ final class SweepWindow {
         return try await read(until: chapter, attempts: 2)
     }
 
+    /// Looks until the expected text is there and `gone` no longer is. `attempts` is the least number of looks: a
+    /// slower Mac, such as GitHub's, gets up to ten seconds for a screen that is still opening or closing.
     func read(
-        until expected: String? = nil, alsoContaining receipt: String? = nil,
+        until expected: String? = nil, alsoContaining receipt: String? = nil, without gone: String? = nil,
         attempts: Int = 1, minimumSheetDepth: Int = 0, scrolling: Bool = false
     ) async throws -> SweepSurface {
         let expectedText = [expected, receipt].compactMap { $0 }
+        let patience = ContinuousClock.now.advanced(by: .seconds(scrolling || expectedText.isEmpty ? 0 : 10))
         var captured: SweepSurface?
-        for attempt in 0..<attempts {
+        var attempt = -1
+        while attempt < attempts - 1 || ContinuousClock.now < patience {
+            attempt += 1
             // SwiftUI presentation, AX and Core Animation commit on the run loop.
             try await Task.sleep(for: .milliseconds(40))
             guard let presentation = try frontPresentation() else {
@@ -2537,14 +2542,15 @@ final class SweepWindow {
             collectAccessibility(in: presentation, into: &surface)
             surface.paint = try recognizeText(in: rendered, level: .fast)
             surface.labels.formUnion(await renderedWebText(in: presentation))
-            if attempt == attempts - 1, !expectedText.allSatisfy(surface.contains), depth >= minimumSheetDepth {
+            if attempt >= attempts - 1, !expectedText.allSatisfy(surface.contains), depth >= minimumSheetDepth {
                 // Accurate recognition recovers dim and multiline labels that
                 // the fast pass occasionally omits on compact presentations.
                 surface.paint.formUnion(try recognizeText(in: rendered, level: .accurate))
             }
 
             captured = surface
-            if depth >= minimumSheetDepth, expectedText.allSatisfy(surface.contains) { break }
+            let isGone = gone.map { !surface.contains($0) } ?? true
+            if depth >= minimumSheetDepth, isGone, expectedText.allSatisfy(surface.contains) { break }
             if scrolling { scrollDown(in: view) }
         }
         return try #require(captured, "The presentation did not attach to a window in the test scene")

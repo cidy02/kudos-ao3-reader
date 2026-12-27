@@ -1,0 +1,352 @@
+"""The scripts that decide whether a run is green, on runs that must not be.
+
+    python3 -m unittest discover -s Scripts/ci/tests
+"""
+
+import contextlib
+import io
+import json
+import os
+import pathlib
+import plistlib
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from unittest import mock
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.dont_write_bytecode = True
+
+import check_ipa  # noqa: E402
+import compiler_warnings  # noqa: E402
+import gate  # noqa: E402
+import plan  # noqa: E402
+import results  # noqa: E402
+
+COMMIT = "c" * 40
+
+
+def run(function, *arguments):
+    """What a command answered and said."""
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+        answer = function(*arguments)
+    return answer, said.getvalue()
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+
+    def write(self, name, content):
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content if isinstance(content, str) else json.dumps(content))
+        return str(path)
+
+
+def case(name, result="Passed", *children):
+    return {"nodeType": "Test Case", "nodeIdentifier": name, "name": name, "result": result,
+            "durationInSeconds": 0.5, "children": list(children)}
+
+
+def bundle(*cases, name="KudosTests"):
+    return {"testNodes": [{"nodeType": "Test Plan", "children": [
+        {"nodeType": "Unit test bundle", "name": name, "children": [
+            {"nodeType": "Test Suite", "name": "S", "children": list(cases)}]}]}]}
+
+
+class Collecting(Folder):
+    def collect(self, document, log="", exit_code=0):
+        arguments = results.argparse.Namespace(
+            job="1", commit=COMMIT, tests=self.write("tests.json", document), log=self.write("x.log", log),
+            exit=exit_code, listed=None, out=str(self.folder / "results-1.json"))
+        return run(results.collect, arguments)
+
+    def test_all_passed(self):
+        self.assertEqual(self.collect(bundle(case("S/a()"), case("S/b()")))[0], 0)
+
+    def test_a_failure_with_its_reason(self):
+        failure = {"nodeType": "Failure Message", "name": "Expectation failed: 1 == 2"}
+        answer, said = self.collect(bundle(case("S/a()"), case("S/b()", "Failed", failure)), exit_code=65)
+        self.assertEqual(answer, 1)
+        self.assertIn("KudosTests/S/b(): Failed. Expectation failed: 1 == 2", said)
+
+    def test_a_failure_that_xcode_ends_well_with(self):
+        self.assertEqual(self.collect(bundle(case("S/b()", "Failed")))[0], 1)
+
+    def test_an_answer_nobody_knows_counts_as_failed(self):
+        self.assertEqual(self.collect(bundle(case("S/b()", "Mixed")))[0], 1)
+
+    def test_passed_only_the_second_time(self):
+        self.assertEqual(self.collect(bundle(case("S/b()", "Failed"), case("S/b()")))[0], 1)
+        self.assertEqual(self.collect(bundle(case("S/b()"), case("S/b()", "Failed")))[0], 1)
+
+    def test_nothing_ran(self):
+        self.assertEqual(self.collect(bundle())[0], 1)
+        self.assertEqual(self.collect({})[0], 1)
+
+    def test_the_process_died(self):
+        log = "Restarting after unexpected exit, crash, or test timeout in S/b(); summary will include totals"
+        self.assertEqual(self.collect(bundle(case("S/a()")), log)[0], 1)
+
+    def test_xcodebuild_failed_and_no_test_did(self):
+        self.assertEqual(self.collect(bundle(case("S/a()")), exit_code=70)[0], 1)
+
+
+class Verifying(Folder):
+    TESTS = {f"KudosTests/S/{name}()": {"result": "Passed", "seconds": 1} for name in "abc"}
+
+    def setUp(self):
+        super().setUp()
+        self.reports = {
+            "rest": self.report("rest", ["KudosTests/S/a()", "KudosTests/S/b()"], listed=sorted(self.TESTS)),
+            "1": self.report("1", ["KudosTests/S/c()"]),
+        }
+        self.floor, self.skips = "3", ""
+
+    def report(self, job, names, **more):
+        return {"job": job, "commit": COMMIT, "xcodebuild": 0, "crashes": [],
+                "tests": {name: dict(self.TESTS[name]) for name in names}, **more}
+
+    def verify(self):
+        for job, report in self.reports.items():
+            self.write(f"reports/{job}/results-{job}.json", report)
+        return run(results.verify, results.argparse.Namespace(
+            reports=str(self.folder / "reports"), jobs=["rest", "1"], commit=COMMIT, summary=None,
+            floor=self.write("floor.txt", self.floor), skips=self.write("skips.txt", self.skips)))
+
+    def refuses(self, words):
+        answer, said = self.verify()
+        self.assertEqual(answer, 1, said)
+        self.assertIn(words, said)
+
+    def test_everything_ran(self):
+        answer, said = self.verify()
+        self.assertEqual(answer, 0, said)
+        self.assertIn("3 tests exist (at least 3 must), 3 ran: 3 passed", said)
+
+    def test_a_share_is_missing(self):
+        del self.reports["1"]
+        self.refuses("the job 1 left no results")
+
+    def test_a_test_never_ran(self):
+        del self.reports["rest"]["tests"]["KudosTests/S/b()"]
+        self.refuses("never ran: KudosTests/S/b()")
+
+    def test_tests_disappeared(self):
+        self.floor = "4"
+        self.refuses("only 3 tests exist, and there were 4")
+
+    def test_a_skip_nobody_allowed(self):
+        self.reports["1"]["tests"]["KudosTests/S/c()"]["result"] = "Skipped"
+        self.refuses("skipped without being allowed to: KudosTests/S/c()")
+        self.skips = "KudosTests/S/c()  needs a file that only the owner has\n"
+        self.assertEqual(self.verify()[0], 0)
+
+    def test_a_skip_that_is_allowed_for_a_test_that_is_gone(self):
+        self.skips = "KudosTests/S/z()  was slow\n"
+        self.refuses("names a test that doesn't exist")
+
+    def test_a_skip_needs_a_reason(self):
+        self.skips = "KudosTests/S/c()\n"
+        with self.assertRaises(SystemExit):
+            self.verify()
+
+    def test_a_failure(self):
+        self.reports["1"]["tests"]["KudosTests/S/c()"]["result"] = "Failed"
+        self.refuses("Failed: KudosTests/S/c()")
+
+    def test_another_commit(self):
+        self.reports["1"]["commit"] = "d" * 40
+        self.refuses("1 tested ddd")
+
+    def test_a_crash_and_a_bad_end(self):
+        self.reports["1"]["crashes"] = ["Restarting after unexpected exit"]
+        self.refuses("the test process stopped")
+        self.reports["1"].update(crashes=[], xcodebuild=65)
+        self.refuses("xcodebuild ended with 65")
+
+    def test_nobody_listed_the_tests(self):
+        del self.reports["rest"]["listed"]
+        self.refuses("no job listed the tests that exist")
+
+    def test_the_floor_is_one_number(self):
+        for text in ("", "0", "3\n4", "many"):
+            self.floor = text
+            with self.assertRaises(SystemExit):
+                self.verify()
+
+
+class Judging(unittest.TestCase):
+    JOBS = gate.ALWAYS + [name for names in gate.PLANNED.values() for name in names]
+
+    def judge(self, plan_says=None, **changed):
+        needs = {name: {"result": "success", "outputs": {}} for name in self.JOBS}
+        needs["plan"]["outputs"] = plan_says or {group: "true" for group in gate.PLANNED}
+        for name, result in changed.items():
+            needs[name.replace("_", "-")]["result"] = result
+        return gate.judge(needs)[0]
+
+    def test_all_good(self):
+        self.assertEqual(self.judge(), [])
+
+    def test_any_job_that_did_not_succeed(self):
+        for name in self.JOBS:
+            for result in ("failure", "cancelled", "skipped", ""):
+                self.assertNotEqual(self.judge(**{name.replace("-", "_"): result}), [], f"{name} {result}")
+
+    def test_skipped_only_as_planned(self):
+        quiet = {"mac": "false", "release": "false", "android": "false"}
+        skipped = {name.replace("-", "_"): "skipped" for names in gate.PLANNED.values() for name in names}
+        self.assertEqual(self.judge(quiet, **skipped), [])
+        self.assertNotEqual(self.judge(quiet, **{**skipped, "test": "failure"}), [])
+        self.assertNotEqual(self.judge(quiet, checks="skipped"), [])
+
+    def test_a_plan_that_says_nothing(self):
+        self.assertNotEqual(self.judge({"mac": "", "release": "", "android": ""}), [])
+        self.assertNotEqual(self.judge({"release": "false", "android": "false"}, test="skipped"), [])
+
+    def test_a_job_that_is_gone_or_unknown(self):
+        needs = {name: {"result": "success"} for name in self.JOBS if name != "test"}
+        needs["plan"]["outputs"] = {group: "true" for group in gate.PLANNED}
+        self.assertIn("test: missing", gate.judge(needs)[0])
+        self.assertNotEqual(gate.judge({**needs, "test": {"result": "success"}, "new": {"result": "success"}})[0], [])
+        self.assertNotEqual(gate.judge({})[0], [])
+
+    def test_the_workflow_waits_for_every_job(self):
+        """`needs` of the last job names each job of ci.yml, except the one that comes after it."""
+        text = (HERE.parents[2] / ".github/workflows/ci.yml").read_text()
+        body = text.split("\njobs:\n", 1)[1]
+        jobs = set(gate.re.findall(r"(?m)^  ([a-z][a-z-]*):$", body))
+        self.assertEqual(jobs - {"passed", "deliver"}, set(self.JOBS))
+        waited = gate.re.search(r"(?ms)^  passed:\n.*?^    needs: \[(.*?)\]", body)[1]
+        self.assertEqual({name.strip() for name in waited.replace("\n", " ").split(",")}, set(self.JOBS))
+
+
+class Planning(Folder):
+    def test_what_changed_paths_need(self):
+        self.assertEqual(plan.decide(["TASKS.md", "docs/CI.md", "Design/a.html"]), (False, False))
+        self.assertEqual(plan.decide(["android/app/src/main/A.kt"]), (False, True))
+        self.assertEqual(plan.decide(["android/app/src/test/resources/cross-platform/a.json"]), (True, True))
+        for path in ("kudos-ao3-reader/A.swift", "KudosTests/notes.md", "Scripts/ci/gate.py", "docs/tool.py",
+                     ".github/workflows/ci.yml", "kudos-ao3-reader/Legal/ThirdPartyNotices.txt", "new-folder/a"):
+            self.assertTrue(plan.decide([path])[0], path)
+
+    def git(self, *arguments):
+        return subprocess.run(["git", "-C", str(self.folder), "-c", "user.name=T", "-c", "user.email=t@example.com",
+                               "-c", "commit.gpgsign=false", *arguments],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def plan(self, green, event="push", ref="refs/heads/claude/work", base=""):
+        """Runs the whole script in a repository of its own, with these commits as the ones that passed."""
+        def answer(*command):
+            if command[0] != "gh":
+                return subprocess.run(command, check=True, capture_output=True, text=True, cwd=self.folder).stdout
+            if "/workflows/" in command[2]:
+                return json.dumps({"workflow_runs": [{"id": i, "head_sha": sha} for i, (sha, _) in enumerate(green)]})
+            jobs = green[int(command[2].split("/runs/")[1].split("/")[0])][1]
+            return json.dumps({"jobs": [{"name": n, "conclusion": "success"} for n in jobs]})
+        out = self.folder.parent / f"{self.folder.name}.out"
+        self.addCleanup(lambda: out.unlink(missing_ok=True))
+        out.write_text("")
+        with mock.patch.object(plan, "sh", answer), mock.patch.dict(os.environ, {
+                "GITHUB_EVENT_NAME": event, "GITHUB_REPOSITORY": "a/b", "GITHUB_REF": ref, "GITHUB_BASE_REF": base,
+                "GITHUB_OUTPUT": str(out)}):
+            run(plan.main)
+        return dict(line.split("=") for line in out.read_text().split())
+
+    def test_prose_after_a_broken_push_still_builds(self):
+        self.git("init", "-q")
+        commits = []
+        for path in ("App.swift", "App2.swift", "NOTES.md"):
+            self.write(path, path)
+            self.git("add", "-A")
+            self.git("commit", "-qm", path)
+            commits.append(self.git("rev-parse", "HEAD"))
+        good = ["CI passed"]
+        self.assertEqual(self.plan([(commits[1], good)])["mac"], "false")
+        self.assertEqual(self.plan([(commits[0], good)])["mac"], "true")
+        self.assertEqual(self.plan([])["mac"], "true")
+        # The lint-only CI of before proves nothing, and neither does a commit of another branch.
+        self.assertEqual(self.plan([(commits[1], ["Lint & format"])])["mac"], "true")
+        self.assertEqual(self.plan([("f" * 40, good)])["mac"], "true")
+        self.assertEqual(self.plan([(commits[1], good)], event="schedule")["mac"], "true")
+
+        code = [(commits[0], good)]
+        self.assertEqual(self.plan(code)["release"], "false")
+        self.assertEqual(self.plan(code, ref="refs/heads/main")["release"], "true")
+        self.assertEqual(self.plan([(commits[1], good)], ref="refs/heads/main")["release"], "false")
+
+
+class Warnings(Folder):
+    def check(self, log, baseline):
+        self.write("KudosTests/A.swift", "")
+        log = log.replace("ROOT", str(self.folder.resolve()))
+        with mock.patch.object(sys, "argv", ["x", "check", self.write("build.log", log), str(self.folder),
+                                             "--baseline", self.write("known.json", baseline)]):
+            return run(compiler_warnings.main)[0]
+
+    def test_new_known_and_unfinished(self):
+        done = "** TEST BUILD SUCCEEDED **\n"
+        line = "ROOT/KudosTests/A.swift:{}:1: warning: 'f' was deprecated\n"
+        known = {"KudosTests/A.swift: 'f' was deprecated": 1}
+        self.assertEqual(self.check(done, {}), 0)
+        self.assertEqual(self.check(line.format(3) + done, {}), 1)
+        self.assertEqual(self.check(line.format(3) + line.format(3) + done, known), 0)
+        self.assertEqual(self.check(line.format(3) + line.format(9) + done, known), 1)
+        self.assertEqual(self.check("/elsewhere/B.swift:1:1: warning: x\n" + done, {}), 0)
+        self.assertEqual(self.check("", {}), 1)
+
+
+class TheFinishedApp(Folder):
+    PROJECT = """
+		A = {
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KUDOS_BUNDLE_ID)";
+			};
+		B = {
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 9.0;
+			};
+"""
+
+    def look(self, info=None, built_for=(check_ipa.ARM64, check_ipa.IPHONE), extra=()):
+        plist = {"CFBundleIdentifier": "com.cidy02.Kudos", "CFBundleVersion": "4481", "CFBundleExecutable": "Kudos",
+                 "CFBundleShortVersionString": "1.0", "MinimumOSVersion": "26.5", "KudosBuildCommit": COMMIT[:9]}
+        plist.update(info or {})
+        program = struct.pack("<IiiIIIII", 0xFEEDFACF, built_for[0], 0, 2, 1, 24, 0, 0)
+        program += struct.pack("<IIIIII", check_ipa.BUILD_VERSION, 24, built_for[1], 0, 0, 0)
+        path = self.folder / "Kudos.ipa"
+        with zipfile.ZipFile(path, "w") as ipa:
+            ipa.writestr("Payload/Kudos.app/Info.plist", plistlib.dumps(plist))
+            ipa.writestr("Payload/Kudos.app/Kudos", program)
+            for name in extra:
+                ipa.writestr(name, "x")
+        return check_ipa.look(path, COMMIT, "4481", self.PROJECT)[1]
+
+    def test_the_app(self):
+        self.assertEqual(self.look(), [])
+
+    def test_what_must_not_go_out(self):
+        for info in ({"KudosBuildCommit": "d" * 9}, {"KudosBuildCommit": ""}, {"CFBundleVersion": "1"},
+                     {"MinimumOSVersion": "27.0"}, {"CFBundleShortVersionString": "9.0"},
+                     {"CFBundleIdentifier": "com.example"}):
+            self.assertEqual(len(self.look(info)), 1, info)
+        self.assertEqual(len(self.look(built_for=(check_ipa.ARM64, 7))), 1)
+        for name in ("Payload/Kudos.app/embedded.mobileprovision", "Payload/Kudos.app/AuthKey_1.p8",
+                     "Payload/Kudos.app/PlugIns/KudosTests.xctest/Info.plist", "notes.txt"):
+            self.assertNotEqual(self.look(extra=[name]), [], name)
+
+
+if __name__ == "__main__":
+    unittest.main()

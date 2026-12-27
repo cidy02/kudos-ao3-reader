@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Decides which slow jobs a run needs, and writes `mac`, `android` and `release` for the workflow.
+
+The Mac jobs may be left out only when nothing but prose changed since a commit whose whole CI passed. "Since the
+last push" would not do: a push that breaks the build and is then replaced by one that edits TASKS.md would show
+green without ever having been built. So a push is compared with its nearest ancestor that passed; with none, or
+when anything about the comparison is unclear, everything runs.
+
+`release` marks the branches a build is handed out from, and pull requests into them. Only those also build the Mac
+app: GitHub gives an account a handful of hosted Macs at once, and every branch shares them.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+PASSED_JOB = "CI passed"  # the last job of ci.yml; a run without it, such as the old lint-only CI, proves nothing
+RELEASE = {"main", "claude/kudos-iphone-redesign-74f213"}
+PROSE = re.compile(
+    r"^(?:[^/]+\.md|docs/.*\.(?:md|html|png|jpg|jpeg|txt|css|js|svg)|discussions/.*|Design/.*|site/.*|LICENSE)$"
+)
+ANDROID = re.compile(r"^android/")
+
+
+def sh(*command):
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def decide(paths):
+    """What a set of changed paths needs: (mac, android)."""
+    mac = any(not PROSE.match(p) and not ANDROID.match(p) for p in paths)
+    # KudosTests reads the cross-platform backup files that the Android tests keep.
+    mac = mac or any(p.startswith("android/app/src/test/resources/cross-platform/") for p in paths)
+    return mac, any(ANDROID.match(p) for p in paths)
+
+
+def is_release(event):
+    if event == "pull_request":
+        return os.environ["GITHUB_BASE_REF"] in RELEASE
+    return os.environ["GITHUB_REF"].removeprefix("refs/heads/") in RELEASE
+
+
+def nearest_green():
+    repository = os.environ["GITHUB_REPOSITORY"]
+    runs = json.loads(sh(
+        "gh", "api", f"repos/{repository}/actions/workflows/ci.yml/runs?status=success&event=push&per_page=60"
+    ))["workflow_runs"]
+    ancestors = set(sh("git", "rev-list", "--max-count=400", "HEAD").split())
+    for run in runs:
+        if run["head_sha"] not in ancestors:
+            continue
+        jobs = json.loads(sh("gh", "api", f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]
+        if any(job["name"] == PASSED_JOB and job["conclusion"] == "success" for job in jobs):
+            return run["head_sha"]
+    return None
+
+
+def changed_since(commit):
+    # Both sides of a rename count, and so does a deleted file.
+    return [p for p in sh("git", "diff", "--name-only", "--no-renames", "-z", commit, "HEAD").split("\0") if p]
+
+
+def main():
+    event = os.environ["GITHUB_EVENT_NAME"]
+    try:
+        if event == "pull_request":
+            base, why = "HEAD^1", "the branch it goes into"
+        elif event == "push":
+            base = nearest_green()
+            why = f"{base[:9]}, the last commit that passed" if base else ""
+        else:
+            base, why = None, ""
+        paths = changed_since(base) if base else None
+    except (subprocess.CalledProcessError, KeyError, ValueError) as error:
+        print(f"::warning::couldn't compare with an earlier commit, so everything runs ({error})")
+        paths = None
+    if paths is None:
+        mac, android = True, event == "pull_request"
+        print("Nothing to compare with: every iPhone and Mac job runs")
+    else:
+        mac, android = decide(paths)
+        print(f"{len(paths)} files differ from {why}: Mac jobs {'run' if mac else 'are not needed'}, "
+              f"Android {'runs' if android else 'is not needed'}")
+    release = is_release(event)
+    print("A build can be handed out from here, so the Mac app is built too" if release and mac else
+          "The Mac app isn't built on this branch")
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        out.write("".join(f"{name}={str(value).lower()}\n" for name, value in
+                          (("mac", mac), ("android", android), ("release", release and mac))))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
