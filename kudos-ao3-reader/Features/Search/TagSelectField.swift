@@ -200,6 +200,8 @@ final class TagPickerAutocompleteController {
 
     private var activeTask: Task<Void, Never>?
     private var generation: UInt64 = 0
+    /// The picker's own "Waiting on AO3…" token. Nil in a test that never shows the line.
+    var pacingTokenID: UInt64?
     private let sleep: @Sendable (Duration) async throws -> Void
     private let fetch: @Sendable (AO3TagKind, String, [String]) async throws -> [String]
 
@@ -234,11 +236,14 @@ final class TagPickerAutocompleteController {
         isSearching = true
         let sleep = self.sleep
         let fetch = self.fetch
+        let tokenID = pacingTokenID
         activeTask = Task { [weak self] in
             do {
                 try await sleep(Self.debounceDuration)
                 try Task.checkCancellation()
-                let found = try await fetch(kind, term, fandoms)
+                let found = try await AO3PacingWaitScope.$tokenID.withValue(tokenID) {
+                    try await fetch(kind, term, fandoms)
+                }
                 guard !Task.isCancelled, let self, self.generation == requestGeneration else { return }
                 self.results = found
                 self.isSearching = false
@@ -265,6 +270,42 @@ final class TagPickerAutocompleteController {
     }
 }
 
+/// What `TagPickerView`'s suggestion section asks `LoadingHandoff` to draw.
+enum TagSuggestionLoading {
+    static let countKey = "tags.suggestions"
+    /// One suggestion row at the default text size.
+    static let rowHeight: CGFloat = 44
+    /// The four widths the placeholder rows have always used.
+    static let lineWidths: [CGFloat] = [220, 160, 190, 130]
+
+    /// A search in flight is the skeleton even when the last term's rows are still
+    /// stored: those rows are not this search.
+    static func phase(isLoading: Bool, rowCount: Int) -> LoadingHandoffPhase {
+        if isLoading { return .loading }
+        return rowCount > 0 ? .loaded : .empty
+    }
+
+    /// The message when the section has no rows. Popular tags that came back empty
+    /// keep the search prompt; a field with no fandom says why; a search that
+    /// matched nothing says so.
+    static func placeholder(
+        showsPopular: Bool, searchInactive: Bool, kind: AO3TagKind, hasFandomNamed: Bool
+    ) -> TagSuggestionPlaceholder {
+        if showsPopular || searchInactive {
+            if showsPopular || kind == .fandom || hasFandomNamed { return .searchPrompt }
+            return .needsFandom
+        }
+        return .noResults
+    }
+}
+
+/// Which sentence `TagPickerView` shows in place of suggestion rows.
+enum TagSuggestionPlaceholder: Equatable {
+    case searchPrompt
+    case needsFandom
+    case noResults
+}
+
 /// A searchable tag picker backed by AO3 autocomplete. Repeated taps cycle a
 /// result through include, exclude, and clear states.
 struct TagPickerView: View {
@@ -282,6 +323,8 @@ struct TagPickerView: View {
     @State private var autocomplete = TagPickerAutocompleteController()
     @State private var popular: [String] = []
     @State private var loadingPopular = false
+    @State private var suggestions = LoadingHandoffModel()
+    @State private var pacingWait = AO3PacingWaitToken()
 
     private var hasFandomContext: Bool {
         kind != .fandom && !fandomContext.isEmpty
@@ -346,37 +389,19 @@ struct TagPickerView: View {
                         }
                     }
 
-                    if isSearchInactive, hasFandomContext {
-                        Section {
-                            if loadingPopular {
-                                loadingRow("Loading…")
-                            } else if popular.isEmpty {
-                                searchPrompt
-                            } else {
-                                tagRows(popular)
-                            }
-                        } header: {
-                            sectionHeader(TagPickerCopy.popularSectionHeader(fandom: fandomContext[0]))
-                        }
-                    } else {
-                        Section {
-                            if autocomplete.isSearching {
-                                loadingRow("Searching…")
-                            } else if isSearchInactive {
-                                emptyQueryPrompt
-                            } else if autocomplete.results.isEmpty {
-                                Text(TagPickerCopy.noResultsText(query: query))
-                                    .foregroundStyle(.secondaryInk)
-                            } else {
-                                tagRows(autocomplete.results)
-                            }
-                        } header: {
-                            sectionHeader(TagPickerCopy.resultsSectionHeader(query: activeTerm ?? ""))
-                        }
-                    }
+                    suggestionSection
                 }
                 .appThemedRows()
             }
+            .loadingHandoff(
+                suggestions,
+                phase: suggestionPhase,
+                sectionName: suggestionName,
+                waitingOnAO3: pacingWait.isWaiting,
+                countKey: TagSuggestionLoading.countKey,
+                rowCount: suggestionRows.count,
+                refreshWaiting: { pacingWait.refresh() }
+            )
             .appThemedScroll()
             .modifier(WorksFilterSheetGround())
             .navigationTitle(title)
@@ -399,8 +424,12 @@ struct TagPickerView: View {
                         .accessibilityLabel("Done")
                     }
                 }
-                .task { await loadPopular() }
+                .task {
+                    autocomplete.pacingTokenID = pacingWait.id
+                    await loadPopular()
+                }
                 .onChange(of: query) { _, newQuery in
+                    autocomplete.pacingTokenID = pacingWait.id
                     autocomplete.update(query: newQuery, kind: kind, fandoms: fandomContext)
                 }
                 .onChange(of: fandomContext) { _, newFandoms in
@@ -442,48 +471,124 @@ struct TagPickerView: View {
         }
     }
 
-    /// Placeholder tag rows shown while suggestions are being fetched — the shape of
-    /// the rows that will replace them, instead of an inline spinner.
-    private func loadingRow(_: String) -> some View {
-        ForEach([220.0, 160.0, 190.0, 130.0], id: \.self) { width in
-            SkeletonTextLine(height: 15, width: width)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
-                .skeletonShimmer()
+    /// Popular tags when a fandom is set and nothing is typed; the search otherwise.
+    private var showsPopular: Bool { isSearchInactive && hasFandomContext }
+
+    /// The previous term's rows are not this search, so they do not stay up.
+    private var suggestionLoading: Bool {
+        showsPopular ? loadingPopular : autocomplete.isSearching
+    }
+
+    private var suggestionRows: [String] {
+        guard !suggestionLoading else { return [] }
+        if showsPopular { return popular }
+        return isSearchInactive ? [] : autocomplete.results
+    }
+
+    private var suggestionPhase: LoadingHandoffPhase {
+        TagSuggestionLoading.phase(isLoading: suggestionLoading, rowCount: suggestionRows.count)
+    }
+
+    private var suggestionName: String {
+        showsPopular ? "popular tags" : "suggestions"
+    }
+
+    private var suggestionSkeletonCount: Int {
+        suggestions.skeletonCount(key: TagSuggestionLoading.countKey, rowHeight: TagSuggestionLoading.rowHeight)
+    }
+
+    /// The rows, or the one message, fading in over the skeleton they replace.
+    /// The `ForEach` is a child of the section: behind `some View` it is one row.
+    private var suggestionSection: some View {
+        let phase = suggestionPhase
+        let skeletonCount = suggestionSkeletonCount
+        return Section {
+            if phase != .loading {
+                if suggestionRows.isEmpty {
+                    // One message in the first skeleton's place. The rest fade out.
+                    suggestionPlaceholder
+                        .handoffRow(
+                            suggestions, phase: phase, index: 0, count: skeletonCount
+                        ) { suggestionSkeletonLine(0) }
+                } else {
+                    ForEach(Array(suggestionRows.enumerated()), id: \.element) { index, tag in
+                        let state = state(of: tag)
+                        let row = tagRow(tag)
+                            .handoffRow(
+                                suggestions, phase: phase, index: index, count: skeletonCount
+                            ) { suggestionSkeletonLine(index) }
+                        // On the row the list sees. Inside the fade it never paints.
+                        if state == .included {
+                            row.listRowBackground(theme.appTheme.includeColor.opacity(0.10))
+                        } else {
+                            row
+                        }
+                    }
+                }
+            }
+            LoadingHandoffSkeletonRows(
+                suggestions, phase: phase, sectionName: suggestionName,
+                count: skeletonCount, landed: phase == .loading ? 0 : max(suggestionRows.count, 1)
+            ) { suggestionSkeletonLine($0) }
+        } header: {
+            sectionHeader(
+                showsPopular
+                    ? TagPickerCopy.popularSectionHeader(fandom: fandomContext[0])
+                    : TagPickerCopy.resultsSectionHeader(query: activeTerm ?? "")
+            )
         }
     }
 
     @ViewBuilder
-    private func tagRows(_ tags: [String]) -> some View {
-        ForEach(tags, id: \.self) { tag in
-            let state = state(of: tag)
-            let row = Button {
-                cycle(tag)
-            } label: {
-                HStack(spacing: 12) {
-                    SettingsIconTile(color: .gray, systemImage: TagPickerCopy.rowSymbol(for: kind))
-                    Text(tag)
-                        .foregroundStyle(
-                            state == .excluded ? AnyShapeStyle(.secondaryInk) : AnyShapeStyle(Color.primary)
-                        )
-                        .strikethrough(state == .excluded, color: theme.appTheme.excludeColor.opacity(0.7))
-                    Spacer()
-                    selectionLabel(for: state)
-                }
-                .contentShape(Rectangle())
-                // Same shape as AO3FilterPanel's cyclingFacetRow (a Label nested in a
-                // Button splits into two VoiceOver stops instead of combining) — the
-                // fix mirrors that row's.
-                .combinedAccessibilityRow([tag, state.accessibilityStatus].compactMap { $0 }.joined(separator: ", "))
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Tap to \(state.nextActionLabel.lowercased()) this tag")
-            if state == .included {
-                row.listRowBackground(theme.appTheme.includeColor.opacity(0.10))
-            } else {
-                row
-            }
+    private var suggestionPlaceholder: some View {
+        switch TagSuggestionLoading.placeholder(
+            showsPopular: showsPopular,
+            searchInactive: isSearchInactive,
+            kind: kind,
+            hasFandomNamed: !fandomContext.isEmpty
+        ) {
+        case .searchPrompt:
+            searchPrompt
+        case .needsFandom:
+            emptyQueryPrompt
+        case .noResults:
+            Text(TagPickerCopy.noResultsText(query: query))
+                .foregroundStyle(.secondaryInk)
         }
+    }
+
+    /// One line of the suggestion row. The first is where "Waiting on AO3…" shows.
+    private func suggestionSkeletonLine(_ index: Int) -> some View {
+        let widths = TagSuggestionLoading.lineWidths
+        return SkeletonWaitingSlot {
+            SkeletonTextLine(height: 15, width: widths[index % widths.count])
+                .padding(.vertical, 4)
+        }
+    }
+
+    private func tagRow(_ tag: String) -> some View {
+        let state = state(of: tag)
+        return Button {
+            cycle(tag)
+        } label: {
+            HStack(spacing: 12) {
+                SettingsIconTile(color: .gray, systemImage: TagPickerCopy.rowSymbol(for: kind))
+                Text(tag)
+                    .foregroundStyle(
+                        state == .excluded ? AnyShapeStyle(.secondaryInk) : AnyShapeStyle(Color.primary)
+                    )
+                    .strikethrough(state == .excluded, color: theme.appTheme.excludeColor.opacity(0.7))
+                Spacer()
+                selectionLabel(for: state)
+            }
+            .contentShape(Rectangle())
+            // Same shape as AO3FilterPanel's cyclingFacetRow (a Label nested in a
+            // Button splits into two VoiceOver stops instead of combining) — the
+            // fix mirrors that row's.
+            .combinedAccessibilityRow([tag, state.accessibilityStatus].compactMap { $0 }.joined(separator: ", "))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Tap to \(state.nextActionLabel.lowercased()) this tag")
     }
 
     @ViewBuilder
@@ -529,7 +634,9 @@ struct TagPickerView: View {
     private func loadPopular() async {
         guard popular.isEmpty, hasFandomContext, let fandom = fandomContext.first else { return }
         loadingPopular = true
-        popular = await (try? AO3Client.shared.popularTags(forFandom: fandom, kind: kind)) ?? []
+        popular = await pacingWait.scoped {
+            await (try? AO3Client.shared.popularTags(forFandom: fandom, kind: kind)) ?? []
+        }
         loadingPopular = false
     }
 }
