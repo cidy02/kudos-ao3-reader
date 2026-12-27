@@ -184,7 +184,8 @@ extension IntegrationSuites {
 
                 await phone.client.invalidateCachedResponses()
                 #expect(try await phone.download(Work.short, with: queue) == [.done])
-                #expect(try storyChapters(of: try phone.work(Work.short)).count == 1)
+                let work = try phone.work(Work.short)
+                #expect(try storyChapters(of: work).count == 1)
             }
         }
 

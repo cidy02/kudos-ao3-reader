@@ -361,7 +361,8 @@ struct KudosBackupFontRestoreTests {
                     == [archivedFileName, suffixFileName],
                 "The restore must retain the original row and add only the suffixed incoming row."
             )
-            #expect(defaults.string(forKey: "readerFontID") == "custom:\(archivedFileName)")
+            // The reader font of the backup is the incoming one, so it follows that font to its new name (T-541).
+            #expect(defaults.string(forKey: "readerFontID") == "custom:\(suffixFileName)")
         }
     }
 
@@ -585,9 +586,10 @@ struct KudosBackupFontRestoreTests {
                     .appendingPathComponent(fixture.suffixFileName)
             ) == fixture.incomingData
         )
+        // The reader font of the backup is the incoming one, so it follows that font to its new name (T-541).
         #expect(
             fixture.defaults.string(forKey: "readerFontID")
-                == "custom:\(fixture.archivedFileName)"
+                == "custom:\(fixture.suffixFileName)"
         )
     }
 
@@ -691,9 +693,10 @@ struct KudosBackupFontRestoreTests {
                 == [fixture.archivedFileName, fixture.suffixFileName],
             "A local-file ambiguity must preserve the row-owned bytes and add a suffixed row."
         )
+        // The reader font of the backup is the incoming one, so it follows that font to its new name (T-541).
         #expect(
             fixture.defaults.string(forKey: "readerFontID")
-                == "custom:\(fixture.archivedFileName)"
+                == "custom:\(fixture.suffixFileName)"
         )
     }
 

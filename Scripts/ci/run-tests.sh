@@ -19,6 +19,7 @@ WORK="${RUNNER_TEMP:-/tmp}/kudos-tests"
 INTEGRATION=IntegrationSuites
 cd "$ROOT"
 mkdir -p "$OUT" "$WORK"
+step() { echo "$(date -u +%T) $1"; }
 
 [ -d "$WORK/Products" ] || zstd -q -d -c "$PRODUCTS" | tar -C "$WORK" -xf -
 scheme=AO3_App_OpenSource
@@ -61,6 +62,7 @@ esac
 
 run() { xcodebuild test-without-building -xctestrun "$xctestrun" -destination "id=$udid" "$@"; }
 
+step "ready to test"
 listed=()
 if [ "$SHARE" = rest ] || [ "$SHARE" = screen ]; then
   run -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
@@ -68,13 +70,20 @@ if [ "$SHARE" = rest ] || [ "$SHARE" = screen ]; then
   listed=(--listed "$OUT/listed.json")
 fi
 
+step "testing"
 status=0
 run "${select[@]}" -parallel-testing-enabled NO -resultBundlePath "$OUT/$SHARE.xcresult" \
   -test-timeouts-enabled YES -maximum-test-execution-time-allowance 900 > "$OUT/test-$SHARE.log" 2>&1 || status=$?
+step "reading the results"
 if ! xcrun xcresulttool get test-results tests --path "$OUT/$SHARE.xcresult" --format json > "$WORK/tests.json"; then
   echo "::error::$SHARE left no readable result bundle (xcodebuild ended with $status)"
   tail -40 "$OUT/test-$SHARE.log"
   exit 1
 fi
 python3 Scripts/ci/results.py collect --job "$SHARE" --commit "$(git rev-parse HEAD)" --tests "$WORK/tests.json" \
-  --log "$OUT/test-$SHARE.log" --exit "$status" ${listed[@]+"${listed[@]}"} --out "$OUT/results-$SHARE.json"
+  --log "$OUT/test-$SHARE.log" --exit "$status" ${listed[@]+"${listed[@]}"} --out "$OUT/results-$SHARE.json" || bad=1 # BOOTSTRAP
+grep -E "^Test Suite|^Testing started|^Test session|Test run (started|with)" "$OUT/test-$SHARE.log" | head -20 # BOOTSTRAP
+echo TIMES-START # BOOTSTRAP
+python3 -c 'import json,sys; print(json.dumps({k:[v["seconds"],v["result"],v.get("why","")[:200]] for k,v in json.load(open(sys.argv[1]))["tests"].items() if v["seconds"]>1 or v["result"]!="Passed"}))' "$OUT/results-$SHARE.json" | gzip -9 | base64 -b 4000 # BOOTSTRAP
+echo TIMES-END # BOOTSTRAP
+exit "${bad:-0}" # BOOTSTRAP
