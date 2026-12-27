@@ -43,6 +43,9 @@ final class ReaderController: NSObject {
     /// the WebKit decision has been finalized. Same-document fragment links never
     /// reach this callback; they're allowed to navigate in place.
     var onCrossSpineNavigation: ((URL) -> Void)?
+    /// The page's web process died with a chapter loaded: the host reloads that chapter at its
+    /// remembered place. Passes whether the dead load was still to land on its last page.
+    var onWebContentProcessTerminated: ((Bool) -> Void)?
 
     private let proxy = ReaderScriptProxy()
     private var loadedURL: URL?
@@ -62,6 +65,11 @@ final class ReaderController: NSObject {
     /// The navigation the latest `load()` started. A cancel of any other one means a newer load
     /// replaced it; a cancel of this one (its own policy check refused it) is a failure.
     @ObservationIgnored private(set) var loadNavigation: WKNavigation?
+    /// The latest load's safety timeout; a new load and teardown cancel it.
+    @ObservationIgnored private var layoutTimeoutTask: Task<Void, Never>?
+    /// The load a process-death reload started. If its process dies too before it finishes, the
+    /// skeleton lifts instead of reloading again, so a chapter that kills it can't loop.
+    @ObservationIgnored private var reloadGeneration: Int?
     private var css = ""
     private var mode: ReadingMode = .scroll
     private var columns = 1
@@ -110,11 +118,13 @@ final class ReaderController: NSObject {
         scheduleLayoutTimeout()
     }
 
-    /// Lifts the skeleton after `layoutTimeout` unless a newer load has started since.
-    func scheduleLayoutTimeout() {
+    /// Lifts the skeleton after `layoutTimeout` unless a newer load or teardown has come since.
+    private func scheduleLayoutTimeout() {
+        layoutTimeoutTask?.cancel()
         let loadGeneration = generation, delay = layoutTimeout
-        Task { @MainActor [weak self] in
+        layoutTimeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
             self?.markLaidOut(generation: loadGeneration)
         }
     }
@@ -182,6 +192,12 @@ final class ReaderController: NSObject {
         onProgressFraction = nil
         recognizesSpineURL = nil
         onCrossSpineNavigation = nil
+        onWebContentProcessTerminated = nil
+        // A late timeout or layout answer from the stopped load must not lift the skeleton of a
+        // reappearing reader whose next load has not started yet.
+        generation += 1
+        layoutTimeoutTask?.cancel()
+        layoutTimeoutTask = nil
         // The cancel below is no failure: forgetting the load first keeps that late cancel from
         // lifting the skeleton of a reappearing reader still parsing its EPUB.
         loadNavigation = nil
@@ -191,6 +207,7 @@ final class ReaderController: NSObject {
 
 extension ReaderController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
+        reloadGeneration = nil
         inject()
         if landOnLast {
             landOnLast = false
@@ -207,10 +224,19 @@ extension ReaderController: WKNavigationDelegate {
         webView.evaluateJavaScript("true") { [weak self] _, _ in self?.markLaidOut(generation: loadGeneration) }
     }
 
-    /// The page's process ended (often mid-load): no navigation callback will come, so lift the
-    /// skeleton rather than leave it up for good.
+    /// The page's process ended (often mid-load): no navigation callback will come, and Next and
+    /// Previous do nothing in a dead page. The host reloads the chapter at its place; without a
+    /// host, or when that reload's process died too, the skeleton lifts rather than stay up.
+    /// After teardown there is no load to recover: the next `load()` starts fresh.
     func webViewWebContentProcessDidTerminate(_: WKWebView) {
-        hasLaidOutPage = true
+        guard loadNavigation != nil else { return }
+        let deadGeneration = generation
+        guard let onWebContentProcessTerminated, reloadGeneration != deadGeneration else {
+            markLaidOut(generation: deadGeneration)
+            return
+        }
+        onWebContentProcessTerminated(landOnLast)
+        reloadGeneration = generation
     }
 
     /// A chapter that cannot load must not leave the skeleton up for good. A load that a newer

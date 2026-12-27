@@ -611,6 +611,14 @@ struct ReaderView: View {
             landNextChapterOnLastPage = false
             currentIndex = index // triggers load via onChange
         }
+        // The page's web process died: reload the chapter at its remembered place. A reload of
+        // the web view itself would land at the top and report 0 over the real position; a
+        // book still parsing loads its chapter when the parse ends.
+        controller.onWebContentProcessTerminated = { landOnLast in
+            guard !isLoading else { return }
+            landNextChapterOnLastPage = landOnLast
+            loadCurrentChapter()
+        }
     }
 
     /// The spine position `url` refers to, if any — normalized through

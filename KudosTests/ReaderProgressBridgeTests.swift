@@ -101,6 +101,15 @@ struct ReaderProgressBridgeTests {
         #expect(bridge.beginChapter(spine: 3) == 0.62)
     }
 
+    /// A dead web process reloads the chapter on screen: it lands where the reader was, not at 0.
+    @Test func reloadingTheSameChapterRestoresItsPlace() {
+        let bridge = ReaderProgressBridge()
+        _ = bridge.beginChapter(spine: 2)
+        bridge.recordProgress(0.6)
+        #expect(bridge.beginChapter(spine: 2) == 0.6)
+        #expect(bridge.currentFraction == 0.6)
+    }
+
     @Test func seedRestoresThePersistedReopenPosition() {
         // Midpoint reopen: the persisted spine + fraction seed the first load.
         let bridge = ReaderProgressBridge()

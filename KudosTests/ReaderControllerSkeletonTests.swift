@@ -95,15 +95,35 @@ struct ReaderControllerSkeletonTests {
         #expect(layout == "function")
     }
 
-    /// A load that never reports back still lifts the skeleton once the timeout passes.
+    /// A load that never reports back still lifts the skeleton once the timeout passes. With no
+    /// navigation delegate, only the timer `load()` starts can lift it.
     @Test func theSafetyTimeoutLiftsTheSkeleton() async throws {
         let controller = ReaderController()
+        controller.webView.navigationDelegate = nil
         controller.layoutTimeout = .milliseconds(50)
-        controller.scheduleLayoutTimeout()
+        let (first, _, root) = try chapters()
+        controller.load(first, readAccess: root, landOnLast: false)
         for _ in 0 ..< 100 where !controller.hasLaidOutPage {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(controller.hasLaidOutPage)
+    }
+
+    /// Torn down mid-load, then back while the EPUB parses again: neither the stopped load's
+    /// timeout nor its layout answer may lift the skeleton before the next load starts.
+    @Test func aStoppedLoadsTimeoutKeepsTheSkeletonOfAReappearingReader() async throws {
+        let controller = ReaderController()
+        controller.webView.navigationDelegate = nil
+        controller.layoutTimeout = .milliseconds(50)
+        let (first, _, root) = try chapters()
+        controller.load(first, readAccess: root, landOnLast: false)
+        let stopped = controller.generation
+        controller.teardown()
+        controller.hasLaidOutPage = false
+        controller.markLaidOut(generation: stopped)
+        #expect(!controller.hasLaidOutPage)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!controller.hasLaidOutPage)
     }
 
     /// A layout answer or timeout from a load that is no longer the latest leaves the skeleton.
@@ -115,11 +135,50 @@ struct ReaderControllerSkeletonTests {
         #expect(controller.hasLaidOutPage)
     }
 
-    /// The web content process ended mid-load: no navigation callback follows, so it lifts now.
-    @Test func aDeadContentProcessLiftsTheSkeleton() {
+    /// The web content process ended mid-load with no host to reload it: no navigation callback
+    /// follows, so it lifts now.
+    @Test func aDeadContentProcessLiftsTheSkeleton() throws {
         let controller = ReaderController()
+        controller.layoutTimeout = .seconds(120)
+        let (first, _, root) = try chapters()
+        controller.load(first, readAccess: root, landOnLast: false)
         controller.webViewWebContentProcessDidTerminate(controller.webView)
         #expect(controller.hasLaidOutPage)
+    }
+
+    /// A dead page can't turn, so the host reloads the chapter (keeping a pending last-page
+    /// landing) and the skeleton stays. If that reload's process dies too before it finishes,
+    /// the skeleton lifts instead of reloading again.
+    @Test func aDeadContentProcessAsksTheHostToReloadOnce() throws {
+        let controller = ReaderController()
+        controller.layoutTimeout = .seconds(120)
+        let (first, _, root) = try chapters()
+        var reloads: [Bool] = []
+        controller.onWebContentProcessTerminated = { landOnLast in
+            reloads.append(landOnLast)
+            controller.load(first, readAccess: root, landOnLast: landOnLast)
+        }
+        controller.load(first, readAccess: root, landOnLast: true)
+        controller.webViewWebContentProcessDidTerminate(controller.webView)
+        #expect(reloads == [true])
+        #expect(!controller.hasLaidOutPage)
+        controller.webViewWebContentProcessDidTerminate(controller.webView)
+        #expect(reloads == [true])
+        #expect(controller.hasLaidOutPage)
+    }
+
+    /// After teardown there is no load to recover; the reappearing reader's own load starts fresh.
+    @Test func aDeadContentProcessAfterTeardownChangesNothing() throws {
+        let controller = ReaderController()
+        let (first, _, root) = try chapters()
+        controller.load(first, readAccess: root, landOnLast: false)
+        controller.teardown()
+        var reloads = 0
+        controller.onWebContentProcessTerminated = { _ in reloads += 1 }
+        controller.hasLaidOutPage = false
+        controller.webViewWebContentProcessDidTerminate(controller.webView)
+        #expect(reloads == 0)
+        #expect(!controller.hasLaidOutPage)
     }
 
     /// The skeleton covers a parse, and an opened book until its first chapter is laid out.
