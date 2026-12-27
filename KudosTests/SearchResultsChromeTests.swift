@@ -452,16 +452,22 @@ struct SearchResultsChromeHostTests {
 
     @Test(arguments: [false, true])
     func saveSearchSitsBesideSortAndOpensOneSheet(docked: Bool) async throws {
-        try await withSearch(layout: docked ? openDuo : DuoLayoutSignal(), fetch: { _, _, _ in page }) {
+        try await withSearch(
+            layout: docked ? openDuo : DuoLayoutSignal(),
+            size: docked ? CGSize(width: 951, height: 669) : nil,
+            fetch: { _, _, _ in page }
+        ) {
             search, _, task, host, menus in
             await task.value
             try await settle()
             #expect(search.showsCompactResultsChrome != docked)
+            try #require(search.isFiltersDocked == docked)
+            try #require(!search.results.isEmpty)
             let surface = try await host.read(
                 until: "Sort by: \(AO3SearchFilters.Sort.relevance.title)", attempts: 12
             )
             let sort = try #require(surface.named["Sort by: \(AO3SearchFilters.Sort.relevance.title)"]?
-                .first?.accessibilityFrame)
+                .first?.accessibilityFrame, "Sort not found; accessibility names: \(surface.named.keys.sorted())")
             let save = try #require(surface.named["Save Search"]?.first(where: {
                 let frame = $0.accessibilityFrame
                 return frame.minX >= sort.maxX && abs(frame.midY - sort.midY) < 10
@@ -502,6 +508,7 @@ struct SearchResultsChromeHostTests {
 
     private func withSearch(
         layout: DuoLayoutSignal = DuoLayoutSignal(),
+        size: CGSize? = nil,
         seed: (ModelContext) -> Void = { _ in },
         fetch: @escaping SearchView.PageFetch,
         _ test: (SearchView, AppRouter, Task<Void, Never>, SweepWindow, SweepMenuItems) async throws -> Void
@@ -531,7 +538,7 @@ struct SearchResultsChromeHostTests {
             .environment(ActionToastCenter())
             .environment(\.duoLayout, layout)
             .modelContainer(container)
-        let host = try SweepWindow(root: AnyView(root))
+        let host = try SweepWindow(root: AnyView(root), size: size)
         defer {
             host.close()
             mounted = nil
