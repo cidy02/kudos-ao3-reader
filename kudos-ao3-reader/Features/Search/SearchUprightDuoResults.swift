@@ -94,7 +94,7 @@ extension SearchView {
         }
         .appScreenSurface(.content)
         .refreshable { await refreshCurrentResults() }
-        .cancelRefreshOnTabChange($loadTask)
+        .cancelRefreshOnTabChange($loadTask, owningTab: .search)
         .overlay { statusOverlay }
         .libraryWorkRemovalConfirmations(pendingDelete: $pendingDelete, pendingRemoval: $pendingRemoval)
     }

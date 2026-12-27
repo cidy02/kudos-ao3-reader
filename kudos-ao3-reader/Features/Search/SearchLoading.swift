@@ -51,6 +51,15 @@ enum SearchLoading {
         }
     }
 
+    /// Whether coming back to Search runs again a first load that leaving it stopped,
+    /// so "Search failed" is not shown over a search that never failed. A tag or saved
+    /// search on its way in replaces it anyway.
+    static func resumesOnReturn(
+        _ phase: SearchView.Phase, from old: AppTab, to new: AppTab, routePending: Bool
+    ) -> Bool {
+        old != .search && new == .search && !routePending && phase == .failed(cancelledMessage)
+    }
+
     /// The title of the notice above kept results. Nil when the page that failed
     /// comes after them: that one is reported at the end of the list, where the
     /// reader asked for it.
@@ -209,6 +218,13 @@ extension SearchView {
         } else {
             runSearch(recordingOpenOf: pendingSavedSearchID)
         }
+    }
+
+    /// A first load stopped by leaving Search runs again when the reader comes back.
+    func resumeCancelledSearch(from old: AppTab, to new: AppTab) {
+        let routePending = router.pendingTagSearch != nil || router.pendingQueueSearch != nil
+        guard SearchLoading.resumesOnReturn(phase, from: old, to: new, routePending: routePending) else { return }
+        retryFailedLoad()
     }
 
     func retryFailedPage() {

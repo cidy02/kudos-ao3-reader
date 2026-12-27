@@ -512,11 +512,12 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                         .workCardZoomDestination(FilterResultsBar.saveOrigin, in: saveSearchZoomSpace)
                 }
                 .environment(\.queueMembershipOrigin, bulkSelection.origin)
-                .onChange(of: router.selection) { _, selection in
+                .onChange(of: router.selection) { old, selection in
                     if selection != .search {
                         rankTop100.cancel()
                         if router.panel == .searchFilters { router.panel = .none }
                     }
+                    resumeCancelledSearch(from: old, to: selection)
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase != .active { rankTop100.cancel() }
@@ -651,7 +652,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             // user switches away, so SwiftUI never cancels it and the handler
             // in `refreshCurrentResults` never fires. Search is a tab root, so
             // this is the likeliest way a refresh gets abandoned.
-            .cancelRefreshOnTabChange($loadTask)
+            .cancelRefreshOnTabChange($loadTask, owningTab: .search)
             .overlay { statusOverlay }
             .libraryWorkRemovalConfirmations(pendingDelete: $pendingDelete, pendingRemoval: $pendingRemoval)
         }
@@ -1071,12 +1072,15 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
 
     /// Clears the query, falling back to the Media Browser if nothing's left to search.
-    private func clearQuery() {
+    func clearQuery() {
         resetRankTop100()
         isLibraryExpanded = false
         filters.query = ""
         dockedDraftFilters.query = ""
         if !filters.hasActiveFilters {
+            // Discard any in-flight load so it can't put the results back, as `returnToBrowse` does.
+            loadToken += 1
+            loadTask?.cancel()
             filterHistory.removeAll()
             results = []
             phase = .idle
@@ -1096,7 +1100,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     /// Resets every filter (keeping the query) and refreshes — shared by the
     /// long-press confirmation and mirroring the sidebar's "Reset Filters".
-    private func clearAllFilters() {
+    func clearAllFilters() {
         filterHistory.removeAll()
         isLibraryExpanded = false
         filters = AO3SearchFilters(query: filters.query)
@@ -1104,6 +1108,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         if filters.isSearchable {
             runSearch()
         } else {
+            loadToken += 1
+            loadTask?.cancel()
             results = []
             phase = .idle
             startFreshHandoffs()
@@ -1227,6 +1233,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             currentPage = previous.page
             totalPages = previous.totalPages
             resultSummary = previous.summary
+            // The level left behind takes its page error and the page it asked for.
+            lastAppendError = nil
+            failedPage = nil
+            requestedPage = nil
             phase = .loaded
             startFreshHandoffs()
         } else if phase == .idle {

@@ -154,6 +154,166 @@ struct SearchLoadingTests {
         #expect(screen.phase == .loading)
     }
 
+    /// Only leaving Search stops its load. A jump into it (a tag chip in Library)
+    /// starts the new search in the same update, and the jump must not stop it.
+    @Test func onlyLeavingTheOwningTabCancelsItsLoad() {
+        #expect(CancelRefreshOnTabChange.cancels(from: .search, to: .library, owningTab: .search))
+        #expect(!CancelRefreshOnTabChange.cancels(from: .library, to: .search, owningTab: .search))
+        #expect(!CancelRefreshOnTabChange.cancels(from: .home, to: .library, owningTab: .search))
+        // Screens that name no tab keep cancelling on any change.
+        #expect(CancelRefreshOnTabChange.cancels(from: .library, to: .search, owningTab: nil))
+    }
+
+    /// Results are on screen and the reader is in Library. A tag chip there opens
+    /// Search with a new search, which the jump itself does not stop.
+    @Test func aTagSearchFromAnotherTabIsNotStoppedByTheJump() async throws {
+        let gate = SearchPageGate()
+        let router = AppRouter()
+        var requests = 0
+        let (host, screen) = try await searched(router: router) { page in
+            requests += 1
+            if requests > 1 { try await gate.wait() }
+            return Self.page(page, of: 1, title: "First result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        router.selection = .library
+        try await Task.sleep(for: .milliseconds(100))
+
+        router.searchAO3(.freeform, "Found Family")
+        try await becomes { requests == 2 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(screen.phase == .loading)
+        gate.open()
+        try await becomes { screen.phase == .loaded }
+        #expect(screen.results.first?.title == "First result")
+    }
+
+    /// Coming back to Search runs again the first load that leaving it stopped, unless
+    /// a tag or saved search is on its way in.
+    @Test func onlyAStoppedFirstLoadRunsAgainOnReturn() {
+        let stopped = SearchView.Phase.failed(SearchLoading.cancelledMessage)
+        #expect(SearchLoading.resumesOnReturn(stopped, from: .home, to: .search, routePending: false))
+        #expect(!SearchLoading.resumesOnReturn(stopped, from: .home, to: .search, routePending: true))
+        #expect(!SearchLoading.resumesOnReturn(stopped, from: .search, to: .home, routePending: false))
+        #expect(!SearchLoading.resumesOnReturn(.failed("No"), from: .home, to: .search, routePending: false))
+        #expect(!SearchLoading.resumesOnReturn(.loaded, from: .home, to: .search, routePending: false))
+    }
+
+    /// The reader leaves Search before its first page lands and comes back: the search
+    /// is sent again, not left as "Search failed".
+    @Test func comingBackToAStoppedSearchRunsItAgain() async throws {
+        let gate = SearchPageGate()
+        let router = AppRouter()
+        var requests = 0
+        let (host, screen) = try await searched(router: router) { page in
+            requests += 1
+            if requests > 1 { try await gate.wait() }
+            return Self.page(page, of: 1, title: "First result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        try await holdASearch(on: screen, underLibraryMatch: false)
+        try await becomes { requests == 2 }
+        router.selection = .home
+        try await becomes { screen.phase != .loading }
+        try #require(screen.phase == .failed(SearchLoading.cancelledMessage))
+
+        router.selection = .search
+        try await becomes { requests == 3 }
+        #expect(screen.phase == .loading)
+        gate.open()
+        try await becomes { screen.phase == .loaded }
+        #expect(screen.results.first?.title == "First result")
+    }
+
+    /// Clearing the query while a search loads goes back to Browse for good: the
+    /// search's answer does not put its results back.
+    @Test func clearingTheQueryDuringALoadKeepsBrowse() async throws {
+        let gate = SearchPageGate()
+        var requests = 0
+        let (host, screen) = try await searched { page in
+            requests += 1
+            if requests > 1 { try await gate.wait() }
+            return Self.page(page, of: 1, title: "First result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        try await holdASearch(on: screen, underLibraryMatch: false)
+        try await becomes { requests == 2 }
+
+        screen.clearQuery()
+        #expect(screen.phase == .idle)
+        gate.open()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(screen.phase == .idle)
+        #expect(screen.results.isEmpty)
+    }
+
+    /// The same for Clear All Filters when no query is left to search.
+    @Test func clearingAllFiltersDuringALoadKeepsBrowse() async throws {
+        let gate = SearchPageGate()
+        var requests = 0
+        let (host, screen) = try await searched { page in
+            requests += 1
+            if requests > 1 { try await gate.wait() }
+            return Self.page(page, of: 1, title: "First result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        var tagOnly = AO3SearchFilters()
+        tagOnly.additionalTags = "Qxheld tag"
+        screen.filters = tagOnly
+        try await Task.sleep(for: .milliseconds(400))
+        screen.runSearch()
+        try await becomes { requests == 2 }
+
+        screen.clearAllFilters()
+        #expect(screen.phase == .idle)
+        gate.open()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(screen.phase == .idle)
+        #expect(screen.results.isEmpty)
+    }
+
+    /// A tag tapped in the results, whose page 2 then fails. Back to the first tag
+    /// shows its own results with no error carried over from the later level.
+    @Test func goingBackALevelDropsTheLaterLevelsPageError() async throws {
+        let router = AppRouter()
+        var requests = 0
+        let (host, screen) = try await searched(router: router) { page in
+            requests += 1
+            switch requests {
+            case 1: return Self.page(page, of: 1, title: "First result")
+            case 2: return Self.page(page, of: 2, title: "Second level")
+            default: throw AO3Error.notFound
+            }
+        }
+        defer { host.close() }
+        router.searchAO3(.fandom, "Qxsecond fandom")
+        try await becomes { screen.phase == .loaded && screen.results.first?.title == "Second level" }
+        screen.loadPage(2)
+        await screen.loadTask?.value
+        try #require(screen.lastAppendError != nil)
+        try #require(screen.failedPage == 2)
+
+        screen.goBack()
+        #expect(screen.results.first?.title == "First result")
+        #expect(screen.lastAppendError == nil)
+        #expect(screen.failedPage == nil)
+        #expect(screen.requestedPage == nil)
+        #expect(screen.nextPageError == nil)
+        #expect(screen.refreshFailedTitle == nil)
+    }
+
     /// "Couldn't refresh" is up, the reader taps page 2 and leaves the tab before it
     /// lands. The notice comes back with its message.
     @Test func aTabChangeDuringAnotherPagePutsBackTheRefreshNotice() async throws {
