@@ -1,69 +1,86 @@
 import CoreData
 import Foundation
 import OSLog
-import os
 import SQLite3
 import SwiftData
 import SwiftUI
 
 /// What `MyApp` does with the on-disk library. `.newerVersion` is a store a newer
-/// Kudos wrote. `.notOpened` says nothing about who wrote it: the check or the open
-/// failed. Why, and whether trying again can work, is `LibraryStoreOpener.notOpenedReason`:
-/// a short disk, a saved search this version cannot move, or a failure another try
-/// might clear. An older store opens, and SwiftData may lightweight-migrate it.
+/// Kudos wrote. `.outOfSpace` is a check that could not copy because the disk is
+/// short. `.cannotMoveSavedSearch` is a saved search from before `filters` had a
+/// title: this version cannot fill that mandatory column, and trying again runs
+/// the same migration. T-691 moves the row. `.notOpened` is any other failed check
+/// or open. An older store opens, and SwiftData may lightweight-migrate it.
 /// A store that was not checked is never handed to the migrator.
 nonisolated enum LibraryStoreOpenOutcome: Sendable {
     case opened(ModelContainer)
     case newerVersion
+    case outOfSpace
+    case cannotMoveSavedSearch
     case notOpened
 
-    /// The open library, if there is one.
+    /// Why a library stayed closed. Nil when it opened or a newer Kudos wrote it.
+    enum Failure: Equatable, Sendable {
+        case notOpened
+        case outOfSpace
+        case cannotMoveSavedSearch
+    }
+
+    var failure: Failure? {
+        switch self {
+        case .notOpened: return .notOpened
+        case .outOfSpace: return .outOfSpace
+        case .cannotMoveSavedSearch: return .cannotMoveSavedSearch
+        case .opened, .newerVersion: return nil
+        }
+    }
+
+    /// The open library, if there is one. Every closed case is nil.
     var container: ModelContainer? {
         if case .opened(let container) = self { return container }
         return nil
     }
 
-    /// `open` runs only after a failed open, so an open library is never opened twice.
-    func retried(_ open: () -> LibraryStoreOpenOutcome) -> LibraryStoreOpenOutcome {
-        if case .notOpened = self { return open() }
-        return self
-    }
-}
-
-/// Why `.notOpened` was returned. The screen says this and nothing else: free space
-/// only when the disk is short, and no Try Again when another try cannot open it.
-enum LibraryNotOpenedReason: Equatable, Sendable {
-    /// The check could not copy or write because the disk is short. Freeing space
-    /// can make Try Again work.
-    case storageFull
-    /// A saved search from before `filters` had a title. This version cannot fill
-    /// that mandatory column. T-691 moves the row; Try Again here cannot.
-    case savedSearch
-    /// The check failed, and it was not the disk and not that search. Another try
-    /// might work. The screen does not guess that storage is the cause.
-    case unavailable
-
-    var explanation: String {
+    /// What the closed screen says. Free space only when the disk is short.
+    /// Nothing here names a search: its name can be a concealed work.
+    var closedExplanation: String? {
         switch self {
-        case .storageFull:
+        case .outOfSpace:
             return """
             Nothing you saved in Kudos was changed. This device is out of space. \
             Free up some space, then try again.
             """
-        case .savedSearch:
+        case .cannotMoveSavedSearch:
             return """
             Nothing you saved in Kudos was changed. A saved search from an earlier \
             version of Kudos is keeping this library closed. This version of Kudos \
             cannot open it.
             """
-        case .unavailable:
+        case .notOpened:
             return "Nothing you saved in Kudos was changed. Try again."
+        case .opened, .newerVersion:
+            return nil
         }
     }
 
-    /// A saved search this version cannot move stays closed. The button would
-    /// promise a try that cannot succeed.
-    var offersRetry: Bool { self != .savedSearch }
+    /// A saved search this version cannot move stays closed. Try Again would
+    /// promise a try that cannot succeed. A newer library is not this screen.
+    var offersRetry: Bool {
+        switch self {
+        case .notOpened, .outOfSpace: return true
+        case .opened, .newerVersion, .cannotMoveSavedSearch: return false
+        }
+    }
+
+    /// `open` runs only after a failed open that another try might clear, so an
+    /// open library is never opened twice and a search this version cannot move
+    /// is never tried again.
+    func retried(_ open: () -> LibraryStoreOpenOutcome) -> LibraryStoreOpenOutcome {
+        switch self {
+        case .notOpened, .outOfSpace: return open()
+        case .opened, .newerVersion, .cannotMoveSavedSearch: return self
+        }
+    }
 }
 
 /// The one store open. `MyApp`, the SwiftUI preview, and tests all call `open`
@@ -81,28 +98,9 @@ nonisolated enum LibraryStoreOpener {
 
     static let schema = Schema(modelTypes)
 
-    /// Set before `open` returns `.notOpened`, read by `root` on the main thread
-    /// after that return. The lock is the only shared mutable state in the check.
-    private static let notOpenedReasonLock = OSAllocatedUnfairLock(
-        initialState: LibraryNotOpenedReason.unavailable
-    )
-
-    /// Whether the last `open` ran on the main thread. `MyApp.loadLaunchStore`
-    /// is what launch calls, and it must be false there.
-    private static let openThreadLock = OSAllocatedUnfairLock(initialState: true)
-
-    static var openRanOnMainThread: Bool {
-        openThreadLock.withLock { $0 }
-    }
-
-    static var notOpenedReason: LibraryNotOpenedReason {
-        get { notOpenedReasonLock.withLock { $0 } }
-        set { notOpenedReasonLock.withLock { $0 = newValue } }
-    }
-
-    private struct CouldNotOpen: Error {
-        var reason: LibraryNotOpenedReason
-    }
+    /// A saved search this version cannot move. Thrown only so `open` can tell it
+    /// from a short disk and from every other failure.
+    private struct SavedSearchCannotMove: Error {}
 
     /// `storeURL == nil` is the app's default library file. `inMemory` is the
     /// preview and any caller that must not touch a file. A newer store returns
@@ -115,7 +113,6 @@ nonisolated enum LibraryStoreOpener {
         inMemory: Bool = false,
         copyStore: ((URL, URL) throws -> Void)? = nil
     ) -> LibraryStoreOpenOutcome {
-        openThreadLock.withLock { $0 = Thread.isMainThread }
         let configuration = configuration(storeURL: storeURL, inMemory: inMemory)
         do {
             if try refusesExistingStore(configuration, copyStore: copyStore ?? copyStoreFiles) {
@@ -124,16 +121,9 @@ nonisolated enum LibraryStoreOpener {
             let container = try ModelContainer(for: schema, configurations: [configuration])
             return .opened(container)
         } catch {
-            let reason: LibraryNotOpenedReason
-            if let couldNot = error as? CouldNotOpen {
-                reason = couldNot.reason
-            } else if isOutOfSpace(error) {
-                reason = .storageFull
-            } else {
-                reason = .unavailable
-            }
-            notOpenedReason = reason
             Log.library.error("Library store could not be checked or opened.")
+            if error is SavedSearchCannotMove { return .cannotMoveSavedSearch }
+            if isOutOfSpace(error) { return .outOfSpace }
             return .notOpened
         }
     }
@@ -162,8 +152,11 @@ nonisolated enum LibraryStoreOpener {
                 .modelContainer(container)
         case .newerVersion:
             LibraryNewerVersionScreen()
-        case .notOpened:
-            LibraryNotOpenedScreen(reason: notOpenedReason, retry: retry)
+        case .notOpened, .outOfSpace, .cannotMoveSavedSearch:
+            LibraryNotOpenedScreen(
+                explanation: outcome.closedExplanation ?? "",
+                retry: outcome.offersRetry ? retry : nil
+            )
         }
     }
 
@@ -255,8 +248,8 @@ nonisolated enum LibraryStoreOpener {
             keeps = try copyKeepsRows(copyURL, in: directory)
         } catch {
             // Out of space first: freeing it can let the next try reach the search.
-            if isOutOfSpace(error) { throw CouldNotOpen(reason: .storageFull) }
-            if savedSearchFromBeforeTitle(at: copyURL) { throw CouldNotOpen(reason: .savedSearch) }
+            if isOutOfSpace(error) { throw error }
+            if savedSearchFromBeforeTitle(at: copyURL) { throw SavedSearchCannotMove() }
             throw error
         }
         return !keeps
@@ -728,15 +721,11 @@ struct LibraryNotOpenedScreen: View {
     static let title = "Kudos couldn’t open your library"
     static let retryTitle = "Try Again"
 
-    var reason: LibraryNotOpenedReason
-    var retry: () -> Void
+    var explanation: String
+    var retry: (() -> Void)?
 
     var body: some View {
-        LibraryClosedScreen(
-            title: Self.title,
-            explanation: reason.explanation,
-            retry: reason.offersRetry ? retry : nil
-        )
+        LibraryClosedScreen(title: Self.title, explanation: explanation, retry: retry)
     }
 }
 

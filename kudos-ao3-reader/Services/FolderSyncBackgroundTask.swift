@@ -1,6 +1,7 @@
 #if os(iOS)
 import BackgroundTasks
 import OSLog
+import os
 import SwiftData
 
 /// Best-effort background refresh for the Library Sync Folder feature. iOS decides
@@ -20,10 +21,10 @@ enum FolderSyncBackgroundTask {
 
     /// Registers the task handler. Must run during `MyApp.init()`, before the scene
     /// attaches — registering later is a documented no-op/crash risk with
-    /// BGTaskScheduler. That is also before a library that failed to open can be
-    /// tried again, so `library` is asked when a task runs, not here. On the main
-    /// queue, because `library` reads main-actor state.
-    static func register(library: @escaping @MainActor () -> ModelContainer?) {
+    /// BGTaskScheduler. `library` waits for the open `init` already started, so a
+    /// launch with no window still syncs. On the main queue: the open itself is
+    /// off the main thread.
+    static func register(library: @escaping @MainActor () async -> ModelContainer?) {
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: identifier,
             using: .main
@@ -36,10 +37,16 @@ enum FolderSyncBackgroundTask {
         }
     }
 
-    /// The context one run syncs in, or nil when no library is open. Nothing is
-    /// scheduled then: opening the library schedules the next refresh.
-    static func begin(library: () -> ModelContainer?, scheduleNext: () -> Void) -> ModelContext? {
-        guard let container = library() else { return nil }
+    /// The context one run syncs in, or nil when the library stayed closed.
+    /// Nothing is scheduled then. When the library is there, the next refresh is
+    /// scheduled before the caller syncs. A cancel while `library` is still
+    /// waiting schedules nothing.
+    static func begin(
+        library: () async -> ModelContainer?,
+        scheduleNext: () -> Void
+    ) async -> ModelContext? {
+        guard let container = await library() else { return nil }
+        if Task.isCancelled { return nil }
         // Re-arm first, per Apple's documented pattern — a BGAppRefreshTask is
         // one-shot per submission, so the next opportunity must be requested now,
         // not only after this run finishes.
@@ -69,25 +76,62 @@ enum FolderSyncBackgroundTask {
         }
     }
 
-    private static func handle(_ task: BGAppRefreshTask, library: () -> ModelContainer?) {
-        guard let context = begin(library: library, scheduleNext: { scheduleNext() }) else {
-            task.setTaskCompleted(success: false)
-            return
+    private static func handle(
+        _ task: BGAppRefreshTask,
+        library: @escaping @MainActor () async -> ModelContainer?
+    ) {
+        let expire = handleRefresh(
+            library: library,
+            scheduleNext: { scheduleNext() },
+            sync: { context in
+                guard shouldSchedule(snapshot: FolderSyncService.snapshot()) else { return }
+                // A rejected sync here (e.g. the gate is held by a foreground sync that
+                // started moments ago) is not an error — it completes quietly, same as
+                // any other gate-contention rejection, and the next foreground trigger
+                // or background window will catch up naturally.
+                _ = try? await FolderSyncService.syncNow(in: context)
+                // A natural piggyback point for the other local-only housekeeping pass —
+                // no reason to wait for the next launch if the app is already awake.
+                PreservedWorkService.sweepExpired(in: context)
+            },
+            complete: { success in task.setTaskCompleted(success: success) }
+        )
+        task.expirationHandler = expire
+    }
+
+    /// Runs one refresh. The returned function is the expiration handler: it
+    /// cancels the wait and completes the task. `complete` runs once, including
+    /// when expiry wins the race with the refresh finishing.
+    static func handleRefresh(
+        library: @escaping @MainActor () async -> ModelContainer?,
+        scheduleNext: @escaping () -> Void,
+        sync: @escaping @MainActor (ModelContext) async -> Void,
+        complete: @escaping @Sendable (Bool) -> Void
+    ) -> @Sendable () -> Void {
+        let once = OSAllocatedUnfairLock(initialState: false)
+        let finish: @Sendable (Bool) -> Void = { success in
+            let first = once.withLock { done -> Bool in
+                if done { return false }
+                done = true
+                return true
+            }
+            if first { complete(success) }
         }
-        let work = Task {
-            defer { task.setTaskCompleted(success: true) }
-            guard shouldSchedule(snapshot: FolderSyncService.snapshot()) else { return }
-            // A rejected sync here (e.g. the gate is held by a foreground sync that
-            // started moments ago) is not an error — it completes quietly, same as
-            // any other gate-contention rejection, and the next foreground trigger
-            // or background window will catch up naturally.
-            _ = try? await FolderSyncService.syncNow(in: context)
-            // A natural piggyback point for the other local-only housekeeping pass —
-            // no reason to wait for the next launch if the app is already awake.
-            PreservedWorkService.sweepExpired(in: context)
+        let work = Task { @MainActor in
+            guard let context = await begin(library: library, scheduleNext: scheduleNext) else {
+                finish(false)
+                return
+            }
+            if Task.isCancelled {
+                finish(false)
+                return
+            }
+            await sync(context)
+            finish(true)
         }
-        task.expirationHandler = {
+        return {
             work.cancel()
+            finish(false)
         }
     }
 }

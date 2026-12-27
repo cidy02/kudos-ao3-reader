@@ -36,7 +36,7 @@ struct LibraryStoreOpenerTests {
         switch outcome {
         case .notOpened:
             break
-        case .opened, .newerVersion:
+        case .opened, .newerVersion, .outOfSpace, .cannotMoveSavedSearch:
             Issue.record("opened a directory, or called it newer")
         }
     }
@@ -53,7 +53,7 @@ struct LibraryStoreOpenerTests {
         switch outcome {
         case .newerVersion:
             break
-        case .opened, .notOpened:
+        case .opened, .notOpened, .outOfSpace, .cannotMoveSavedSearch:
             Issue.record("opened a store written with a newer schema")
         }
     }
@@ -98,7 +98,7 @@ struct LibraryStoreOpenerTests {
         switch outcome {
         case .newerVersion:
             break
-        case .opened, .notOpened:
+        case .opened, .notOpened, .outOfSpace, .cannotMoveSavedSearch:
             Issue.record("opened a store that has a column this schema lacks")
         }
     }

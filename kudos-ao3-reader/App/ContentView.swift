@@ -79,6 +79,16 @@ struct ContentView: View {
         _auth = State(initialValue: auth ?? AO3AuthService())
     }
 
+    /// A file or link opened while the library was still opening, or once it is.
+    /// Both paths land here, so one does not lose what the other keeps.
+    private func openIncomingURL(_ url: URL) {
+        if AO3Link(url).kind != .notAO3 {
+            router.openAO3Link(url)
+        } else {
+            Task { await externalImport.handle(url) }
+        }
+    }
+
     var body: some View {
         @Bindable var router = router
         rootSheets(on: contentWithImportFeedback, isHost: !readerCoverIsUp)
@@ -188,6 +198,9 @@ struct ContentView: View {
             // don't re-render the whole TabView (which was hitching Liquid Glass).
             .background { FolderSyncObserver() }
             .task {
+                for url in LaunchIncomingURL.drain() {
+                    openIncomingURL(url)
+                }
                 if !didRestoreStoredTab {
                     didRestoreStoredTab = true
                     router.restoreSelection(from: storedTab)
@@ -222,13 +235,7 @@ struct ContentView: View {
             // "Open in Kudos" from Files, Safari, Reddit, AirDrop — the way a
             // community-redistributed copy actually reaches the app. Converts
             // non-EPUB formats on the way in; see ExternalFileImport.
-            .onOpenURL { url in
-                if AO3Link(url).kind != .notAO3 {
-                    router.openAO3Link(url)
-                } else {
-                    Task { await externalImport.handle(url) }
-                }
-            }
+            .onOpenURL { openIncomingURL($0) }
             .sheet(isPresented: Binding(
                 get: { !readerCoverIsUp && externalImport.pendingImport != nil },
                 set: { _ in }
