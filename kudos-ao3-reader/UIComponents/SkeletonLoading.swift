@@ -445,7 +445,11 @@ struct CategoryCardSkeleton: View {
         // outer padding, not that padding plus a second one of its own.
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                SkeletonTextLine(height: 17, width: 120)
+                // The name line is the waiting slot. Only the first card keeps
+                // the line; the list clears it on the rest.
+                SkeletonWaitingSlot {
+                    SkeletonTextLine(height: 17, width: 120)
+                }
                 SkeletonTextLine(height: 12, width: 80)
             }
             if chipCount > 0 {
@@ -727,6 +731,9 @@ struct CategoryCardSkeletonList: View {
             MasonryLayout(columns: columns, spacing: 10, rowSpacing: 10) {
                 ForEach(0 ..< count, id: \.self) { index in
                     CategoryCardSkeleton(chipCount: Self.chipCountPattern[index % Self.chipCountPattern.count])
+                        .transformEnvironment(\.skeletonWaitingLine) { line in
+                            if index > 0 { line = nil }
+                        }
                 }
             }
             .padding(.horizontal, 16)
@@ -735,8 +742,13 @@ struct CategoryCardSkeletonList: View {
         #else
         List {
             Section {
-                ForEach(0 ..< count, id: \.self) { _ in CategoryCardSkeleton() }
-                    .cardRow()
+                ForEach(0 ..< count, id: \.self) { index in
+                    CategoryCardSkeleton()
+                        .transformEnvironment(\.skeletonWaitingLine) { line in
+                            if index > 0 { line = nil }
+                        }
+                }
+                .cardRow()
             }
         }
         .cardList()
