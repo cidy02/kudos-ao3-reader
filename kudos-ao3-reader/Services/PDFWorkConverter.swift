@@ -662,27 +662,9 @@ nonisolated extension PDFWorkConverter {
             current = ""
         }
 
-        // A held lead that a break, a heading or the page end comes before goes back onto the paragraph
-        // before its break: standing alone, `PDFParagraphRepair` would make it a break and lose it. With
-        // no paragraph before the break (the break opens the page, or follows another break or a
-        // heading), it stays held for the next prose line. Only at a heading (if it has no letters) or the
-        // end of such a page does it stand alone, and the repair pass makes it one break. Carried past a
-        // heading that ends the page, it goes back before the heading, so the next chapter opens on no break.
+        // See `placeHeldLead`.
         func releaseLead(atPageEnd: Bool = false) {
-            guard !pendingLead.isEmpty else { return }
-            let before = result.count - 4
-            if before >= 0, PDFParagraphRepair.isSeparator(result[before + 2]),
-               !PDFParagraphRepair.isSeparator(result[before]),
-               !PlainTextWorkConverter.isChapterHeading(result[before]) {
-                result[before] += " " + pendingLead
-            } else if atPageEnd {
-                let afterHeading = result.count >= 2
-                    && PlainTextWorkConverter.isChapterHeading(result[result.count - 2])
-                result.insert(contentsOf: [pendingLead, ""], at: afterHeading ? result.count - 2 : result.count)
-            } else {
-                return
-            }
-            pendingLead = ""
+            if placeHeldLead(pendingLead, in: &result, atPageEnd: atPageEnd) { pendingLead = "" }
         }
 
         for line in trimmed {
@@ -730,26 +712,16 @@ nonisolated extension PDFWorkConverter {
             // immediately by prose merges into one block and the chapter split later
             // mistakes the whole first sentence for the chapter's title.
             // A held lead stays with the chapter before it, like at the page end. With no paragraph
-            // there, one with letters ("Oooo") would stand alone as a break and lose the word, so it
-            // waits for the prose after the heading; only a letterless one stands alone.
+            // there, its words ("Oooo") would stand alone as a break and be lost, so they wait for the
+            // prose after the heading; its letterless marks ("•") stand alone before the heading.
             let isHeading = PlainTextWorkConverter.isChapterHeading(line)
             if isHeading {
                 flush()
                 releaseLead(atPageEnd: !pendingLead.contains(where: { $0.isLetter }))
+                standMarksAlone(of: &pendingLead, in: &result)
             }
-
-            // A trailing hyphen means a word was split across lines: rejoin it with
-            // neither the hyphen nor a space.
-            if current.hasSuffix("-") {
-                current = String(current.dropLast()) + line
-            } else if current.isEmpty, !pendingLead.isEmpty, !releasedLead, !isHeading {
-                current = pendingLead + " " + line
-                pendingLead = ""
-            } else if current.isEmpty {
-                current = line
-            } else {
-                current += " " + line
-            }
+            // A held lead is never put in front of a line `isSeparator` accepts.
+            current = joining(line, onto: current, lead: &pendingLead, leadAllowed: !releasedLead && !isHeading)
             if isHeading || line.count < raggedWidth {
                 // "x x x", "Line Break" or `xXx` standing alone is a break, not prose to glue onto.
                 let endedOnABreak = PDFParagraphRepair.isSeparator(current)
@@ -761,6 +733,60 @@ nonisolated extension PDFWorkConverter {
         flush()
         releaseLead(atPageEnd: true)
         return result
+    }
+
+    /// Places a held lead that a break, a heading or the page end comes before, and says whether it did.
+    /// It goes back onto the last paragraph before the run of breaks that ends `result`: standing alone,
+    /// `PDFParagraphRepair` would make it a break and lose it. With no paragraph before that run (it opens
+    /// the page or follows a heading), it stays held for the next prose line. Only at a heading (if it has
+    /// no letters) or the end of such a page does it stand alone, and the repair pass makes it one break.
+    /// Carried past a heading that ends the page, it goes back before the heading, so the next chapter
+    /// opens on no break. `result` holds each block followed by an empty string.
+    private static func placeHeldLead(_ lead: String, in result: inout [String], atPageEnd: Bool) -> Bool {
+        guard !lead.isEmpty else { return false }
+        var index = result.count - 2
+        while index >= 0 && PDFParagraphRepair.isSeparator(result[index]) {
+            index -= 2
+        }
+        if index >= 0, index < result.count - 2, !PlainTextWorkConverter.isChapterHeading(result[index]) {
+            result[index] += " " + lead
+        } else if atPageEnd {
+            // `isChapterHeading` accepts "* * *" too; a break is no heading here.
+            let last = result.count - 2
+            let afterHeading = last >= 0
+                && PlainTextWorkConverter.isChapterHeading(result[last])
+                && !PDFParagraphRepair.isSeparator(result[last])
+            result.insert(contentsOf: [lead, ""], at: afterHeading ? last : result.count)
+        } else {
+            return false
+        }
+        return true
+    }
+
+    /// At a heading with no paragraph before it on the page: a held lead's letterless marks ("•") stand
+    /// alone before the heading, where the repair pass makes them one break, so a chapter-1 mark does
+    /// not start chapter 2's text. Its words ("Oooo") stay held for the prose after the heading:
+    /// standing alone they would become a break too, and the word would be lost.
+    private static func standMarksAlone(of lead: inout String, in result: inout [String]) {
+        let parts = lead.split(separator: " ")
+        let marks = parts.filter { part in !part.contains(where: { $0.isLetter }) }
+        guard !marks.isEmpty else { return }
+        result += [marks.joined(separator: " "), ""]
+        lead = parts.filter { part in part.contains(where: { $0.isLetter }) }.joined(separator: " ")
+    }
+
+    /// `current` with the next OCR'd line joined on. A held lead goes in front of the first line of a
+    /// paragraph when `leadAllowed`, and is then cleared.
+    private static func joining(_ line: String, onto current: String, lead: inout String, leadAllowed: Bool) -> String {
+        // A trailing hyphen means a word was split across lines: rejoin it with
+        // neither the hyphen nor a space.
+        if current.hasSuffix("-") { return String(current.dropLast()) + line }
+        guard !lead.isEmpty, leadAllowed else { return current.isEmpty ? line : current + " " + line }
+        // `current` holds a line here only when it is the line the lead was kept off, and it did not end
+        // its block, so it is no break: the lead goes in front of the line that joins it.
+        let joined = current.isEmpty ? lead + " " + line : current + " " + lead + " " + line
+        lead = ""
+        return joined
     }
 
     /// Whether one OCR'd line can only be a scene break: symbols only, no letter or digit, and

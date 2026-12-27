@@ -743,12 +743,44 @@ struct PDFWorkConverterTests {
         #expect(PDFParagraphRepair.repair([page]) == [["* * *", "* * *", "Chapter 2"]])
     }
 
-    @Test(arguments: ["Oooo", "xxx", "OOO", "Oooo—", "• Oooo"])
+    @Test(arguments: ["Oooo", "xxx", "OOO", "Oooo—"])
     func aWordAfterABreakThatOpensThePageLeadsTheProseAfterAHeading(_ word: String) {
         // Standing alone before the heading, the word became a second break and was lost.
-        let lines = word.split(separator: " ").map(String.init)
-        let page = PDFWorkConverter.ocrParagraphs(["* * *"] + lines + ["Chapter 2", sceneStart])
+        let page = PDFWorkConverter.ocrParagraphs(["* * *", word, "Chapter 2", sceneStart])
         #expect(PDFParagraphRepair.repair([page]) == [["* * *", "Chapter 2", word + " " + sceneStart]])
+    }
+
+    @Test func onlyTheWordOfAHeldLeadCrossesAHeadingWithNoParagraphBeforeIt() {
+        // "• Oooo" crossed whole, so a chapter-1 mark started chapter 2's text. The mark stands alone like a
+        // lone "•"; the word still leads the prose, since standing alone it would be lost.
+        let page = PDFWorkConverter.ocrParagraphs(["* * *", "•", "Oooo", "Chapter 2", sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [["* * *", "* * *", "Chapter 2", "Oooo " + sceneStart]])
+    }
+
+    @Test(arguments: ["•", "Oooo"])
+    func aMarkAfterTwoBreaksGoesBackOntoTheParagraphBeforeThem(_ line: String) {
+        // Looking only one block back, it found the first break: "Oooo" crossed the heading into chapter 2 and
+        // "•" stood alone as a third break.
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "~~~", "~~~", line, "Chapter 2", sceneStart])
+        #expect(PDFParagraphRepair.repair([page]) == [
+            [sceneEnd + " " + line, "* * *", "* * *", "Chapter 2", sceneStart]
+        ])
+    }
+
+    @Test(arguments: ["•", "Oooo"])
+    func aMarkAfterTwoBreaksAtThePageEndGoesBackOntoTheParagraphBeforeThem(_ line: String) {
+        let page = PDFWorkConverter.ocrParagraphs([sceneEnd, "~~~", "~~~", line])
+        #expect(PDFParagraphRepair.repair([page]) == [[sceneEnd + " " + line, "* * *", "* * *"]])
+    }
+
+    @Test func aMarkKeptOffALineThatJoinsTheProseStillLeadsIt() throws {
+        // On a page this short "x x x" fills the measure, so it does not end its block and the prose joins it.
+        // The held "Oooo" was kept off it and came back at the next break, after the prose it should lead.
+        let page = PDFWorkConverter.ocrParagraphs(["~~~", "Oooo", "x x x", sceneEnd, "~~~"])
+        let blocks = try #require(PDFParagraphRepair.repair([page]).first)
+        try #require(blocks.count == 3)
+        #expect(blocks[0] == "* * *" && blocks[2] == "* * *")
+        #expect(blocks[1].contains("Oooo") && blocks[1].hasSuffix(sceneEnd))
     }
 
     @Test(arguments: ["•", "*", "§"])
