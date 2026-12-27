@@ -129,7 +129,10 @@ struct WorkAvailabilityOneFetchTests {
         #expect(work.summary == "Invented summary")
         #expect(work.datePublished == "2020-01-01")
         #expect(work.dateUpdated == "2021-01-01")
-        #expect([work.kudos, work.comments, work.bookmarks, work.hits] == [10, 11, 12, 13])
+        #expect(work.kudos == 10)
+        #expect(work.comments == 11)
+        #expect(work.bookmarks == 12)
+        #expect(work.hits == 13)
         #expect(work.workCharacters == ["Character A"])
     }
 }
