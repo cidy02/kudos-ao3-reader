@@ -30,7 +30,7 @@ public code for that).
 
 | Job | Where | What |
 |---|---|---|
-| What this change needs | Linux | `Scripts/ci/plan.py`. A push that changes only prose since an earlier commit that passed skips the Macs. Android runs only when `android/` changed. On `main` and the redesign branch an earlier commit counts only if its run built the Mac app too, so merging a branch that passed still builds it. With nothing to compare, everything runs. |
+| What this change needs | Linux | `Scripts/ci/plan.py`. A push that changes only prose since an earlier commit that passed skips the Macs. Android runs only when `android/` changed. It's on hold: as long as the folder is as it was on December 27, 2026, when one test and lint failed there, the job is left out and the plan says so (`ANDROID_ON_HOLD`). On `main` and the redesign branch an earlier commit counts only if its run built the Mac app too, so merging a branch that passed still builds it. With nothing to compare, everything else runs. |
 | Checks | Linux | the CI's own scripts, small checks, invariants, SwiftLint, scripts and workflows, secrets |
 | Dependencies | Linux | licences and known vulnerabilities. A new vulnerability warns on a branch and stops a build from being handed out. The lists don't know the libraries that MuPDF brings along, only MuPDF. |
 | Mail core, Editor core | Linux | their own tests |

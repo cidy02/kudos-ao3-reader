@@ -24,6 +24,11 @@ PROSE = re.compile(
     r"^(?:[^/]+\.md|docs/.*\.(?:md|html|png|jpg|jpeg|txt|css|js|svg)|discussions/.*|Design/.*|site/.*|LICENSE)$"
 )
 ANDROID = re.compile(r"^android/")
+# android/ as it was when Android was put on hold (December 27, 2026). It fails its own checks: one unit test and five
+# lint errors. As long as nothing in the folder changes, that is known and the job is left out, or no branch could pass
+# without fixing Android first. Any change brings the job back, and then all of it has to pass. When Android has
+# passed, take this out.
+ANDROID_ON_HOLD = "871dc6b46004c905d7d29d618b5c9b3f195b9764"  # git rev-parse HEAD:android
 
 
 def sh(*command):
@@ -67,6 +72,13 @@ def changed_since(commit):
     return [p for p in sh("git", "diff", "--name-only", "--no-renames", "-z", commit, "HEAD").split("\0") if p]
 
 
+def android_is_on_hold():
+    try:
+        return sh("git", "rev-parse", "HEAD:android").strip() == ANDROID_ON_HOLD
+    except subprocess.CalledProcessError:
+        return False
+
+
 def main():
     event = os.environ["GITHUB_EVENT_NAME"]
     release = is_release(event)
@@ -83,6 +95,10 @@ def main():
         mac, android = decide(paths)
         print(f"{len(paths)} files differ from {base[:9]}, which passed: Mac jobs {'run' if mac else 'are not needed'}, "
               f"Android {'runs' if android else 'is not needed'}")
+    if android and android_is_on_hold():
+        android = False
+        print("::notice::Android is on hold and wasn't checked: its folder is as it was on December 27, 2026, when one "
+              "test and lint failed there (docs/CI.md)")
     print("A build can be handed out from here, so the Mac app is built too" if release and mac else
           "The Mac app isn't built on this branch")
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:

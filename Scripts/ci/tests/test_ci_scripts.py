@@ -271,10 +271,10 @@ class Planning(Folder):
     def plan(self, green, event="push", ref="refs/heads/claude/work", base=""):
         """Runs the whole script in a repository of its own, with these commits as the ones that passed."""
         def answer(*command):
-            if green is None:
-                raise subprocess.CalledProcessError(1, command)
             if command[0] != "gh":
                 return subprocess.run(command, check=True, capture_output=True, text=True, cwd=self.folder).stdout
+            if green is None:
+                raise subprocess.CalledProcessError(1, command)
             if "/workflows/" in command[2]:
                 return json.dumps({"workflow_runs": [{"id": i, "head_sha": sha} for i, (sha, _) in enumerate(green)]})
             jobs = green[int(command[2].split("/runs/")[1].split("/")[0])][1]
@@ -305,6 +305,19 @@ class Planning(Folder):
         everything = {"mac": "true", "android": "true", "release": "false"}
         self.assertEqual(self.plan([]), everything)
         self.assertEqual(self.plan(None), everything)  # GitHub didn't answer
+
+    def test_android_is_left_out_only_while_it_is_on_hold_and_unchanged(self):
+        self.commit("App.swift", "android/A.kt")
+        with mock.patch.object(plan, "ANDROID_ON_HOLD", self.git("rev-parse", "HEAD:android")):
+            for green in ([], None):
+                self.assertEqual(self.plan(green), {"mac": "true", "android": "false", "release": "false"})
+            passed = self.commit("App2.swift")
+            self.commit("android/B.kt")
+            for green in ([], None, [(passed, self.PASSED)]):
+                self.assertEqual(self.plan(green)["android"], "true")
+            self.git("rm", "-rqf", "android")
+            self.git("commit", "-qm", "no Android")
+            self.assertEqual(self.plan([])["android"], "true")
 
     def test_a_merge_of_a_branch_that_passed_builds_what_that_branch_did_not(self):
         released = self.commit("App.swift")
