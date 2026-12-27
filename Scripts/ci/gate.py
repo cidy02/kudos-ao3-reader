@@ -32,7 +32,7 @@ def judge(needs):
     for name, needed in wanted.items():
         result = (needs.get(name) or {}).get("result", "missing")
         rows.append((name, result if needed or result != "skipped" else "not needed"))
-        if result == "success" or result == "skipped":
+        if result == "success" or (result == "skipped" and not needed):
             continue
         problems.append(f"{name}: {result}")
     for name in sorted(set(needs) - set(wanted)):

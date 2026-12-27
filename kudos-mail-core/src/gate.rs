@@ -71,7 +71,7 @@ pub fn check(message: &Message<'_>, attestor: &Attestor) -> Verdict {
     match topmost_attestation(message, expected) {
         Some(true) => Verdict::Trusted,
         // The provider looked and said no. That is worse than not knowing.
-        Some(false) => Verdict::SenderOnly,
+        Some(false) => Verdict::Rejected,
         None => Verdict::SenderOnly,
     }
 }
