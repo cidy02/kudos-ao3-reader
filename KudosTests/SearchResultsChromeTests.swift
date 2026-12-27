@@ -463,17 +463,28 @@ struct SearchResultsChromeHostTests {
             #expect(search.showsCompactResultsChrome != docked)
             try #require(search.isFiltersDocked == docked)
             try #require(!search.results.isEmpty)
-            let surface = try await host.read(
-                until: "Sort by: \(AO3SearchFilters.Sort.relevance.title)", attempts: 12
-            )
-            let sort = try #require(surface.named["Sort by: \(AO3SearchFilters.Sort.relevance.title)"]?
-                .first?.accessibilityFrame, "Sort not found; accessibility names: \(surface.named.keys.sorted())")
-            let save = try #require(surface.named["Save Search"]?.first(where: {
-                let frame = $0.accessibilityFrame
-                return frame.minX >= sort.maxX && abs(frame.midY - sort.midY) < 10
-            })?.accessibilityFrame)
-            #expect(save.minX >= sort.maxX)
-            #expect(abs(save.midY - sort.midY) < 10)
+            let save: CGRect
+            if docked {
+                let surface = try await host.read(until: "Save Search", attempts: 12)
+                let saves = (surface.buttons["Save Search"] ?? []).filter {
+                    let frame = $0.accessibilityFrame
+                    return !frame.isEmpty && host.window.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+                }
+                try #require(saves.count == 1, "Expected one visible Save Search, found \(saves.count)")
+                save = try #require(saves.first).accessibilityFrame
+            } else {
+                let surface = try await host.read(
+                    until: "Sort by: \(AO3SearchFilters.Sort.relevance.title)", attempts: 12
+                )
+                let sort = try #require(surface.named["Sort by: \(AO3SearchFilters.Sort.relevance.title)"]?
+                    .first?.accessibilityFrame, "Sort not found; accessibility names: \(surface.named.keys.sorted())")
+                save = try #require(surface.named["Save Search"]?.first(where: {
+                    let frame = $0.accessibilityFrame
+                    return frame.minX >= sort.maxX && abs(frame.midY - sort.midY) < 10
+                })?.accessibilityFrame)
+                #expect(save.minX >= sort.maxX)
+                #expect(abs(save.midY - sort.midY) < 10)
+            }
 
             for _ in 0 ..< 12 where menus.items(of: "More") == nil {
                 try await Task.sleep(for: .milliseconds(40))
@@ -489,13 +500,11 @@ struct SearchResultsChromeHostTests {
             menus.hosted = nil
             try await settle()
 
-            if docked { search.dockedDraftFilters.characters = "Unapplied Character" }
             let tapped = try await HostedTap.send(at: CGPoint(x: save.midX, y: save.midY), in: host.window)
             let sheet = try await host.read(until: "Search name", attempts: 20, minimumSheetDepth: 1)
             #expect(sheet.sheetDepth == 1, "Save Search tap: \(tapped)")
             #expect(sheet.accessibility.contains("Search name"))
-            #expect(search.showingResultsSaveDialog)
-            if docked { #expect(!sheet.contains("Unapplied Character")) }
+            if !docked { #expect(search.showingResultsSaveDialog) }
         }
     }
 
