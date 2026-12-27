@@ -175,12 +175,21 @@ restore() {
   sleep 3
 }
 
+# A Mac that just started a simulator is busy with other things for minutes. Waits for that to pass, ten at most.
+calm() {
+  local waited=0
+  while [ "$waited" -lt 600 ] && awk -v load="$(load)" -v cores="$(sysctl -n hw.ncpu)" 'BEGIN { exit !(load > cores * 2) }'; do
+    sleep 10; waited=$((waited + 10))
+  done
+  [ "$waited" -eq 0 ] || say "  waited $waited s for this Mac to calm down (load $(load))"
+}
+
 load() { sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1}'; }
 
 one_run() {
   local name="$2" round="$3" dir="$1/$2/$3" before
   mkdir -p "$dir"
-  quit_app; restore "$name"
+  quit_app; restore "$name"; calm
   before="$(load)"
   if ! launch 1500 times.json -KudosSpeed tour -KudosSpeedLabel "$name" -KudosSpeedPictures YES \
       ${KUDOS_SPEED_ONLY:+-KudosSpeedOnly "$KUDOS_SPEED_ONLY"}; then
@@ -219,7 +228,7 @@ runs() {
 record() {
   local out="$1" name="$2" pid tracer waited=0 seconds="${KUDOS_SPEED_SECONDS:-600}"
   [ ! -e "$out" ] || die "$out exists; name a new folder"
-  device; mkdir -p "$out"; quit_app; restore "$name"
+  device; mkdir -p "$out"; quit_app; restore "$name"; calm
   # The app sleeps before its first line of work until the recording is under way.
   rm -f "${DATA:?}/Documents/speed/go"
   pid="$(xcrun simctl launch "$UDID" "$BUNDLE" -KudosSpeed tour -KudosSpeedLabel "$name" -KudosSpeedMarks YES \
@@ -247,7 +256,12 @@ record() {
     sample "$pid" 200 1 -mayDie -file "$out/$name.sample.txt" > /dev/null
     python3 "$HARNESS/Scripts/speed/flame.py" fold "$out/$name.sample.txt" "$out/$name.folded.json.gz"
   fi
-  python3 "$HARNESS/Scripts/speed/flame.py" top "$out/$name.folded.json.gz"
+  python3 "$HARNESS/Scripts/speed/flame.py" top "$out/$name.folded.json.gz" > "$out/$name.top.txt"
+  if ! grep -q "main thread" "$out/$name.top.txt"; then
+    say "  the recording holds no samples that flame.py could read; its export begins:"
+    head -c 7000 "$out/$name.xml" >&2 || true
+    xcrun xctrace export --input "$out/$name.trace" --toc | head -80 >&2 || true
+  fi
 }
 
 command="${1:-}"; [ $# -gt 0 ] && shift

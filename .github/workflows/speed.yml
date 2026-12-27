@@ -123,17 +123,21 @@ jobs:
           mkdir -p "$KUDOS_SPEED_HOME" results
           for app in apps/*.tgz; do tar -xzf "$app" -C "$KUDOS_SPEED_HOME"; done
           ls "$KUDOS_SPEED_HOME/builds"
+      # The runner is thrown away afterwards; indexing would only disturb the timing.
+      - run: sudo mdutil -a -i off > /dev/null || true
       - name: Make the library
         run: Scripts/speed/speed.sh library "$KUDOS_SPEED_WORKS" "$(jq -r '.[0].name' <<< "$BUILDS")"
       - name: Runs
         run: |
           # Steps to time; empty for all of them.
           export KUDOS_SPEED_ONLY="$(cat Scripts/speed/only.txt)"
+          [ "$(cat Scripts/speed/rounds.txt)" -gt 0 ] || exit 0
           Scripts/speed/speed.sh runs results/runs "$(cat Scripts/speed/rounds.txt)" $NAMES
       - name: Recording
         if: ${{ !cancelled() }}
         run: |
-          [ "$(cat Scripts/speed/record.txt)" = yes ] || exit 0
+          [ "$(cat Scripts/speed/record.txt)" != no ] || exit 0
+          export KUDOS_SPEED_ONLY="$(grep -v '^all$' Scripts/speed/record.txt || true)"
           for name in $(jq -r '.[].name' <<< "$BUILDS"); do
             Scripts/speed/speed.sh record "results/recording-$name" "$name" || true
           done
