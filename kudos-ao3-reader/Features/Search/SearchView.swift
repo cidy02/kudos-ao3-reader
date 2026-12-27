@@ -643,9 +643,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 } else {
                     if compactAO3SectionTitle != nil {
                         Section {
-                            EmptyView()
-                        } header: {
                             compactAO3Heading
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
                         }
                     }
 
@@ -1229,7 +1230,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
 
     var compactAO3SectionTitle: String? {
-        SearchResultsChrome.ao3SectionTitle(hasLibrarySections: hasLibrarySections)
+        SearchResultsChrome.ao3SectionTitle(
+            showsCompactResults: showsCompactResultsChrome,
+            hasLibrarySections: hasLibrarySections
+        )
     }
 
     @ViewBuilder

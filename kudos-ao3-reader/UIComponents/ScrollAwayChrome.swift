@@ -40,6 +40,12 @@ struct ScrollAwayTopChrome: ViewModifier {
                     fromTop: geometry.contentOffset.y + geometry.contentInsets.top
                 )
             } action: { old, new in
+                // A suppressed bar stays up. Recording the scroll would hide it
+                // the moment suppression lifts.
+                guard !suppressed else {
+                    if own { own = false }
+                    return
+                }
                 let next = Self.hides(isHidden, from: old.offset, to: new.offset, fromTop: new.fromTop)
                 guard next != isHidden else { return }
                 withAnimationUnlessReduced(.easeInOut(duration: 0.22), reduceMotion: reduceMotion) {

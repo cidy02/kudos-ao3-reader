@@ -76,9 +76,10 @@ enum SearchResultsChrome {
         AO3ResultListPaging.title(subject: subject, query: query, hasLibrarySections: false)
     }
 
-    /// The list heading above AO3's own results when library matches sit above them.
-    static func ao3SectionTitle(hasLibrarySections: Bool) -> String? {
-        guard hasLibrarySections else { return nil }
+    /// "On AO3" above AO3's own results when library matches sit above them.
+    /// iPad, Mac and docked filters keep the in-list hero, so they do not get this too.
+    static func ao3SectionTitle(showsCompactResults: Bool, hasLibrarySections: Bool) -> String? {
+        guard showsCompactResults, hasLibrarySections else { return nil }
         return SearchCombinedResultsLogic.ao3HeaderTitle(
             hasLibrarySections: true, subject: nil, query: nil
         )
@@ -152,13 +153,11 @@ struct SearchResultsSortMenu: View {
             .background(themeManager.appTheme.glassFill(0.12))
             .foregroundStyle(Color.primary)
             .clipShape(SubjectMetrics.controlShape(dynamicTypeSize))
-            // The glass stays 32pt. The extra padding is the rest of a 44pt tap,
-            // and the menu below gives that padding back so the row does not grow.
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.vertical, -6)
+        // The glass stays 32pt. The hit shape grows to 44 without lengthening the row.
+        // A Menu has no action to hand to `layoutFreeHitTarget`.
+        .contentShape(Rectangle().inset(by: -6))
         .accessibilityLabel("Sort by: \(title)")
     }
 }
