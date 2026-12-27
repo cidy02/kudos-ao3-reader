@@ -41,6 +41,25 @@ struct SearchPaginationTests {
         #expect(SearchPaginationBar.nearbyPageWindow(around: 1, totalPages: 0).isEmpty)
     }
 
+    @Test func pageControlsStayFullWhileLoadingAndUseTheSharedDisabledOpacity() {
+        // A fetch keeps the chevrons at full strength. The spinner is the wait.
+        #expect(SearchPaginationBar.controlOpacity(isEnabled: false, isLoading: true, theme: .light) == 1)
+        #expect(SearchPaginationBar.controlOpacity(isEnabled: false, isLoading: true, theme: .sepia) == 1)
+        #expect(SearchPaginationBar.controlOpacity(isEnabled: true, isLoading: false, theme: .dark) == 1)
+
+        // A real end, or a bar a write has disabled, takes the one disabled look.
+        let light = SearchPaginationBar.controlOpacity(isEnabled: false, isLoading: false, theme: .light)
+        let sepia = SearchPaginationBar.controlOpacity(isEnabled: false, isLoading: false, theme: .sepia)
+        #expect(light == KudosButtonStyle.disabledOpacity(isEnabled: false, theme: .light))
+        #expect(sepia == KudosButtonStyle.disabledOpacity(isEnabled: false, theme: .sepia))
+        #expect(light < 1)
+        #expect(sepia > light)
+        #expect(SearchPaginationBar.controlOpacity(isEnabled: false, isLoading: false, theme: .oled)
+            == KudosButtonStyle.disabledOpacity(isEnabled: false, theme: .oled))
+        #expect(SearchPaginationBar.controlOpacity(isEnabled: false, isLoading: false, theme: nil)
+            == KudosButtonStyle.disabledOpacity(isEnabled: false, theme: nil))
+    }
+
     @Test func arrowsUseTapForAdjacentAndLongPressForEnds() {
         #expect(SearchPaginationBar.navigationPage(
             .backward, longPress: false, currentPage: 20, totalPages: 100
