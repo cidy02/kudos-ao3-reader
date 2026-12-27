@@ -49,8 +49,10 @@ struct ChallengeFocusTests {
         try await Task.sleep(for: .milliseconds(300))
         let focus = try #require(log.frames.last, "The focus was sent nowhere")
         let rows = page.named.filter { $0.key.hasPrefix(label) }.values.joined().map(\.accessibilityFrame)
+        func holds(_ outer: CGRect, _ inner: CGRect) -> Bool { outer.contains(CGPoint(x: inner.midX, y: inner.midY)) }
+        // A row's element takes in its list inset, and a card holds its button: either way round.
         #expect(
-            rows.contains { focus.contains(CGPoint(x: $0.midX, y: $0.midY)) },
+            rows.contains { holds($0, focus) || holds(focus, $0) },
             "Sent to \(focus), and \(label) is at \(Array(rows))"
         )
         #expect(host.heardTexts.isEmpty)
