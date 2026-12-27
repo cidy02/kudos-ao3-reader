@@ -528,13 +528,16 @@ final class AO3AuthorProfileModel {
 
     func retry(auth: AO3AuthService) {
         cancelSectionTasks()
+        let requested = requestedOverviewSections
         launch {
             if self.headerPhase != .loaded {
                 await self.loadHeader(auth: auth, bypassCache: true)
             }
             guard self.headerPhase == .loaded else { return }
             if self.overviewMode {
+                self.requestedOverviewSections.insert(.about)
                 await self.loadAbout(auth: auth, bypassCache: true)
+                await self.reloadOverviewSections(requested, auth: auth, bypassCache: true)
                 return
             }
             await self.loadSelectedTab(auth: auth, force: true, bypassCache: true)

@@ -388,6 +388,89 @@ struct AO3AuthorProfileOverviewTests {
         #expect(popularAttempts == 2)
     }
 
+    /// A pseud whose page fails takes the open sections with it. They do not ask again
+    /// when they come back, so the retry has to, once each.
+    @Test func aRetryAfterAFailedPseudSwitchAsksOnceForEachOpenSection() async throws {
+        let dashboard = try fixture("ao3_author_dashboard").replacingOccurrences(of: "</body>", with: """
+        <div id="user-series"><li class="series blurb"></li></div>
+        <div id="user-bookmarks"><li class="bookmark blurb"></li></div>
+        </body>
+        """)
+        let pages = [
+            "works": try fixture("ao3_author_works"),
+            "series": try fixture("ao3_author_series"),
+            "bookmarks": try fixture("ao3_author_bookmarks"),
+            "profile": try fixture("ao3_author_profile")
+        ]
+        var isOffline = false
+        var asked: [String] = []
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
+        let model = AO3AuthorProfileModel(route: route, overviewMode: true) { url, _, _ in
+            if isOffline { throw AO3Error.server(status: 503) }
+            let name = url.lastPathComponent
+            if pages[name] != nil { asked.append(name) }
+            return .init(html: pages[name] ?? dashboard, isStale: false)
+        }
+        let auth = AO3AuthService()
+        let sections: [AuthorProfileOverviewSection] = [.popular, .series, .bookmarks]
+        func appear() async {
+            for section in sections { model.ensureSectionVisible(section, auth: auth) }
+            await model.waitForActiveLoad()
+        }
+        model.activate(auth: auth)
+        await model.waitForActiveLoad()
+        await appear()
+        #expect(asked.sorted() == ["bookmarks", "profile", "series", "works"])
+
+        isOffline = true
+        let pseud = try #require(AO3AuthorRoute(username: "Avery_Archive", pseud: "Avery Writes"))
+        model.selectScope(pseud, auth: auth)
+        await model.waitForActiveLoad()
+        guard case .failed = model.headerPhase else {
+            Issue.record("Expected the pseud's page to fail, got \(model.headerPhase)")
+            return
+        }
+
+        isOffline = false
+        asked = []
+        model.retry(auth: auth)
+        await model.waitForActiveLoad()
+        await appear()
+        #expect(asked.filter { $0 != "profile" } == ["works", "series", "bookmarks"])
+        #expect(model.popularPhase == .loaded)
+        #expect(model.seriesPhase == .loaded)
+        #expect(model.bookmarksPhase == .loaded)
+    }
+
+    /// About appears as soon as the retried page lands, while the retry is reading it.
+    @Test func aRetryAfterAFailedFirstOpenAsksOnceForAbout() async throws {
+        let dashboard = try fixture("ao3_author_dashboard")
+        let about = try fixture("ao3_author_profile")
+        var isOffline = true
+        var holdsAbout = true
+        var aboutRequests = 0
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
+        let model = AO3AuthorProfileModel(route: route, overviewMode: true) { url, _, _ in
+            if isOffline { throw AO3Error.server(status: 503) }
+            guard url.path.hasSuffix("/profile") else { return .init(html: dashboard, isStale: false) }
+            aboutRequests += 1
+            while holdsAbout { try await Task.sleep(for: .milliseconds(5)) }
+            return .init(html: about, isStale: false)
+        }
+        let auth = AO3AuthService()
+        model.activate(auth: auth)
+        await model.waitForActiveLoad()
+        isOffline = false
+        model.retry(auth: auth)
+        for _ in 0..<400 where aboutRequests == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        model.ensureSectionVisible(.about, auth: auth)
+        try await Task.sleep(for: .milliseconds(50))
+        holdsAbout = false
+        await model.waitForActiveLoad()
+        #expect(aboutRequests == 1)
+        #expect(model.about != nil)
+    }
+
     @Test func overviewSeriesAndBookmarksKeepIndependentPhases() async throws {
         let dashboard = try fixture("ao3_author_dashboard").replacingOccurrences(
             of: "</body>",
