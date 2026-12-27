@@ -63,7 +63,9 @@ struct ExternalFileImportTests {
         let reader = try await host.readRevealedReaderChapter(ConcealedWorkSweepFixture.chapter)
         #expect(reader.contains(ConcealedWorkSweepFixture.chapter))
         #expect(externalImport.pendingImport == nil)
-        #expect(try await host.activate("Close reader"))
+        // The reader's own bar, with its Close button, may have hidden itself by now.
+        let book = try #require(host.window.rootViewController?.presentedViewController)
+        book.dismiss(animated: false)
         try await wait("the file after the book") { externalImport.pendingImport?.url == file }
     }
 
