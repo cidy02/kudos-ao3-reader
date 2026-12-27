@@ -1277,7 +1277,7 @@ struct ReadiumReaderView: View {
         // and text, so string equality would see two distinct marks where the
         // reader sees one page.
         // An HTML copy's bookmarks are numbered where they are now, so this one is too.
-        let numberedHere = copy == .html ? numbered(locator) : nil
+        let numberedHere = copy == .html ? numbered(locator, onPage: spineIndex(for: locator)) : nil
         if let position = (numberedHere ?? locator).locations.position,
            let existing = bookmarkAnnotations.first(where: {
                self.locator(for: $0)?.locations.position == position
@@ -2647,7 +2647,9 @@ extension ReadiumReaderView {
         for mark in marks {
             sought[mark.id] = mark
             placed[mark.id] = places[mark.id].flatMap { place in
-                Locator(persistenceString: place.locatorString).flatMap { numbered($0, spine: spine) }.map {
+                Locator(persistenceString: place.locatorString).flatMap {
+                    numbered($0, onPage: spine[ReaderSectionBuilder.hrefKey($0.href.string)])
+                }.map {
                     PlacedMark(locator: $0, showsMark: place.showsMark)
                 }
             }
@@ -2664,8 +2666,8 @@ extension ReadiumReaderView {
     /// `locator` with the page number it has in the book on screen, counted as the
     /// navigator counts the page the reader is on. A stored number is the other copy's,
     /// or from before an earlier chapter changed length. Nil when the page isn't here.
-    private func numbered(_ locator: Locator, spine: [String: Int]) -> Locator? {
-        guard let index = spine[ReaderSectionBuilder.hrefKey(locator.href.string)] else { return nil }
+    private func numbered(_ locator: Locator, onPage index: Int?) -> Locator? {
+        guard let index else { return nil }
         guard book.positionsByReadingOrder.indices.contains(index) else { return locator }
         let positions = book.positionsByReadingOrder[index]
         guard !positions.isEmpty else { return locator }
