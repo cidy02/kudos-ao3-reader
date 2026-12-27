@@ -66,38 +66,6 @@ struct AuthorProfileLoadingTests {
         #expect(AuthorProfileLoading.refreshFailure(model.headerPhase, hasContent: model.header != nil) != nil)
     }
 
-    /// "Waiting on AO3…" shows over the section whose own request is queued, so that
-    /// request has to carry that section's token, on a retry too.
-    @Test func eachOverviewSectionsRequestCarriesItsOwnWait() async throws {
-        struct Offline: Error {}
-        let dashboard = try fixture("ao3_author_dashboard")
-        let about = try fixture("ao3_author_profile")
-        var tokens: [UInt64?] = []
-        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
-        let model = AO3AuthorProfileModel(route: route, overviewMode: true) { url, _, _ in
-            if url.path.hasSuffix("/works") {
-                tokens.append(AO3PacingWaitScope.tokenID)
-                throw Offline()
-            }
-            return .init(html: url.path.hasSuffix("/profile") ? about : dashboard, isStale: false)
-        }
-        let auth = AO3AuthService()
-        let handoffs = AuthorOverviewHandoffs()
-        model.activate(auth: auth)
-        await model.waitForActiveLoad()
-
-        handoffs.request(.popular) { model.ensureSectionVisible(.popular, auth: auth) }
-        await model.waitForActiveLoad()
-        handoffs.request(.popular) { model.retrySection(.popular, auth: auth) }
-        await model.waitForActiveLoad()
-        #expect(tokens == [handoffs.popularWait.id, handoffs.popularWait.id])
-
-        var others: [UInt64?] = []
-        handoffs.request(.series) { others.append(AO3PacingWaitScope.tokenID) }
-        handoffs.request(.bookmarks) { others.append(AO3PacingWaitScope.tokenID) }
-        #expect(others == [handoffs.seriesWait.id, handoffs.bookmarksWait.id])
-    }
-
     /// A pseud switch reads the page and its sections in one task. Each section's
     /// read still has to light that section's line.
     @Test func aPseudSwitchReloadsEachSectionUnderItsOwnWait() async throws {
@@ -214,12 +182,107 @@ struct AuthorProfileLoadingTests {
         #expect(pseudTokens.first == .some(page))
     }
 
+    /// Through the real overview: a section asks once when it appears and once more on
+    /// Retry, and while AO3 holds that request the line shows in it and in no other.
+    @Test(arguments: [AuthorProfileOverviewSection.popular, .series, .bookmarks])
+    func anOverviewSectionAsksOnceAndShowsOnlyItsOwnWait(section: AuthorProfileOverviewSection) async throws {
+        struct Offline: Error {}
+        // Blurbs it cannot read: the page lists neither, so both sections ask for their own.
+        let dashboard = try fixture("ao3_author_dashboard").replacingOccurrences(of: "</body>", with: """
+        <div id="user-series"><li class="series blurb"></li></div>
+        <div id="user-bookmarks"><li class="bookmark blurb"></li></div>
+        </body>
+        """)
+        let about = try fixture("ao3_author_profile")
+        let names: [AuthorProfileOverviewSection: String] = [
+            .popular: "Most Kudos", .series: "Series", .bookmarks: "Bookmarks"
+        ]
+        let paths: [String: AuthorProfileOverviewSection] = [
+            "works": .popular, "series": .series, "bookmarks": .bookmarks
+        ]
+        var asked: [AuthorProfileOverviewSection] = []
+        var isHeld = true
+        defer { isHeld = false }
+        // Tall enough for every section, so all three are loading at once.
+        let host = try window(tab: nil, height: 1_800, loader: { url, _, _ in
+            guard let asking = paths[url.lastPathComponent] else {
+                return .init(html: url.path.hasSuffix("/profile") ? about : dashboard, isStale: false)
+            }
+            asked.append(asking)
+            // The other two are slow, but AO3 is not holding them.
+            guard asking == section else {
+                try await Task.sleep(for: .seconds(60))
+                throw Offline()
+            }
+            try await Self.paced { while isHeld { try await Task.sleep(for: .milliseconds(10)) } }
+            throw Offline()
+        })
+        defer { host.close() }
+
+        let name = try #require(names[section])
+        let loading = Set(names.map { $0.key == section ? "Loading \(name). Waiting on AO3." : "Loading \($0.value)" })
+        func expectOnlyItsOwnLine() async throws {
+            _ = try await host.read(until: "Loading \(name). Waiting on AO3.", attempts: 40)
+            // Past the line's own fade.
+            try await Task.sleep(for: .milliseconds(300))
+            let page = try await host.read(until: "Waiting on AO3…")
+            #expect(page.accessibility.filter { $0.hasPrefix("Loading ") } == loading)
+            #expect(page.paint.contains { $0.contains("Waiting on") }, "\(page.paint)")
+        }
+
+        try await expectOnlyItsOwnLine()
+        #expect(asked.count == 3)
+        #expect(Set(asked) == Set(names.keys))
+
+        isHeld = false
+        #expect(try await host.read(until: "Retry", attempts: 40).contains("Retry"))
+        // Past the skeleton's fade.
+        try await Task.sleep(for: .milliseconds(300))
+        let failed = try await host.read(until: "Retry")
+        #expect(failed.contains("Couldn't load \(name)"))
+        #expect(!failed.contains("Waiting on"))
+        isHeld = true
+        #expect(try await host.activate("Retry"))
+        try await expectOnlyItsOwnLine()
+        #expect(asked.count == 4)
+        #expect(asked.last == section)
+    }
+
+    /// The author has landed and their list has not: its own skeleton says it waits.
+    @Test(arguments: [AO3AuthorProfileTab.works, .gifts, .bookmarks])
+    func aWorkListsSkeletonShowsItsWait(tab: AO3AuthorProfileTab) async throws {
+        let dashboard = try fixture("ao3_author_dashboard")
+        var isHeld = true
+        defer { isHeld = false }
+        let host = try window(tab: tab, loader: { url, _, _ in
+            if url.lastPathComponent == tab.rawValue.lowercased() {
+                try await Self.paced { while isHeld { try await Task.sleep(for: .milliseconds(10)) } }
+            }
+            return .init(html: dashboard, isStale: false)
+        })
+        defer { host.close() }
+
+        let waiting = "Loading \(tab.rawValue). Waiting on AO3."
+        #expect(try await host.read(until: waiting, attempts: 40).contains(waiting))
+        try await Task.sleep(for: .milliseconds(300))
+        let page = try await host.read(until: "Waiting on AO3…")
+        #expect(page.paint.contains { $0.contains("Waiting on") }, "\(page.paint)")
+    }
+
+    /// What `AO3Client.pace()` does with the token its request carries.
+    private static func paced(_ hold: () async throws -> Void) async throws {
+        let token = AO3PacingWaitScope.tokenID
+        AO3PacingWaitHub.shared.beginHold(token)
+        defer { AO3PacingWaitHub.shared.endHold(token) }
+        try await hold()
+    }
+
     private func wait(until isDone: () -> Bool) async throws {
         for _ in 0..<150 where !isDone() { try await Task.sleep(for: .milliseconds(20)) }
     }
 
     private func window(
-        tab: AO3AuthorProfileTab, hears: @escaping (String) -> Void = { _ in },
+        tab: AO3AuthorProfileTab?, height: CGFloat = 800, hears: @escaping (String) -> Void = { _ in },
         loader: @escaping AO3AuthorProfileModel.PageLoader
     ) throws -> SweepWindow {
         let schema = Schema([SavedWork.self, Tag.self, WorkCollection.self, SavedSearch.self])
@@ -237,7 +300,7 @@ struct AuthorProfileLoadingTests {
                 .environment(DownloadQueue())
                 .environment(ActionToastCenter())
                 .modelContainer(container)
-        ), size: CGSize(width: 393, height: 800))
+        ), size: CGSize(width: 393, height: height))
     }
     #endif
 
