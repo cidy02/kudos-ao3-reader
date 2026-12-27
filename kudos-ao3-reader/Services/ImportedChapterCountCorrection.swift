@@ -147,7 +147,7 @@ actor ImportedChapterCountCorrection {
     }
 
     /// The works this pass may change. The first filter and the fresh read both use it.
-    nonisolated static func canCorrect(_ work: WorkFacts) -> Bool {
+    private nonisolated static func canCorrect(_ work: WorkFacts) -> Bool {
         work.hasEPUB && !work.isPendingDeletion && work.ao3WorkID == nil
             && !isAO3(work.origin) && spineShapedCount(work.chapters) != nil
     }
@@ -350,8 +350,8 @@ actor ImportedChapterCountCorrection {
             live.work.chapters = measured.corrected
             live.work.markModified(live.work.lastModifiedAt.addingTimeInterval(Self.clockStep))
             do {
-                if let saveForTesting {
-                    try saveForTesting(live.context)
+                if let save = Self.saveForTesting {
+                    try save(live.context)
                 } else {
                     try live.context.save()
                 }
