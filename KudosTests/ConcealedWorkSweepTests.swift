@@ -479,7 +479,11 @@ struct ConcealedWorkSweepTests {
         #expect(revealedAgain.values[explicit] == off)
         let returned = try await host.activate("Done")
         try #require(returned)
-        let stillPruned = try await host.read(until: "Rating, General", attempts: 8)
+        var stillPruned = try await host.read(until: "Rating, General", attempts: 8)
+        // The options page has its own "Explicit" and may still be sliding away. A chip would stay.
+        for _ in 0 ..< 20 where stillPruned.buttons[explicit] != nil {
+            stillPruned = try await host.read(until: "Rating, General", attempts: 8)
+        }
         #expect(stillPruned.accessibility.contains("Rating, General"))
         #expect(stillPruned.buttons[explicit] == nil)
     }
@@ -2501,7 +2505,8 @@ final class SweepWindow {
 
     func readRevealedReaderChapter(_ chapter: String) async throws -> SweepSurface {
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(10)
+        // A hosted Mac can take over ten seconds to start its first web view.
+        let deadline = clock.now + .seconds(40)
         // Readium opens the EPUB before WebKit renders its first page. Probe the
         // attached page while it loads and leave OCR for the full snapshot.
         while clock.now < deadline {
