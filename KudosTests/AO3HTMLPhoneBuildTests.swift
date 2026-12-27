@@ -541,6 +541,16 @@ struct AO3HTMLPhoneBuildTests {
         }
     }
 
+    /// Unrun (no Swift toolchain where it was written). A sitting in the HTML reader
+    /// starts from the HTML place's chapter, not the EPUB field the HTML reader never
+    /// writes, so Insights counts the chapters it read.
+    @Test func aSittingInTheHTMLReaderStartsAtTheHTMLPlace() {
+        let work = SavedWork(title: "The Lighthouse Almanac", author: "Riley Harbor")
+        work.lastSpineIndex = 7
+        // No HTML copy: the EPUB field.
+        #expect(ReadingLogService.spineIndex(for: work) == 7)
+    }
+
     /// Unrun (no Swift toolchain where it was written).
     @Test func aLongParagraphWithLineBreaksSplitsAtItsLineBreaks() {
         let line = String(repeating: "word ", count: 400)

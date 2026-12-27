@@ -29,6 +29,7 @@ struct HTMLReaderView: View {
     @State private var loadError: String?
     /// Download Again on a copy that couldn't be read is under way.
     @State private var redownloading = false
+    @State private var reloadToken = 0
     @State private var index = 0
     /// The part of a long section on screen. `fraction` is the place in this part.
     @State private var part = 0
@@ -90,7 +91,8 @@ struct HTMLReaderView: View {
             // Same as the EPUB reader: the tab bar would take a third of a small screen.
             .toolbar(.hidden, for: .tabBar)
             #endif
-            .task(id: work.id) { await load() }
+            // `reloadToken`: Download Again's new copy loads here, only while the reader is shown.
+            .task(id: "\(work.id)|\(reloadToken)") { await load() }
             .sheet(isPresented: $showingContents) {
                 if let sections {
                     contentsSheet(sections).workPrivacyBoundary(privacyTarget, close: { showingContents = false })
@@ -163,9 +165,12 @@ struct HTMLReaderView: View {
                 Text(loadError)
             } actions: {
                 if work.ao3WorkID != nil || WorkTags.ao3WorkID(from: work.sourceURL) != nil {
-                    Button("Download Again") { Task { await downloadAgain() } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(redownloading)
+                    if redownloading {
+                        ProgressView("Downloading")
+                    } else {
+                        Button("Download Again") { Task { await downloadAgain() } }
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
             }
         } else {
@@ -548,9 +553,10 @@ struct HTMLReaderView: View {
         } catch is CancellationError {
             return
         } catch {
-            toastCenter?.showNotice(
-                (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
-            )
+            // AO3's network errors read better through the app's own wording.
+            let message = error is AO3Error ? UserFacingError.message(for: error)
+                : (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
+            toastCenter?.showNotice(message)
             return
         }
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
@@ -559,12 +565,12 @@ struct HTMLReaderView: View {
             if work.hasEPUB, FileManager.default.fileExists(atPath: work.fileURL.path) {
                 AO3HTMLLibraryStore.setOpensHTML(false, forWorkID: work.id)
                 AO3HTMLLibraryActivity.shared.noteChange()
-                toastCenter?.showNotice("AO3 sent an EPUB this time. Close the reader and tap Read to open it.")
+                toastCenter?.showNotice("AO3 sent an EPUB this time, so Read opens that copy now.")
             }
             return
         }
         loadError = nil
-        await load()
+        reloadToken &+= 1
     }
 
     private func load() async {
