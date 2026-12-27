@@ -186,7 +186,8 @@ struct RevivedWorkBaseline: Equatable {
             return true
         }
         if let downloadedAt {
-            if work.downloadedAt != downloadedAt { return true }
+            // A first HTML copy moves the date (`restoreReadableEPUB`): the download's doing.
+            if work.downloadedAt != downloadedAt, !AO3HTMLLibraryStore.hasCopy(forWorkID: work.id) { return true }
         } else if work.downloadedAt != nil, !work.hasLocalCopy {
             // A download sets `downloadedAt` only alongside its copy (an EPUB, or HTML);
             // a date appearing without one came from a user edit or sync.

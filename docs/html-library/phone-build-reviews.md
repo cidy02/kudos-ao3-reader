@@ -1454,6 +1454,45 @@ reader opening doesn't stop Read Aloud of another book; one restricted work amon
 kept while orphaning says "Sign in" to a signed-in writer; an EPUB imported from the in-app
 browser doesn't take over from the HTML copy.
 
+## Round 43 (2026-12-27)
+
+Four fresh reviewers on 520f301; the one that read for compile errors was cut off by a usage
+limit. GitHub's Mac found the one build error (a nested function off the main actor).
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| Places that show hidden works | 1 (narrow) | 1 (base) | 4 |
+| Deletes, failed loads, new chapters | 0 | 5 | 2 |
+| Fields only the EPUB reader sets, and tests | 0 | 1 | 4 |
+
+Fixed:
+
+- Hidden works: a subscription row that names a work from an author's, a series' or a tag's
+  update never asked the library, so it could name a work the library knows as Explicit. A
+  stored rating is now raised by a stricter listing or by the work's own page, never lowered,
+  and a rating learned this session covers records it couldn't be written to.
+- New chapters are counted from the HTML copy on this device
+  (`AO3HTMLLibraryStore.CopyChapters`). `knownChapterCount` syncs and the copy doesn't, so an
+  Update on one device hid the chapter on the other, and works opened from an update mail
+  never showed one. The end of a copy that is behind says so for works in progress too.
+- A link to a chapter the copy lacks said "Update the work" with no Update to tap, and Read
+  failed every time after it. AO3's count is kept, and a second Read opens the copy.
+- The update check marked works as checked when it was offline or AO3 failed.
+- Clear Reading History could still take a work another device reads as HTML when its EPUB
+  had been freed: a first HTML copy now moves `downloadedAt`, which syncs.
+- Insights counted no words for chapters only the HTML copy has.
+- A full disk ends a run over many works. One work rated up no longer stops the rest of an
+  Add to Queue. A work switched from HTML to an unopened EPUB showed 10%.
+
+Ten breaks no test noticed now have one, except the reader's privacy cover (its view isn't
+opened by a test here), a run's anonymity, and a restored EPUB beside an HTML copy.
+
+Left for later, all P2: on a Mac the HTML reader keeps no place inside a chapter
+(`before-landing.md` 5); storage totals count only the copy that opens; Queue Storage and the
+"Still on AO3?" page count hidden works in their totals; Download Whole Series counts hidden
+parts; in Blur, AO3 History and Marked for Later show "Chapter 4 of 10" under a covered row;
+another device that syncs a sitting in new HTML chapters counts no words for it.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).

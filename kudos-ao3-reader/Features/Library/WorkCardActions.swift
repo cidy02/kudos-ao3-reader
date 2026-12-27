@@ -465,10 +465,18 @@ enum WorkReaderPreparation {
                 if !hadEPUBFile { AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID) }
                 // Download (not Read) leaves Finished as it is.
                 if forReading { work.isFinished = false }
-                // The copy holds the chapters it has: no "new chapters" for those.
-                if work.knownChapterCount > 0 { work.knownChapterCount = max(work.knownChapterCount, chapterCount) }
-                // As an EPUB import does: the first copy's date.
-                if work.downloadedAt == nil { work.downloadedAt = Date() }
+                // The copy holds the chapters it has: no "new chapters" for those. A work
+                // that came without a count (an update mail) starts with this one.
+                work.knownChapterCount = max(work.knownChapterCount, chapterCount)
+                // As an EPUB import does: the first copy's date. A first HTML copy of a work
+                // whose EPUB was freed counts as a new download: that date syncs, and it is
+                // how another device knows the work may be read here (Clear Reading History).
+                let firstHTML = LocalDataClearDialogs.firstHTMLDownloads
+                if !hadCopy, !hadEPUBFile, (work.downloadedAt ?? .distantPast) < firstHTML {
+                    work.downloadedAt = Date()
+                } else if work.downloadedAt == nil {
+                    work.downloadedAt = Date()
+                }
                 // The queue's preservation status stays as it is: it describes the
                 // EPUB, and this build adds no HTML state to the store. The copy is in
                 // place, so a failed save (a full disk) doesn't make the download fail.
@@ -664,7 +672,9 @@ enum WorkReaderPreparation {
     /// Phone test build: Update on a work read from an HTML copy. Downloads the work
     /// again from its menu over the copy (signed in, one work), which keeps the place.
     @MainActor
-    static func updateHTMLCopy(for work: SavedWork, in context: ModelContext) async throws {
+    static func updateHTMLCopy(
+        for work: SavedWork, in context: ModelContext, requests: AO3DownloadPlan.Requests = .live
+    ) async throws {
         guard AO3HTMLLibraryGate.isEnabled, work.modelContext != nil, work.hasUpdate,
               !hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) else { return }
         let previous = work.knownChapterCount
@@ -673,7 +683,9 @@ enum WorkReaderPreparation {
             (try? FileManager.default.attributesOfItem(atPath: copyURL.path))?[.modificationDate] as? Date
         }
         let before = copyDate()
-        try await restoreReadableEPUB(for: work, in: context, forReading: false, replacesHTMLCopy: true)
+        try await restoreReadableEPUB(
+            for: work, in: context, forReading: false, replacesHTMLCopy: true, requests: requests
+        )
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
         // Only an HTML copy actually written counts its chapters as seen: an EPUB that
         // came instead sits beside it, in the copy menu, and the copy that opens is

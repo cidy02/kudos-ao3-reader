@@ -362,6 +362,9 @@ enum WorkDownload {
             // A restricted work only skips; any other page that isn't the work
             // (a challenge page) stops the run.
             return plan != .notAWorkPage
+        case let install as AO3HTMLLibraryStore.InstallError:
+            // A full disk fails every work the same way, two requests each.
+            return install != .couldNotSave
         case let url as URLError:
             let stops: Set<URLError.Code> = [
                 .notConnectedToInternet, .networkConnectionLost, .timedOut,

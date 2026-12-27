@@ -111,7 +111,7 @@ struct SubscriptionLibraryFacts: Equatable {
         // marked at 30%, and a longer download replaces the book under the flag.
         let place = work.usesHTMLPlace ? work.readingProgress : work.publicationProgress
         readFraction = started ? place.map { min(max($0, 0), 1) } : 0
-        knownChapters = work.knownChapterCount
+        knownChapters = work.seenChapterCount
         rating = work.rating
         categories = work.workCategories
         warnings = work.workWarnings

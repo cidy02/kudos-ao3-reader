@@ -937,9 +937,12 @@ extension ReadingLogService {
             let counts = work?.chapterWordCounts ?? []
             if let work, canUseChapterWordCounts(counts, for: work, sessions: sorted) {
                 chapterPathSessions.formUnion(sorted.map { $0.id })
+                let newer = chaptersOnlyInHTMLCopy(of: work, after: counts, sessions: sorted)
                 chapterWordsRead(
                     sortedSessions: sorted,
-                    chapterCounts: counts,
+                    chapterCounts: counts + newer.words,
+                    epubChapterCount: counts.count,
+                    htmlSince: newer.since,
                     into: &read
                 )
             } else {
@@ -989,6 +992,24 @@ extension ReadingLogService {
         return true
     }
 
+    /// Phone test build: an HTML copy (Update, while AO3 sends no EPUBs) can hold chapters
+    /// the EPUB the counts came from doesn't. Without them, what is read there is squeezed
+    /// into chapters already read and counts for nothing. Their words are what AO3's total
+    /// has beyond the EPUB's, shared evenly.
+    private nonisolated static func chaptersOnlyInHTMLCopy(
+        of work: SavedWork, after counts: [Int], sessions: [ReadingSession]
+    ) -> (words: [Int], since: Date?) {
+        guard let since = AO3HTMLLibraryStore.copyChapters(forWorkID: work.id)?.since,
+              let latest = sessions.last(where: {
+                  $0.startedAt >= since && $0.chapterCountAtVisit > counts.count && $0.wordCount > 0
+              }) else { return ([], nil) }
+        let chapters = latest.chapterCountAtVisit - counts.count
+        let words = latest.wordCount - counts.reduce(0, +)
+        guard words > 0 else { return ([], nil) }
+        let each = words / chapters
+        return (Array(repeating: each, count: chapters - 1) + [words - each * (chapters - 1)], since)
+    }
+
     private nonisolated static func inferredChapterCount(
         forWordCount wordCount: Int,
         in chapterCounts: [Int]
@@ -1014,6 +1035,8 @@ extension ReadingLogService {
     private nonisolated static func chapterWordsRead(
         sortedSessions: [ReadingSession],
         chapterCounts: [Int],
+        epubChapterCount: Int,
+        htmlSince: Date?,
         into read: inout [UUID: Int]
     ) {
         var chapterHighWater = Array(repeating: 0.0, count: chapterCounts.count)
@@ -1028,12 +1051,17 @@ extension ReadingLogService {
         var pendingFinish: FinishMark?
 
         for session in sortedSessions {
-            let hasChapterMismatch = session.chapterCountAtVisit > chapterCounts.count
+            // A sitting in an EPUB has the EPUB's chapters, however many AO3 had by then.
+            let mayBeHTML = htmlSince.map { session.startedAt >= $0 } ?? false
+            let copyChapterCount = mayBeHTML ? chapterCounts.count : epubChapterCount
+            let hasChapterMismatch = session.chapterCountAtVisit > copyChapterCount
             let activeCount: Int
             if session.chapterCountAtVisit > 0 {
-                activeCount = min(session.chapterCountAtVisit, chapterCounts.count)
+                activeCount = min(session.chapterCountAtVisit, copyChapterCount)
             } else {
-                activeCount = inferredChapterCount(forWordCount: session.wordCount, in: chapterCounts)
+                activeCount = inferredChapterCount(
+                    forWordCount: session.wordCount, in: Array(chapterCounts.prefix(copyChapterCount))
+                )
             }
             let skipped = Set(session.skimmedStoryChapters.map { $0 - 1 })
             let activeCounts = Array(chapterCounts.prefix(activeCount))
