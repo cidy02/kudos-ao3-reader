@@ -61,6 +61,44 @@ struct ChallengeBoardTurn {
     }
 }
 
+/// An editable form as it was when a refresh began. The refresh's copy takes its place
+/// only if the reader changed nothing before or since, and nothing was saved since.
+/// Otherwise the copy is dropped: what the reader typed is worth more than what AO3 has.
+struct ChallengeFormSnapshot<Form: Equatable> {
+    private let started: Form?
+    private let wasUntouched: Bool
+
+    /// `loaded` is the form as AO3 last gave it, before any edit.
+    init(form: Form?, loaded: Form?) {
+        started = form
+        wasUntouched = form == loaded
+    }
+
+    func takesAnswer(form: Form?, loaded: Form?) -> Bool {
+        guard let form else { return true }
+        return wasUntouched && form == started && loaded == started
+    }
+}
+
+/// Kudos' own messages about a form are not the reader's edits.
+extension AO3ChallengeSignUpForm {
+    var withoutMessages: Self {
+        var form = self
+        form.fieldErrors = [:]
+        form.generalErrors = []
+        return form
+    }
+}
+
+extension AO3ChallengeSettingsForm {
+    var withoutMessages: Self {
+        var form = self
+        form.fieldErrors = [:]
+        form.generalErrors = []
+        return form
+    }
+}
+
 /// One challenge screen's load: its phase, whether it has something to show, and its
 /// skeleton. The screen keeps one in `@State` and reads AO3 through `load(for:read:store:)`.
 @MainActor

@@ -56,6 +56,8 @@ struct ChallengeSettingsEditView: View {
     @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 12
 
     @State var form: AO3ChallengeSettingsForm?
+    /// `form` as AO3 last gave it, before any edit.
+    @State private var loadedForm: AO3ChallengeSettingsForm?
     /// The collection's own edit form (Basics, moderation switches), and the
     /// copy it loaded as, so Save posts it only when a switch changed.
     @State var collectionForm: AO3CollectionForm?
@@ -662,16 +664,23 @@ struct ChallengeSettingsEditView: View {
 
     private func load() async {
         saveNotice = nil
+        let before = ChallengeFormSnapshot(form: form?.withoutMessages, loaded: loadedForm)
+        let collectionBefore = ChallengeFormSnapshot(form: collectionForm, loaded: loadedCollectionForm)
         await board.load(for: auth) { turn in
             if let fetchAnswer { return try await fetchAnswer() }
             return try await fetchSettings(turn)
         } store: { answer in
-            form = answer.form
             signUpTotal = answer.signUpTotal
             tagSetLinks = answer.tagSetLinks
-            collectionForm = answer.collectionForm
-            loadedCollectionForm = answer.collectionForm
-            collectionLoadFailed = answer.collectionForm == nil
+            if before.takesAnswer(form: form?.withoutMessages, loaded: loadedForm) {
+                form = answer.form
+                loadedForm = answer.form.withoutMessages
+            }
+            if collectionBefore.takesAnswer(form: collectionForm, loaded: loadedCollectionForm) {
+                collectionForm = answer.collectionForm
+                loadedCollectionForm = answer.collectionForm
+                collectionLoadFailed = answer.collectionForm == nil
+            }
         }
     }
 
@@ -733,6 +742,7 @@ struct ChallengeSettingsEditView: View {
             switch outcome {
             case let .saved(message, updatedForm):
                 form = updatedForm
+                loadedForm = updatedForm.withoutMessages
                 saveNotice = message
                 await saveCollectionSwitches()
                 // After both requests: the settings page behind, and the collection's own, showed
@@ -753,6 +763,7 @@ struct ChallengeSettingsEditView: View {
 
     private func clearLoadedState() {
         form = nil
+        loadedForm = nil
         collectionForm = nil
         loadedCollectionForm = nil
         collectionLoadFailed = false

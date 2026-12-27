@@ -95,6 +95,8 @@ final class ChallengeAnswers {
     var failures = 0
     /// Loads that start while this is set wait for `release()`.
     var isHeld = false
+    /// A load that is held is held by AO3's pacing.
+    var isPaced = false
     /// What the next answer says, in place of the account's own word.
     var word: String?
     private var releases = 0
@@ -114,6 +116,11 @@ final class ChallengeAnswers {
         if isHeld {
             let mine = releases
             waiting += 1
+            // What `AO3Client.pace()` does with the token its request carries.
+            let token = AO3PacingWaitScope.tokenID
+            if isPaced { AO3PacingWaitHub.shared.beginHold(token) }
+            let held = isPaced
+            defer { if held { AO3PacingWaitHub.shared.endHold(token) } }
             // Outside the caller's task: a cancelled request's answer can still arrive.
             while releases == mine { await Task.detached { try? await Task.sleep(for: .milliseconds(10)) }.value }
             waiting -= 1
@@ -133,6 +140,38 @@ final class ChallengeAnswers {
     }
 }
 
+extension AO3AuthService {
+    static func signedInAsAlice() async throws -> AO3AuthService {
+        let auth = AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            validator: InboxTestSessionValidator(),
+            loginPerformer: DynamicInboxTestLoginPerformer(),
+            cookieManager: MockAO3CookieManager(),
+            sessionHintStore: MemoryAO3SessionHintStore(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+        await auth.login(username: "alice", password: "fixture")
+        try #require(auth.isLoggedIn)
+        return auth
+    }
+}
+
+extension SweepWindow {
+    func views<Found: UIView>(_ type: Found.Type) -> [Found] {
+        func search(_ view: UIView) -> [Found] {
+            [view as? Found].compactMap(\.self) + view.subviews.flatMap(search)
+        }
+        return search(window)
+    }
+
+    /// What the list's pull to refresh sends.
+    func pullToRefresh() throws {
+        let control = try #require(views(UIScrollView.self).lazy.compactMap(\.refreshControl).first)
+        control.beginRefreshing()
+        control.sendActions(for: .valueChanged)
+    }
+}
+
 /// One challenge screen in a window, signed in as alice.
 @MainActor
 struct ChallengeScreenHost {
@@ -147,16 +186,7 @@ struct ChallengeScreenHost {
         decorate: (AnyView) -> AnyView = { $0 },
         prepare: (ChallengeAnswers) -> Void = { _ in }
     ) async throws {
-        let auth = AO3AuthService(
-            vault: MemoryAO3SessionVault(),
-            validator: InboxTestSessionValidator(),
-            loginPerformer: DynamicInboxTestLoginPerformer(),
-            cookieManager: MockAO3CookieManager(),
-            sessionHintStore: MemoryAO3SessionHintStore(),
-            removalTracker: MemoryAO3SessionRemovalTracker()
-        )
-        await auth.login(username: "alice", password: "fixture")
-        try #require(auth.isLoggedIn)
+        let auth = try await AO3AuthService.signedInAsAlice()
         answers = ChallengeAnswers(auth: auth)
         prepare(answers)
         fixture = try ConcealedWorkSweepFixture(screen: .waiting)
@@ -169,6 +199,16 @@ struct ChallengeScreenHost {
         try await Task.sleep(for: .milliseconds(100))
         await auth.login(username: "bob", password: "fixture")
         try #require(auth.username == "bob")
+    }
+
+    /// What the list's pull to refresh sends.
+    func pullToRefresh() throws {
+        try window.pullToRefresh()
+    }
+
+    /// Types into the first text editor on the page, as the keyboard does.
+    func type(_ text: String) throws {
+        try #require(window.views(UITextView.self).first { $0.isEditable }).insertText(text)
     }
 
     func close() {

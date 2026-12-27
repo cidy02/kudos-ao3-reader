@@ -28,6 +28,8 @@ struct ChallengeSignUpView: View {
     @ScaledMetric(relativeTo: .caption) private var promptFootnoteSize: CGFloat = 11.5
 
     @State var form: AO3ChallengeSignUpForm?
+    /// `form` as AO3 last gave it, before any edit.
+    @State private var loadedForm: AO3ChallengeSignUpForm?
     @State var board = ChallengeBoardLoad("Sign-up", style: .form)
     @State var isSubmitting: Bool = false
     @State var isWithdrawing: Bool = false
@@ -632,16 +634,21 @@ extension ChallengeSignUpView {
 
     private func dropLoadedSignUp() {
         form = nil
+        loadedForm = nil
         statusNotice = nil
         editingPrompt = nil
     }
 
     func loadSignUp() async {
         statusNotice = nil
+        let before = ChallengeFormSnapshot(form: form?.withoutMessages, loaded: loadedForm)
         await board.load(for: auth) { _ in
             try await fetchSignUp()
-        } store: { loaded in
-            form = Self.withMinimumPrompts(loaded)
+        } store: { answer in
+            guard before.takesAnswer(form: form?.withoutMessages, loaded: loadedForm) else { return }
+            let loaded = Self.withMinimumPrompts(answer)
+            form = loaded
+            loadedForm = loaded.withoutMessages
         }
     }
 
@@ -701,6 +708,7 @@ extension ChallengeSignUpView {
             guard auth.sessionGeneration == session else { return }
             form = result
             if result.isValid {
+                loadedForm = result.withoutMessages
                 statusNotice = "Sign-up submitted successfully!"
                 NotificationCenter.default.post(name: .ao3CollectionChanged, object: collectionSlug)
             }

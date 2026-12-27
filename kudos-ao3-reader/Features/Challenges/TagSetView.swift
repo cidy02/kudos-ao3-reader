@@ -63,6 +63,8 @@ struct TagSetView: View {
     @State private var characterTagnames: String = ""
     @State private var relationshipTagnames: String = ""
     @State private var freeformTagnames: String = ""
+    /// The four fields as AO3 last had them, before any edit.
+    @State private var loadedFields: AO3TagSetSave?
     @State private var isSavingFields: Bool = false
     @State private var saveFieldsNotice: String?
     @State private var saveFieldsError: String?
@@ -652,6 +654,7 @@ struct TagSetView: View {
 
     private func fetchTagSet() async {
         phase = .loading
+        let before = ChallengeFormSnapshot(form: tagSet == nil ? nil : typedFields, loaded: loadedFields)
         do {
             var baseRequest: URLRequest?
             if auth.isLoggedIn {
@@ -679,12 +682,24 @@ struct TagSetView: View {
                 loaded.reviewQueue = queue
             }
 
+            // Tags the reader has typed stay; the rest of the page is AO3's.
+            if before.takesAnswer(form: tagSet == nil ? nil : typedFields, loaded: loadedFields) {
+                resetEditFields(from: loaded)
+            }
             tagSet = loaded
-            resetEditFields(from: loaded)
             phase = .loaded
         } catch {
             phase = .failed(UserFacingError.message(for: error))
         }
+    }
+
+    private var typedFields: AO3TagSetSave {
+        AO3TagSetSave(
+            fandomTagnames: fandomTagnames,
+            characterTagnames: characterTagnames,
+            relationshipTagnames: relationshipTagnames,
+            freeformTagnames: freeformTagnames
+        )
     }
 
     private func resetEditFields(from tagSet: AO3TagSet) {
@@ -692,6 +707,12 @@ struct TagSetView: View {
         characterTagnames = tagSet.characterTagnames
         relationshipTagnames = tagSet.relationshipTagnames
         freeformTagnames = tagSet.freeformTagnames
+        loadedFields = AO3TagSetSave(
+            fandomTagnames: tagSet.fandomTagnames,
+            characterTagnames: tagSet.characterTagnames,
+            relationshipTagnames: tagSet.relationshipTagnames,
+            freeformTagnames: tagSet.freeformTagnames
+        )
     }
 
     private func saveTagFields() async {
@@ -699,14 +720,10 @@ struct TagSetView: View {
         isSavingFields = true
         saveFieldsError = nil
         saveFieldsNotice = nil
-        let fields = AO3TagSetSave(
-            fandomTagnames: fandomTagnames,
-            characterTagnames: characterTagnames,
-            relationshipTagnames: relationshipTagnames,
-            freeformTagnames: freeformTagnames
-        )
+        let fields = typedFields
         do {
             try await auth.saveTagSetFields(tagSet: tagSet, fields: fields)
+            loadedFields = fields
             saveFieldsNotice = "Tags saved."
         } catch {
             saveFieldsError = UserFacingError.message(for: error)
