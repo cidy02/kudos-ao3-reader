@@ -551,6 +551,31 @@ struct AO3HTMLPhoneBuildTests {
         #expect(ReadingLogService.spineIndex(for: work) == 7)
     }
 
+    /// Unrun (no Swift toolchain where it was written). An unopened HTML download, which
+    /// has no EPUB, still lends its adult rating to the work's subscription rows, and an
+    /// HTML place names its own chapter in Stopped Reading?. Invented work.
+    @Test func anUnopenedHTMLCopyKeepsPrivacyAndNamesItsChapter() async throws {
+        let work = SavedWork(title: "The Lighthouse Almanac", author: "Riley Harbor")
+        work.ao3WorkID = 424_242
+        work.rating = "Explicit"
+        work.chapters = "6/12"
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        _ = try await AO3HTMLLibraryStore.install(
+            Self.fixtureData("ao3_download_one_chapter"), updatedAt: 1, for: work
+        )
+        #expect(!work.hasEPUB)
+        let facts = SubscriptionLibraryFacts.index([work], ids: [424_242])
+        #expect(facts[424_242]?.adultRating == "Explicit")
+
+        AO3HTMLLibraryStore.setProgress(
+            .init(chapter: 6, fraction: 0.5, readAt: Date(), chapterNumber: 6, chapterCount: 12),
+            forWorkID: work.id
+        )
+        let summary = InsightsStoppedSheet.progressSummary(for: work)
+        #expect(summary.contains("Chapter 6"))
+        #expect(summary.contains("last read"))
+    }
+
     /// Unrun (no Swift toolchain where it was written).
     @Test func aLongParagraphWithLineBreaksSplitsAtItsLineBreaks() {
         let line = String(repeating: "word ", count: 400)

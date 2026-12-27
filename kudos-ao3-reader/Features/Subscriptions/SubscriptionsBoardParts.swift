@@ -140,9 +140,12 @@ struct SubscriptionLibraryFacts: Equatable {
         var best: [Int: SavedWork] = [:]
         var adult: [Int: String] = [:]
         for work in works where !work.isPendingDeletion {
-            guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL), ids.contains(id),
-                  work.hasEPUB || work.hasStartedReading || work.isFinished else { continue }
+            guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL), ids.contains(id)
+            else { continue }
+            // Privacy from every saved copy, read or not: an unopened download (an HTML
+            // copy has no EPUB) may hold the rating AO3 raised since the mail.
             if !work.rating.isEmpty, MatureContentRating.isAdult(work.rating) { adult[id] = work.rating }
+            guard work.hasLocalCopy || work.hasStartedReading || work.isFinished else { continue }
             if let kept = best[id], !isBetter(work, than: kept) { continue }
             best[id] = work
         }
@@ -155,7 +158,7 @@ struct SubscriptionLibraryFacts: Equatable {
     }
 
     @MainActor private static func isBetter(_ work: SavedWork, than kept: SavedWork) -> Bool {
-        let read = work.lastReadDate ?? .distantPast, keptRead = kept.lastReadDate ?? .distantPast
+        let read = work.shelfLastReadDate ?? .distantPast, keptRead = kept.shelfLastReadDate ?? .distantPast
         if read != keptRead { return read > keptRead }
         if work.isFinished != kept.isFinished { return work.isFinished }
         if work.hasStartedReading != kept.hasStartedReading { return work.hasStartedReading }

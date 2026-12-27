@@ -19,9 +19,10 @@ enum ReadingLogService {
         return place.chapter
     }
 
-    /// Where a sitting ended: for the HTML reader, the last chapter it reported.
-    private static func endSpineIndex(for work: SavedWork, session: OpenSession) -> Int {
-        work.usesHTMLPlace ? (session.currentSpine ?? spineIndex(for: work)) : work.lastSpineIndex
+    /// Where a sitting ended: the saved place, as for the EPUB reader. A chapter link's
+    /// glance, which leaves the saved place where it was, doesn't stretch the sitting.
+    private static func endSpineIndex(for work: SavedWork, session _: OpenSession) -> Int {
+        spineIndex(for: work)
     }
     /// Accidental opens (tap-and-back) are not history.
     static let minimumPersistableDuration: TimeInterval = 15
