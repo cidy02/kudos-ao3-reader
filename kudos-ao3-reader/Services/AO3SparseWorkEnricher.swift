@@ -56,18 +56,23 @@ actor AO3SparseWorkEnricher {
     private let fetchWork: FetchWork
     private let gatherWindow: Duration
     private let now: @Sendable () -> Date
+    private let scheduleLeave: @Sendable (@escaping @Sendable () async -> Void) -> Void
 
     /// Live AO3 by default. Tests pass stubs, their own window and clock.
     init(
         searchByIDs: @escaping SearchByIDs = AO3SparseWorkEnricher.liveSearchByIDs,
         fetchWork: @escaping FetchWork = AO3SparseWorkEnricher.liveFetchWork,
         gatherWindow: Duration = AO3SparseWorkEnricher.defaultGatherWindow,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        scheduleLeave: @escaping @Sendable (@escaping @Sendable () async -> Void) -> Void = { action in
+            Task { await action() }
+        }
     ) {
         self.searchByIDs = searchByIDs
         self.fetchWork = fetchWork
         self.gatherWindow = gatherWindow
         self.now = now
+        self.scheduleLeave = scheduleLeave
     }
 
     /// Set when a lookup stopped on one of AO3's stop answers.
@@ -116,6 +121,7 @@ actor AO3SparseWorkEnricher {
     }
 
     private var lookups: [UUID: Lookup] = [:]
+    private let cancelledCallers = OSAllocatedUnfairLock(initialState: Set<UUID>())
     /// The lookup new rows join. Nil when none is in its gathering pause.
     private var gatheringID: UUID?
     /// Which lookup each waiting or searching id belongs to.
@@ -185,12 +191,14 @@ actor AO3SparseWorkEnricher {
         let joined = Set(ids.compactMap { lookupFor[$0] })
         for lookup in joined { lookups[lookup]?.callers[caller] = ids }
         let tasks = joined.compactMap { lookups[$0]?.task }
+        let scheduleLeave = scheduleLeave
         return await withTaskCancellationHandler {
             var stopped = Set<Int>()
             for task in tasks { stopped.formUnion(await task.value) }
             return stopped
         } onCancel: {
-            Task { await self.leave(caller) }
+            self.cancelledCallers.withLock { _ = $0.insert(caller) }
+            scheduleLeave { await self.leave(caller) }
         }
     }
 
@@ -239,6 +247,19 @@ actor AO3SparseWorkEnricher {
             lookup.rows.removeAll { !wanted.contains($0.id) }
             lookups[id] = lookup
         }
+        cancelledCallers.withLock { _ = $0.remove(caller) }
+    }
+
+    private func wantedRows(_ id: UUID) -> [AO3WorkSummary] {
+        guard var lookup = lookups[id] else { return [] }
+        let cancelled = cancelledCallers.withLock { $0 }
+        let wanted = lookup.callers.reduce(into: Set<Int>()) { result, entry in
+            if !cancelled.contains(entry.key) { result.formUnion(entry.value) }
+        }
+        for row in lookup.rows where !wanted.contains(row.id) { lookupFor[row.id] = nil }
+        lookup.rows.removeAll { !wanted.contains($0.id) }
+        lookups[id] = lookup
+        return lookup.rows
     }
 
     private func close(_ id: UUID) {
@@ -254,13 +275,16 @@ actor AO3SparseWorkEnricher {
         defer { close(id) }
 
         // A lone work: its own page costs the same one request and never misses.
-        if let rows = lookups[id]?.rows, rows.count == 1 {
-            awaitingFallback.formUnion(rows.map(\.id))
+        let gathered = wantedRows(id)
+        if gathered.count == 1 {
+            awaitingFallback.formUnion(gathered.map(\.id))
             return []
         }
 
         // Read again before every request: rows leave with the callers that wanted them.
-        while let rows = lookups[id]?.rows, !rows.isEmpty {
+        while true {
+            let rows = wantedRows(id)
+            guard !rows.isEmpty else { break }
             // Another lookup may have met a stop while this one waited out its
             // gathering window: send nothing behind it.
             if isPaused { return Set(rows.map(\.id)) }

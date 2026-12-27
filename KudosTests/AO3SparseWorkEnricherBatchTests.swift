@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import Kudos
 
@@ -253,6 +254,38 @@ struct AO3SparseWorkEnricherBatchTests {
         #expect(await log.workFetches.isEmpty)
     }
 
+    @Test func cancellationAtTheFirstAnswerDoesNotWaitForLeave() async {
+        let log = LookupLog()
+        let gate = SearchGate()
+        let pendingLeaves = OSAllocatedUnfairLock(initialState: [@Sendable () async -> Void]())
+        let enricher = AO3SparseWorkEnricher(
+            searchByIDs: { ids in
+                await log.search(ids)
+                await gate.wait()
+                return ids.map { Self.full($0) }
+            },
+            fetchWork: { id in
+                await log.fetch(id)
+                return Self.full(id)
+            },
+            gatherWindow: .zero,
+            scheduleLeave: { action in pendingLeaves.withLock { $0.append(action) } }
+        )
+        let page = Task { await enricher.prefetch((431...460).map(Self.sparse)) }
+        while await log.searches.isEmpty { await settle() }
+
+        // Keep leave queued until the first answer and lookup have completed.
+        page.cancel()
+        await gate.open()
+        await page.value
+
+        #expect(await log.searches.map(\.count) == [20])
+        #expect(await log.workFetches.isEmpty)
+        let leaves = pendingLeaves.withLock { $0 }
+        #expect(leaves.count == 1)
+        for leave in leaves { await leave() }
+    }
+
     /// One of the two cards goes away. The other one is alone now, so its own page is the
     /// one request, and nothing is asked about the card that left.
     @Test func theCardThatStaysStillGetsItsAnswer() async {
@@ -273,7 +306,20 @@ struct AO3SparseWorkEnricherBatchTests {
     @Test func aSharedLookupGoesOnForTheCallerThatStays() async {
         let log = LookupLog()
         let gate = SearchGate()
-        let enricher = makeGatedEnricher(log: log, gate: gate, window: .milliseconds(600))
+        let pendingLeaves = OSAllocatedUnfairLock(initialState: [@Sendable () async -> Void]())
+        let enricher = AO3SparseWorkEnricher(
+            searchByIDs: { ids in
+                await log.search(ids)
+                await gate.wait()
+                return ids.map { Self.full($0) }
+            },
+            fetchWork: { id in
+                await log.fetch(id)
+                return Self.full(id)
+            },
+            gatherWindow: .milliseconds(600),
+            scheduleLeave: { action in pendingLeaves.withLock { $0.append(action) } }
+        )
         let rows = (601...630).map(Self.sparse)
         let leaving = Task { await enricher.prefetch(rows) }
         await settle()
@@ -281,13 +327,15 @@ struct AO3SparseWorkEnricherBatchTests {
         while await log.searches.isEmpty { await settle() }
 
         leaving.cancel()
-        await settle()
         await gate.open()
         await staying.value
+        await leaving.value
 
         // The first 20 were already out; of the other ten only the five still wanted follow.
         #expect(await log.searches.map(\.count) == [20, 5])
         #expect(await log.searches.last == Array(626...630))
+        let leaves = pendingLeaves.withLock { $0 }
+        for leave in leaves { await leave() }
     }
 
     /// A work page still queued behind the pacer when its card goes away is not fetched.
