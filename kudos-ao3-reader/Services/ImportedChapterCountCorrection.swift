@@ -20,6 +20,11 @@ import SwiftData
 /// does a single measured chapter, which is a failed split. Both are recorded like any
 /// other look that changed nothing, so they do not take a slot at every later launch.
 ///
+/// A work the reader is past the first part of, or has started without a stored
+/// position in the whole book, keeps its old count: its place counts the Preface too,
+/// and against the smaller total it would look one chapter further along, or finished.
+/// It isn't opened or recorded, so it is corrected if that place is ever cleared.
+///
 /// It runs at each launch. A work is opened again until the file that was measured
 /// (its size and modification date) is recorded against the count it had then, so a
 /// replaced EPUB with the same "N/N" is not skipped. The record is written only after
@@ -80,6 +85,10 @@ actor ImportedChapterCountCorrection {
         var origin: WorkOrigin
         var chapters: String
         var fileURL: URL
+        /// The reader's place counts the Preface, so against the smaller total it would
+        /// read one chapter too far: without a whole-book position in "% read", and past
+        /// the first part always, in "Chapter N of M" and the caught-up check.
+        var placeDependsOnCount: Bool
 
         init(_ work: SavedWork) {
             hasEPUB = work.hasEPUB
@@ -88,6 +97,8 @@ actor ImportedChapterCountCorrection {
             origin = work.origin
             chapters = work.chapters
             fileURL = work.fileURL
+            placeDependsOnCount = work.lastSpineIndex > 0
+                || (work.hasStartedReading && work.publicationProgress == nil)
         }
     }
 
@@ -152,6 +163,7 @@ actor ImportedChapterCountCorrection {
     private nonisolated static func canCorrect(_ work: WorkFacts) -> Bool {
         work.hasEPUB && !work.isPendingDeletion && work.ao3WorkID == nil
             && !isAO3(work.origin) && spineShapedCount(work.chapters) != nil
+            && !work.placeDependsOnCount
     }
 
     /// The measured work is still that work: eligible, same count, same file.

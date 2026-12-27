@@ -178,6 +178,75 @@ struct ImportedChapterCountCorrectionTests {
         #expect(works.first { $0.id == pending.id }?.chapters == "2/2")
     }
 
+    /// Where a reader can be in a Preface and two chapters, and whether the count may
+    /// change under them.
+    struct Place: Sendable, CustomTestStringConvertible {
+        var testDescription: String
+        var spineIndex = 0
+        var opened = false
+        var wholeBook: Double?
+        var isCorrected = false
+    }
+
+    nonisolated static let places = [
+        Place(testDescription: "not started", isCorrected: true),
+        Place(testDescription: "first part, whole-book position", opened: true, wholeBook: 0.05, isCorrected: true),
+        Place(testDescription: "opened, no position", opened: true),
+        Place(testDescription: "Chapter 1, no position", spineIndex: 1, opened: true),
+        Place(testDescription: "Chapter 1, whole-book position", spineIndex: 1, opened: true, wholeBook: 0.3)
+    ]
+
+    /// Stopped at Chapter 1 (the second part of three), "2/2" would read as 100%, as
+    /// "Chapter 2 of 2" and as caught up. Such a work keeps "3/3", unopened.
+    @Test(arguments: places)
+    func aCorrectionNeverMovesTheReaderOn(place: Place) async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let work = try savedWork(in: context, chapters: "3/3", preface: true)
+        work.lastSpineIndex = place.spineIndex
+        work.lastReadDate = place.opened ? Date(timeIntervalSince1970: 1_700_000_000) : nil
+        work.legacyReaderProgress = place.wholeBook
+        try context.save()
+        let progressBefore = work.readingProgress
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+
+        let saved = try #require(try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).first)
+        #expect(saved.chapters == (place.isCorrected ? "2/2" : "3/3"))
+        if place.opened { #expect(saved.readingProgress == progressBefore) }
+        let records = defaults.dictionary(forKey: ImportedChapterCountCorrection.checkedKey) ?? [:]
+        #expect((records[work.id.uuidString] != nil) == place.isCorrected)
+    }
+
+    /// The reader starts the work between the measurement and the save.
+    @Test func aWorkStartedDuringTheMeasurementKeepsItsCount() async throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let work = try savedWork(in: context, chapters: "3/3", preface: true)
+        try context.save()
+        defer {
+            ImportedChapterCountCorrection.beforeSaveForTesting = nil
+            try? FileManager.default.removeItem(at: work.fileURL)
+        }
+        let suite = "ImportedChapterCountCorrectionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        ImportedChapterCountCorrection.beforeSaveForTesting = { _ in
+            work.lastSpineIndex = 1
+            try? context.save()
+        }
+
+        try await ImportedChapterCountCorrection(modelContainer: container).run(defaults: defaults)
+
+        let saved = try #require(try ModelContext(container).fetch(FetchDescriptor<SavedWork>()).first)
+        #expect(saved.lastSpineIndex == 1)
+        #expect(saved.chapters == "3/3")
+    }
+
     /// Five chapters, of which the contents list names one or two. The others may be
     /// chapters too, so the old spine count stays, and the file is recorded so the next
     /// launch does not open it again.
