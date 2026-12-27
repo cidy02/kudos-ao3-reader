@@ -45,7 +45,6 @@ struct PillGlideTests {
     /// Both ways past the middle pill: the highlight shows over its resting fill, never over its label.
     @Test(arguments: [(0, 2), (2, 0)])
     func theSlidePassesBetweenTheMiddlePillsFillAndLabel(_ from: Int, _ to: Int) async throws {
-        try #require(!UIAccessibility.isReduceMotionEnabled)
         let stage = try Stage(selection: from)
         defer { stage.close() }
         try await Task.sleep(for: .milliseconds(300))
@@ -76,7 +75,6 @@ struct PillGlideTests {
     /// A pill narrower than the selected one masks only its own bounds, so the highlight still
     /// shows in the gaps on either side of it.
     @Test func theSlideShowsInTheGapsBesideANarrowerPill() async throws {
-        try #require(!UIAccessibility.isReduceMotionEnabled)
         let stage = try Stage(selection: 0, widths: [100, 40, 100])
         defer { stage.close() }
         try await Task.sleep(for: .milliseconds(300))
@@ -182,6 +180,7 @@ struct PillGlideTests {
             window.frame = CGRect(x: 0, y: 0, width: widths.reduce(0, +) + 40, height: 60)
             window.rootViewController = UIHostingController(
                 rootView: Pills(model: model, widths: widths.map { CGFloat($0) })
+                    .environment(\.motionReduceMotionOverride, false)
             )
             window.isHidden = false
             window.layoutIfNeeded()

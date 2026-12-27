@@ -34,10 +34,19 @@ func withMotion(_ motion: AppMotion, reduceMotion: Bool, _ body: () -> Void) {
     }
 }
 
+extension EnvironmentValues {
+    /// Pins Reduce Motion for this subtree. Nil follows the system. The system value cannot be
+    /// overridden from a test, so a test sets this instead.
+    @Entry var motionReduceMotionOverride: Bool? = nil
+}
+
 private struct MotionModifier<Value: Equatable>: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.motionReduceMotionOverride) private var reduceMotionOverride
     let motion: AppMotion
     let value: Value
+
+    private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
 
     func body(content: Content) -> some View {
         content.animation(motion.resolved(reduceMotion: reduceMotion), value: value)
