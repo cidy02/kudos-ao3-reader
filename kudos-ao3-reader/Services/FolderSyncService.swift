@@ -22,7 +22,7 @@ nonisolated enum LocalSnapshotChange {
     }
 }
 
-struct FolderSyncSnapshot: Equatable {
+nonisolated struct FolderSyncSnapshot: Equatable {
     var isConnected: Bool
     var folderDisplayName: String
     var folderPath: String
@@ -143,14 +143,14 @@ enum FolderSyncService {
         return try Data(contentsOf: url, options: .mappedIfSafe)
     }
 
-    private static let bookmarkDataKey = "folderSyncBookmarkData"
-    private static let folderDisplayNameKey = "folderSyncFolderDisplayName"
-    private static let folderPathKey = "folderSyncFolderPath"
-    private static let lastSyncAtKey = "folderSyncLastSyncAt"
-    private static let lastErrorKey = "folderSyncLastError"
-    private static let originalExportWarningKey = "folderSyncOriginalExportWarning"
-    private static let dirtyFlagKey = "hasPendingFolderSyncChanges"
-    private static let autoSyncEnabledKey = "folderSyncAutoSyncEnabled"
+    nonisolated private static let bookmarkDataKey = "folderSyncBookmarkData"
+    nonisolated private static let folderDisplayNameKey = "folderSyncFolderDisplayName"
+    nonisolated private static let folderPathKey = "folderSyncFolderPath"
+    nonisolated private static let lastSyncAtKey = "folderSyncLastSyncAt"
+    nonisolated private static let lastErrorKey = "folderSyncLastError"
+    nonisolated private static let originalExportWarningKey = "folderSyncOriginalExportWarning"
+    nonisolated private static let dirtyFlagKey = "hasPendingFolderSyncChanges"
+    nonisolated private static let autoSyncEnabledKey = "folderSyncAutoSyncEnabled"
     // Re-read once after upgrading from a build that skipped corrected originals.
     private static let lastRestoredRemoteStampKey = "folderSyncLastRestoredRemoteStampWithOriginalVersions"
     private static let lastRestoredLegacyStampKey = "folderSyncLastRestoredLegacyStampWithOriginalVersions"
@@ -159,7 +159,8 @@ enum FolderSyncService {
     /// next sync-down to retry even when the manifest stamp still matches.
     private static let pendingRemoteAssetsKey = "folderSyncPendingRemoteAssets"
 
-    static func snapshot(defaults: UserDefaults = .standard) -> FolderSyncSnapshot {
+    /// Reads only `UserDefaults`, so from any thread.
+    nonisolated static func snapshot(defaults: UserDefaults = .standard) -> FolderSyncSnapshot {
         let bookmarkData = defaults.data(forKey: bookmarkDataKey)
         return FolderSyncSnapshot(
             isConnected: bookmarkData?.isEmpty == false,

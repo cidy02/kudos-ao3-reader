@@ -13,11 +13,11 @@ import SwiftData
 /// no-entitlement folder-sync design.
 @MainActor
 enum FolderSyncBackgroundTask {
-    static let identifier = "com.cidy02.Kudos.folderSyncRefresh"
+    nonisolated static let identifier = "com.cidy02.Kudos.folderSyncRefresh"
 
     /// The system only honors a request roughly this far in the future or later —
     /// requesting sooner just wastes the app's limited submission budget.
-    private static let minimumInterval: TimeInterval = 60 * 60
+    nonisolated private static let minimumInterval: TimeInterval = 60 * 60
 
     /// Registers the task handler. Must run during `MyApp.init()`, before the scene
     /// attaches — registering later is a documented no-op/crash risk with
@@ -54,14 +54,15 @@ enum FolderSyncBackgroundTask {
 
     /// Pure/testable: whether a background refresh is worth scheduling at all, given
     /// the same connection/auto-sync state the foreground triggers already respect.
-    static func shouldSchedule(snapshot: FolderSyncSnapshot) -> Bool {
+    nonisolated static func shouldSchedule(snapshot: FolderSyncSnapshot) -> Bool {
         snapshot.isConnected && snapshot.autoSyncEnabled
     }
 
     /// Submits (or re-submits) the next background refresh request. Safe to call
     /// repeatedly — `BGTaskScheduler` replaces any existing pending request for the
-    /// same identifier rather than stacking them.
-    static func scheduleNext(defaults: UserDefaults = .standard) {
+    /// same identifier rather than stacking them. From any thread: the expiration
+    /// handler calls it where the system calls that.
+    nonisolated static func scheduleNext(defaults: UserDefaults = .standard) {
         guard shouldSchedule(snapshot: FolderSyncService.snapshot(defaults: defaults)) else { return }
         let request = BGAppRefreshTaskRequest(identifier: identifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: minimumInterval)
@@ -105,9 +106,12 @@ enum FolderSyncBackgroundTask {
     /// when expiry wins the race with the refresh finishing. `scheduleNext` runs at
     /// most once: when the library is there, or when the task expires while it is
     /// still opening. Otherwise one slow open would end background sync for good.
+    /// Expiry does all of it on the thread it is called on, in one step nothing can
+    /// come between: the main thread may be busy, and once the task is complete iOS
+    /// may suspend the app.
     static func handleRefresh(
         library: @escaping @MainActor () async -> ModelContainer?,
-        scheduleNext: @escaping @MainActor @Sendable () -> Void,
+        scheduleNext: @escaping @Sendable () -> Void,
         sync: @escaping @MainActor (ModelContext) async -> Void,
         complete: @escaping @Sendable (Bool) -> Void
     ) -> @Sendable () -> Void {
@@ -120,13 +124,14 @@ enum FolderSyncBackgroundTask {
             }
             if first { complete(success) }
         }
-        let scheduleOnce: @MainActor @Sendable () -> Void = {
-            let first = state.withLock { state -> Bool in
-                if state.scheduled || state.completed { return false }
+        // `scheduleNext` runs inside the lock, so expiry cannot complete the task
+        // between the mark and the request.
+        let scheduleOnce: @Sendable () -> Void = {
+            state.withLock { state in
+                if state.scheduled { return }
                 state.scheduled = true
-                return true
+                scheduleNext()
             }
-            if first { scheduleNext() }
         }
         let work = Task { @MainActor in
             guard let context = await begin(library: library, scheduleNext: scheduleOnce) else {
@@ -141,17 +146,17 @@ enum FolderSyncBackgroundTask {
             finish(true)
         }
         return {
+            let first = state.withLock { state -> Bool in
+                if state.completed { return false }
+                if !state.scheduled {
+                    state.scheduled = true
+                    scheduleNext()
+                }
+                state.completed = true
+                return true
+            }
             work.cancel()
-            if state.withLock({ $0.scheduled || $0.completed }) {
-                finish(false)
-                return
-            }
-            // Still waiting for the library. Schedule before completing: once the
-            // task is complete, iOS may suspend the app before the open ends.
-            Task { @MainActor in
-                scheduleOnce()
-                finish(false)
-            }
+            if first { complete(false) }
         }
     }
 }

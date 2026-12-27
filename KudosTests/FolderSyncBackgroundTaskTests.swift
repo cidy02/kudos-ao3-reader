@@ -51,12 +51,47 @@ struct FolderSyncBackgroundTaskTests {
         try await Task.sleep(for: .milliseconds(40))
         expire()
         expire()
-        await log.wait(for: 2)
         #expect(log.lines() == ["schedule", "fail"])
         release.signal()
         _ = await launch.start().value
         try await Task.sleep(for: .milliseconds(40))
         #expect(log.lines() == ["schedule", "fail"])
+    }
+
+    /// The open ends with a closed library, and the task expires before the main thread,
+    /// which is busy, gets to it. The next refresh is still asked for, before the task
+    /// completes, and without the main thread.
+    @MainActor
+    @Test func refreshExpiryAfterAClosedResultStillSchedulesFirst() async throws {
+        let log = RefreshLog()
+        var closed: CheckedContinuation<ModelContainer?, Never>?
+        let expire = FolderSyncBackgroundTask.handleRefresh(
+            library: { await withCheckedContinuation { closed = $0 } },
+            scheduleNext: { log.note("schedule") },
+            sync: { _ in log.note("sync") },
+            complete: { log.note($0 ? "ok" : "fail") }
+        )
+        let deadline = ContinuousClock.now + .seconds(10)
+        while closed == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(closed != nil, "nobody asked for the library")
+        closed?.resume(returning: nil)
+        #expect(expireElsewhere(expire), "expiry waited for the main thread")
+        #expect(log.lines() == ["schedule", "fail"])
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(log.lines() == ["schedule", "fail"])
+    }
+
+    /// Expires on another thread, as the system does, and blocks this one meanwhile.
+    @MainActor
+    private func expireElsewhere(_ expire: @escaping @Sendable () -> Void) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            expire()
+            done.signal()
+        }
+        return done.wait(timeout: .now() + 10) == .success
     }
 
     /// Expiry during the sync: the next refresh was already asked for.
