@@ -43,7 +43,8 @@ struct WorkAvailabilitySweepTests {
             in: context,
             limit: limit,
             spacing: .zero,
-            verify: verify
+            verify: verify,
+            isHeld: { false }
         )
     }
 
@@ -174,8 +175,52 @@ struct WorkAvailabilitySweepTests {
         ao3Work(context, id: 1)
 
         let summary = await run(context) { _ in }
-        #expect(summary.checked == 1)
+        #expect(summary.checked == 0)
+        #expect(summary.unanswered == 1)
+        #expect(summary.remaining == 1)
         #expect(summary.stillAvailable == 0)
         #expect(summary.nowUnavailable == 0)
+    }
+
+    @Test func anOldAnswerIsNotANewOne() async throws {
+        // Checked last month, no answer today: still nothing learned today.
+        let context = try makeContext()
+        ao3Work(context, id: 1, checked: Date().addingTimeInterval(-30 * 24 * 3600))
+
+        let summary = await run(context) { _ in }
+        #expect(summary.checked == 0)
+        #expect(summary.unanswered == 1)
+        #expect(summary.stillAvailable == 0)
+    }
+
+    @Test func theRunStopsWhenAO3StopsAnswering() async throws {
+        let context = try makeContext()
+        for id in 1...20 { ao3Work(context, id: id) }
+
+        var asked = 0
+        let summary = await run(context) { work in
+            asked += 1
+            if asked <= 2 { WorkAvailability.record(.present, on: work, in: context) }
+        }
+        #expect(asked == 2 + WorkAvailabilitySweep.unansweredInARowLimit)
+        #expect(summary.checked == 2)
+        #expect(summary.stoppedByNoAnswer)
+        // Everything not answered is still to check.
+        #expect(summary.remaining == 18)
+    }
+
+    @Test func aHoldStopsTheRunAtOnce() async throws {
+        // Under AO3's pause every check fails before it is sent.
+        let context = try makeContext()
+        for id in 1...5 { ao3Work(context, id: id) }
+
+        var asked = 0
+        let summary = await WorkAvailabilitySweep.run(
+            in: context, spacing: .zero, verify: { _ in asked += 1 }, isHeld: { true }
+        )
+        #expect(asked == 1)
+        #expect(summary.checked == 0)
+        #expect(summary.stoppedByNoAnswer)
+        #expect(summary.remaining == 5)
     }
 }

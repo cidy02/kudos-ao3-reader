@@ -124,8 +124,8 @@ extension ReadingQueueFacts {
         let returnedFromWaiting = membershipState == .new
             && work.hasStartedReading
             && work.hasUpdate
-            && work.knownChapterCount > 0
-            && Self.chaptersReached(work) >= work.knownChapterCount
+            && work.seenChapterCount > 0
+            && Self.chaptersReached(work) >= work.seenChapterCount
         if membershipState == .inLine || returnedFromWaiting {
             return .inLine
         }

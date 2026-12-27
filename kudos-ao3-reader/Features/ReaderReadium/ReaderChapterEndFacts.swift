@@ -86,6 +86,17 @@ enum ReaderChapterEndFacts {
         epubStoryChapters > 0 && postedChapters > epubStoryChapters
     }
 
+    /// The same for the open book. An HTML copy that came shorter than AO3's count (chapters
+    /// taken down since the count was read) isn't behind until that count moves.
+    @MainActor
+    static func isCopyBehind(work: SavedWork, copy: ReaderCopy, storyChapters: Int) -> Bool {
+        if copy == .html, let held = AO3HTMLLibraryStore.copyChapters(forWorkID: work.id),
+           held.count == storyChapters {
+            return held.missing(posted: work.postedChapterCount) > 0
+        }
+        return isCopyBehind(postedChapters: work.postedChapterCount, epubStoryChapters: storyChapters)
+    }
+
     /// Largest chapter source the optional note preview will parse.
     nonisolated static let maxNoteSourceBytes = 2_000_000
 

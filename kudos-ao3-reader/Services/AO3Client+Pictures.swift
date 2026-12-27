@@ -93,25 +93,6 @@ extension AO3Client {
         default: .noAnswer
         }
     }
-
-    /// Nothing of the reader's goes along: no cookies, no saved sign-ins, no cache, and no
-    /// page the request came from.
-    private nonisolated static let pictureSession: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieAcceptPolicy = .never
-        configuration.urlCredentialStorage = nil
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 120
-        configuration.httpAdditionalHeaders = [
-            "User-Agent": AO3RequestDefaults.userAgent,
-            "Accept": "image/avif,image/webp,image/png,image/jpeg,image/gif,image/heic"
-        ]
-        return URLSession(configuration: configuration)
-    }()
 }
 
 /// Follows a picture's redirects only to addresses the app would ask for itself, never to

@@ -57,6 +57,23 @@ enum AO3HTMLLibraryStore {
         }
     }
 
+    /// What this device's copy holds, for "new chapters": `knownChapterCount` syncs and
+    /// the copy doesn't, so another device's Update would hide this copy's own.
+    nonisolated struct CopyChapters: Codable, Equatable, Sendable {
+        var count: Int
+        /// AO3's posted count, as the library had it when this copy came. A copy that came
+        /// shorter than that (chapters taken down since) is not behind until AO3's count
+        /// moves. Nil for a copy from an earlier build.
+        var postedThen: Int?
+        /// When this device's first HTML copy came: sittings from then on may be in it.
+        var since: Date?
+
+        /// How many chapters AO3 has that this copy lacks.
+        func missing(posted: Int) -> Int {
+            posted == postedThen ? 0 : max(0, posted - count)
+        }
+    }
+
     enum InstallError: LocalizedError, Equatable {
         case noReadableChapters
         case tooLong
@@ -165,6 +182,7 @@ enum AO3HTMLLibraryStore {
         // Read the model before the wait: the work can be deleted while the file is written.
         let workUUID = work.id
         let destination = htmlURL(for: work)
+        let posted = work.postedChapterCount
         let hadCopy = FileManager.default.fileExists(atPath: destination.path)
         let epub = work.hasEPUB ? work.fileURL : nil
         // Only a place has to find its chapter again, and that means reading the old copy.
@@ -199,6 +217,10 @@ enum AO3HTMLLibraryStore {
             )
         }
         #endif
+        let since = hadCopy ? copyChapters(forWorkID: workUUID)?.since : Date()
+        setCopyChapters(
+            CopyChapters(count: file.chapterIndex.count, postedThen: posted, since: since), forWorkID: workUUID
+        )
         // A fresh copy starts at the beginning. Replacing an earlier copy keeps its place,
         // in the chapters the new one has, so the shelves' progress is right.
         let titles = file.chapterIndex.map(\.title)
@@ -343,6 +365,7 @@ enum AO3HTMLLibraryStore {
         setIndexed(id, false)
         UserDefaults.standard.removeObject(forKey: progressKey(id))
         UserDefaults.standard.removeObject(forKey: opensHTMLKey(id))
+        setCopyChapters(nil, forWorkID: id)
         cacheProgress(nil, for: id)
         Task { @MainActor in AO3HTMLLibraryActivity.shared.noteChange() }
     }
@@ -354,13 +377,22 @@ enum AO3HTMLLibraryStore {
     /// take every copy with it.
     static func removeOrphanedCopies(in context: ModelContext) {
         guard AO3HTMLLibraryGate.isEnabled, PersistenceOperationGate.active == nil else { return }
+        let orphans = orphanedCopies(in: context)
+        for id in orphans { removeCopy(forWorkID: id) }
+        if !orphans.isEmpty {
+            Log.library.info("Removed \(orphans.count, privacy: .public) HTML copies whose work is gone")
+        }
+    }
+
+    /// The works `removeOrphanedCopies` would clean up after.
+    static func orphanedCopies(in context: ModelContext) -> Set<UUID> {
         // Nothing to look for (no copy, no place): skip fetching every work at launch.
         let prefix = "htmlReader.progress."
         let placeKeys = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(prefix) }
-        guard hasAnyCopy || !placeKeys.isEmpty else { return }
+        guard hasAnyCopy || !placeKeys.isEmpty else { return [] }
         var descriptor = FetchDescriptor<SavedWork>()
         descriptor.propertiesToFetch = [\.id]
-        guard let works = try? context.fetch(descriptor), !works.isEmpty else { return }
+        guard let works = try? context.fetch(descriptor), !works.isEmpty else { return [] }
         let live = Set(works.map(\.id))
         // A save or a removal cut short left the pictures without their copy.
         let pictures = scanCopies(suffix: ".pictures")
@@ -376,10 +408,7 @@ enum AO3HTMLLibraryStore {
                 orphans.insert(id)
             }
         }
-        for id in orphans { removeCopy(forWorkID: id) }
-        if !orphans.isEmpty {
-            Log.library.info("Removed \(orphans.count, privacy: .public) HTML copies whose work is gone")
-        }
+        return orphans
     }
 
     // MARK: Reading place
@@ -436,6 +465,53 @@ enum AO3HTMLLibraryStore {
         progressLock.lock()
         defer { progressLock.unlock() }
         progressCache[id] = .some(progress)
+    }
+
+    nonisolated private static func copyChaptersKey(_ id: UUID) -> String { "htmlReader.chapters.\(id.uuidString)" }
+    nonisolated(unsafe) private static var copyChaptersCache: [UUID: CopyChapters?] = [:]
+
+    /// The chapters of this work's copy here, or nil when there is none (or it came with an
+    /// earlier build and was never opened).
+    nonisolated static func copyChapters(forWorkID id: UUID) -> CopyChapters? {
+        guard hasCopy(forWorkID: id) else { return nil }
+        progressLock.lock()
+        let cached = copyChaptersCache[id]
+        progressLock.unlock()
+        if let cached { return cached ?? earlierCopyChapters(id) }
+        let decoded = UserDefaults.standard.data(forKey: copyChaptersKey(id))
+            .flatMap { try? JSONDecoder().decode(CopyChapters.self, from: $0) }
+        progressLock.lock()
+        copyChaptersCache[id] = .some(decoded)
+        progressLock.unlock()
+        return decoded ?? earlierCopyChapters(id)
+    }
+
+    /// A copy from an earlier build: its place knows how many chapters it has.
+    nonisolated private static func earlierCopyChapters(_ id: UUID) -> CopyChapters? {
+        guard let count = cachedProgress(id)?.chapterCount, count > 0 else { return nil }
+        return CopyChapters(count: count, postedThen: nil, since: nil)
+    }
+
+    nonisolated private static func setCopyChapters(_ chapters: CopyChapters?, forWorkID id: UUID) {
+        if let chapters, let data = try? JSONEncoder().encode(chapters) {
+            UserDefaults.standard.set(data, forKey: copyChaptersKey(id))
+        } else {
+            UserDefaults.standard.removeObject(forKey: copyChaptersKey(id))
+        }
+        progressLock.lock()
+        copyChaptersCache[id] = .some(chapters)
+        progressLock.unlock()
+    }
+
+    /// Test seam: forgets what is held in memory, as a relaunch does.
+    nonisolated static func forgetCaches() {
+        indexLock.lock()
+        indexedCopies = nil
+        indexLock.unlock()
+        progressLock.lock()
+        progressCache = [:]
+        copyChaptersCache = [:]
+        progressLock.unlock()
     }
 
     /// True when the HTML reader has a record for this work on this device: a place,

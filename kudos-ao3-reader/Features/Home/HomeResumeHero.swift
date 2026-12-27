@@ -76,7 +76,7 @@ struct ResumeCardModel {
         }
         published = work.datePublished
         updated = work.dateUpdated
-        newChapterCount = max(0, work.postedChapterCount - work.knownChapterCount)
+        newChapterCount = work.newChapterCount
         summary = work.summary.strippingHTML()
         language = work.language
         commentCount = work.comments

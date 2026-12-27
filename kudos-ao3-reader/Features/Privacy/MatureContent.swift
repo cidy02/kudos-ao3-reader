@@ -313,7 +313,7 @@ final class PrivacyGate {
     /// not known, so the row is never omitted: it is blurred instead.
     func isHidden(remoteID: Int, rating: String?, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
         guard enabled, mode == .hide, let rating, !Self.isBlankRating(rating) else { return false }
-        return MatureContentRating.isAdult(rating) && !isRevealed(remoteID: remoteID)
+        return isAdult(rating, remoteID: remoteID) && !isRevealed(remoteID: remoteID)
     }
 
     /// Blurred until revealed by id: a known-adult rating in Blur, or a rating that is
@@ -321,7 +321,21 @@ final class PrivacyGate {
     func isBlurred(remoteID: Int, rating: String?, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
         guard enabled, !isRevealed(remoteID: remoteID) else { return false }
         guard let rating, !Self.isBlankRating(rating) else { return true }
-        return mode == .obscure && MatureContentRating.isAdult(rating)
+        return mode == .obscure && isAdult(rating, remoteID: remoteID)
+    }
+
+    /// The listing's own rating, or a newer one AO3's work page showed this session.
+    private func isAdult(_ rating: String, remoteID: Int) -> Bool {
+        MatureContentRating.isAdult(rating) || AO3LearnedRatings.shared.isAdult(remoteID)
+    }
+
+    private func isAdult(_ work: AO3WorkSummary) -> Bool {
+        work.isAdult || AO3LearnedRatings.shared.isAdult(work.id)
+    }
+
+    /// A record a newer rating couldn't be written to (one in Recently Deleted, say).
+    private func isAdult(_ work: SavedWork) -> Bool {
+        work.isAdult || (work.ao3WorkID.map { AO3LearnedRatings.shared.isAdult($0) } ?? false)
     }
 
     nonisolated static func isBlankRating(_ rating: String) -> Bool {
@@ -384,24 +398,24 @@ final class PrivacyGate {
 
     /// Whether this work should be omitted from a list right now (Hide mode only).
     func isHidden(_ work: SavedWork, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
-        enabled && work.isAdult && mode == .hide && !isRevealed(work)
+        enabled && isAdult(work) && mode == .hide && !isRevealed(work)
     }
 
     func isHidden(_ work: AO3WorkSummary, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
-        enabled && work.isAdult && mode == .hide && !isRevealed(work)
+        enabled && isAdult(work) && mode == .hide && !isRevealed(work)
     }
 
     /// Whether this work is drawn blurred right now (Blur mode only): until it is revealed,
     /// nothing may open it or name it.
     func isBlurred(_ work: SavedWork, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
-        (enabled && work.isAdult && mode == .obscure && !isRevealed(work))
+        (enabled && isAdult(work) && mode == .obscure && !isRevealed(work))
             || isPrivacyUndetermined(work, enabled: enabled)
     }
 
     /// An unknown rating is drawn blurred in either mode (we do not know it is safe), and
     /// stays revealable by its id; once enrichment supplies a rating the normal rules apply.
     func isBlurred(_ work: AO3WorkSummary, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
-        (enabled && work.isAdult && mode == .obscure && !isRevealed(work))
+        (enabled && isAdult(work) && mode == .obscure && !isRevealed(work))
             || isPrivacyUndetermined(work, enabled: enabled)
     }
 
@@ -422,11 +436,11 @@ final class PrivacyGate {
     }
 
     private func needsReveal(_ work: SavedWork) -> Bool {
-        work.isAdult || hasUndeterminedRating(work)
+        isAdult(work) || hasUndeterminedRating(work)
     }
 
     func isConcealed(_ work: AO3WorkSummary, enabled: Bool) -> Bool {
-        (enabled && work.isAdult && !isRevealed(work)) || isPrivacyUndetermined(work, enabled: enabled)
+        (enabled && isAdult(work) && !isRevealed(work)) || isPrivacyUndetermined(work, enabled: enabled)
     }
 
     /// Locally imported files have no AO3 rating. An AO3-backed copy with an
@@ -507,6 +521,7 @@ final class PrivacyGate {
     func isConcealed(_ row: AO3SeriesWorkRow, enabled: Bool) -> Bool {
         guard enabled, !isRevealed(row) else { return false }
         return Self.isBlankRating(row.rating) || row.isAdult
+            || (row.sourceWorkID.map { AO3LearnedRatings.shared.isAdult($0) } ?? false)
     }
 
     private func authenticate(_ onSuccess: @escaping () -> Void) {

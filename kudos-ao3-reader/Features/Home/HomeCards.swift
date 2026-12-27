@@ -534,9 +534,8 @@ struct HomeWorkDestination: View {
             .onAppear {
                 // Opening an updated work marks its current chapters as seen — clears
                 // it from Recently Updated.
-                if work.hasUpdate, privacy.allows(.work(CanonicalWork(local: work, remote: nil))) {
-                    work.knownChapterCount = work.postedChapterCount
-                    try? context.save()
+                if privacy.allows(.work(CanonicalWork(local: work, remote: nil))) {
+                    HomeView.markUpdateSeen(work, in: context)
                 }
             }
     }

@@ -680,7 +680,46 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// AO3 has new chapters the user hasn't seen (live posted count exceeds the
     /// baseline). Drives Home → Recently Updated.
     var hasUpdate: Bool {
-        knownChapterCount > 0 && postedChapterCount > knownChapterCount
+        if let copy = openHTMLCopyChapters { return copy.missing(posted: postedChapterCount) > 0 }
+        return knownChapterCount > 0 && postedChapterCount > knownChapterCount
+    }
+
+    /// How many: posted chapters past the baseline, or past the HTML copy that opens here.
+    var newChapterCount: Int {
+        openHTMLCopyChapters?.missing(posted: postedChapterCount) ?? max(0, postedChapterCount - knownChapterCount)
+    }
+
+    /// What "new chapters" counts from.
+    var seenChapterCount: Int { openHTMLCopyChapters?.count ?? knownChapterCount }
+
+    /// Phone test build: the chapters of the HTML copy Read opens here, nil when an EPUB
+    /// opens or there is no copy.
+    private var openHTMLCopyChapters: AO3HTMLLibraryStore.CopyChapters? {
+        opensHTMLCopy ? AO3HTMLLibraryStore.copyChapters(forWorkID: id) : nil
+    }
+
+    /// Phone test build: Read opens this work's HTML copy (no EPUB file, or the reader
+    /// chose HTML). The files are checked only for works with a copy.
+    var opensHTMLCopy: Bool {
+        // As `hasReadableEPUB`: a chosen HTML copy that can't be read gives way to the EPUB.
+        AO3HTMLLibraryStore.hasCopy(forWorkID: id)
+            && (!(hasEPUB && FileManager.default.fileExists(atPath: fileURL.path))
+                || (AO3HTMLLibraryStore.opensHTML(forWorkID: id)
+                    && AO3HTMLLibraryStore.isUsableCopyFile(at: AO3HTMLLibraryStore.htmlURL(forWorkID: id))))
+    }
+
+    /// AO3 now rates this work adult, and the record doesn't say so yet.
+    func isBelowAdult(_ rating: String) -> Bool {
+        !PrivacyGate.isBlankRating(rating) && MatureContentRating.isAdult(rating) && !MatureContentRating.isAdult(self.rating)
+    }
+
+    /// AO3's chapter list shows more chapters than the library knew of: keep the count, so
+    /// Update can fetch them. The planned total stays.
+    func notePostedChapters(_ posted: Int) {
+        guard posted > postedChapterCount else { return }
+        let planned = chapters.split(separator: "/").last
+            .flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        chapters = "\(posted)/" + (planned.flatMap { $0 >= posted ? String($0) : nil } ?? "?")
     }
 
     /// Overall reading fraction (0…1) persisted by the Readium reader, parsed from
@@ -703,11 +742,8 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// place, and no EPUB file), so its place is the HTML one, not an EPUB place left
     /// from before the EPUB was freed. The file is checked only for such works.
     var usesHTMLPlace: Bool {
-        // As `hasReadableEPUB`: a chosen HTML copy that can't be read gives way to the EPUB.
         AO3HTMLLibraryStore.hasCopy(forWorkID: id)
-            && AO3HTMLLibraryStore.placeStands(forWorkID: id, epubPlaceKey: epubPlaceKey)
-            && (!(hasEPUB && FileManager.default.fileExists(atPath: fileURL.path))
-                || (AO3HTMLLibraryStore.opensHTML(forWorkID: id) && AO3HTMLLibraryStore.hasReadableHTML(for: self)))
+            && AO3HTMLLibraryStore.placeStands(forWorkID: id, epubPlaceKey: epubPlaceKey) && opensHTMLCopy
     }
 
     /// `lastReadDate`, or a later read in the HTML reader on this device (phone test
@@ -778,6 +814,9 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         }
         // An HTML place from an earlier build has no chapter numbers: skip the EPUB place.
         if !htmlPlace, let progress = publicationProgress { return progress }
+        // Read as HTML, then switched to an EPUB never opened: it has no place yet.
+        if lastSpineIndex == 0, lastScrollFraction == 0, lastReadDate == nil,
+           AO3HTMLLibraryStore.hasProgress(forWorkID: id) { return nil }
         let parts = chapters.split(separator: "/")
         if parts.count == 2, let total = Int(parts[1].trimmingCharacters(in: .whitespaces)), total > 1 {
             return min(1, Double(lastSpineIndex + 1) / Double(total))

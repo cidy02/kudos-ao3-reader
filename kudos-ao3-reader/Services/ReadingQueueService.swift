@@ -1526,6 +1526,9 @@ enum ReadingQueueService {
     /// the user dismisses Add to Queue without picking anything so search → queue
     /// doesn't leave History ghosts.
     static func discardUnattachedMetadataIfNeeded(_ work: SavedWork, in context: ModelContext) {
+        // Gone already (another view dropped it): reading a deleted model is a crash. While
+        // its copy is downloading, that download decides what happens to the record.
+        guard work.modelContext != nil, !WorkReaderPreparation.isFetchingCopy(forWorkID: work.id) else { return }
         guard !work.isSaved,
               !work.isFavorite,
               !work.isFinished,
@@ -1629,7 +1632,10 @@ enum ReadingQueueService {
             work.verifiedAuthorIdentities = summary.authorIdentities
         }
         if work.workFandoms.isEmpty { work.workFandoms = summary.fandoms }
-        if work.rating.isEmpty { work.rating = summary.rating }
+        // A rating AO3 has since raised replaces the stored one; a lower one doesn't, as a
+        // listing may be older than the record.
+        let rating = AO3LearnedRatings.shared.current(summary.rating, forWorkID: summary.id)
+        if work.rating.isEmpty || work.isBelowAdult(rating) { work.rating = rating }
         if work.workWarnings.isEmpty { work.workWarnings = summary.warnings }
         if work.workCategories.isEmpty { work.workCategories = summary.categories }
         if work.workRelationships.isEmpty { work.workRelationships = summary.relationships }

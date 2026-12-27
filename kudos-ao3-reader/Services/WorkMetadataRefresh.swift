@@ -143,7 +143,10 @@ enum WorkMetadataRefresh {
     // swiftlint:disable:next cyclomatic_complexity
     private static func apply(_ metadata: AO3WorkMetadata, to work: SavedWork) {
         work.ao3WorkID = metadata.id
+        // The page loaded, so the work is there. Stamped, or a sync with a device that
+        // holds the older "deleted" answer would bring the flag back.
         work.ao3Unavailable = false
+        work.lastAvailabilityCheck = Date()
 
         if !metadata.title.isEmpty { work.title = metadata.title }
         if !metadata.authors.isEmpty { work.author = metadata.authorText }

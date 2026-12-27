@@ -22,6 +22,20 @@ nonisolated enum ChapterLengthCache {
     }
 
     private static let lock = NSLock()
+    /// The decoded store per directory, read from disk once: a long list asks for
+    /// many works' lengths, and decoding the whole file for each row cost O(N²).
+    /// Guarded by `lock`.
+    nonisolated(unsafe) private static var stores: [URL: Store] = [:]
+    /// Directories with a write waiting, so a burst of new measurements writes once.
+    nonisolated(unsafe) private static var pendingWrites: Set<URL> = []
+    /// Files that couldn't be measured, by key and stamp, so a row that keeps
+    /// reappearing doesn't parse the same file again until it changes.
+    nonisolated(unsafe) private static var failures: [String: Stamp] = [:]
+
+    private struct Stamp: Equatable {
+        var bytes: Int64
+        var modified: TimeInterval
+    }
 
     /// Weights still true for this file, or nil when there is no record or the
     /// file has changed. An empty list is a real measurement (no story chapters
@@ -91,7 +105,18 @@ nonisolated enum ChapterLengthCache {
             return ChapterLengths(positions: positions, words: words)
         }
 
-        guard let measured = try? measure(fileURL) else { return nil }
+        let failureKey = directory.path + "|" + key
+        let thisStamp = Stamp(bytes: fileStamp.bytes, modified: fileStamp.modified)
+        lock.lock()
+        let failedBefore = failures[failureKey] == thisStamp
+        lock.unlock()
+        if failedBefore { return nil }
+        guard let measured = try? measure(fileURL) else {
+            lock.lock()
+            failures[failureKey] = thisStamp
+            lock.unlock()
+            return nil
+        }
 
         lock.lock()
         defer { lock.unlock() }
@@ -175,17 +200,34 @@ nonisolated enum ChapterLengthCache {
         directory.appendingPathComponent("lengths.json")
     }
 
+    /// Call with `lock` held.
     private static func load(_ directory: URL) -> Store {
-        guard let data = try? Data(contentsOf: file(in: directory)),
-              let store = try? JSONDecoder().decode(Store.self, from: data)
-        else { return Store(works: [:]) }
+        if let cached = stores[directory] { return cached }
+        let store: Store
+        if let data = try? Data(contentsOf: file(in: directory)),
+           let decoded = try? JSONDecoder().decode(Store.self, from: data) {
+            store = decoded
+        } else {
+            store = Store(works: [:])
+        }
+        stores[directory] = store
         return store
     }
 
+    /// Call with `lock` held. Updates the store at once and writes it to disk shortly
+    /// after, once for a burst of measurements rather than once per work.
     private static func save(_ store: Store, directory: URL) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        guard let data = try? JSONEncoder().encode(store) else { return }
-        try? data.write(to: file(in: directory), options: .atomic)
+        stores[directory] = store
+        guard pendingWrites.insert(directory).inserted else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+            lock.lock()
+            defer { lock.unlock() }
+            pendingWrites.remove(directory)
+            guard let latest = stores[directory] else { return }
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            guard let data = try? JSONEncoder().encode(latest) else { return }
+            try? data.write(to: file(in: directory), options: .atomic)
+        }
     }
 }
 

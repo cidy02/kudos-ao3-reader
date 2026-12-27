@@ -70,6 +70,26 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         self.clock = clock ?? { Date() }
     }
 
+    /// For pictures in saved HTML copies (`picture(at:)`, which waits for `pace()` as every
+    /// request does). Nothing of the reader's goes along: no cookies, no saved sign-ins, no
+    /// cache, and no page the request came from.
+    nonisolated static let pictureSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 120
+        configuration.httpAdditionalHeaders = [
+            "User-Agent": AO3RequestDefaults.userAgent,
+            "Accept": "image/avif,image/webp,image/png,image/jpeg,image/gif,image/heic"
+        ]
+        return URLSession(configuration: configuration)
+    }()
+
     /// The configuration for this client's one session (T-100). Cookie handling is
     /// enabled into a **private, in-memory, per-process** jar (`.ephemeral` —
     /// never `HTTPCookieStorage.shared`, never touched by another app or by
@@ -364,6 +384,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         }
         return false
     }
+
+    /// While true every request is refused before it is sent, so a background check that
+    /// runs now must not mark anything as checked.
+    var isHeldForAnyReason: Bool { isHeldForMaintenance || rateLimitHoldRemaining != nil }
 
     func throwIfHeldForMaintenance() throws {
         if isHeldForMaintenance {

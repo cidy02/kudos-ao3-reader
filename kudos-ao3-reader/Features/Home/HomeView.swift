@@ -1110,7 +1110,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         // now" — when Kudos knows what changed, the newest updates in Waiting's own rows.
         let candidates = recentSubscriptionUpdates
         let libraryFacts = SubscriptionLibraryFacts.index(
-            works, ids: Set(candidates.compactMap(WaitingListView.libraryID))
+            works, ids: Set(candidates.compactMap(WaitingListView.privacyID))
         )
         let visible = Self.visibleSubscriptionUpdates(
             from: candidates, library: libraryFacts, gate: gate, enabled: hideMature, mode: matureMode
@@ -1149,7 +1149,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             position: index + 1,
                             showsPosition: false,
                             // The saved copy speaks only for a work AO3 pinned.
-                            library: WaitingListView.libraryID(update).flatMap { libraryFacts[$0] },
+                            library: WaitingListView.libraryID(update).flatMap { libraryFacts[$0]?.forRows },
                             opensSubscriptionsForUnroutableUpdates: true,
                             adultRatingsByWork: adultRatings
                         )
@@ -1357,14 +1357,15 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         return works.filter { seen.insert($0.id).inserted }
     }
 
-    private func markUpdateSeen(_ work: SavedWork) {
+    private func markUpdateSeen(_ work: SavedWork) { Self.markUpdateSeen(work, in: context) }
+
+    /// Opening an updated work marks its chapters as seen, unless Update can still fetch them.
+    static func markUpdateSeen(_ work: SavedWork, in context: ModelContext) {
         guard work.hasUpdate else { return }
         // An HTML copy opens as it is (phone test build): its new chapters stay to
         // fetch with Update until the copy holds them.
-        if work.usesHTMLPlace || (!WorkReaderPreparation.hasReadableEPUB(for: work)
-            && AO3HTMLLibraryStore.hasReadableHTML(for: work)) {
-            let held = AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterCount ?? 0
-            guard held >= work.postedChapterCount else { return }
+        if work.opensHTMLCopy {
+            return
         } else if WorkReaderPreparation.hasReadableEPUB(for: work) {
             // The same for an EPUB whose chapters are counted: Update can still fetch them.
             let held = work.chapterWordCounts.count
@@ -1411,7 +1412,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 progress: work.usesHTMLPlace ? work.readingProgress : work.publicationProgress
             )
         case .recentlyUpdated:
-            let new = work.postedChapterCount - work.knownChapterCount
+            let new = work.newChapterCount
             return new > 0 ? "+\(new) new" : "Updated"
         }
     }
@@ -1548,7 +1549,7 @@ private struct HomeNewChapterRow: View {
 
     private var newCount: Int {
         if let work {
-            return max(0, work.postedChapterCount - work.knownChapterCount)
+            return work.newChapterCount
         }
         if let displayedRemote {
             return SubscriptionWatermarks.newChapterCount(

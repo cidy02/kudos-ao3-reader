@@ -245,6 +245,8 @@ struct ReadingQueueStorageView: View {
                                         Label("Remove from Reading Queues", systemImage: "minus.circle")
                                     }
                                 }
+                                // Outside the row's actions: a hidden work offers only its reveal.
+                                .workPrivacyBoundary(.work(CanonicalWork(local: work, remote: nil)), asRow: true)
                         }
                     }
                 } header: {
@@ -703,7 +705,8 @@ struct AddToQueueView: View {
         // One run over many works: a gap between works and a stop on pushback.
         await ReadingQueueService.addAndPreserveMany(
             works, to: queue, state: entryState, origin: origin, in: context,
-            allowsPreservation: { _ in privacy.allows(privacyTarget) }
+            // Each work for itself: one that AO3 has rated up is skipped, not the rest.
+            allowsPreservation: { work in privacy.allows(.works([work], twins: remoteWorks)) }
         )
     }
 

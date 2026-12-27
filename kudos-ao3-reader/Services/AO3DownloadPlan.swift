@@ -192,6 +192,24 @@ nonisolated enum AO3DownloadPlan {
         -> (data: Data, assessment: AO3DownloadGuard.Assessment)
     typealias EPUBDownload = @Sendable (_ workID: Int) async throws -> URL
 
+    /// The GETs a plan makes, as the callers pass them on. `live` asks AO3; a test gives its
+    /// own, so the whole download path runs without reaching it.
+    struct Requests {
+        var workPage: WorkPageFetch?
+        var html: HTMLDownload?
+        var epub: EPUBDownload?
+
+        static var live: Requests { Requests() }
+    }
+
+    /// What one work-page GET showed: its trusted menu and rating, and where it landed.
+    private struct FetchedMenu {
+        var menu: Menu
+        var htmlLink: URL?
+        var finalURL: URL?
+        var rating: String
+    }
+
     /// The work-page GET, then at most one download GET. Signed in, both carry the
     /// session, so a restricted work works; signed out, both are anonymous. A trusted
     /// menu means the work is on AO3; the caller may record that.
@@ -216,7 +234,7 @@ nonisolated enum AO3DownloadPlan {
         func requireSameSession() throws {
             if let auth, auth.sessionGeneration != generation { throw CancellationError() }
         }
-        func fetchMenu(_ url: URL) async throws -> (menu: Menu, htmlLink: URL?, finalURL: URL?, rating: String) {
+        func fetchMenu(_ url: URL) async throws -> FetchedMenu {
             let page = if let fetchWorkPage {
                 try await fetchWorkPage(url, workPageRequest)
             } else {
@@ -234,7 +252,9 @@ nonisolated enum AO3DownloadPlan {
                 (readMenuLinks(html: html, workID: workID), readTrustedRating(html: html))
             }.value
             try Task.checkCancellation()
-            return (read.0.menu, read.0.htmlLink, page.finalURL, read.1)
+            return FetchedMenu(
+                menu: read.0.menu, htmlLink: read.0.htmlLink, finalURL: page.finalURL, rating: read.1
+            )
         }
         func fetchHTML(_ link: URL) async throws -> Acquired {
             try requireSameSession()
@@ -262,7 +282,10 @@ nonisolated enum AO3DownloadPlan {
             (menu, htmlLink, rating) = (repeated.menu, repeated.htmlLink, repeated.rating)
         }
         // A trusted menu means a verified work page: its rating is the one to keep.
-        if menu != .notAMenu { onTrustedRating?(rating) }
+        if menu != .notAMenu {
+            AO3LearnedRatings.shared.note(rating, forWorkID: workID)
+            onTrustedRating?(rating)
+        }
         // A verified rating that now hides the work stops before its download GET.
         if !stillAllowed() { throw CancellationError() }
         switch menu {

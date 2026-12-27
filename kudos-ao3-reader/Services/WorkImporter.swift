@@ -356,6 +356,8 @@ func importUserEPUB(
         if replacesEPUB {
             try copyImportedEPUB(from: url, into: work)
             work.hasEPUB = true
+            // The reader chose this file: it opens, though the work was read as HTML.
+            AO3HTMLLibraryStore.setOpensHTML(false, forWorkID: work.id)
         }
         let hadEmptyFandoms = work.workFandoms.isEmpty
         let hadZeroWords = work.wordCount == 0

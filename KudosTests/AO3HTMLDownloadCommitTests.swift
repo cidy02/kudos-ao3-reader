@@ -174,6 +174,13 @@ struct AO3HTMLDownloadCommitTests {
         #expect(resourceValues.isExcludedFromBackup == false)
     }
 
+    /// Read from the disk each time: a URL keeps the values it was asked for before.
+    private func isExcludedFromBackup(_ url: URL) throws -> Bool? {
+        var fresh = URL(fileURLWithPath: url.path)
+        fresh.removeAllCachedResourceValues()
+        return try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    }
+
     /// The two copies of a work move together, whatever the EPUB's settings are: on a first
     /// save, over an earlier copy, and when a replacement fails and the earlier copy comes back.
     @Test func theCopyTakesOnTheEPUBsBackupChoice() throws {
@@ -196,6 +203,8 @@ struct AO3HTMLDownloadCommitTests {
             try save(beside: epub)
             #expect(try #require(Attributes.read(destination)) == #require(Attributes.read(epub)))
             #expect(Attributes.read(destination)?.isExcludedFromBackup == isExcluded)
+            // Both sides above read through the app's own code; the disk says it too.
+            #expect(try isExcludedFromBackup(destination) == isExcluded)
         }
         var failing = AO3HTMLDownloadCommit.FileOperations.live
         failing.verify = { _, _ in throw CocoaError(.fileWriteUnknown) }
