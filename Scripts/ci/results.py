@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""What the tests did, read from Xcode's own records and never from its closing line.
+
+  results.py collect   read one test job's result bundle into a small JSON file
+  results.py verify    hold every job's file against the list of tests that exist
+
+Why it's this strict: a test process that crashes takes every test after it with it, and Xcode
+can still end with a cheerful line (2,190 of 4,320 tests once ran in a "finished" gate). So
+`verify` starts from the list of tests that exist and fails for each one that has no result.
+
+A run passes only if all of this holds:
+  - every job that should have run tests delivered a file, for this commit;
+  - every test that exists ran, exactly as many exist as Scripts/ci/tests-floor.txt says at least;
+  - every one passed, or was skipped and is listed in Scripts/ci/skips-allowed.txt;
+  - the test process never crashed, and xcodebuild itself ended well.
+"""
+
+import argparse
+import json
+import pathlib
+import re
+import sys
+
+PASSED = {"Passed", "Expected Failure"}
+CRASHED = re.compile(
+    r"Restarting after unexpected exit|crashed with signal|Test crashed|"
+    r"The test runner (?:crashed|exited|hung|timed out)|Failed to open the store"
+)
+
+
+def fail(message):
+    print(f"::error::{message}")
+
+
+def case_id(bundle, node):
+    identifier = node.get("nodeIdentifier") or node.get("name") or ""
+    return f"{bundle}/{identifier}"
+
+
+def texts(node, kinds):
+    """Every message under a test: with arguments, they sit a level or two down."""
+    found = []
+    for child in node.get("children") or []:
+        if child.get("nodeType") in kinds:
+            found.append((child.get("name") or "").strip())
+        found.extend(texts(child, kinds))
+    return found
+
+
+def walk(node, bundle, tests):
+    kind = node.get("nodeType") or ""
+    if kind.endswith("test bundle"):
+        bundle = (node.get("name") or "").removesuffix(".xctest")
+    if kind == "Test Case":
+        key = case_id(bundle, node)
+        entry = {
+            "result": node.get("result") or "unknown",
+            "seconds": round(node.get("durationInSeconds") or 0, 3),
+        }
+        if entry["result"] == "Skipped":
+            entry["why"] = "; ".join(texts(node, {"Skip Message", "Runtime Warning", "Test Value"}))[:300]
+        elif entry["result"] not in PASSED:
+            entry["why"] = " | ".join(texts(node, {"Failure Message"}))[:1500]
+        # The same test recorded twice (a repetition, or two devices) counts as its worst result.
+        earlier = tests.get(key)
+        if earlier is None or earlier["result"] in PASSED:
+            tests[key] = entry
+        return
+    for child in node.get("children") or []:
+        walk(child, bundle, tests)
+
+
+def read_tests(document):
+    tests = {}
+    for node in document.get("testNodes") or []:
+        walk(node, "", tests)
+    return tests
+
+
+def listed_tests(document):
+    """The identifiers in `xcodebuild -enumerate-tests` JSON (flat style)."""
+    found = set()
+    for value in document.get("values") or []:
+        for key in ("enabledTests", "disabledTests"):
+            for test in value.get(key) or []:
+                found.add(test["identifier"])
+    return found
+
+
+def collect(args):
+    tests = read_tests(json.loads(pathlib.Path(args.tests).read_text()))
+    log = pathlib.Path(args.log).read_text(errors="replace")
+    crashes = sorted({line.strip()[:300] for line in log.splitlines() if CRASHED.search(line)})
+    report = {
+        "job": args.job,
+        "commit": args.commit,
+        "xcodebuild": args.exit,
+        "crashes": crashes,
+        "tests": tests,
+    }
+    if args.listed:
+        report["listed"] = sorted(listed_tests(json.loads(pathlib.Path(args.listed).read_text())))
+    pathlib.Path(args.out).write_text(json.dumps(report, indent=1))
+
+    bad = {k: v for k, v in tests.items() if v["result"] not in PASSED | {"Skipped"}}
+    skipped = [k for k, v in tests.items() if v["result"] == "Skipped"]
+    seconds = sum(v["seconds"] for v in tests.values())
+    print(f"{args.job}: {len(tests)} tests ran, {len(bad)} failed, {len(skipped)} skipped, {seconds:.0f} s of tests")
+    for key, entry in sorted(bad.items()):
+        fail(f"{key}: {entry['result']}. {entry.get('why', '')}".replace("\n", " "))
+    for line in crashes:
+        fail(f"the test process stopped: {line}")
+    if not tests:
+        fail(f"{args.job} ran no tests at all")
+    if args.exit != 0 and not bad:
+        fail(f"xcodebuild ended with {args.exit} although no test is marked as failed")
+    return 1 if bad or crashes or not tests or args.exit != 0 else 0
+
+
+def allowed_skips(path):
+    allowed = {}
+    for number, line in enumerate(pathlib.Path(path).read_text().splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, _, why = line.partition("  ")
+        if not why.strip():
+            raise SystemExit(f"{path}:{number}: give the reason after the test's name and two spaces")
+        allowed[name] = why.strip()
+    return allowed
+
+
+def floor(path):
+    lines = [l.strip() for l in pathlib.Path(path).read_text().splitlines()]
+    numbers = [l for l in lines if l and not l.startswith("#")]
+    if len(numbers) != 1 or not numbers[0].isdigit() or int(numbers[0]) == 0:
+        raise SystemExit(f"{path}: needs exactly one number, the least number of tests that must exist")
+    return int(numbers[0])
+
+
+def verify(args):
+    problems = []
+    reports = {}
+    for path in sorted(pathlib.Path(args.reports).rglob("results-*.json")):
+        report = json.loads(path.read_text())
+        if report["job"] in reports:
+            problems.append(f"two results for the job {report['job']}")
+        reports[report["job"]] = report
+
+    for job in args.jobs:
+        if job not in reports:
+            problems.append(f"the job {job} left no results")
+    for job, report in reports.items():
+        if job not in args.jobs:
+            problems.append(f"results from a job nobody expected: {job}")
+        if report["commit"] != args.commit:
+            problems.append(f"{job} tested {report['commit']}, not {args.commit}")
+        if report["xcodebuild"] != 0:
+            problems.append(f"{job}: xcodebuild ended with {report['xcodebuild']}")
+        problems.extend(f"{job}: the test process stopped: {line}" for line in report["crashes"])
+
+    listed = set()
+    for report in reports.values():
+        listed |= set(report.get("listed") or [])
+    if not listed:
+        problems.append("no job listed the tests that exist")
+
+    ran = {}
+    for job, report in reports.items():
+        for key, entry in report["tests"].items():
+            if key in ran:
+                problems.append(f"{key} ran in {ran[key][0]} and in {job}")
+            ran[key] = (job, entry)
+
+    allowed = allowed_skips(args.skips)
+    minimum = floor(args.floor)
+    if len(listed) < minimum:
+        problems.append(
+            f"only {len(listed)} tests exist, and there were {minimum}. If you removed tests on purpose, "
+            f"lower {args.floor} in the same commit and say why."
+        )
+    missing = sorted(listed - set(ran))
+    problems.extend(f"never ran: {key}" for key in missing[:60])
+    if len(missing) > 60:
+        problems.append(f"... and {len(missing) - 60} more never ran")
+    problems.extend(f"ran but isn't in the list of tests: {key}" for key in sorted(set(ran) - listed)[:20])
+
+    skipped = 0
+    for key, (_, entry) in sorted(ran.items()):
+        if entry["result"] in PASSED:
+            continue
+        if entry["result"] == "Skipped":
+            skipped += 1
+            if key not in allowed:
+                problems.append(f"skipped without being allowed to: {key} ({entry.get('why', '')})")
+        else:
+            problems.append(f"{entry['result']}: {key}. {entry.get('why', '')}".replace("\n", " "))
+    for key in sorted(set(allowed) - listed):
+        problems.append(f"{args.skips} names a test that doesn't exist: {key}")
+
+    passed = sum(1 for _, e in ran.values() if e["result"] in PASSED)
+    print(f"{len(listed)} tests exist (at least {minimum} must), {len(ran)} ran: {passed} passed, {skipped} skipped")
+    if len(listed) > minimum + 25:
+        print(f"::notice::{len(listed)} tests exist now. Raise {args.floor} so none of them can go missing.")
+    slowest = sorted(ran.items(), key=lambda item: -item[1][1]["seconds"])[:15]
+    print("Slowest: " + ", ".join(f"{k.split('/', 1)[1]} {e['seconds']:.0f} s" for k, (_, e) in slowest))
+    for problem in problems:
+        fail(problem)
+    if args.summary:
+        with open(args.summary, "a") as out:
+            out.write(f"### Tests\n\n| Exist | Ran | Passed | Skipped | Problems |\n|---|---|---|---|---|\n")
+            out.write(f"| {len(listed)} | {len(ran)} | {passed} | {skipped} | {len(problems)} |\n\n")
+            for problem in problems[:100]:
+                out.write(f"- {problem}\n")
+    return 1 if problems else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    one = commands.add_parser("collect")
+    one.add_argument("--job", required=True)
+    one.add_argument("--commit", required=True)
+    one.add_argument("--tests", required=True, help="xcresulttool get test-results tests")
+    one.add_argument("--log", required=True)
+    one.add_argument("--exit", type=int, required=True, help="xcodebuild's exit status")
+    one.add_argument("--listed", help="xcodebuild -enumerate-tests, flat JSON")
+    one.add_argument("--out", required=True)
+    every = commands.add_parser("verify")
+    every.add_argument("--reports", required=True)
+    every.add_argument("--jobs", nargs="+", required=True)
+    every.add_argument("--commit", required=True)
+    every.add_argument("--skips", default="Scripts/ci/skips-allowed.txt")
+    every.add_argument("--floor", default="Scripts/ci/tests-floor.txt")
+    every.add_argument("--summary")
+    args = parser.parse_args()
+    return collect(args) if args.command == "collect" else verify(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

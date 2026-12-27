@@ -1,0 +1,40 @@
+#!/bin/bash
+# Builds the app and its tests for the simulator, once, and packs the products for the test jobs.
+#
+#   Scripts/ci/build-tests.sh <output directory>
+#
+# Leaves products.tar.zst and build.log there. Fails on a compile error or a new compiler warning.
+set -euo pipefail
+
+OUT="$1"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+DERIVED="${RUNNER_TEMP:-/tmp}/derived"
+PACKAGES="${RUNNER_TEMP:-/tmp}/packages"
+mkdir -p "$OUT"
+cd "$ROOT"
+
+# Package versions come from Package.resolved and nowhere else: a build that wants another version fails.
+status=0
+xcodebuild build-for-testing \
+  -project AO3_App_OpenSource.xcodeproj -scheme AO3_App_OpenSource \
+  -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath "$DERIVED" -clonedSourcePackagesDirPath "$PACKAGES" \
+  -onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation -skipMacroValidation \
+  ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO \
+  > "$OUT/build.log" 2>&1 || status=$?
+if [ "$status" -ne 0 ]; then
+  grep -E "(error|fatal error): " "$OUT/build.log" | sort -u | head -80 | sed 's/^/::error::/' || true
+  tail -25 "$OUT/build.log"
+  exit "$status"
+fi
+git diff --exit-code -- AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+python3 Scripts/ci/warnings.py write "$OUT/build.log" "$ROOT" --baseline /tmp/w.json # BOOTSTRAP
+echo WARNINGS-START; gzip -9 -c /tmp/w.json | base64 -b 4000; echo WARNINGS-END # BOOTSTRAP
+
+products="$DERIVED/Build/Products"
+ls "$products"/*.xctestrun > /dev/null
+du -sh "$products"
+tar -C "$DERIVED/Build" --exclude '*.swiftmodule' --exclude '*.o' --exclude '*.a' --exclude '*.dSYM' \
+  -cf - Products | zstd -q -T0 -3 -o "$OUT/products.tar.zst" --force
+ls -lh "$OUT/products.tar.zst"

@@ -1,0 +1,73 @@
+name: Set up a hosted Mac for Kudos
+description: >-
+  Blocks AO3, selects Xcode 27, and builds or restores what the app links but git doesn't hold
+  (MuPDF, the mail core, the patched FluidAudio, the Swift packages).
+inputs:
+  prerequisites:
+    description: "'true' to also fetch what the app links; test jobs that download a finished build don't need it."
+    default: 'true'
+  cache:
+    description: "'false' builds everything from its pinned source, for a build that is handed out."
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Block AO3
+      shell: bash
+      run: Scripts/ci/block-ao3.sh
+
+    - name: Select Xcode 27
+      id: xcode
+      shell: bash
+      run: |
+        xcode="$(ls -d /Applications/Xcode_27.?.app | sort -V | tail -1)"
+        sudo xcode-select -s "$xcode"
+        xcodebuild -version
+        echo "version=$(xcodebuild -version | tr '\n' ' ' | tr -c 'A-Za-z0-9.' -)" >> "$GITHUB_OUTPUT"
+        echo "rust=$(rustc --version | tr -c 'A-Za-z0-9.' -)" >> "$GITHUB_OUTPUT"
+
+    - name: MuPDF (cache)
+      if: inputs.prerequisites == 'true' && inputs.cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: Vendor/MuPDF.xcframework
+        key: ci-mupdf-${{ steps.xcode.outputs.version }}-${{ hashFiles('Scripts/build-mupdf.sh') }}
+    - name: MuPDF
+      if: inputs.prerequisites == 'true'
+      shell: bash
+      run: |
+        [ -d Vendor/MuPDF.xcframework ] && exit 0
+        Scripts/build-mupdf.sh > "$RUNNER_TEMP/mupdf.log" 2>&1 || { tail -60 "$RUNNER_TEMP/mupdf.log"; exit 1; }
+        mkdir -p Vendor
+        cp -R build-mupdf/MuPDF.xcframework Vendor/
+
+    - name: FluidAudio
+      if: inputs.prerequisites == 'true'
+      shell: bash
+      run: Scripts/fetch-fluidaudio.sh > /dev/null
+
+    - name: Mail core (cache)
+      if: inputs.prerequisites == 'true' && inputs.cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: build/KudosMail.xcframework
+        key: ci-kudosmail-${{ steps.xcode.outputs.version }}-${{ steps.xcode.outputs.rust }}-${{ hashFiles('kudos-mail-core/**', 'Scripts/build-mail-xcframework.sh', 'kudos-ao3-reader/Generated/KudosMail/**') }}
+    # The script also rewrites the tracked Swift binding. The cache key holds the binding, so a
+    # cached library was built with this very binding and passed the check below.
+    - name: Mail core
+      if: inputs.prerequisites == 'true'
+      shell: bash
+      run: |
+        [ -d build/KudosMail.xcframework ] && exit 0
+        Scripts/build-mail-xcframework.sh > "$RUNNER_TEMP/mail.log" 2>&1 || { tail -60 "$RUNNER_TEMP/mail.log"; exit 1; }
+        git diff --exit-code -- kudos-ao3-reader/Generated/KudosMail || {
+          echo "::error::The committed mail binding doesn't match kudos-mail-core. Run Scripts/build-mail-xcframework.sh and commit it."
+          exit 1
+        }
+
+    - name: Swift packages (cache)
+      if: inputs.prerequisites == 'true' && inputs.cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/packages
+        key: ci-packages-${{ hashFiles('AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/fetch-fluidaudio.sh', 'Scripts/fluidaudio-kudos.patch') }}

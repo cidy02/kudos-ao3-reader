@@ -1,45 +1,116 @@
 name: CI
 
-# Lint runs on every push / PR. Activates automatically once a remote is added.
+# Everything a change to Kudos has to get past, on every push and pull request. docs/CI.md explains each job, how to
+# add a check, and what is left for the owner to decide.
 #
-# SwiftLint is the gate (config is warnings-only, so it passes today and only
-# fails when an error-severity rule is hit; switch to `--strict` once the
-# warning baseline is cleaned up). SwiftFormat is advisory (continue-on-error):
-# the codebase is hand-wrapped, so enforcing it would mean a bulk reformat.
-#
-# A build job is intentionally omitted for now: the project targets the iOS 26 /
-# Xcode 27 SDK, which GitHub-hosted runners don't yet provide. Add a build job
-# (xcodebuild ... CODE_SIGNING_ALLOWED=NO) once a runner image ships that SDK.
+# - Nothing here contacts AO3: its names point at the runner itself (Scripts/ci/block-ao3.sh).
+# - Jobs can read the repository and nothing else, hold no secrets, and use only actions pinned to a commit.
+# - "CI passed" is the one result to look at. It fails when any job failed, was skipped without the plan saying so,
+#   or left a test unaccounted for (Scripts/ci/gate.py, Scripts/ci/results.py).
 
 on:
   push:
+    branches: ['**']
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push stops the run it replaces, so the few hosted Macs work on what matters. A pull request has a group
+  # of its own, by number: a branch name chosen in a fork can't stop a run in this repository.
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  lint:
-    name: Lint & format
-    runs-on: macos-15
+  plan:
+    name: What this change needs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mac: ${{ steps.plan.outputs.mac }}
+      android: ${{ steps.plan.outputs.android }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Install tools
-        run: brew install swiftlint swiftformat
-      # The baseline holds the violations that existed on 2026-12-02 (45 errors in long files); only new ones
-      # fail, so a red run means this push added one. A baselined violation's message includes its size, so
-      # shrinking a file or body that is still over the limit also shows as new: regenerate the baseline in the
-      # same commit (`swiftlint lint kudos-ao3-reader --write-baseline .swiftlint-baseline.json`) and say so.
-      - name: SwiftLint
-        run: swiftlint lint kudos-ao3-reader --baseline .swiftlint-baseline.json
-      - name: SwiftFormat (advisory)
-        continue-on-error: true
-        run: swiftformat --lint kudos-ao3-reader
-      # Product dump is local-only (runners cannot build this SDK). The
-      # pbxproj + Kudos.entitlements half still catches a reintroduced
-      # ad-hoc Release sign, an unqualified iOS-affecting pin, get-task-allow
-      # written into the entitlements file, and a missing sandbox / folder-sync
-      # entitlement. The product half runs from Scripts/build-macos.sh locally.
-      - name: macOS Release signing config (M13 / M18)
-        run: Scripts/check-macos-release-entitlements.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 Scripts/ci/plan.py
+
+  build:
+    name: Build for iPhone
+    needs: plan
+    if: needs.plan.outputs.mac == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mac-setup
+      - name: Build the app and its tests
+        run: Scripts/ci/build-tests.sh out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: products
+          path: out/products.tar.zst
+          compression-level: 0
+          retention-days: 1
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-log
+          path: out/build.log
+          retention-days: 7
+
+  test:
+    name: Tests (${{ matrix.share }})
+    needs: [plan, build]
+    if: needs.plan.outputs.mac == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        share: ['1', 'rest']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mac-setup
+        with:
+          prerequisites: 'false'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: products
+          path: in
+      - name: Run the tests
+        env:
+          SHARE: ${{ matrix.share }}
+        run: Scripts/ci/run-tests.sh in/products.tar.zst out "$SHARE"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-${{ matrix.share }}
+          path: out/results-*.json
+          retention-days: 30
+      # The whole record (screens, logs, crash reports) only when something went wrong: it is large.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-${{ matrix.share }}
+          path: |
+            out/*.xcresult
+            out/*.log
+          retention-days: 7
