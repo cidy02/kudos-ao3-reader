@@ -187,10 +187,9 @@ struct SearchPaginationBar: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        // `.plain` does not fade a disabled control. This style does, from `\.isEnabled`
-        // (an edge, or a write that disabled the whole bar), except while a page loads:
-        // the spinner is the wait, and the chevron stays full primary. The tap stays blocked.
-        .buttonStyle(PaginationNavButtonStyle(isLoading: isLoading))
+        // `.plain` does not fade a disabled control. The page label's style does, and it
+        // fades on press. Full strength while a page loads (the spinner is the wait).
+        .buttonStyle(PositionButtonStyle(isLoading: isLoading))
         .disabled(!enabled)
         .contextMenu {
             // Long-press to reach an end, unchanged in behaviour. Gated on the
@@ -262,9 +261,8 @@ extension SearchPaginationBar {
     }
 }
 
-/// `.plain`, except that a page load doesn't dim it: the old rows stay behind the pill for the
-/// whole wait, and dimmed words fade into them at the clearest glass. The spinner shows the wait.
-/// Disabled for any other reason, such as a write in the Inbox, it dims with the arrows.
+/// Page label and chevrons. `.plain` fades a label while a finger is on it; this does
+/// the same (0.6). A page load stays at full strength. Any other disable uses the shared opacity.
 private struct PositionButtonStyle: ButtonStyle {
     let isLoading: Bool
     @Environment(\.isEnabled) private var isEnabled
@@ -273,21 +271,6 @@ private struct PositionButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.6 : 1)
-            .opacity(SearchPaginationBar.controlOpacity(
-                isEnabled: isEnabled, isLoading: isLoading, theme: themeManager?.appTheme
-            ))
-    }
-}
-
-/// The page chevrons. Same strength rule as `PositionButtonStyle`: full during a load,
-/// otherwise the shared disabled opacity when `\.isEnabled` is false.
-private struct PaginationNavButtonStyle: ButtonStyle {
-    var isLoading: Bool
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
             .opacity(SearchPaginationBar.controlOpacity(
                 isEnabled: isEnabled, isLoading: isLoading, theme: themeManager?.appTheme
             ))

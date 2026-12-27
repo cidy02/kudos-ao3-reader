@@ -717,8 +717,8 @@ extension ChallengeAssignmentsView {
                     .frame(minHeight: 44)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            // One glass layer, and the shared disabled opacity. `.plain` does not fade,
-            // and `.buttonStyle(.glass)` would stack a second plate in this bar.
+            // One glass layer. Interactive glass is the press. `.buttonStyle(.glass)` would
+            // stack a second plate. Disabled uses the shared opacity.
             .buttonStyle(GlassBarButtonStyle())
             .disabled(reportable.isEmpty || itemInFlight != nil)
 
@@ -768,8 +768,9 @@ extension ChallengeAssignmentsView {
     }
 }
 
-/// Glass for a bar button, plus the shared disabled opacity. The glass lives here,
-/// not on the label as well: two layers read as a button inside a button.
+/// One glass layer for a bar button. `.regular.interactive()` is the system's press.
+/// A second `.glassEffect` or `.buttonStyle(.glass)` would plate it twice. Disabled
+/// uses the shared opacity.
 private struct GlassBarButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -778,7 +779,7 @@ private struct GlassBarButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(SubjectMetrics.controlShape(dynamicTypeSize))
-            .glassEffect(.regular, in: SubjectMetrics.controlShape(dynamicTypeSize))
+            .glassEffect(.regular.interactive(), in: SubjectMetrics.controlShape(dynamicTypeSize))
             .opacity(KudosButtonStyle.disabledOpacity(isEnabled: isEnabled, theme: themeManager?.appTheme))
     }
 }
