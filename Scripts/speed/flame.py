@@ -62,7 +62,9 @@ def rows_of_xml(path):
         elif tag == "backtrace":
             got = [value.get(child) for child in node if child.tag == "frame"][::-1]
         elif tag == "tagged-backtrace":
-            got = next((value.get(child) for child in node if child.tag == "backtrace"), None)
+            # Xcode 27 puts the frames straight in here; earlier versions wrap them in a backtrace.
+            got = next((value.get(child) for child in node if child.tag == "backtrace"), None) \
+                or [value.get(child) for child in node if child.tag == "frame"][::-1]
         else:
             continue
         value[node] = got
