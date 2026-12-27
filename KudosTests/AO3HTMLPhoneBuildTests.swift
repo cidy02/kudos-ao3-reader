@@ -519,6 +519,63 @@ struct AO3HTMLPhoneBuildTests {
         #expect(DownloadQueue.holdSubtitle(until: now.addingTimeInterval(30), now: now) == "About a minute")
     }
 
+    /// Unrun (no Swift toolchain where it was written). A damaged copy can be replaced:
+    /// an emptied file isn't a usable copy (so Download fetches it again), and neither
+    /// load error tells the reader to delete the work.
+    @Test func aDamagedCopyIsReplaceableAndItsMessageKeepsTheWork() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let empty = folder.appendingPathComponent("empty.html")
+        try Data().write(to: empty)
+        let full = folder.appendingPathComponent("full.html")
+        try Data("<html></html>".utf8).write(to: full)
+        #expect(!AO3HTMLLibraryStore.isUsableCopyFile(at: empty))
+        #expect(AO3HTMLLibraryStore.isUsableCopyFile(at: full))
+        #expect(!AO3HTMLLibraryStore.isUsableCopyFile(at: folder.appendingPathComponent("missing.html")))
+        #expect(throws: HTMLReaderDocument.LoadError.self) { try HTMLReaderDocument.load(empty) }
+        for error in [HTMLReaderDocument.LoadError.unreadable, .noText] {
+            let message = error.errorDescription ?? ""
+            #expect(message.contains("Download it again"))
+            #expect(!message.contains("Delete"))
+        }
+    }
+
+    /// Unrun (no Swift toolchain where it was written). A sitting in the HTML reader
+    /// starts from the HTML place's chapter, not the EPUB field the HTML reader never
+    /// writes, so Insights counts the chapters it read.
+    @Test func aSittingInTheHTMLReaderStartsAtTheHTMLPlace() {
+        let work = SavedWork(title: "The Lighthouse Almanac", author: "Riley Harbor")
+        work.lastSpineIndex = 7
+        // No HTML copy: the EPUB field.
+        #expect(ReadingLogService.spineIndex(for: work) == 7)
+    }
+
+    /// Unrun (no Swift toolchain where it was written). An unopened HTML download, which
+    /// has no EPUB, still lends its adult rating to the work's subscription rows, and an
+    /// HTML place names its own chapter in Stopped Reading?. Invented work.
+    @Test func anUnopenedHTMLCopyKeepsPrivacyAndNamesItsChapter() async throws {
+        let work = SavedWork(title: "The Lighthouse Almanac", author: "Riley Harbor")
+        work.ao3WorkID = 424_242
+        work.rating = "Explicit"
+        work.chapters = "6/12"
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        _ = try await AO3HTMLLibraryStore.install(
+            Self.fixtureData("ao3_download_one_chapter"), updatedAt: 1, for: work
+        )
+        #expect(!work.hasEPUB)
+        let facts = SubscriptionLibraryFacts.index([work], ids: [424_242])
+        #expect(facts[424_242]?.adultRating == "Explicit")
+
+        AO3HTMLLibraryStore.setProgress(
+            .init(chapter: 6, fraction: 0.5, readAt: Date(), chapterNumber: 6, chapterCount: 12),
+            forWorkID: work.id
+        )
+        let summary = InsightsStoppedSheet.progressSummary(for: work)
+        #expect(summary.contains("Chapter 6"))
+        #expect(summary.contains("last read"))
+    }
+
     /// Unrun (no Swift toolchain where it was written).
     @Test func aLongParagraphWithLineBreaksSplitsAtItsLineBreaks() {
         let line = String(repeating: "word ", count: 400)

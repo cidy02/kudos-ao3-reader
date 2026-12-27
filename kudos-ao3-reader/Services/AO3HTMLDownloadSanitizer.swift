@@ -15,10 +15,13 @@ nonisolated enum AO3HTMLDownloadSanitizer {
     static let maxRegionBytes = 16 * 1024 * 1024
     /// SwiftSoup serializes with recursion (`Node.outerHtmlFast`). A region under
     /// the byte cap can still be tens of thousands of nested tags. Reject before
-    /// the DOM is built; real chapters are far shallower than this.
-    static let maxMarkupDepth = 64
+    /// the DOM is built. AO3 takes a chapter with up to 400 (Nokogiri's own limit), which an
+    /// author reaches with scene breaks that are never closed, and wraps it in a few of its own.
+    static let maxMarkupDepth = 416
     static let neutralDocumentTitle = "Kudos"
     static let missingImageClass = "kudos-missing-image"
+    /// Where a player or an embed was. Its words are in the reader's stylesheet.
+    static let missingMediaClass = "kudos-missing-media"
     static let contentSecurityPolicy =
         "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; "
         + "font-src data:; img-src 'none'; media-src 'none'; frame-src 'none'; "
@@ -352,6 +355,12 @@ nonisolated enum AO3HTMLDownloadSanitizer {
             guard let element = node as? Element else { continue }
             let tag = element.tagName().lowercased()
 
+            if mediaTags.contains(tag) {
+                let attributes = Attributes()
+                try attributes.put("class", missingMediaClass)
+                try destination.appendChild(Element(try SwiftSoup.Tag.valueOf("span"), [], attributes))
+                continue
+            }
             if droppedSubtreeTags.contains(tag) { continue }
             if tag == "img" {
                 if let name = pictures.name(forSource: (try? element.attr("src")) ?? "") {
@@ -445,6 +454,9 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         "template", "textarea", "title", "track", "video", "xmp"
     ]
 
+    /// The dropped ones a reader would miss: something played or showed here.
+    static let mediaTags: Set<String> = ["audio", "embed", "iframe", "object", "video"]
+
     private static let globalAttributes: Set<String> = [
         "align", "class", "dir", "id", "lang", "title"
     ]
@@ -469,9 +481,9 @@ nonisolated enum AO3HTMLDownloadSanitizer {
     private static let reservedTopLevelIDs: Set<String> = ["preface", "chapters", "afterword"]
 
     fileprivate static let archiveRoutePrefixes: Set<String> = [
-        "admin_posts", "bookmarks", "chapters", "collections", "comments",
+        "admin_posts", "archive_faqs", "bookmarks", "chapters", "collections", "comments",
         "external_works", "fandoms", "gifts", "languages", "media", "people",
-        "series", "skins", "tag_sets", "tags", "users", "works"
+        "prompts", "series", "skins", "tag_sets", "tags", "users", "works"
     ]
 }
 
@@ -530,8 +542,9 @@ nonisolated extension AO3HTMLDownloadSanitizer {
             }
             return rawValue
         case "name":
+            // An author's footnote. Links lead to it, so it keeps every name one can follow.
             let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            return isValidIdentifier(trimmed) ? trimmed : nil
+            return ReaderAnchor.isPlain(trimmed) ? trimmed : nil
         case "href", "cite":
             return sanitizeLinkTarget(rawValue)
         case "open":
@@ -551,7 +564,8 @@ nonisolated extension AO3HTMLDownloadSanitizer {
     /// `UserClassSanitizer#valid_class?` (`user_class_sanitizer.rb:30-38` @ 212662125).
     /// `kudos-missing-image` is a legal author class, and SwiftSoup matches it
     /// without regard to case. Keeping any casing would drop that prose from the
-    /// chapter hash. `appendReplacementForImage` is the only writer of the token.
+    /// chapter hash. `appendReplacementForImage` is the only writer of the token, and
+    /// `copyAllowlistedTree` of the one for players.
     private static func sanitizeClassList(_ rawValue: String) -> String? {
         var result = ""
         let bytes = rawValue.utf8
@@ -559,7 +573,7 @@ nonisolated extension AO3HTMLDownloadSanitizer {
         while start < bytes.endIndex {
             let end = bytes[start...].firstIndex(where: AO3HTMLDownloadTokenizer.isSpace) ?? bytes.endIndex
             let token = String(decoding: bytes[start..<end], as: UTF8.self)
-            if isValidIdentifier(token), token.lowercased() != missingImageClass {
+            if isValidIdentifier(token), ![missingImageClass, missingMediaClass].contains(token.lowercased()) {
                 if !result.isEmpty { result.append(" ") }
                 result.append(token)
             }
@@ -655,7 +669,7 @@ nonisolated extension AO3HTMLDownloadSanitizer {
                     .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&lt;", with: "<")
                     .replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&#xa0;", with: "\u{A0}")
                     .replacingOccurrences(of: "&amp;", with: "&")
-                guard sanitizeLinkTarget(link) != nil else { return false }
+                guard sanitizeLinkTarget(link) == link else { return false }
             }
             rest = value[end...].dropFirst()
             guard rest.isEmpty || rest.first == space else { return false }
@@ -664,7 +678,9 @@ nonisolated extension AO3HTMLDownloadSanitizer {
     }
 
     static func sanitizeLinkTarget(_ rawValue: String) -> String? {
+        // A space inside an address is written as a browser sends it.
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "%20")
         guard !trimmed.isEmpty,
               trimmed.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value != 0x7F })
         else { return nil }

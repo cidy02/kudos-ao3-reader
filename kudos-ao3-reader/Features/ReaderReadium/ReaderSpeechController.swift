@@ -585,7 +585,8 @@ final class ReaderSpeechController {
         let language = publication?.metadata.language ?? Language(code: .bcp47(Locale.current.identifier))
         let voiceID = ReaderSpeechPreferences.resolvedVoiceIdentifier(
             language: language,
-            voices: ttsService.availableVoices
+            voices: ttsService.availableVoices,
+            onlyInLanguage: knowsWorkLanguage
         )
         ttsService.setVoice(id: voiceID ?? "")
         ttsService.setRate(Float(ReaderSpeechPreferences.rateMultiplier))
@@ -597,8 +598,17 @@ final class ReaderSpeechController {
     private func preferredEngineKind() -> ReaderTTSEngineKind {
         ReaderTTSEngineKind.effective(
             requestedRawValue: ReaderSpeechPreferences.engineIdentifier,
-            modelDownloaded: coreMLKokoroIsUsable || resolvedKokoroRuntimeConfiguration() != nil
+            modelDownloaded: kokoroSpeaksWorkLanguage
+                && (coreMLKokoroIsUsable || resolvedKokoroRuntimeConfiguration() != nil)
         )
+    }
+
+    /// An HTML copy names the language its work is in. AO3's EPUBs all say English.
+    private var knowsWorkLanguage: Bool { sessionCopy == .html && publication?.metadata.language != nil }
+
+    /// Kokoro's voices are English ones.
+    private var kokoroSpeaksWorkLanguage: Bool {
+        !knowsWorkLanguage || publication?.metadata.language?.removingRegion().code.bcp47 == "en"
     }
 
     /// Core ML Kokoro is eligible: the OS line is one where it is safe at

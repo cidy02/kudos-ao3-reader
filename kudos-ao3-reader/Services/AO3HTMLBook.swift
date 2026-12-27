@@ -44,9 +44,12 @@ nonisolated struct AO3HTMLBook: Sendable {
 
     let pages: [Page]
     private let data: Data
-    /// Which pages hold an element with this id, so a link to a note on another page
+    /// Which pages hold an element with this id or name, so a link to a note on another page
     /// can name that page.
     private let anchorPages: [String: [Int]]
+    /// The ids on each page. An author's footnote has only a name (AO3 strips ids), and is
+    /// given its name as an id too, unless something on the page has that id.
+    private let ids: [Set<String>]
     /// The saved file, whose pictures are kept beside it. Nil for a book from data alone.
     private let copy: URL?
 
@@ -74,7 +77,7 @@ nonisolated struct AO3HTMLBook: Sendable {
         self.pages = pages
         // Ranges count from 0; a slice handed in may not.
         self.data = data.startIndex == 0 ? data : Data(data)
-        anchorPages = Self.anchors(in: bytes, pages: pages)
+        (anchorPages, ids) = Self.anchors(in: bytes, pages: pages)
         self.copy = copy
     }
 
@@ -230,8 +233,9 @@ nonisolated struct AO3HTMLBook: Sendable {
         <body>
 
         """.utf8)
+        var given: Set<String> = []
         for range in page.ranges {
-            appendMarkup(range, onPage: index, to: &output)
+            appendMarkup(range, onPage: index, given: &given, to: &output)
             output.append(0x0A)
         }
         output.append(contentsOf: "</body>\n</html>\n".utf8)
@@ -242,7 +246,9 @@ nonisolated struct AO3HTMLBook: Sendable {
         "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'none'; "
         + "style-src readium: 'unsafe-inline'; font-src readium: data:; img-src readium:"
 
-    /// Ours, and only shape: the reader's settings own the type, colours and margins.
+    /// Ours, and only shape: the reader's settings own the type, colours and margins. Words of
+    /// ours that stand in for something missing are here and not in the text, which Read Aloud
+    /// speaks, Find searches and highlights are found in.
     static let stylesheet = """
     h1, h2, .byline { text-align: center; }
     h1 { font-size: 1.5em; }
@@ -253,15 +259,23 @@ nonisolated struct AO3HTMLBook: Sendable {
     blockquote.userstuff { margin: 0 0 1em 1.2em; }
     pre { white-space: pre-wrap; }
     table { max-width: 100%; }
-    .\(AO3HTMLDownloadSanitizer.missingImageClass) { font-style: italic; opacity: 0.75; }
+    .\(AO3HTMLDownloadSanitizer.missingImageClass), .\(AO3HTMLDownloadSanitizer.missingMediaClass) {
+      font-style: italic; opacity: 0.75;
+    }
     .\(AO3HTMLDownloadSanitizer.missingImageClass)::before { content: "Image: "; }
+    .\(AO3HTMLDownloadSanitizer.missingImageClass):empty::before { content: "Image: not saved, no description"; }
+    .\(AO3HTMLDownloadSanitizer.missingMediaClass)::before { content: "Audio or video, on the work's page on AO3"; }
     """
 
     /// AO3's site-relative links ("/works/1") are written for its own pages, and an
     /// anchor ("#endnotes") for the one long page this file was. Both are pointed at
-    /// where they lead now. A picture whose file isn't there shows its description. Every
-    /// other byte is copied as it is.
-    private func appendMarkup(_ range: Range<Int>, onPage index: Int, to output: inout Data) {
+    /// where they lead now. The reader looks a place up by its id, so an author's named one
+    /// gets that. A picture whose file isn't there shows its description. Every other byte is
+    /// copied as it is.
+    /// `given` are the ids handed out on this page so far.
+    private func appendMarkup(
+        _ range: Range<Int>, onPage index: Int, given: inout Set<String>, to output: inout Data
+    ) {
         let slice = Array(data[range])
         var copied = 0
         for tag in Self.tags(in: slice, range: slice.indices) {
@@ -271,20 +285,38 @@ nonisolated struct AO3HTMLBook: Sendable {
                 output.append(contentsOf: slice[copied..<tag.lowerBound])
                 let alt = Self.attribute(Self.altKey, in: slice, tag: tag).map { slice[$0] } ?? []
                 output.append(contentsOf: "<span class=\"\(AO3HTMLDownloadSanitizer.missingImageClass)\">".utf8)
-                output.append(contentsOf: alt.contains { $0 > 0x20 } ? Array(alt) : Array(Self.noDescription.utf8))
+                if alt.contains(where: { $0 > 0x20 }) { output.append(contentsOf: alt) }
                 output.append(contentsOf: "</span>".utf8)
                 copied = tag.upperBound
                 continue
             }
-            guard Self.isLink(slice, tag: tag),
-                  let value = Self.attribute(Self.hrefKey, in: slice, tag: tag), let first = slice[value].first
+            guard Self.isLink(slice, tag: tag) else { continue }
+            if let value = Self.attribute(Self.nameKey, in: slice, tag: tag) {
+                let name = String(decoding: slice[value], as: UTF8.self)
+                if ReaderAnchor.isPlain(name), !Self.isOurs(name), !ids[index].contains(name),
+                   given.insert(name).inserted {
+                    let start = tag.lowerBound + 2
+                    output.append(contentsOf: slice[copied..<start])
+                    output.append(contentsOf: " id=\"\(name)\"".utf8)
+                    copied = start
+                }
+            }
+            guard let value = Self.attribute(Self.hrefKey, in: slice, tag: tag), let first = slice[value].first
             else { continue }
             let prefix: String
             if first == UInt8(ascii: "/"), slice[value].dropFirst().first != UInt8(ascii: "/") {
                 prefix = Self.archiveOrigin
-            } else if first == UInt8(ascii: "#"),
-                      let holders = anchorPages[String(decoding: slice[value].dropFirst(), as: UTF8.self)],
-                      !holders.contains(index), let target = holders.first {
+            } else if first == UInt8(ascii: "#") {
+                let name = String(decoding: slice[value].dropFirst(), as: UTF8.self)
+                guard let name = name.removingPercentEncoding, ReaderAnchor.isPlain(name) else {
+                    // Not one the reader will follow (`ReaderAnchor`), so the page doesn't have it.
+                    output.append(contentsOf: slice[copied..<value.lowerBound])
+                    output.append(contentsOf: "#-".utf8)
+                    copied = value.upperBound
+                    continue
+                }
+                guard let holders = anchorPages[name], !holders.contains(index), let target = holders.first
+                else { continue }
                 prefix = pages[target].href
             } else {
                 continue
@@ -296,8 +328,14 @@ nonisolated struct AO3HTMLBook: Sendable {
         output.append(contentsOf: slice[copied...])
     }
 
-    /// A picture nobody described, while its file isn't there: the page can be nothing else.
-    private static let noDescription = "not saved, no description"
+    /// A name that would pass for something of AO3's or the app's own: an author's anchor may
+    /// have it, and a link finds its page, but it doesn't become an id.
+    private static func isOurs(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return ["endnotes", "preface", "chapters", "afterword", "kudos", "readium", "r2-"]
+            .contains { name.hasPrefix($0) }
+    }
+
     static let archiveOrigin = "https://archiveofourown.org"
 
     private static func escaped(_ text: String) -> String {
@@ -330,20 +368,22 @@ nonisolated struct AO3HTMLBook: Sendable {
     private static let srcKey = Array(" src=\"".utf8)
     private static let altKey = Array(" alt=\"".utf8)
 
-    private static func anchors(in bytes: [UInt8], pages: [Page]) -> [String: [Int]] {
+    private static func anchors(in bytes: [UInt8], pages: [Page]) -> ([String: [Int]], ids: [Set<String>]) {
         var anchors: [String: [Int]] = [:]
+        var ids = [Set<String>](repeating: [], count: pages.count)
         for (index, page) in pages.enumerated() {
             for range in page.ranges {
                 for tag in tags(in: bytes, range: range) {
                     for key in [idKey, nameKey] {
                         guard let value = attribute(key, in: bytes, tag: tag) else { continue }
                         let anchor = String(decoding: bytes[value], as: UTF8.self)
+                        if key == idKey { ids[index].insert(anchor) }
                         if anchors[anchor]?.last != index { anchors[anchor, default: []].append(index) }
                     }
                 }
             }
         }
-        return anchors
+        return (anchors, ids)
     }
 
     /// Start tags, each from its `<` to past its `>`.

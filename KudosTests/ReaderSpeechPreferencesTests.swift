@@ -30,6 +30,21 @@ struct ReaderSpeechPreferencesTests {
         #expect(resolved == "a")
     }
 
+    /// An HTML copy knows its language. An English voice would only spell French out.
+    @Test func aWorkInAKnownLanguageGetsAVoiceThatSpeaksIt() {
+        let english = makeVoice(id: "en", name: "E", language: "en-GB", quality: .higher)
+        let french = makeVoice(id: "fr", name: "F", language: "fr-CA", quality: .low)
+        func voice(_ language: String, _ voices: [TTSVoice]) -> String? {
+            ReaderSpeechPreferences.resolvedVoiceIdentifier(
+                preferredID: "en", language: Language(code: .bcp47(language)), voices: voices, onlyInLanguage: true
+            )
+        }
+        #expect(voice("fr", [english, french]) == "fr")
+        #expect(voice("en-US", [english, french]) == "en")
+        // Nothing on the phone speaks it: the one that was picked is better than silence.
+        #expect(voice("fr", [english]) == "en")
+    }
+
     @Test func resolvedVoiceIdentifierPicksBestWhenPreferenceMissing() {
         let voices = [
             makeVoice(id: "compact", name: "Compact", language: "en-US", quality: .low),

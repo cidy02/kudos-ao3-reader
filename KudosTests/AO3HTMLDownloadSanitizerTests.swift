@@ -77,16 +77,10 @@ struct AO3HTMLDownloadSanitizerTests {
                 let raw = wrapDownload(chaptersInnerHTML: """
                 <h2 class="toc-heading">Fixture</h2><div class="userstuff">\(html)</div>
                 """)
-                if sample.id == "nested-399" || sample.id == "nested-400" {
-                    #expect(throws: Failure.markupTooDeep(depthLimit: 64)) {
-                        _ = try AO3HTMLDownloadSanitizer.sanitize(raw)
-                    }
-                } else {
-                    do {
-                        _ = try AO3HTMLDownloadSanitizer.sanitize(raw)
-                    } catch {
-                        Issue.record("Rejected \(sample.id) \(field) with \(error)")
-                    }
+                do {
+                    _ = try AO3HTMLDownloadSanitizer.sanitize(raw)
+                } catch {
+                    Issue.record("Rejected \(sample.id) \(field) with \(error)")
                 }
                 checked += 1
             }
@@ -336,6 +330,7 @@ struct AO3HTMLDownloadSanitizerTests {
     }
 
     private typealias Failure = AO3HTMLDownloadSanitizer.SanitizeError
+    private let limit = AO3HTMLDownloadSanitizer.maxMarkupDepth
 
     private func fragment(_ html: String) throws -> String {
         let bytes = Array(html.utf8)
@@ -485,11 +480,11 @@ struct AO3HTMLDownloadSanitizerTests {
     }
 
     @Test func voidElementsCountAtTheDepthBoundary() throws {
-        let opens = String(repeating: "<span>", count: 63)
-        let closes = String(repeating: "</span>", count: 63)
+        let opens = String(repeating: "<span>", count: limit - 1)
+        let closes = String(repeating: "</span>", count: limit - 1)
         let valid = opens + "<br/><hr /><img alt='x'>" + closes
         #expect(try fragment(valid) == valid)
-        #expect(throws: Failure.markupTooDeep(depthLimit: 64)) {
+        #expect(throws: Failure.markupTooDeep(depthLimit: limit)) {
             _ = try fragment("<div>" + valid + "</div>")
         }
     }
@@ -515,7 +510,7 @@ struct AO3HTMLDownloadSanitizerTests {
     }
 
     @Test(arguments: [
-        "<table><tr></tr></table>", "<table><td></td></table>", "<table><col /></table>",
+        "<table><td></td></table>", "<table><col /></table>",
         "<table><tbody><th></th></tbody></table>", "<table><thead><td></td></thead></table>",
         "<table><tfoot><td></td></tfoot></table>", "<table>misplaced</table>",
         "<table><div class='meta group'></div><div class='userstuff'>Note</div></table>",
@@ -527,9 +522,10 @@ struct AO3HTMLDownloadSanitizerTests {
 
     @Test func explicitTableCountsEveryLevel() throws {
         let row = "<table><tbody><tr><td>x</td></tr></tbody></table>"
-        let valid = String(repeating: "<div>", count: 60) + row + String(repeating: "</div>", count: 60)
+        let around = limit - 4
+        let valid = String(repeating: "<div>", count: around) + row + String(repeating: "</div>", count: around)
         #expect(try fragment(valid) == valid)
-        #expect(throws: Failure.markupTooDeep(depthLimit: 64)) {
+        #expect(throws: Failure.markupTooDeep(depthLimit: limit)) {
             _ = try fragment("<div>" + valid + "</div>")
         }
     }
@@ -538,7 +534,8 @@ struct AO3HTMLDownloadSanitizerTests {
     func rawTextRequiresOneExactEndAndNeverReachesSwiftSoup(_ tag: String) throws {
         let start = "<\(tag.uppercased())>"
         let end = "</\(tag) >"
-        #expect(try fragment("a" + start + "opaque" + end + "b") == "ab")
+        let player = tag == "iframe" ? "<audio></audio>" : ""
+        #expect(try fragment("a" + start + "opaque" + end + "b") == "a\(player)b")
         for invalid in [start, start + "text", start + "</\(tag)", start + "</\(tag)x>" + end,
                         start + "</\(tag) a='b'>", start + "<span></span>" + end,
                         "<\(tag)/>", start + "</div>" + end] {
@@ -549,7 +546,8 @@ struct AO3HTMLDownloadSanitizerTests {
     @Test func droppedTreesAreGoneAtTheParserBoundary() throws {
         let source = "<div>A<object><b>hidden</b></object><audio><source /></audio>"
             + "<button>hidden</button><input><title>plain</TiTlE>B</div>"
-        #expect(try fragment(source) == "<div>AB</div>")
+        // Empty, one for each thing that played or showed.
+        #expect(try fragment(source) == "<div>A<audio></audio><audio></audio>B</div>")
     }
 
     @Test(arguments: [
@@ -614,7 +612,9 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(try fragment("<p><rt>x</rt><rp>(</rp></p>") == "<p>x(</p>")
         let cell = "<ruby><table><tbody><tr><td><rt>x</rt></td></tr></tbody></table></ruby>"
         #expect(try fragment(cell) == "<ruby><table><tbody><tr><td>x</td></tr></tbody></table></ruby>")
-        for invalid in ["<ruby><b><rt>x</rt></b></ruby>", "<h2><h3>x</h3></h2>",
+        // AO3 keeps a base and its reading inside one <b>. The words stay.
+        #expect(try fragment("<ruby><b>漢<rt>kan</rt></b></ruby>") == "<ruby><b>漢kan</b></ruby>")
+        for invalid in ["<h2><h3>x</h3></h2>",
                         "<h2><rt><h3>x</h3></rt></h2>", "<a><b><a>x</a></b></a>"] {
             #expect(throws: Failure.invalidMarkup) { _ = try fragment(invalid) }
         }
@@ -635,8 +635,54 @@ struct AO3HTMLDownloadSanitizerTests {
 
     @Test func legacyObjectParametersAreVoidAndNeverReachSwiftSoup() throws {
         let object = "<object><param name='movie' value='hidden'></param><param></object>"
-        #expect(try fragment("<div>A" + object + "<param/><param>B</div>") == "<div>AB</div>")
+        #expect(try fragment("<div>A" + object + "<param/><param>B</div>") == "<div>A<audio></audio>B</div>")
         #expect(throws: Failure.invalidMarkup) { _ = try fragment("<param>text</param>") }
+    }
+
+    /// Texts AO3 has kept since before its HTML5 clean-up.
+    @Test func oldSpellingsOfVoidTagsAndTablesAreRead() throws {
+        #expect(try fragment("<div>a<img alt='x'></img>b<hr></hr></div>") == "<div>a<img alt='x'>b<hr></div>")
+        #expect(try fragment("<audio><source src='x'></source></audio>") == "<audio></audio>")
+        #expect(try fragment("<embed src='x'></embed>") == "<audio></audio>")
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment("<br></br>") }
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment("<hr> </hr>") }
+        let table = "<table><tr><td>One</td></tr><tr><td>Two</td></tr></table>"
+        let clean = try AO3HTMLDownloadSanitizer.sanitize(wrapDownload(chaptersInnerHTML: """
+        <h2 class="toc-heading">T</h2><div class="userstuff"><p>Before</p>\(table)<p>After</p></div>
+        """))
+        #expect(clean.contains("<table><tbody><tr><td>One</td></tr><tr><td>Two</td></tr></tbody></table><p>After</p>"))
+    }
+
+    @Test func whatPlayedOrShowedLeavesAMark() throws {
+        let clean = try AO3HTMLDownloadSanitizer.sanitize(wrapDownload(chaptersInnerHTML: """
+        <h2 class="toc-heading">T</h2><div class="userstuff"><p>Listen:</p><p><audio controls="controls">\
+        <source src="https://example.org/a.mp3" />words</audio></p><p class="kudos-missing-media">Mine</p>\
+        <iframe src="https://example.org/v"></iframe></div>
+        """))
+        let mark = "<span class=\"kudos-missing-media\"></span>"
+        #expect(clean.contains("<p>Listen:</p><p>\(mark)</p><p>Mine</p>\(mark)"))
+        #expect(!clean.contains("example.org") && !clean.contains("words"))
+        // No words of the app's own in the chapter's text.
+        #expect(try AO3HTMLDownloadParser.chapters(in: clean).map(\.proseText) == ["Listen: Mine"])
+    }
+
+    /// AO3 strips ids from what authors write, so their footnotes are named anchors.
+    @Test(arguments: ["note1", "1", "_ftn1", "fn:1", "Anm. 3", "заметка"])
+    func footnotesKeepTheirNames(_ name: String) throws {
+        let clean = try AO3HTMLDownloadSanitizer.sanitize(wrapDownload(chaptersInnerHTML: """
+        <h2 class="toc-heading">T</h2><div class="userstuff"><p><a name="\(name)"></a>Note</p></div>
+        """))
+        #expect(clean.contains("<a name=\"\(name)\"></a>"))
+    }
+
+    @Test func aSpaceInAnAddressIsWrittenAsABrowserSendsIt() {
+        typealias Policy = AO3HTMLDownloadSanitizer
+        #expect(Policy.sanitizeLinkTarget(" https://example.org/my page.html?q=a b ")
+            == "https://example.org/my%20page.html?q=a%20b")
+        #expect(Policy.sanitizeLinkTarget("https://example.org/a\tb") == nil)
+        #expect(Policy.sanitizeLinkTarget("java script:x") == nil)
+        #expect(Policy.sanitizeLinkTarget("/archive_faqs/1") == "/archive_faqs/1")
+        #expect(!Policy.writes(startTag: Array("<a href=\"https://example.org/a b\">".utf8)[...]))
     }
 
     @Test func stripsRawAndDecodedTextControlsButKeepsHTMLWhitespace() throws {
@@ -700,9 +746,10 @@ struct AO3HTMLDownloadSanitizerTests {
     }
 
     @Test func sanitizerChecksDepthBeforeUnwrappingUnknownParents() {
-        let nested = String(repeating: "<article>", count: 64) + "x" + String(repeating: "</article>", count: 64)
+        let nested = String(repeating: "<article>", count: limit) + "x"
+            + String(repeating: "</article>", count: limit)
         let raw = wrapDownload(chaptersInnerHTML: "<div class='userstuff'>\(nested)</div>")
-        #expect(throws: Failure.markupTooDeep(depthLimit: 64)) {
+        #expect(throws: Failure.markupTooDeep(depthLimit: limit)) {
             _ = try AO3HTMLDownloadSanitizer.sanitize(raw)
         }
     }

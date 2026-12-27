@@ -41,9 +41,11 @@ nonisolated extension AO3HTMLLibraryStore.Progress {
 
     /// The end of what was the last chapter, in a copy with more: the reader opens the first
     /// new one, and the shelves still count this many as read.
-    init(afterChapter number: Int, of chapterCount: Int, readAt: Date? = nil) {
+    init(afterChapter number: Int, of chapterCount: Int, replacing previous: Self? = nil) {
         self.init(
-            chapter: number, fraction: 0, readAt: readAt, chapterCount: chapterCount, chaptersBefore: number
+            chapter: number, fraction: 0, readAt: previous?.readAt, chapterCount: chapterCount,
+            chaptersBefore: number, seededFrom: previous?.seededFrom,
+            seededChapterCount: previous?.seededChapterCount
         )
     }
 
@@ -59,38 +61,51 @@ nonisolated extension AO3HTMLLibraryStore.Progress {
 
     /// The same place in a copy whose chapters are `titles`, where a chapter may have gone
     /// in or been taken out since. For a chapter that is gone, the start of the one that
-    /// follows it now, or the end of what is left.
-    func moved(toChapters titles: [String]) -> Self {
+    /// follows it now, or the end of what is left. `moves`, where the copy it was in is still
+    /// at hand, knows more than the titles do.
+    func moved(toChapters titles: [String], by moves: AO3HTMLChapterMoves? = nil) -> Self {
         var place = self
         if place.chapterCount != nil { place.chapterCount = titles.count }
-        place.chaptersBefore = chaptersBefore.map { min($0, titles.count) }
+        if let before = chaptersBefore {
+            place.chaptersBefore = min(moves?.chaptersRead(before) ?? before, titles.count)
+        }
         guard let number = chapterNumber, !titles.isEmpty else { return place }
         let title = locator.flatMap { WorkReadingPosition.title(from: $0) } ?? ""
-        let chapters = ReaderChapterTitles(titles)
-        let now = chapters.number(for: title, was: number)
-        if now == number {
-            if number == chapterCount, titles.count > number, fraction >= Self.chapterEnd {
-                return Self(afterChapter: number, of: titles.count, readAt: readAt)
+        let (chapter, fraction) = whereabouts(number, title: title, in: titles, by: moves)
+        // Read to its end, and there is more now.
+        if number == chapterCount, self.fraction >= Self.chapterEnd, fraction >= Self.chapterEnd,
+           titles.count > chapter {
+            return Self(afterChapter: chapter, of: titles.count, replacing: self)
+        }
+        guard chapter != number || fraction != self.fraction else {
+            // Its title as it is now, so that the next Update finds it by that.
+            if !title.isEmpty, title != titles[chapter - 1] {
+                place.locator = locator.map { AO3HTMLBook.locator($0, retitled: titles[chapter - 1]) }
             }
-            guard titles.count < chapterCount ?? 0, chapters.lacksName(in: title) else { return place }
-            place.fraction = 0
-            place.locator = Self(
-                inChapter: number, title: titles[number - 1], fraction: 0, chapterCount: titles.count
-            ).locator
-            (place.part, place.partCount, place.partFraction) = (nil, nil, nil)
             return place
         }
-        let chapter = now ?? titles.count
-        let moved = Self(
-            inChapter: chapter, title: titles[chapter - 1], fraction: now == nil ? 1 : fraction,
-            chapterCount: titles.count
-        )
         place.chapter = max(self.chapter + chapter - number, 0)
         place.chapterNumber = chapter
-        place.fraction = moved.fraction
-        place.locator = moved.locator
+        place.fraction = fraction
+        place.locator = Self(
+            inChapter: chapter, title: titles[chapter - 1], fraction: fraction, chapterCount: titles.count
+        ).locator
         (place.part, place.partCount, place.partFraction) = (nil, nil, nil)
         return place
+    }
+
+    private func whereabouts(
+        _ number: Int, title: String, in titles: [String], by moves: AO3HTMLChapterMoves?
+    ) -> (chapter: Int, fraction: Double) {
+        if let moves, moves.knows(number, titled: title),
+           let place = moves.place(inChapter: number, fraction: fraction), titles.indices.contains(place.chapter - 1) {
+            return place
+        }
+        let chapters = ReaderChapterTitles(titles)
+        guard let now = chapters.number(for: title, was: number) else { return (titles.count, 1) }
+        // Another chapter has its number now, and there are fewer: this one was taken out.
+        let isGone = now == number && titles.count < chapterCount ?? 0 && chapters.lacksName(in: title)
+        return (now, isGone ? 0 : fraction)
     }
 }
 
@@ -130,6 +145,16 @@ nonisolated extension AO3HTMLBook {
             "locations": ["progression": min(max(progression, 0), 1)]
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The same locator under the name its chapter has now.
+    static func locator(_ locator: String, retitled title: String) -> String {
+        guard var object = try? JSONSerialization.jsonObject(with: Data(locator.utf8)) as? [String: Any]
+        else { return locator }
+        object["title"] = title
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        else { return locator }
         return String(decoding: data, as: UTF8.self)
     }
 

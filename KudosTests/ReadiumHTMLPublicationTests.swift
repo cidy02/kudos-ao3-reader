@@ -100,7 +100,7 @@ struct ReadiumHTMLPublicationTests {
     }
 
     @Test func theChapterCardHidesOnlyTheNoteItShows() async throws {
-        let rule = ReaderChapterEndFacts.ao3EndNoteHideRule
+        let rule = ReaderChapterEndFacts.htmlCopyEndNoteHideRule
         let hiding = ReadiumHTMLPublication.make(try book(), title: "Any", language: nil, hideTrailingEndNotes: true)
         // Chapter 1 has a chapter after it, so it gets the card. The last one doesn't.
         #expect(try await page(hiding, 1).contains(rule))
@@ -110,6 +110,23 @@ struct ReadiumHTMLPublicationTests {
             == "The step was still there in the morning.")
         let plain = ReadiumHTMLPublication.make(try book(), title: "Any", language: nil)
         #expect(try await !page(plain, 1).contains(rule))
+    }
+
+    /// "endnotes" is a class authors can use.
+    @Test func theAuthorsOwnEndnotesStayOnThePage() async throws {
+        let chapter = "<p>Before the storm.</p><div class=\"endnotes\"><p>Written in the log.</p></div><p>After it.</p>"
+        let book = try AO3HTMLBook(data: AO3HTMLDownloadSample.saved(chapters: [("One", chapter), ("Two", "<p>End.</p>")]))
+        let publication = ReadiumHTMLPublication.make(book, title: "Any", language: nil, hideTrailingEndNotes: true)
+        #expect(try await page(publication, 1).contains("<div class=\"endnotes\"><p>Written in the log.</p></div>"))
+        #expect(try await !page(publication, 1).contains("display: none !important"))
+        #expect(await ReadiumPublicationLoader.endNote(in: publication, spineIndex: 1) == nil)
+
+        // Nor does a story that has the rule's own name in it keep the real note on the page.
+        let served = ReaderChapterEndFacts.servedChapterXHTML("""
+        <html><head></head><body><p>kudos-hide-trailing-endnote</p><div class="meta" id="endnotes1">\
+        <blockquote class="userstuff"><p>Thank you.</p></blockquote></div></body></html>
+        """, hideTrailingEndNote: true, copy: .html)
+        #expect(served.contains(ReaderChapterEndFacts.htmlCopyEndNoteHideRule))
     }
 
     // MARK: Where its place is kept

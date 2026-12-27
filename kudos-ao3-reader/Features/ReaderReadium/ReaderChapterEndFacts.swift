@@ -98,6 +98,12 @@ enum ReaderChapterEndFacts {
     nonisolated static let ao3EndNoteHideRule =
         "[id^=\"endnotes\"], div.end.notes, div.endnotes { display: none !important; }"
 
+    /// The same block in a page of an HTML copy, where it is known exactly. "endnotes" is a
+    /// class an author can use inside the story, whose words must stay where they are.
+    nonisolated static let htmlCopyEndNoteSelector = "body > div.meta[id^=endnotes]"
+    nonisolated static let htmlCopyEndNoteHideRule =
+        "body > div.meta[id^=\"endnotes\"] { display: none !important; }"
+
     /// Attribute written onto the one trailing `<aside class="author-note">` `endNote`
     /// returns. The hide rule matches this marker, not `:last-of-type`: an opening aside
     /// in another parent is also the last aside of its own parent.
@@ -110,28 +116,31 @@ enum ReaderChapterEndFacts {
 
     /// The author's end note from one chapter's XHTML, or nil when the chapter has none (the
     /// card then leaves the note out). Same AO3 markers the word counter strips as apparatus.
-    nonisolated static func endNote(fromChapterXHTML xhtml: String) -> String? {
-        trailingEndNote(in: xhtml)?.text
+    nonisolated static func endNote(fromChapterXHTML xhtml: String, copy: ReaderCopy = .epub) -> String? {
+        trailingEndNote(in: xhtml, copy: copy)?.text
     }
 
     /// XHTML the navigator serves for one chapter. When `hideTrailingEndNote` is true and this
     /// chapter has the note the card will show, the trailing block is `display: none` and the
     /// text stays in the file (search and Read Aloud still see it). Otherwise the bytes are
     /// unchanged, so a chapter with the card off keeps its note on the page.
-    nonisolated static func servedChapterXHTML(_ xhtml: String, hideTrailingEndNote: Bool) -> String {
-        guard hideTrailingEndNote, let note = trailingEndNote(in: xhtml) else { return xhtml }
+    nonisolated static func servedChapterXHTML(
+        _ xhtml: String, hideTrailingEndNote: Bool, copy: ReaderCopy = .epub
+    ) -> String {
+        guard hideTrailingEndNote, let note = trailingEndNote(in: xhtml, copy: copy) else { return xhtml }
         let marked = note.kind == .convertedAside ? markingTrailingAside(in: xhtml) : xhtml
         return injectingHideStyle(note.hideRule, into: marked)
     }
 
     private nonisolated struct TrailingEndNote {
-        enum Kind { case ao3, convertedAside }
+        enum Kind { case ao3, htmlCopy, convertedAside }
         let kind: Kind
         let text: String
 
         var hideRule: String {
             switch kind {
             case .ao3: ReaderChapterEndFacts.ao3EndNoteHideRule
+            case .htmlCopy: ReaderChapterEndFacts.htmlCopyEndNoteHideRule
             case .convertedAside: ReaderChapterEndFacts.convertedTrailingEndNoteHideRule
             }
         }
@@ -139,12 +148,16 @@ enum ReaderChapterEndFacts {
 
     /// The same block `endNote` returns, plus which hide rule matches it. Nil for an opening
     /// note, a bare "End Notes:" heading, or a chapter with no end note.
-    private nonisolated static func trailingEndNote(in xhtml: String) -> TrailingEndNote? {
-        guard !xhtml.isEmpty, xhtml.utf8.count <= maxNoteSourceBytes,
+    private nonisolated static func trailingEndNote(in xhtml: String, copy: ReaderCopy) -> TrailingEndNote? {
+        guard !xhtml.isEmpty, xhtml.utf8.count <= maxNoteSourceBytes, mayHoldEndNote(xhtml, copy: copy),
               let doc = try? SwiftSoup.parse(xhtml) else { return nil }
         let kind: TrailingEndNote.Kind
         let container: Element
-        if let ao3 = try? doc.select(ao3EndNoteSelector).first() {
+        if copy == .html {
+            guard let block = try? doc.select(htmlCopyEndNoteSelector).first() else { return nil }
+            kind = .htmlCopy
+            container = block
+        } else if let ao3 = try? doc.select(ao3EndNoteSelector).first() {
             kind = .ao3
             container = ao3
         } else if let converted = convertedTrailingNote(in: doc) {
@@ -163,6 +176,13 @@ enum ReaderChapterEndFacts {
             return nil
         }
         return TrailingEndNote(kind: kind, text: cleaned)
+    }
+
+    /// False when a chapter can't match any of the selectors, so that it isn't parsed only to
+    /// find that out: Find and Read Aloud read every chapter through here.
+    nonisolated static func mayHoldEndNote(_ xhtml: String, copy: ReaderCopy) -> Bool {
+        if copy == .html { return xhtml.contains(" id=\"endnotes") }
+        return ["notes", "author-note"].contains { xhtml.range(of: $0, options: .caseInsensitive) != nil }
     }
 
     /// A converted (imported) work's author note sits in `<aside class="author-note">`. Only one
@@ -286,7 +306,8 @@ enum ReaderChapterEndFacts {
     /// `</body>`, otherwise before `</body>` or `</html>`. Never after `</html>`.
     private nonisolated static func injectingHideStyle(_ css: String, into xhtml: String) -> String {
         let style = "<style id=\"kudos-hide-trailing-endnote\">\(css)</style>"
-        if xhtml.contains("id=\"kudos-hide-trailing-endnote\"") { return xhtml }
+        // With its bracket: in the story's own words that is written "&lt;".
+        if xhtml.contains("<style id=\"kudos-hide-trailing-endnote\"") { return xhtml }
         guard let anchor = hideStyleInsertionPoint(in: xhtml) else { return xhtml }
         var copy = xhtml
         copy.insert(contentsOf: style, at: anchor)

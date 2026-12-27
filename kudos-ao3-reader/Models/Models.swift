@@ -703,10 +703,11 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// place, and no EPUB file), so its place is the HTML one, not an EPUB place left
     /// from before the EPUB was freed. The file is checked only for such works.
     var usesHTMLPlace: Bool {
+        // As `hasReadableEPUB`: a chosen HTML copy that can't be read gives way to the EPUB.
         AO3HTMLLibraryStore.hasCopy(forWorkID: id)
             && AO3HTMLLibraryStore.placeStands(forWorkID: id, epubPlaceKey: epubPlaceKey)
             && (!(hasEPUB && FileManager.default.fileExists(atPath: fileURL.path))
-                || AO3HTMLLibraryStore.opensHTML(forWorkID: id))
+                || (AO3HTMLLibraryStore.opensHTML(forWorkID: id) && AO3HTMLLibraryStore.hasReadableHTML(for: self)))
     }
 
     /// `lastReadDate`, or a later read in the HTML reader on this device (phone test

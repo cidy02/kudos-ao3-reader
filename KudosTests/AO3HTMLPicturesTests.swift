@@ -62,6 +62,7 @@ struct AO3HTMLPicturesTests {
         "https://archiveofourown.org/works/1", "https://archiveofourown.org/users/logout", "/works/1",
         "https://ao3.org/works/1", "https://www.ao3.org/images/1.png",
         "https://nosuch.archiveofourown.org/images/1.png",
+        "https://archiveofourown.com/images/1.png", "https://www.archiveofourown.net/works/1",
         "/images/../works/1", "/images/%2e%2e/works/1", "/images/..%2Fworks/1",
         // Full-width letters and digits spelled with percent signs: 192.168.1.1, printer.local, AO3.
         "https://%EF%BC%91%EF%BC%99%EF%BC%92.168.1.%EF%BC%91/x.png", "https://printer.%EF%BD%8Cocal/x.png",
@@ -144,9 +145,25 @@ struct AO3HTMLPicturesTests {
     @Test func aChapterCanBeOnlyAPicture() throws {
         let url = try saved("<p><img src=\"\(Self.site)/1.png\" /></p>")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        #expect(try page(url).contains("<span class=\"kudos-missing-image\">not saved, no description</span>"))
+        // Said by the stylesheet: Read Aloud would speak it and Find would count it.
+        #expect(try page(url).contains("<p><span class=\"kudos-missing-image\"></span></p>"))
+        #expect(AO3HTMLBook.stylesheet.contains("kudos-missing-image:empty::before"))
         let chapter = try #require(AO3HTMLDownloadParser.chapters(in: Data(contentsOf: url)).first)
         #expect(chapter.isReadable && chapter.missingImageAltTexts.isEmpty)
+    }
+
+    /// The limit is on what is asked for. A picture that is here may be nowhere else by now.
+    @Test func newPicturesDontPushOutSavedOnes() {
+        let limit = AO3HTMLPictures.maxPerWork
+        let old = (0 ..< limit).map { "\(Self.site)/old-\($0).png" }
+        let saved = Set(old.compactMap { AO3HTMLPictures.address(for: $0).map(AO3HTMLPictures.name) })
+        var pictures = AO3HTMLPictures.Collector(asks: true, saved: saved)
+        #expect(pictures.name(forSource: "\(Self.site)/new.png") == nil)
+        #expect(old.allSatisfy { pictures.name(forSource: $0) != nil })
+
+        var fewer = AO3HTMLPictures.Collector(asks: true, saved: Set(saved.prefix(limit - 1)))
+        #expect(fewer.name(forSource: "\(Self.site)/new.png") != nil)
+        #expect(fewer.name(forSource: "\(Self.site)/newer.png") == nil)
     }
 
     @Test func aPictureDoesNotChangeTheChaptersTextOrDescriptions() throws {

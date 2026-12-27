@@ -1675,7 +1675,7 @@ struct ReadiumReaderView: View {
 
     private func handleEndInput(_ input: ReaderEndState.Input) {
         guard allowsEndCard, !book.isLocatorIngestionBlocked,
-              !isEditingSlider, book.endCard.boundary != nil else { return }
+              !isEditingSlider, book.endCard.boundary ?? book.endCard.presented != nil else { return }
         if let index = book.endCard.handle(input, chapterCards: chapterCards) {
             book.go(toSpineIndex: index)
             hideControlsAfterTurn()
@@ -1779,7 +1779,9 @@ struct ReadiumReaderView: View {
                 number: end.nextStoryChapter, sectionTitle: book.sections[end.nextSpineIndex].title
             ),
             nextTime: ReaderChapterEndFacts.nextChapterTime(
-                chapterWordCounts: work.chapterWordCounts, storyChapterTotal: count,
+                // An HTML copy's words are counted in its own file.
+                chapterWordCounts: copy == .html ? chapterLengths?.words ?? [] : work.chapterWordCounts,
+                storyChapterTotal: count,
                 nextStoryChapter: end.nextStoryChapter
             ),
             note: chapterNote?.spine == end.spineIndex ? chapterNote?.text : nil
@@ -2608,6 +2610,9 @@ extension ReadiumReaderView {
         let marks = marksToPlace.filter { soughtMarks[$0.id] != $0 }
         guard let publication = book.publication, !marks.isEmpty else { return }
         let sections = book.sections
+        let spine = Dictionary(
+            sections.map { (ReaderSectionBuilder.hrefKey($0.href), $0.spineIndex) }, uniquingKeysWith: { first, _ in first }
+        )
         let pages = publication.readingOrder.enumerated().map { index, link in
             ReaderMarkPlacer.Page(
                 href: link.href, mediaType: (link.mediaType ?? .xhtml).string,
@@ -2637,14 +2642,17 @@ extension ReadiumReaderView {
             search.cancel()
         }
         guard !Task.isCancelled else { return }
+        // Each is set once: a work can have a thousand marks, and every change redraws.
+        var sought = soughtMarks, placed = placedMarks
         for mark in marks {
-            soughtMarks[mark.id] = mark
-            placedMarks[mark.id] = places[mark.id].flatMap { place in
-                Locator(persistenceString: place.locatorString).flatMap(numbered).map {
+            sought[mark.id] = mark
+            placed[mark.id] = places[mark.id].flatMap { place in
+                Locator(persistenceString: place.locatorString).flatMap { numbered($0, spine: spine) }.map {
                     PlacedMark(locator: $0, showsMark: place.showsMark)
                 }
             }
         }
+        (soughtMarks, placedMarks) = (sought, placed)
         refreshHighlightDecorations()
     }
 
@@ -2656,8 +2664,8 @@ extension ReadiumReaderView {
     /// `locator` with the page number it has in the book on screen, counted as the
     /// navigator counts the page the reader is on. A stored number is the other copy's,
     /// or from before an earlier chapter changed length. Nil when the page isn't here.
-    private func numbered(_ locator: Locator) -> Locator? {
-        guard let index = spineIndex(for: locator) else { return nil }
+    private func numbered(_ locator: Locator, spine: [String: Int]) -> Locator? {
+        guard let index = spine[ReaderSectionBuilder.hrefKey(locator.href.string)] else { return nil }
         guard book.positionsByReadingOrder.indices.contains(index) else { return locator }
         let positions = book.positionsByReadingOrder[index]
         guard !positions.isEmpty else { return locator }

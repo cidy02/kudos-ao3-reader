@@ -104,6 +104,54 @@ struct AO3HTMLBookTests {
         #expect(page.contains("href=\"https://example.com/a?b=1&amp;c=2\""))
     }
 
+    /// The reader looks for a place by id, and AO3 lets authors write only names.
+    @Test func aFootnotesNameIsAnIdOnItsPage() throws {
+        let book = try AO3HTMLBook(data: AO3HTMLDownloadSample.saved(chapters: [
+            ("Chapter 1", """
+            <p>Tide<a name="back1" href="#note1">[1]</a> <a href="#fn%3A2">[2]</a> <a href="#endnotes">end</a></p>
+            <p><a name="note1" href="#back1">[1]</a> By the clock. <a name="note1">Again</a> <a name="endnotes">E</a></p>
+            """),
+            ("Chapter 2", "<p><a name=\"fn:2\"></a>Two</p>")
+        ]))
+        let first = html(book, 1)
+        #expect(first.contains("<a id=\"back1\" href=\"#note1\" name=\"back1\">[1]</a>"))
+        #expect(first.contains("<a id=\"note1\" href=\"#back1\" name=\"note1\">[1]</a>"))
+        // One id, the first; and none that is AO3's own.
+        #expect(first.contains("<a name=\"note1\">Again</a> <a name=\"endnotes\">E</a>"))
+        #expect(first.contains("<a href=\"kudos-html-chapter-2.html#fn%3A2\">[2]</a>"))
+        #expect(html(book, 2).contains("<a id=\"fn:2\" name=\"fn:2\"></a>Two"))
+    }
+
+    /// Readium writes a link's place between the quotes of a line of script (`ReaderAnchor`).
+    @Test(arguments: [
+        "#x');document.title='owned';//", "#x%27);document.title=1;//", "#a%5C", "#a%0Ab", "#%", "#a%E2%80%A8b"
+    ])
+    func aLinkThatCouldRunAsScriptLeadsNowhere(_ link: String) throws {
+        let data = try AO3HTMLDownloadSample.saved(chapters: [("Chapter 1", "<p><a href=\"\(link)\">[1]</a> A</p>")])
+        // A copy that has one still opens.
+        #expect(String(decoding: data, as: UTF8.self).contains("<a href=\"\(link)\">"))
+        #expect(try html(AO3HTMLBook(data: data), 1).contains("<p><a href=\"#-\">[1]</a> A</p>"))
+    }
+
+    @Test func aPlainAnchorHasNothingThatEndsAString() {
+        for name in ["note1", "1", "_ftn1", "fn:1", "a b", "заметка", "a-b.c~(1)"] { #expect(ReaderAnchor.isPlain(name)) }
+        for name in ["", "a'", "a\"", "a\\", "a`", "a\n", "a\u{0}", "a\u{2028}", "a\u{200F}", "<a", "a&b", "a%27", "a;b",
+                     String(repeating: "a", count: 513)] {
+            #expect(!ReaderAnchor.isPlain(name), "\(name.debugDescription)")
+        }
+        #expect(ReaderAnchor.isEndNote("endnotes") && ReaderAnchor.isEndNote("endnotes12"))
+        #expect(!ReaderAnchor.isEndNote("endnotesx") && !ReaderAnchor.isEndNote("note"))
+    }
+
+    /// Read Aloud speaks the page's text, Find counts it and highlights are found in it.
+    @Test func whatStandsForSomethingMissingIsNotText() throws {
+        let book = try AO3HTMLBook(data: AO3HTMLDownloadSample.saved(chapters: [
+            ("Chapter 1", "<p>One</p><p><audio src=\"https://example.org/a.mp3\"></audio></p><p>Two</p>")
+        ]))
+        #expect(html(book, 1).contains("<p>One</p><p><span class=\"kudos-missing-media\"></span></p><p>Two</p>"))
+        #expect(AO3HTMLBook.stylesheet.contains(".kudos-missing-media::before { content:"))
+    }
+
     @Test func aFileThatIsNotASavedCopyOpensAsAnError() throws {
         #expect(throws: AO3HTMLBook.LoadError.unreadable) { try AO3HTMLBook(data: Data()) }
         #expect(throws: AO3HTMLBook.LoadError.unreadable) {

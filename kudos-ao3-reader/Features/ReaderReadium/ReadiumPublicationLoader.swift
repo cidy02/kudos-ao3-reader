@@ -68,7 +68,7 @@ enum ReadiumPublicationLoader {
                     Self.chapterEndResourceKeys(toc: toc, readingOrder: readingOrder)
                 }
                 guard !keys.isEmpty else { return }
-                container = Self.hidingTrailingEndNotes(in: container, onPages: keys)
+                container = Self.hidingTrailingEndNotes(in: container, onPages: keys, of: .epub)
             }
         ).get()
     }
@@ -76,12 +76,12 @@ enum ReadiumPublicationLoader {
     /// `container` with the trailing end note hidden on the pages in `keys`. EPUBs and
     /// HTML copies (`ReadiumHTMLPublication`) both serve their chapters through it.
     nonisolated static func hidingTrailingEndNotes(
-        in container: Container, onPages keys: Set<String>
+        in container: Container, onPages keys: Set<String>, of copy: ReaderCopy
     ) -> Container {
         TransformingContainer(container: container) { href, resource in
             guard keys.contains(Self.normalizedResourceKey(href)) else { return resource }
             return resource.mapAsString { html in
-                ReaderChapterEndFacts.servedChapterXHTML(html, hideTrailingEndNote: true)
+                ReaderChapterEndFacts.servedChapterXHTML(html, hideTrailingEndNote: true, copy: copy)
             }
         }
     }
@@ -113,11 +113,12 @@ enum ReadiumPublicationLoader {
     static func endNote(in publication: Publication, spineIndex: Int) async -> String? {
         guard publication.readingOrder.indices.contains(spineIndex),
               let resource = publication.get(publication.readingOrder[spineIndex]) else { return nil }
+        let copy = ReaderCopy(pageHref: publication.readingOrder[spineIndex].href)
         let limit = UInt64(ReaderChapterEndFacts.maxNoteSourceBytes)
         guard let source = try? await resource.read(range: 0 ..< limit + 1).asString().get(),
               !Task.isCancelled else { return nil }
         return await Task.detached(priority: .userInitiated) {
-            ReaderChapterEndFacts.endNote(fromChapterXHTML: source)
+            ReaderChapterEndFacts.endNote(fromChapterXHTML: source, copy: copy)
         }.value
     }
 }

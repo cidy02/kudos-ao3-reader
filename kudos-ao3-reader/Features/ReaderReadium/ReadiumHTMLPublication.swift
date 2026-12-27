@@ -29,7 +29,7 @@ enum ReadiumHTMLPublication {
         if hideTrailingEndNotes {
             let keys = ReadiumPublicationLoader.chapterEndResourceKeys(toc: links, readingOrder: links)
             if !keys.isEmpty {
-                container = ReadiumPublicationLoader.hidingTrailingEndNotes(in: container, onPages: keys)
+                container = ReadiumPublicationLoader.hidingTrailingEndNotes(in: container, onPages: keys, of: .html)
             }
         }
         return Publication(
