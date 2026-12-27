@@ -345,6 +345,8 @@ final class AO3AuthorProfileModel {
         }
         let needsContent = !dashboardOnly && !overviewMode && !loadedTabs.contains(selectedTab)
         guard headerPhase != .loaded || needsContent else { return }
+        // A section that appears once the author lands asks for itself.
+        let requested = requestedOverviewSections
         launch {
             if self.pendingPreloadedWorksHTML != nil, !self.dashboardOnly, !self.overviewMode,
                self.selectedTab == .works {
@@ -358,7 +360,7 @@ final class AO3AuthorProfileModel {
             if self.overviewMode {
                 self.requestedOverviewSections.insert(.about)
                 await self.loadAbout(auth: auth)
-                await self.reloadRequestedOverviewSections(auth: auth)
+                await self.reloadOverviewSections(requested, auth: auth)
                 return
             }
             await self.loadSelectedTab(auth: auth)
@@ -398,13 +400,14 @@ final class AO3AuthorProfileModel {
         if !keepsAccountAbout { about = nil }
         resetScopedContent(keepingAbout: keepsAccountAbout)
         cancelSectionTasks()
+        let requested = requestedOverviewSections
         launch {
             await self.loadHeader(auth: auth)
             guard self.headerPhase == .loaded else { return }
             if self.overviewMode {
                 self.requestedOverviewSections.insert(.about)
                 await self.loadAbout(auth: auth)
-                await self.reloadRequestedOverviewSections(auth: auth)
+                await self.reloadOverviewSections(requested, auth: auth)
                 return
             }
             await self.loadSelectedTab(auth: auth)
@@ -552,7 +555,7 @@ final class AO3AuthorProfileModel {
             if self.overviewMode {
                 self.requestedOverviewSections.insert(.about)
                 await self.loadAbout(auth: auth, bypassCache: true)
-                await self.reloadRequestedOverviewSections(auth: auth, bypassCache: true)
+                await self.reloadOverviewSections(self.requestedOverviewSections, auth: auth, bypassCache: true)
                 return
             }
             await self.loadSelectedTab(auth: auth, force: true, bypassCache: true)
@@ -1196,21 +1199,22 @@ final class AO3AuthorProfileModel {
 }
 
 private extension AO3AuthorProfileModel {
-    func reloadRequestedOverviewSections(
+    func reloadOverviewSections(
+        _ requested: Set<AuthorProfileOverviewSection>,
         auth: AO3AuthService,
         bypassCache: Bool = false
     ) async {
-        if requestedOverviewSections.contains(.popular) {
+        if requested.contains(.popular) {
             await underOwnWait(.popular) {
                 await self.loadPopular(auth: auth, bypassCache: bypassCache)
             }
         }
-        if requestedOverviewSections.contains(.series) {
+        if requested.contains(.series) {
             await underOwnWait(.series) {
                 await self.loadSeries(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
             }
         }
-        if requestedOverviewSections.contains(.bookmarks) {
+        if requested.contains(.bookmarks) {
             await underOwnWait(.bookmarks) {
                 await self.loadBookmarks(auth: auth, page: 1, replace: true, bypassCache: bypassCache)
             }
