@@ -16,6 +16,13 @@ nonisolated enum KeepOffline {
     /// A collection keeps only when the reader turned it on.
     static func collectionKeeps(_ value: Bool?) -> Bool { value == true }
 
+    /// Whether that collection still holds the work and keeps downloads: asked again when
+    /// the work's turn comes. By id, since the collection can be deleted meanwhile.
+    @MainActor
+    static func collection(_ id: UUID, keeps work: SavedWork) -> Bool {
+        work.activeCollections.contains { $0.id == id && collectionKeeps($0.keepsWorksOffline) }
+    }
+
     /// What a Keep-downloads collection fetches: its AO3 works whose EPUB is
     /// missing, not in Recently Deleted. `DownloadQueue` skips any it finds
     /// already downloaded and fills in the rest (`downloadOverMissingEPUB`).

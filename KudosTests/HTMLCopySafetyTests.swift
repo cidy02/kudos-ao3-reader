@@ -206,6 +206,42 @@ struct HTMLCopySafetyTests {
         #expect(!orphans.contains(keptID))
     }
 
+    /// Delete keeps the copy for Restore; Delete Permanently takes the copy, its place and
+    /// the choice with the work.
+    @Test func deletingForGoodTakesTheCopyAndItsPlace() async throws {
+        let context = try makeContext()
+        let work = try await htmlWork(920_000_031, in: context)
+        let id = work.id
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: id) }
+        AO3HTMLLibraryStore.setProgress(
+            AO3HTMLLibraryStore.Progress(
+                chapter: 1, fraction: 0.4, readAt: Date(), chapterNumber: 1, chapterCount: 2
+            ), forWorkID: id
+        )
+        AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: id)
+        PreservedWorkService.softDelete(work, in: context)
+        #expect(AO3HTMLLibraryStore.hasCopy(forWorkID: id))
+        #expect(AO3HTMLLibraryStore.progress(forWorkID: id) != nil)
+
+        PreservedWorkService.deletePermanently(work, in: context)
+        #expect(try context.fetch(FetchDescriptor<SavedWork>()).isEmpty)
+        AO3HTMLLibraryStore.forgetCaches()
+        #expect(!AO3HTMLLibraryStore.hasCopy(forWorkID: id))
+        #expect(AO3HTMLLibraryStore.progress(forWorkID: id) == nil)
+        #expect(AO3HTMLLibraryStore.copyChapters(forWorkID: id) == nil)
+        #expect(UserDefaults.standard.object(forKey: "htmlReader.opensHTML.\(id.uuidString)") == nil)
+    }
+
+    /// Recently Deleted's "Delete" on a finished work's held EPUB says what goes and what stays.
+    @Test func freeingAHeldEPUBSaysThatTheHTMLCopyStays() async throws {
+        let context = try makeContext()
+        let work = try await htmlWork(920_000_032, in: context)
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        #expect(RecentlyDeletedEntry.heldCopyDeletionMessage(work).contains("HTML copy stays"))
+        AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+        #expect(!RecentlyDeletedEntry.heldCopyDeletionMessage(work).contains("HTML copy stays"))
+    }
+
     /// What a relaunch finds: the copy, its place, the choice and its chapters are on the
     /// disk, not only in memory.
     @Test func theCopyAndItsPlaceOutliveARelaunch() async throws {
