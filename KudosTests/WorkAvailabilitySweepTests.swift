@@ -43,7 +43,10 @@ struct WorkAvailabilitySweepTests {
             in: context,
             limit: limit,
             spacing: .zero,
-            verify: verify,
+            verify: { work in
+                await verify(work)
+                return .inconclusive
+            },
             isHeld: { false }
         )
     }
@@ -136,7 +139,10 @@ struct WorkAvailabilitySweepTests {
             await WorkAvailabilitySweep.run(
                 in: context,
                 spacing: .milliseconds(50),
-                verify: { work in work.lastAvailabilityCheck = Date() }
+                verify: { work in
+                    work.lastAvailabilityCheck = Date()
+                    return .present
+                }
             )
         }
         // Let a couple through, then stop it.
@@ -216,11 +222,72 @@ struct WorkAvailabilitySweepTests {
 
         var asked = 0
         let summary = await WorkAvailabilitySweep.run(
-            in: context, spacing: .zero, verify: { _ in asked += 1 }, isHeld: { true }
+            in: context, spacing: .zero,
+            verify: { _ in
+                asked += 1
+                return .inconclusive
+            },
+            isHeld: { true }
         )
         #expect(asked == 1)
         #expect(summary.checked == 0)
         #expect(summary.stoppedByNoAnswer)
         #expect(summary.remaining == 5)
+    }
+
+    /// Works for registered users answer with AO3's sign-in page. Three in a row are not AO3
+    /// going quiet, and they don't come first again in the next run.
+    @Test func worksForRegisteredUsersDontStopTheRun() async throws {
+        let context = try makeContext()
+        for id in 1...6 { ao3Work(context, id: id) }
+        // The first four are never checked, so they are asked about first.
+        for work in try context.fetch(FetchDescriptor<SavedWork>()) where (work.ao3WorkID ?? 0) > 4 {
+            work.lastAvailabilityCheck = Date().addingTimeInterval(-30 * 24 * 3600)
+        }
+
+        var asked: [Int] = []
+        let summary = await WorkAvailabilitySweep.run(
+            in: context, spacing: .zero,
+            verify: { work in
+                asked.append(work.ao3WorkID ?? 0)
+                guard (work.ao3WorkID ?? 0) > 4 else { return .signInOnly }
+                WorkAvailability.record(.present, on: work, in: context)
+                return .present
+            },
+            isHeld: { false }
+        )
+        #expect(asked.count == 6)
+        #expect(summary.checked == 2)
+        #expect(summary.signInOnly == 4)
+        #expect(!summary.stoppedByNoAnswer)
+        #expect(summary.unanswered == 0)
+        // Running it again would only show the same page.
+        #expect(summary.remaining == 0)
+
+        let new = ao3Work(context, id: 7, checked: Date().addingTimeInterval(-30 * 24 * 3600))
+        #expect(WorkAvailabilitySweep.pending(in: context).first?.id == new.id)
+    }
+
+    /// AO3's own sign-in page says "registered users"; a page that isn't AO3's (a check for
+    /// robots) and every signed-out page's small sign-in form don't.
+    @Test func onlyAO3sSignInPageMeansRegisteredUsers() async throws {
+        let page = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appending(path: "Fixtures/ao3_download_restricted_signed_out.html"),
+            encoding: .utf8
+        )
+        #expect(AO3Client.isSignInPage(page))
+        #expect(!AO3Client.isSignInPage("<html><body><h1>Just a moment...</h1></body></html>"))
+        #expect(!AO3Client.isSignInPage(
+            "<html><body><div id=\"header\"><form id=\"new_user_session_small\"><input id=\"user_login\"></form></div>"
+                + "<div id=\"main\"><h2>The Lighthouse Almanac</h2></div></body></html>"
+        ))
+
+        let context = try makeContext()
+        let work = ao3Work(context, id: 8)
+        let verdict = await WorkAvailability.confirm(work, in: context) { _ in throw AO3Error.authenticationRequired }
+        #expect(verdict == .signInOnly)
+        #expect(work.lastAvailabilityCheck == nil)
+        #expect(!work.ao3Unavailable)
     }
 }

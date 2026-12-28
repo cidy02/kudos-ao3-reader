@@ -1265,6 +1265,12 @@ struct ReadingQueueTests {
         ReadingQueueService.discardUnattachedMetadataIfNeeded(kept, in: context)
         #expect(try context.fetch(FetchDescriptor<SavedWork>()).count == 1)
         #expect(kept.isQueuedForLater)
+
+        // A reading status set while its download ran is the reader's, too.
+        let stopped = try ReadingQueueService.ensureLocalMetadata(for: summary(8804), in: context)
+        stopped.setReadingStatus(.stopped)
+        ReadingQueueService.discardUnattachedMetadataIfNeeded(stopped, in: context)
+        #expect(stopped.modelContext != nil)
     }
 
     @Test func createQueueAppendsChosenWorksAfterTheSavedForLaterCopy() throws {
