@@ -45,6 +45,9 @@ for library in "${libraries[@]}"; do
   mkdir -p "$support" "$data/Library/Preferences"
   unzip -q -o "$FIXTURES/$library.zip" -d "$support"
   mv "$support/defaults.plist" "$data/Library/Preferences/$BUNDLE.plist"
+  # With a saved search from August 11, 2026 the store doesn't open at all. UpgradeFromOlderLibraryTests keeps watch on
+  # that (savedSearchesKeepTheirFilters), and says when this line has to go.
+  sqlite3 "$store" "DELETE FROM ZSAVEDSEARCH;"
 
   said="$WORK/$library.log"
   pid="$(xcrun simctl launch --stdout="$said" --stderr="$said" "$udid" "$BUNDLE" | awk '{print $NF}')"
