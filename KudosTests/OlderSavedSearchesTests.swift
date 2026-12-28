@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import SwiftData
 import Testing
 @testable import Kudos
@@ -32,6 +33,34 @@ struct OlderSavedSearchesTests {
         defer { another.remove() }
         try kept.write(to: OlderSavedSearches.file(beside: another.store))
         try another.checkSavedSearches(in: another.open())
+    }
+
+    /// On a phone the last changes are nearly always still in the journal beside the store.
+    @Test(arguments: olderLibraries)
+    func changesStillInTheJournalComeAlong(_ name: String) throws {
+        let source = try OlderLibrary(name)
+        let library = try OlderLibrary(name)
+        defer {
+            source.remove()
+            library.remove()
+        }
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        let opened = sqlite3_open(source.store.path, &database)
+        try #require(opened == SQLITE_OK)
+        let ran = sqlite3_exec(database, """
+        PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;
+        UPDATE ZSAVEDSEARCH SET ZNAME = 'Piers' WHERE ZNAME = 'Quays';
+        """, nil, nil, nil)
+        try #require(ran == SQLITE_OK)
+        // Copied while the other connection is open, or closing it would empty the journal.
+        try FileManager.default.removeItem(at: library.store)
+        try FileManager.default.copyItem(at: source.store, to: library.store)
+        try FileManager.default.copyItem(atPath: source.store.path + "-wal", toPath: library.store.path + "-wal")
+        #expect(try Data(contentsOf: library.store).range(of: Data("Piers".utf8)) == nil, "not only in the journal")
+
+        let searches = try library.open().fetch(FetchDescriptor<SavedSearch>())
+        #expect(Set(searches.map(\.name)) == ["Piers", "Finished lighthouses"])
     }
 
     /// A full disk, for example. Nothing leaves the store before it is safe somewhere else.
