@@ -78,11 +78,12 @@ contains the tip, 8999ca50e. Test runs live on `claude/html-phone-build-ci` and 
 |---|---|---|---|---|
 | claude/html-phone-build | 3c8942ec | iPhone and Mac, final code | 5,210 of 5,228 passed, 15 skipped; the 2 that failed twice fail on the base too | rounds 51 and 52 clean: nothing serious or ordinary |
 | claude/html-reader-parity | dd259c85, before backups | iPhone and Mac | 5,487 of 5,505 passed, 15 skipped; 2 failed and passed on the second try | rounds 51 and 52 clean, as above |
-| claude/html-reader-parity | 6e8d43f0, with backups | only the first version (4eeaa077), for the Mac; the newest is waiting for a Mac at GitHub | not run yet | rounds 53 to 58 done and their ordinary finds fixed; not clean yet |
+| claude/html-reader-parity | b8e28642, with backups | iPhone and Mac | 5,517 of 5,535 passed, 15 skipped; 3 failed twice | round 59 clean: nothing serious or ordinary |
 
 The two that failed are both in `ConcealedWorkSweepTests` (`ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock` and
 `concealedAndRelocked`), and both fail on the base's own code too. The commits after the tested code change only documents and
-the lint baseline.
+the lint baseline. The third on b8e28642, `theRealNavigatorReportsOnlyTheUserTurnsItLands`, tests the EPUB reader, which the
+backup work doesn't change. It passed in this branch's earlier runs and failed twice in a run of another branch on Dec 27.
 
 Round 43 (b1cd02f4): one narrow serious and about seven ordinary problems, all fixed, with about 20 new tests.
 
@@ -127,12 +128,14 @@ Yan asked for backups on 2026-12-28 ("Build backups"), on the reader branch only
 copy, its pictures, the place in it, its chapter count and which copy opens; Merge and Replace bring them back. The format
 stays version 8, and Android and older builds skip the new part. The Sync Folder still leaves HTML copies out, and Settings
 says so on every device. Rounds 53 to 58, one fresh agent each: nothing that loses files; eleven ordinary problems, mostly
-about which reading place wins, all fixed, with 31 new tests. Also fixed: Settings' export left out unsaved writing.
+about which reading place wins, all fixed, with 31 new tests, which all pass. Also fixed: Settings' export left out unsaved writing.
 
-Left for Job 2: read the test run, one more review round until clean, the lint list.
+Round 59, one fresh agent on the final backup code: nothing serious or ordinary. Six small finds are left for later.
 
-The reader branch contains the phone build and the integration tip 8999ca50e, so it is the one to land. Until the backup work
-is tested, dd259c85 is the last commit that is tested and reviewed clean.
+Left for Job 2: landing, with Yan's yes.
+
+The reader branch contains the phone build and the integration tip 8999ca50e, so it is the one to land. It is
+tested and reviewed clean, backups included.
 
 Still open in `docs/html-library/before-landing.md`, before HTML copies may be switched on outside test builds: the Mac's HTML
 reader has had no try by hand; the outside review; and the owner's yes.
