@@ -77,7 +77,8 @@ contains the tip, 8999ca50e. Test runs live on `claude/html-phone-build-ci` and 
 | Branch | Commit | Compiles | Full tests | Review |
 |---|---|---|---|---|
 | claude/html-phone-build | 3c8942ec | iPhone and Mac, final code | 5,210 of 5,228 passed, 15 skipped; the 2 that failed twice fail on the base too | rounds 51 and 52 clean: nothing serious or ordinary |
-| claude/html-reader-parity | dd259c85 | iPhone and Mac, final code | 5,487 of 5,505 passed, 15 skipped; 2 failed and passed on the second try | rounds 51 and 52 clean, as above |
+| claude/html-reader-parity | dd259c85, before backups | iPhone and Mac | 5,487 of 5,505 passed, 15 skipped; 2 failed and passed on the second try | rounds 51 and 52 clean, as above |
+| claude/html-reader-parity | 6e8d43f0, with backups | only the first version (4eeaa077), for the Mac; the newest is waiting for a Mac at GitHub | not run yet | rounds 53 to 58 done and their ordinary finds fixed; not clean yet |
 
 The two that failed are both in `ConcealedWorkSweepTests` (`ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock` and
 `concealedAndRelocked`), and both fail on the base's own code too. The commits after the tested code change only documents and
@@ -122,12 +123,19 @@ more, so it can only come back as HTML.
 
 The smaller ones left for later are listed in `docs/html-library/phone-build-reviews.md`.
 
-Done as asked: both branches build, test and review clean. The reader branch contains the phone build and the integration tip
-8999ca50e, so it is the one to land.
+Yan asked for backups on 2026-12-28 ("Build backups"), on the reader branch only. A backup file now carries each work's HTML
+copy, its pictures, the place in it, its chapter count and which copy opens; Merge and Replace bring them back. The format
+stays version 8, and Android and older builds skip the new part. The Sync Folder still leaves HTML copies out, and Settings
+says so on every device. Rounds 53 to 58, one fresh agent each: nothing that loses files; eleven ordinary problems, mostly
+about which reading place wins, all fixed, with 31 new tests. Also fixed: Settings' export left out unsaved writing.
 
-Still open in `docs/html-library/before-landing.md`, before HTML copies may be switched on outside test builds: backups don't
-carry HTML copies, their places and chapter counts; the Mac's HTML reader has had no try by hand; the outside review; and the
-owner's yes.
+Left for Job 2: read the test run, one more review round until clean, the lint list.
+
+The reader branch contains the phone build and the integration tip 8999ca50e, so it is the one to land. Until the backup work
+is tested, dd259c85 is the last commit that is tested and reviewed clean.
+
+Still open in `docs/html-library/before-landing.md`, before HTML copies may be switched on outside test builds: the Mac's HTML
+reader has had no try by hand; the outside review; and the owner's yes.
 
 ## Job 3: the CI/CD pipeline
 
