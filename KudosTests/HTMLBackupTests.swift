@@ -448,6 +448,8 @@ struct HTMLBackupTests {
             )
             #expect(!mine.opensHTMLCopy)
             #expect(AO3HTMLLibraryStore.hasReadableHTML(for: mine))
+            // Never read here, so it isn't in Reading Now either.
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == nil)
         }
     }
 
@@ -475,6 +477,7 @@ struct HTMLBackupTests {
             mine.hasEPUB = true
             mine.knownChapterCount = 2
             mine.lastReadDate = Self.readAt.addingTimeInterval(readLater ? -3_600 : 3_600)
+            mine.lastSpineIndex = 1
             try Data("an EPUB".utf8).write(to: mine.fileURL)
             try context.save()
             defer {
@@ -487,6 +490,32 @@ struct HTMLBackupTests {
             #expect(mine.opensHTMLCopy == opensHTML)
             #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id)
                 == (isAtBackupsPlace ? place(2, 0.5, of: chapters) : nil))
+        }
+    }
+
+    /// The EPUB file was freed here; its place, read to after the backup's, is still the one.
+    @Test(arguments: [true, false])
+    func mergeKeepsALaterPlaceInAnEPUBThatIsGone(hasCopy: Bool) async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_022, in: try makeContext())
+            try save(Self.two, for: theirs)
+            AO3HTMLLibraryStore.setProgress(place(1, 0.2, of: 2), forWorkID: theirs.id)
+            let archive = try backUp([theirs], defaults: defaults)
+
+            let context = try makeContext()
+            let mine = work(930_000_022, uuid: theirs.id, in: context)
+            mine.lastSpineIndex = 2
+            mine.lastReadDate = Self.readAt.addingTimeInterval(3_600)
+            try context.save()
+            defer { AO3HTMLLibraryStore.removeCopy(forWorkID: mine.id) }
+            if hasCopy { try save(Self.two, for: mine) }
+            _ = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
+            )
+            #expect(mine.opensHTMLCopy)
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == nil)
+            let opening = AO3HTMLLibraryStore.placeToOpen(for: mine, chapterTitles: ["Chapter 1: Lamps", "Chapter 2: Tide"])
+            #expect(opening?.chapterNumber == 2)
         }
     }
 
@@ -553,10 +582,19 @@ struct HTMLBackupTests {
             let archive = try backUp([theirs], defaults: defaults)
 
             let context = try makeContext()
+            // One arrives damaged. It is said, and the text comes in without it.
+            let damaged = try contents(archive, changing: [
+                KudosBackupHTMLCopies.pictureName(wanted[1].name, of: id): Data("<svg/>".utf8)
+            ])
+            let first = try await KudosBackupService.restoreFile(damaged, into: context, defaults: defaults, mode: .merge)
+            #expect(first.restoredHTMLCopies == 1 && first.failedHTMLPictures == 1)
+            #expect(first.conflictMessage.hasPrefix("1 picture in HTML downloads couldn't be saved."))
+            #expect(AO3HTMLPictures.savedNames(besideCopy: url) == [wanted[0].name])
             for _ in 1...2 {
-                _ = try await KudosBackupService.restoreFile(
+                let again = try await KudosBackupService.restoreFile(
                     KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
                 )
+                #expect(again.failedHTMLPictures == 0)
                 #expect(AO3HTMLPictures.savedNames(besideCopy: url) == Set(wanted.map(\.name)))
                 try FileManager.default.removeItem(
                     at: AO3HTMLPictures.folder(besideCopy: url).appendingPathComponent(wanted[1].name)
@@ -769,6 +807,12 @@ struct HTMLBackupTests {
         odd.seededFrom = String(repeating: "x", count: 5_000)
         odd.seededChapterCount = -1
         #expect(odd.checked(chapterCount: 2) == place(2, 1, of: 2))
+
+        // The first test builds kept only the page.
+        let state = KudosBackupHTMLCopies.State(
+            progress: Place(chapter: 7, fraction: 0.5), chapters: nil, opensHTML: true, wantedPictures: nil
+        )
+        #expect(state.checkedProgress == Place(chapter: 7, fraction: 0.5))
 
         var part = place(1, 0.5, of: 2)
         (part.part, part.partCount, part.partFraction) = (1, 3, 0.25)
