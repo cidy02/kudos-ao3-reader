@@ -10,6 +10,10 @@ import Vision
 import WebKit
 @testable import Kudos
 
+/// What a wait gets before it gives up. Every wait ends as soon as it has what it waits for, so only a screen that never
+/// comes takes this long. GitHub's Macs can be many times slower than yours.
+private nonisolated let slowMac = Duration.seconds(30)
+
 @MainActor
 @Suite(.serialized)
 struct ConcealedWorkSweepTests {
@@ -43,7 +47,7 @@ struct ConcealedWorkSweepTests {
 
         let queue = fixture.downloads
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(2)
+        let deadline = clock.now + slowMac
         while clock.now < deadline {
             if let feedback = queue.feedback(gate: fixture.gate, privacyEnabled: true),
                queue.accessoryProgress(for: feedback) == .fraction(0.25) { break }
@@ -75,7 +79,7 @@ struct ConcealedWorkSweepTests {
 
         let queue = fixture.downloads
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(2)
+        let deadline = clock.now + slowMac
         while clock.now < deadline, queue.rowStatus(for: fixture.work) != "Downloading" {
             try await clock.sleep(for: .milliseconds(20))
         }
@@ -91,7 +95,7 @@ struct ConcealedWorkSweepTests {
         let host = try SweepWindow(root: fixture.root(for: screen))
         defer { host.close() }
         _ = try await host.read(until: "Downloading 1 of 2", attempts: 16)
-        let shownBy = clock.now + .seconds(2)
+        let shownBy = clock.now + slowMac
         var spoken: String?
         var spinner: UIActivityIndicatorView?
         while clock.now < shownBy {
@@ -2081,7 +2085,7 @@ final class SweepWindow {
             menus.hosted = nil
             menus.frame = nil
         }
-        for _ in 0..<16 {
+        for _ in 0..<250 {
             // Re-read each turn: a screen rebuilds its menu as its works load.
             if let value = items() { menus.hosted = try #require(AnyView(_fromValue: value)) }
             try await Task.sleep(for: .milliseconds(40))
@@ -2122,7 +2126,7 @@ final class SweepWindow {
     /// Declines the front dialog with VoiceOver's escape gesture. UIKit answers it
     /// by running the dialog's `.cancel` action.
     func escape() async throws {
-        for _ in 0..<12 {
+        for _ in 0..<250 {
             try await Task.sleep(for: .milliseconds(40))
             guard let front = try frontPresentation(requireSettled: true), front.depth > 0 else { continue }
             if (front.view.next as? UIViewController)?.accessibilityPerformEscape() == true
@@ -2370,7 +2374,7 @@ final class SweepWindow {
 
     func enterText(_ text: String, in label: String) async throws {
         var field: UITextField?
-        for _ in 0..<12 {
+        for _ in 0..<250 {
             try await Task.sleep(for: .milliseconds(40))
             guard let presentation = try frontPresentation() else { continue }
             field = textField(in: presentation.view, labeled: label)
@@ -2384,7 +2388,7 @@ final class SweepWindow {
     }
 
     func requireFocusedTextField(_ label: String) async throws {
-        for _ in 0..<24 {
+        for _ in 0..<250 {
             try await Task.sleep(for: .milliseconds(40))
             guard let presentation = try frontPresentation(requireSettled: true) else { continue }
             if textField(in: presentation.view, labeled: label)?.isFirstResponder == true { return }
@@ -2478,7 +2482,7 @@ final class SweepWindow {
 
     func waitForSheetDepth(_ expected: Int, after isReady: () -> Bool = { true }) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(3)
+        let deadline = clock.now + slowMac
         while clock.now < deadline {
             if try frontPresentation(requireSettled: true)?.depth == expected, isReady() { return }
             try await clock.sleep(for: .milliseconds(20))
