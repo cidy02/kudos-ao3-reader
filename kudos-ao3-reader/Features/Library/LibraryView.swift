@@ -1396,6 +1396,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             if Task.isCancelled { break }
             await WorkTags.backfillFromEPUB(for: work, in: context)
             if work.needsAO3Refresh {
+                // Nothing would be sent during a pause that AO3 asked for: next visit.
+                if await AO3Client.shared.isHeldForAnyReason { continue }
                 await WorkTags.refreshFromAO3(for: work, in: context)
             }
         }

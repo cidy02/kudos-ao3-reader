@@ -252,7 +252,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     private var remoteZoom: (key: WorkZoomKey, namespace: Namespace.ID?) {
         switch source {
         case let .remote(summary): (summary.zoomKey, zoomNamespace)
-        case let .saved(work): (work.zoomKey, nil)
+        case let .saved(work): (work.pushedZoomKey, nil)
         }
     }
 
