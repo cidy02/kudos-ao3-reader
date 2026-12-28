@@ -222,6 +222,18 @@ struct WorkActionUndoTests {
         #expect(center.current?.message == "Couldn't download the work.")
         #expect(said.last == "Couldn't download the work.")
 
+        center.dismiss()
+        #expect(center.current == nil)
+
+        // Two of them come one after the other.
+        center.showUndo(message: "Removed from Want to Read.") {}
+        center.showNotice("Couldn't download the work.")
+        center.showNotice("Couldn't download 2 works.")
+        center.performUndo()
+        #expect(center.current?.message == "Couldn't download the work.")
+        center.dismiss()
+        #expect(center.current?.message == "Couldn't download 2 works.")
+
         // The same when the Undo runs out by itself.
         center.dismiss()
         #expect(center.current == nil)

@@ -1530,6 +1530,39 @@ from AO3 is forgotten at relaunch when no record is left to keep it; a copy that
 than AO3's count shows no news when the count returns to exactly that number; a linked chapter
 that fits on one screen doesn't count as read; Read's taking back of its record has no test.
 
+## Rounds 45 and 46 (2026-12-28)
+
+Two fresh reviewers in all: one on the newest commits, one on the whole branch. GitHub's Mac
+built both apps at 3e33cfaca.
+
+| Round | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| 45, newest commits | 0 | 0 | 2 |
+| 46, whole branch | 0 | 2 (one is the base's) | 3 |
+
+Round 45's fixes also take in what the reader branch's round 6 found in shared code.
+
+Fixed:
+
+- Closing Add to Queue or Add to Collection without a choice dropped a work that was read as
+  HTML before a restore, or on another device, and left its marks without a work. A record that
+  ever had a copy (`downloadedAt`) stays.
+- Update from inside an EPUB opened from Work Details or a card's menu swapped the book for the
+  new HTML copy. One view (`OpenedCopyReader`) now keeps the copy that was opened.
+- Refresh told someone who never signed in that their session had expired.
+- During a pause that AO3 asked for, opening Library made works wait a day for their tags.
+- A second notice that came while Undo was on offer replaced the first.
+- Insights didn't notice a read in an HTML copy after a day had passed.
+- The Sync Folder and Backup pages didn't say that works part-way through in HTML leave Reading
+  Now and History on another device.
+
+For the owner to decide (the base does this too): a finished work that nothing keeps still loses
+its EPUB 60 days later (`WorkLifecycle.sweepHeldCopies`). AO3 sends no EPUBs any more, so it can
+only come back as HTML.
+
+Left for later, all P2: a device without a copy goes on showing "+N new" after another device took
+the update as HTML; an app closed in the middle of Read from a search leaves an empty record.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).

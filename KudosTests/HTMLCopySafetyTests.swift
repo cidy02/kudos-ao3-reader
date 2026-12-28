@@ -48,6 +48,29 @@ struct HTMLCopySafetyTests {
 
     // MARK: Nothing treats an HTML copy as no copy
 
+    /// Update from inside the book: AO3 sends HTML, which is what Read opens next time.
+    @Test func theCopyOnScreenStaysWhenAnotherOneTakesOver() async throws {
+        let context = try makeContext()
+        let work = work(920_000_030, in: context)
+        defer {
+            AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+            try? FileManager.default.removeItem(at: work.fileURL)
+        }
+        #expect(WorkReaderPreparation.copyToRead(for: work, shown: nil) == nil)
+        work.hasEPUB = true
+        try FileManager.default.createDirectory(at: Storage.worksDirectory, withIntermediateDirectories: true)
+        try Data("epub".utf8).write(to: work.fileURL)
+        #expect(WorkReaderPreparation.copyToRead(for: work, shown: nil) == .epub)
+
+        try await AO3HTMLLibraryStore.install(fixture("ao3_download_multi_chapter"), updatedAt: 1, for: work)
+        AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: work.id)
+        #expect(WorkReaderPreparation.copyToRead(for: work, shown: nil) == .html)
+        #expect(WorkReaderPreparation.copyToRead(for: work, shown: .epub) == .epub)
+        // Its file gone (freed, or restored as another copy), the other one takes over.
+        try FileManager.default.removeItem(at: work.fileURL)
+        #expect(WorkReaderPreparation.copyToRead(for: work, shown: .epub) == .html)
+    }
+
     @Test func anHTMLCopyCountsAsACopy() async throws {
         let context = try makeContext()
         let work = try await htmlWork(920_000_001, in: context)
