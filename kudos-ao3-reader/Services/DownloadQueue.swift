@@ -152,6 +152,9 @@ final class DownloadQueue {
 
     private var context: ModelContext?
     private var itemPermissions: [Int: (Int) -> Bool] = [:]
+    /// Works already in Recently Deleted when their download was asked for: only these
+    /// come back with it. One deleted while it waits stays deleted, here and on every device.
+    private var deletedWhenAsked: Set<Int> = []
 
     private func allowsItem(_ item: Item) -> Bool {
         itemPermissions[item.id]?(item.id) ?? true
@@ -272,7 +275,9 @@ final class DownloadQueue {
         if !isRunning {
             items.removeAll()
             itemPermissions.removeAll()
+            deletedWhenAsked.removeAll()
         }
+        deletedWhenAsked.formUnion(Self.deletedWorkIDs(in: context).intersection(newItems.map(\.id)))
         for item in newItems {
             let status = items.first { $0.id == item.id }?.status
             if status == .queued || status == .downloading {
@@ -289,6 +294,13 @@ final class DownloadQueue {
             isRunning = true // set synchronously so a rapid second enqueue appends
             Task { await run() }
         }
+    }
+
+    private static func deletedWorkIDs(in context: ModelContext) -> Set<Int> {
+        let deleted = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.isPendingDeletion })
+        return Set(((try? context.fetch(deleted)) ?? []).compactMap {
+            $0.ao3WorkID ?? WorkTags.ao3WorkID(from: $0.sourceURL)
+        })
     }
 
     static func merge(_ newItems: [Item], into items: inout [Item]) {
@@ -513,8 +525,7 @@ final class DownloadQueue {
                     Task { @MainActor [weak self] in self?.setFraction(fraction, for: token) }
                 }
                 guard let current = self.index(of: id),
-                      allowsItem(items[current]),
-                      Self.shouldProcess(
+                      isStillWanted(
                           items[current], existing: item.sourceURL.flatMap { batch.existingWork(forSource: $0) }
                       ) else {
                     try? FileManager.default.removeItem(at: temp)
@@ -527,10 +538,8 @@ final class DownloadQueue {
                     importSource: item.importSource,
                     verifyAvailability: false,
                     canImport: {
-                        guard let liveIndex = self.index(of: id),
-                              self.allowsItem(self.items[liveIndex])
-                        else { return false }
-                        return Self.shouldProcess(
+                        guard let liveIndex = self.index(of: id) else { return false }
+                        return self.isStillWanted(
                             self.items[liveIndex],
                             existing: item.sourceURL.flatMap { batch.existingWork(forSource: $0) }
                         )
@@ -730,10 +739,17 @@ private extension DownloadQueue {
         }
     }
 
+    /// Asked when a work's turn comes and again before its copy goes in.
+    private func isStillWanted(_ item: Item, existing: SavedWork?) -> Bool {
+        guard allowsItem(item), Self.shouldProcess(item, existing: existing) else { return false }
+        guard let existing, existing.modelContext != nil, existing.isPendingDeletion else { return true }
+        return deletedWhenAsked.contains(item.id)
+    }
+
     func canStartDownload(at index: Int, using batch: WorkIdentityBatch, in context: ModelContext) -> Bool {
         let item = items[index]
         let existing = item.sourceURL.flatMap { batch.existingWork(forSource: $0) }
-        guard allowsItem(item), Self.shouldProcess(item, existing: existing) else {
+        guard isStillWanted(item, existing: existing) else {
             items[index].status = .skipped
             return false
         }
