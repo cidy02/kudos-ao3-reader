@@ -96,6 +96,7 @@ final class FirstEveningTests: XCTestCase {
             if let offer = owners.map({ $0.buttons["Not Now"] }).first(where: { $0.exists }) { offer.tap() }
             return account.exists
         }
+        if !signedIn { print("On screen after signing in:\n\(app.debugDescription)") }
         XCTAssertTrue(signedIn, "The account sheet never named the reader who signed in.")
         tap(app.buttons["Done"], "Done, on the account sheet")
     }

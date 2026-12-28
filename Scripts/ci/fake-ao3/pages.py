@@ -78,6 +78,46 @@ def login(token, error=""):
 </dl></form></div>"""
 
 
+def dashboard(name, pseuds):
+    """What a reader who hasn't posted anything finds on their own page."""
+    home = f"/users/{e(name)}"
+    places = [("", "Dashboard"), ("/profile", "Profile"), ("/preferences", "Preferences"), ("/works", "Works (0)"),
+              ("/series", "Series (0)"), ("/bookmarks", "Bookmarks (0)"), ("/collections", "Collections (0)"),
+              ("/inbox", "Inbox (0)"), ("/subscriptions", "Subscriptions"), ("/readings", "History")]
+    links = "".join(f'<li><a href="{home}{path}">{label}</a></li>' for path, label in places)
+    own = "".join(f'<li><a href="{home}/pseuds/{e(pseud)}">{e(pseud)}</a></li>' for pseud, _ in pseuds)
+    return f"""<div id="dashboard" class="region" role="navigation">
+  <ul class="expandable secondary">{own}</ul><ul class="navigation actions">{links}</ul>
+</div>
+<div class="user home">
+  <div class="primary header module">
+    <h2 class="heading">{e(name)}</h2>
+    <p class="icon"><a href="{home}"><img alt="" src="/images/skins/iconsets/default/icon_user.png"></a></p>
+    <ul class="navigation actions"><li><a href="{home}/profile">Profile</a></li></ul>
+  </div>
+</div>"""
+
+
+def profile(name, pseuds):
+    own = ", ".join(f'<a href="/users/{e(name)}/pseuds/{e(pseud)}">{e(pseud)}</a>' for pseud, _ in pseuds)
+    return f"""<div class="user home profile">
+  <div class="primary header module"><h2 class="heading">{e(name)}</h2></div>
+  <div class="wrapper"><dl class="meta">
+    <dt>My pseuds:</dt><dd class="pseuds">{own}</dd>
+    <dt>I joined on:</dt><dd>2026-02-03</dd>
+    <dt>My user ID is:</dt><dd>{pseuds[0][1]}</dd>
+  </dl></div>
+</div>"""
+
+
+def inbox():
+    return '<h2 class="heading">My Inbox (0 comments, 0 unread)</h2>'
+
+
+def subscriptions():
+    return '<h2 class="heading">My Subscriptions</h2><dl class="subscription index group"></dl>'
+
+
 def byline(work):
     name = e(work["author"])
     return f'<a rel="author" href="/users/{name}/pseuds/{name}">{name}</a>'
