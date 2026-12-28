@@ -266,7 +266,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     private var privacyTarget: WorkPrivacyTarget {
         switch source {
         case let .saved(work):
-            return .work(CanonicalWork(local: work, remote: refreshedRemote ?? savedTwin))
+            let live = work.modelContext == nil ? nil : work
+            return .work(CanonicalWork(local: live, remote: refreshedRemote ?? savedTwin))
         case let .remote(summary):
             let match = localWork ?? existingWork(forSource: summary.workURL, in: context)
             return .work(CanonicalWork(
@@ -277,6 +278,11 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     }
 
     private var isWorkConcealed: Bool { !privacy.allows(privacyTarget) }
+
+    private var savedSource: SavedWork? {
+        if case let .saved(work) = source { return work }
+        return nil
+    }
 
     @ViewBuilder
     var body: some View {
@@ -295,6 +301,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 onConceal: clearPendingWorkActions
             )
         .workCardZoomDestination(remoteZoom.key, in: remoteZoom.namespace)
+        .holdsWorkRecords([savedSource, storedLocalWork].compactMap { $0 })
         // Same-touch author byline on a List card can also activate the row's work
         // NavigationLink. Dismiss async — in-transaction dismiss() is often ignored.
         // Only the first appearance can be that spurious push, so only it sets
@@ -602,7 +609,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         // An HTML place lives outside SwiftData: redraw when it moves (phone test build).
         let _ = AO3HTMLLibraryActivity.shared.revision
         let coverRecipe: GeneratedCoverRecipe = switch source {
-        case .saved(let work): work.generatedCoverRecipe
+        case .saved(let work) where work.modelContext != nil: work.generatedCoverRecipe
+        // Deleted for good in another window.
+        case .saved:
+            savedTwin?.generatedCoverRecipe ?? GeneratedCoverRecipe(id: nil, title: "", author: "", fandoms: [])
         case .remote(let work): localWork?.generatedCoverRecipe ?? work.generatedCoverRecipe
         }
         let opened = localWork?.shelfLastReadDate?.formatted(.relative(presentation: .named))
@@ -1950,9 +1960,13 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     copyChoiceRevision &+= 1
                     linkedChapterIsMissing = false
                     if cameAsHTML, openedFromReader {
-                        // The EPUB under this sheet stays the open book.
+                        // The EPUB under this sheet stays the open book, and Read opens it again
+                        // when the reader chose it over an HTML copy.
                         toastCenter?.showNotice(
-                            "New chapters saved. AO3 sent them as HTML. Close the book and tap Read to open them."
+                            AO3HTMLLibraryStore.opensHTML(forWorkID: workID)
+                                ? "New chapters saved. AO3 sent them as HTML. Close the book and tap Read to open them."
+                                : "New chapters saved in the HTML copy. Close the book, then choose that copy under "
+                                    + "Opens in Work Details."
                         )
                     } else if cameAsHTML, !wasHTML, AO3HTMLLibraryStore.opensHTML(forWorkID: workID) {
                         toastCenter?.showNotice(

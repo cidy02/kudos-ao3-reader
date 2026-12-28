@@ -29,6 +29,9 @@ enum AO3HTMLLibraryStore {
         var part: Int? = nil
         var partCount: Int? = nil
         var partFraction: Double? = nil
+        /// A place carried over from the EPUB: when that had last been read. A later read of
+        /// it moves the place, until the copy itself is read.
+        var epubReadAt: Date? = nil
 
         /// The chapter to name on a card: this one, or the last one read.
         var displayChapter: Int? {
@@ -201,7 +204,7 @@ enum AO3HTMLLibraryStore {
             if count > old, place.chapterNumber == old, place.fraction >= 0.95 {
                 place = Progress(
                     chapter: place.chapter, fraction: 0, readAt: place.readAt, chapterNumber: nil,
-                    chapterCount: count, chaptersBefore: old
+                    chapterCount: count, chaptersBefore: old, epubReadAt: place.epubReadAt
                 )
             }
             setProgress(place, forWorkID: workUUID)
@@ -229,7 +232,15 @@ enum AO3HTMLLibraryStore {
             }
             seeded = place
         }
+        seeded?.epubReadAt = work.lastReadDate
         return seeded
+    }
+
+    /// Whether the EPUB was read on, here or on another device, since this unread copy took
+    /// its place over.
+    nonisolated static func hasOlderPlace(forWorkID id: UUID, thanEPUBReadAt date: Date?) -> Bool {
+        guard let date, let place = cachedProgress(id), place.readAt == nil else { return false }
+        return place.epubReadAt != date
     }
 
     /// The place to open the copy at. Until the copy itself was read, that is where the EPUB
@@ -237,8 +248,9 @@ enum AO3HTMLLibraryStore {
     /// that book open.
     static func placeToOpen(for work: SavedWork) -> Progress? {
         let stored = cachedProgress(work.id)
-        guard stored?.readAt == nil, work.modelContext != nil, let copy = copyChapters(forWorkID: work.id),
-              let since = copy.since, let read = work.lastReadDate, read > since,
+        guard work.modelContext != nil, let read = work.lastReadDate,
+              stored == nil || hasOlderPlace(forWorkID: work.id, thanEPUBReadAt: read),
+              let copy = copyChapters(forWorkID: work.id),
               let place = carriedPlace(
                 of: work, copyChapters: copy.count, epubChapters: WorkReaderPreparation.epubChapterCount(of: work)
               )

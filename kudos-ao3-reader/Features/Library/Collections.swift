@@ -946,6 +946,7 @@ struct AddToCollectionView: View {
                 }
         }
         .workPrivacyBoundary(privacyTarget)
+        .holdsWorkRecords(works, isSheet: true)
         .presentationDragIndicator(.visible)
         .onDisappear {
             // A metadata-only work opened for this picker may never join a queue or collection.

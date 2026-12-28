@@ -218,6 +218,7 @@ struct ContentView: View {
                 PreservedWorkService.sweepExpired(in: modelContext)
                 // Phone test build: HTML copies whose work is gone (see the function).
                 AO3HTMLLibraryStore.removeOrphanedCopies(in: modelContext)
+                DownloadRecordUndo.dropLeftovers(in: modelContext)
                 // Backfills the derived search text for records that predate indexing,
                 // arrived via an older backup, or were indexed under an older schema.
                 await WorkSearchIndex.rebuildIfNeeded(in: modelContext)

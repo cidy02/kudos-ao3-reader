@@ -36,7 +36,8 @@ enum WorkMetadataRefresh {
     static func refresh(_ works: [SavedWork], in context: ModelContext, auth: AO3AuthService) async -> Summary {
         var seen = Set<UUID>()
         var summary = Summary()
-        for work in works where seen.insert(work.id).inserted {
+        // Deleted while the ones before it loaded: skipped, unread.
+        for work in works where work.modelContext != nil && seen.insert(work.id).inserted {
             // Check *before* starting the next fetch — a cancelled URLSession request
             // throws URLError(.cancelled), not CancellationError, so relying solely on
             // the catch clause below to stop the loop is unreliable. This keeps a pull

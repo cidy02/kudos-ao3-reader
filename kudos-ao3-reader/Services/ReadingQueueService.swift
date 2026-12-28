@@ -569,9 +569,11 @@ enum ReadingQueueService {
             var waiting = missing.map(\.id)
             noteWaiting(waiting)
             defer { waiting.forEach(noteDoneWaiting) }
-            for (offset, work) in missing.enumerated() {
+            // The ids from before the wait: a work can be deleted for good while it waits, and
+            // reading a deleted model is a crash.
+            for (offset, (work, id)) in zip(missing, missing.map(\.id)).enumerated() {
                 defer {
-                    if let at = waiting.firstIndex(of: work.id) { noteDoneWaiting(waiting.remove(at: at)) }
+                    if let at = waiting.firstIndex(of: id) { noteDoneWaiting(waiting.remove(at: at)) }
                 }
                 if offset > 0 {
                     do { try await Task.sleep(nanoseconds: preservationRequestPauseNanos) } catch { return }
@@ -808,12 +810,14 @@ enum ReadingQueueService {
         defer { waiting.forEach(noteDoneWaiting) }
         // The gap comes only after a work that went to AO3: one already offline sends nothing.
         var pauses = false
-        for work in works {
+        // The ids from before the wait, as in `preserveMissingWorks`.
+        for (work, id) in zip(works, works.map(\.id)) {
             defer {
-                if let at = waiting.firstIndex(of: work.id) { noteDoneWaiting(waiting.remove(at: at)) }
+                if let at = waiting.firstIndex(of: id) { noteDoneWaiting(waiting.remove(at: at)) }
             }
+            guard work.modelContext != nil else { continue }
             if WorkReaderPreparation.hasReadableCopy(for: work) {
-                guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else { continue }
+                guard !work.isPendingDeletion, allowsWork(work) else { continue }
                 _ = try? await preserve(work, in: context, allowsWork: allowsWork)
                 continue
             }
@@ -1548,6 +1552,8 @@ enum ReadingQueueService {
               work.lastSpineIndex == 0,
               work.lastScrollFraction == 0
         else { return }
+        // On a screen: when that is gone.
+        guard !WorkRecordHold.postponesDrop(of: work, in: context) else { return }
         context.delete(work)
         context.saveBestEffort(reason: "Discarding unattached metadata stub failed")
     }
