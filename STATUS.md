@@ -21,8 +21,8 @@ always, the others now and then (`concealedAndRelocked`, `queuesInHideMode`, `aL
 They wait too short a time on a slow Mac; the first now waits for its screen, on all four branches. Of the branches'
 own failures, one was real (`theEndCardSettingKeepsThePage`, fixed) and two more were waits.
 
-The hosted Mac has simulators up to iOS 27.2, so claude/ios-target-latest is compiled with its own minimum (27.3) and
-tested with the minimum lowered for the run only.
+The hosted Mac comes with simulators up to iOS 27.2 but can download 27.3 (about three minutes with
+`xcodebuild -downloadPlatform iOS -buildVersion 27.3`): claude/ios-target-latest was tested on iOS 27.3.
 
 **Round 1 (reviewed 760af7ab, fc64588d, 8d7b207f, 5890a582).** Problems on all four, all fixed. The main ones: a page
 that lost its place when a reader setting changed; searches, author lists, Inbox and Home lists that stayed on an old or
