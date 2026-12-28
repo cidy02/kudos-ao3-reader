@@ -26,9 +26,8 @@ extension IntegrationSuites {
                 try await expect("excluded tag", on: phone, finds: [Work.short, Work.unfinished]) {
                     $0.excludedAdditionalTags = "Lighthouses"
                 }
-                try await expect("rating, or not rated", on: phone, finds: [Work.adult, Work.unrated]) {
-                    $0.rating = .explicit
-                }
+                let explicit = [Work.adult, Work.unrated, Work.adultInChapters]
+                try await expect("rating, or not rated", on: phone, finds: explicit) { $0.rating = .explicit }
                 try await expect("that rating alone", on: phone, finds: [Work.unfinished]) {
                     $0.rating = .teen
                     $0.includeNotRated = false

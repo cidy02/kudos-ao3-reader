@@ -17,16 +17,9 @@ final class FirstEveningTests: XCTestCase {
     func testReadingGoesOnWhereTheFirstEveningEnded() throws {
         try skipUnlessAO3IsMadeUp()
         continueAfterFailure = false
-        _ = try askMadeUpAO3("reset")
+        try askMadeUpAO3("reset")
 
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "-hasCompletedOnboarding", "YES",
-            "-hasPermanentlyDismissedSyncFolderOnboarding", "YES",
-            "-readerMode", "paged"
-        ]
-        app.launch()
-
+        let app = openedApp()
         signIn(in: app)
         openTheWork(in: app)
         try download(in: app)
@@ -46,7 +39,37 @@ final class FirstEveningTests: XCTestCase {
         XCTAssertEqual(try downloads(), 1, "The work was fetched from AO3 again.")
     }
 
+    /// AO3 answers a search with an error. The screen has to say so, rather than look as if nothing had been found or
+    /// keep what was there before, and Try Again has to work.
+    func testAFailedSearchSaysSoAndCanBeTriedAgain() throws {
+        try skipUnlessAO3IsMadeUp()
+        continueAfterFailure = false
+        try askMadeUpAO3("reset")
+        try askMadeUpAO3("fail", ["kind": "error", "path": "^/works/search", "times": 99])
+
+        let app = openedApp()
+        search(in: app)
+        let said = named("AO3 had a server problem", in: app.staticTexts).waitForExistence(timeout: 90)
+        if !said { print("On screen after the failed search:\n\(app.debugDescription)") }
+        XCTAssertTrue(said, "The search failed, and the screen doesn't say so.")
+
+        try askMadeUpAO3("recover")
+        tap(app.buttons["Try Again"], "Try Again")
+        XCTAssertTrue(named(work.title, in: app.staticTexts).waitForExistence(timeout: 90), "Try Again found nothing.")
+    }
+
     // MARK: - The evening, step by step
+
+    private func openedApp() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-hasCompletedOnboarding", "YES",
+            "-hasPermanentlyDismissedSyncFolderOnboarding", "YES",
+            "-readerMode", "paged"
+        ]
+        app.launch()
+        return app
+    }
 
     private func signIn(in app: XCUIApplication) {
         tap(app.buttons["Log in to AO3"], "Log in to AO3, on Home", timeout: 120)
@@ -71,12 +94,18 @@ final class FirstEveningTests: XCTestCase {
     }
 
     private func openTheWork(in app: XCUIApplication) {
+        search(in: app)
+        tap(named(work.title, in: app.staticTexts), "the work among the results", timeout: 90)
+    }
+
+    private func search(in app: XCUIApplication) {
         let tab = app.tabBars.buttons["Search"]
-        tap(tab.waitForExistence(timeout: 20) ? tab : app.buttons["Search"].firstMatch, "the Search tab")
+        let button = app.buttons["Search"].firstMatch
+        _ = wait(upTo: 120) { tab.exists || button.exists }
+        tap(tab.exists ? tab : button, "the Search tab")
         let field = app.textFields["Library and AO3"]
         tap(field, "the search field")
         field.typeText(work.search + "\n")
-        tap(named(work.title, in: app.staticTexts), "the work among the results", timeout: 90)
     }
 
     /// Download, from the work's own menu, until the menu says the work is here.
@@ -214,11 +243,16 @@ final class FirstEveningTests: XCTestCase {
     }
 
     /// One of the addresses the real AO3 doesn't have, for steering the made-up one.
-    private func askMadeUpAO3(_ what: String) throws -> Data {
-        let url = try XCTUnwrap(URL(string: "https://archiveofourown.org/__fake__/\(what)"))
+    @discardableResult
+    private func askMadeUpAO3(_ what: String, _ body: [String: Any]? = nil) throws -> Data {
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "https://archiveofourown.org/__fake__/\(what)")))
+        if let body {
+            request.httpMethod = "POST"
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
         let answer = Answer()
         let arrived = expectation(description: "The made-up AO3 answers")
-        URLSession.shared.dataTask(with: url) { data, response, _ in
+        URLSession.shared.dataTask(with: request) { data, response, _ in
             answer.data = (response as? HTTPURLResponse)?.statusCode == 200 ? data : nil
             arrived.fulfill()
         }.resume()

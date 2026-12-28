@@ -14,6 +14,9 @@ nonisolated struct LibraryFacts: Equatable {
         var tags: [String]
         var isFavorite: Bool
         var place: String
+        /// The same place as the Mac's reader keeps it.
+        var chapter: Int
+        var chapterShare: Double
         var lastRead: Date?
         var file: Data?
     }
@@ -25,6 +28,8 @@ nonisolated struct LibraryFacts: Equatable {
     var collections: [String: Set<Int>] = [:]
     var searches: [String: AO3SearchFilters] = [:]
     var notes: [String] = []
+    /// Saved links, followed tags, favorites, learned tag names and sittings, each as one line.
+    var others: [String] = []
 }
 
 extension Phone {
@@ -39,7 +44,8 @@ extension Phone {
             #expect(facts.books[id] == nil, "\(work.title) is in the library twice")
             facts.books[id] = LibraryFacts.Book(
                 title: work.title, author: work.author, chapters: work.chapters, rating: work.rating,
-                tags: work.tags.map(\.name).sorted(), isFavorite: work.isFavorite, place: work.readiumLocator, lastRead: work.lastReadDate,
+                tags: work.tags.map(\.name).sorted(), isFavorite: work.isFavorite, place: work.readiumLocator,
+                chapter: work.lastSpineIndex, chapterShare: work.lastScrollFraction, lastRead: work.lastReadDate,
                 file: work.hasEPUB ? try Data(contentsOf: work.fileURL) : nil
             )
         }
@@ -56,6 +62,12 @@ extension Phone {
         for search in try all(SavedSearch.self) { facts.searches[search.name] = search.filters }
         facts.notes = try all(ReadingAnnotation.self).filter { !$0.isPendingDeletion }
             .map { "\($0.work?.ao3WorkID ?? 0): \($0.selectedText) / \($0.note)" }.sorted()
+        facts.others = try all(Bookmark.self).map { "link \($0.title) \($0.urlString)" }
+            + all(FollowedTag.self).map { "follows \($0.name) \($0.ao3TagID)" }
+            + all(ReadingFavorite.self).map { "favorite \($0.kindRaw) \($0.displayName)" }
+            + all(TagAlias.self).map { "\($0.name) means \($0.canonicalName)" }
+            + all(ReadingSession.self).map { "read \($0.ao3WorkID ?? 0) for \($0.durationSeconds) s" }
+        facts.others.sort()
         return facts
     }
 
@@ -85,6 +97,15 @@ extension Phone {
             work: long, kind: .highlight, locatorString: Self.place(inChapter: 1, of: 3),
             selectedText: "the lamplighter counted", note: "Where it starts."
         ))
+        context.insert(Bookmark(title: "Kettle on AO3", urlString: "https://archiveofourown.org/works/910003"))
+        context.insert(FollowedTag(ao3TagID: 5551, name: "Lighthouses"))
+        context.insert(ReadingFavorite(kind: .tag, targetKey: "Slow Mornings", displayName: "Slow Mornings"))
+        context.insert(TagAlias(name: "Lighthouse", canonicalName: "Lighthouses", kind: .freeform))
+        let evening = Date(timeIntervalSince1970: 1_796_000_000)
+        context.insert(ReadingSession(
+            workID: long.id, ao3WorkID: long.ao3WorkID, sourceURL: long.sourceURL, workTitle: long.title,
+            startedAt: evening, endedAt: evening + 600, durationSeconds: 600
+        ))
         defaults.set(23.0, forKey: "readerFontPt")
         try context.save()
     }
@@ -94,6 +115,9 @@ extension Phone {
         // A whole second survives being written to a file unchanged, so facts compare exactly.
         let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         work.applyDebouncedReadiumLocator(Self.place(inChapter: chapter, of: count), at: now)
+        // The preface comes before the first chapter.
+        work.lastSpineIndex = chapter
+        work.lastScrollFraction = 0.5
         work.markProgressModified(now)
     }
 

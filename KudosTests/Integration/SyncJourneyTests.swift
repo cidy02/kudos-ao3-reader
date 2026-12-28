@@ -58,8 +58,8 @@ extension IntegrationSuites {
             }
         }
 
-        /// What was deleted on one device goes on the other, and a device that still
-        /// had it does not bring it back, not even to a third one.
+        /// What was deleted on one device is in Recently Deleted on the other, its book included. Deleting it for good
+        /// then doesn't let the other device bring it back, not even to a third one.
         @Test func aDeletedWorkDoesNotComeBack() async throws {
             try await twoDevices { phone, tablet in
                 try await phone.stockLibrary()
@@ -68,15 +68,25 @@ extension IntegrationSuites {
                 try await nextSecond()
 
                 try await delete(Work.short, on: phone)
-                #expect(try phone.works().count == 1)
+                try await deleteSearchesAndNotes(on: phone)
+                try await sync(phone)
+                try await sync(tablet)
+                let there = try tablet.work(Work.short)
+                #expect(there.isPendingDeletion)
+                #expect(there.hasEPUB && FileManager.default.fileExists(atPath: there.fileURL.path))
+                try await nextSecond()
+                try await deleteForGood(Work.short, on: phone)
                 try await sync(phone)
                 try await sync(tablet)
                 try await sync(phone)
 
+                #expect(try phone.works().count == 1)
                 for device in [phone, tablet] {
                     let facts = try device.facts()
                     #expect(Array(facts.books.keys) == [Work.threeChapters])
                     #expect(facts.queues["Rainy days"] == [Work.threeChapters])
+                    #expect(facts.searches.isEmpty)
+                    #expect(facts.notes.isEmpty)
                 }
                 let third = try Phone()
                 try FolderSyncService.connect(to: sharedFolder(of: phone), defaults: third.defaults)
@@ -86,24 +96,73 @@ extension IntegrationSuites {
             }
         }
 
-        /// Whoever can write to the folder can leave a delete in it. Only one from a paired device counts.
+        /// A work taken out of Recently Deleted, on whichever device, is back on both with all that belongs to it.
+        @Test func aRestoredWorkIsBackOnBothDevices() async throws {
+            try await twoDevices { phone, tablet in
+                try await phone.stockLibrary()
+                let facts = try phone.facts()
+                try await sync(phone)
+                try await sync(tablet)
+                try await nextSecond()
+                try await delete(Work.short, on: phone)
+                try await sync(phone)
+                try await sync(tablet)
+                #expect(try tablet.liveWorks().count == 1)
+
+                try await nextSecond()
+                let work = try tablet.work(Work.short)
+                let isBack = await tablet.asItself { PreservedWorkService.restore(work, in: tablet.context) }
+                #expect(isBack)
+                try await sync(tablet)
+                try await sync(phone)
+                #expect(try tablet.facts() == facts)
+                #expect(try phone.facts() == facts)
+            }
+        }
+
+        /// Whoever can write to the folder can leave deletes in it. Only those from a paired device count.
         @Test func aDeleteFromAnUnpairedDeviceTakesNothing() async throws {
             try await twoDevices { phone, tablet in
                 try await phone.stockLibrary()
+                let facts = try phone.facts()
                 try await sync(phone)
                 let stranger = try Phone()
                 try FolderSyncService.connect(to: sharedFolder(of: phone), defaults: stranger.defaults)
                 try await sync(stranger)
                 try await nextSecond()
                 try await delete(Work.short, on: stranger)
+                try await deleteForGood(Work.short, on: stranger)
+                try await deleteSearchesAndNotes(on: stranger)
+                let left = try stranger.facts()
+                #expect(left.books.count == 1 && left.searches.isEmpty && left.notes.isEmpty)
                 try await sync(stranger)
                 try await sync(phone)
                 try await sync(tablet)
-                for device in [phone, tablet] {
-                    let left = try device.liveWorks().compactMap(\.ao3WorkID)
-                    #expect(left.sorted() == [Work.threeChapters, Work.short])
-                }
+                #expect(try phone.facts() == facts)
+                #expect(try tablet.facts() == facts)
                 await stranger.wipe()
+            }
+        }
+
+        /// Remove Download makes room on one device. The other keeps its book.
+        @Test func aRemovedDownloadStaysOnTheOtherDevice() async throws {
+            try await twoDevices { phone, tablet in
+                try await phone.stockLibrary()
+                try await sync(phone)
+                try await sync(tablet)
+                try await nextSecond()
+                let freed = try phone.work(Work.short)
+                let book = try Data(contentsOf: freed.fileURL)
+                WorkLifecycle.freeEPUB(freed)
+                try phone.context.save()
+                try book.write(to: freed.fileURL) // the tablet's, which has the same name on this simulator
+                try await sync(phone)
+                try await sync(tablet)
+
+                let kept = try tablet.work(Work.short)
+                #expect(kept.hasEPUB)
+                #expect(try Data(contentsOf: kept.fileURL) == book)
+                #expect(kept.epubDigest == Storage.fileDigest(at: kept.fileURL))
             }
         }
 
@@ -165,12 +224,35 @@ extension IntegrationSuites {
             }
         }
 
-        /// Remove Download and all: gone from the library and from Recently Deleted.
+        /// What the library's own Delete does.
         private func delete(_ id: Int, on device: Phone) async throws {
             let work = try device.work(id)
-            await device.asItself {
-                PreservedWorkService.softDelete(work, in: device.context)
-                PreservedWorkService.deletePermanently(work, in: device.context)
+            await device.asItself { PreservedWorkService.softDelete(work, in: device.context) }
+        }
+
+        /// Delete Permanently, in Recently Deleted. The other device's book has the same name on this simulator and
+        /// stays.
+        private func deleteForGood(_ id: Int, on device: Phone) async throws {
+            let work = try device.work(id)
+            let file = work.fileURL
+            let book = try Data(contentsOf: file)
+            await device.asItself { PreservedWorkService.deletePermanently(work, in: device.context) }
+            #expect(try !device.works().contains { $0.ao3WorkID == id })
+            try book.write(to: file)
+        }
+
+        /// As the search screen and the reader do it.
+        private func deleteSearchesAndNotes(on device: Phone) async throws {
+            try await device.asItself {
+                for search in try device.all(SavedSearch.self) {
+                    SyncTombstones.recordDeletion(of: search, in: device.context)
+                    device.context.delete(search)
+                }
+                for note in try device.all(ReadingAnnotation.self) {
+                    SyncTombstones.recordDeletion(of: note, in: device.context, reason: "annotationDeleted")
+                    device.context.delete(note)
+                }
+                try device.context.save()
             }
         }
 

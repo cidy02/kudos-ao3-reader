@@ -72,6 +72,7 @@ enum FakeAO3 {
         static let membersOnly = 910_005
         static let moderated = 910_006
         static let unrated = 910_008
+        static let adultInChapters = 910_009
     }
 
     enum Trouble: String {

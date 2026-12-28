@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""A call that makes a backup names every kind of record. Most of them default to an empty list, so a forgotten one
+compiles, and every backup made from then on silently lacks it."""
+import pathlib
+import re
+import sys
+
+app = pathlib.Path(sys.argv[1]) / "kudos-ao3-reader"
+MAKERS = ("makeExportPlan", "makeContents")
+# What only the folder sync has to say.
+SPECIAL = {"additionalWorkRecords"}
+
+
+def inside(text, start):
+    """What stands between the parenthesis at `start` and the one that closes it."""
+    depth = 0
+    for at in range(start, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[at], 0)
+        if depth == 0:
+            return text[start + 1:at]
+    return text[start + 1:]
+
+
+files = {path: path.read_text() for path in sorted(app.rglob("*.swift"))}
+wanted, calls, problems = {}, 0, []
+for path, text in files.items():
+    for match in re.finditer(r"static func (\w+)\(", text):
+        if match[1] in MAKERS:
+            lists = re.findall(r"^\s*(\w+): \[\w+\]\??(?: = (?:\[\]|nil))?,?$", inside(text, match.end() - 1), re.M)
+            wanted.setdefault(match[1], set()).update(set(lists) - SPECIAL)
+for path, text in files.items():
+    for match in re.finditer(r"KudosBackupService\.(\w+)\(", text):
+        if match[1] not in MAKERS:
+            continue
+        calls += 1
+        named = set(re.findall(r"^\s*(\w+):", inside(text, match.end() - 1), re.M))
+        if missing := sorted(wanted.get(match[1], set()) - named):
+            line = text.count("\n", 0, match.start()) + 1
+            problems.append(f"{path.relative_to(app.parent)}:{line}: {match[1]} isn't given {', '.join(missing)}, "
+                            "so what it makes lacks them")
+if not calls or not all(wanted.get(maker) for maker in MAKERS):
+    print("found no makeExportPlan or makeContents, or no call of either: have they been renamed?")
+    sys.exit(2)
+print("\n".join(problems))
+sys.exit(1 if problems else 0)

@@ -37,6 +37,7 @@ import world
 
 SESSION = "_otwarchive_session"
 CREDENTIALS = "user_credentials"  # says only that someone is signed in: its value is 1
+ADULT = "view_adult"
 REMEMBER = "remember_user_token"  # brings back a reader whose session is gone
 
 
@@ -254,6 +255,7 @@ class Handler(BaseHTTPRequestHandler):
         ("POST", r"/users/login", "log_in"),
         ("GET", r"/works/search", "search"),
         ("GET", r"/works/(\d+)", "show_work"),
+        ("GET", r"/works/(\d+)/chapters/(\d+)", "show_work"),
         ("GET", r"/works/(\d+)/navigate", "navigate"),
         ("GET", r"/downloads/(\d+)/[^/]+\.epub", "download"),
         ("POST", r"/kudos\.js", "give_kudos"),
@@ -332,12 +334,20 @@ class Handler(BaseHTTPRequestHandler):
             return work
         return None
 
-    def show_work(self, identifier):
+    def show_work(self, identifier, chapter=None):
+        """Agreeing to adult content is a cookie. A work in chapters answers with its first chapter's address, which
+        says nothing of the agreement, so whoever doesn't keep that cookie gets the notice there."""
         work = self.find(identifier)
         if work is None:
             return None
-        if work["adult"] and self.query.get("view_adult") != "true":
+        if chapter is not None and not 1 <= chapter - identifier * 100 <= len(work["chapters"]):
+            return self.missing()
+        if self.query.get("view_adult"):
+            self.set_cookies.append(f"{ADULT}=true; path=/")
+        elif work["adult"] and ADULT not in self.cookies:
             return self.page(pages.adult_notice(work), main_class="works-show")
+        if chapter is None and len(work["chapters"]) > 1 and not self.query.get("view_full_work"):
+            return self.redirect(f"/works/{identifier}/chapters/{identifier}01")
         reader = self.session["reader"]
         pseuds = ARCHIVE.world["readers"][reader]["pseuds"] if reader else []
         notice = self.session.get("flash")

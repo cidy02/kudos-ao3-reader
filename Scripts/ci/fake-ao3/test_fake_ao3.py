@@ -98,6 +98,19 @@ class FakeAO3(unittest.TestCase):
         self.assertIn('class="logged-in"', page)
         self.assertIn('href="/users/quill_tester"', page)
 
+    def test_a_work_in_chapters_answers_with_its_first_chapter(self):
+        self.assertEqual(self.browser.ask("GET", "/works/910001")[0], 302)
+        self.assertTrue(self.browser.location.endswith("/works/910001/chapters/91000101"), self.browser.location)
+        self.assertIn('id="workskin"', self.browser.ask("GET", "/works/910001/chapters/91000101")[1])
+        self.assertEqual(self.browser.ask("GET", "/works/910001/chapters/91000104")[0], 404)
+        # Agreeing to adult content is remembered by a cookie and not by the address.
+        self.assertEqual(self.browser.ask("GET", "/works/910009?view_adult=true")[0], 302)
+        chapter = "/works/910009/chapters/91000901"
+        self.assertTrue(self.browser.location.endswith(chapter))
+        self.assertIn('id="workskin"', self.browser.ask("GET", chapter)[1])
+        del self.browser.jar["view_adult"]
+        self.assertIn("could have adult content", self.browser.ask("GET", chapter)[1])
+
     def test_passwords_never_reach_the_record(self):
         self.browser.sign_in()
         self.assertNotIn("correct horse", json.dumps(server.ARCHIVE.requests))
@@ -144,7 +157,7 @@ class FakeAO3(unittest.TestCase):
         return [int(n) for n in re.findall(r'<li id="work_(\d+)"', page)]
 
     def test_search_answers_the_fields_of_the_form(self):
-        self.assertEqual(self.find(rating_ids="13"), [910004])
+        self.assertEqual(self.find(rating_ids="13"), [910004, 910009])
         self.assertEqual(self.find(complete="F"), [910003])
         self.assertEqual(self.find(creators="saltmarsh"), [910001, 910002])
         self.assertEqual(self.find(creators="saltmarsh", excluded_tag_names="Ledgers,Tea"), [910001])
@@ -166,7 +179,7 @@ class FakeAO3(unittest.TestCase):
         self.assertEqual(re.findall(r'<li id="work_(\d+)"', page), ["910003"])
 
     def test_a_search_may_ask_for_one_rating_or_another(self):
-        for query, expected in (("(rating_ids:13 OR rating_ids:9)", ["910004", "910008"]),
+        for query, expected in (("(rating_ids:13 OR rating_ids:9)", ["910004", "910008", "910009"]),
                                 ("harbour (rating_ids:11 OR rating_ids:9)", ["910003"]),
                                 ("bramblewick -rating_ids:13", ["910003", "910006"])):
             _, page = self.browser.ask("GET", "/works/search?" + urllib.parse.urlencode({"work_search[query]": query}))
@@ -194,7 +207,7 @@ class FakeAO3(unittest.TestCase):
 
     def test_kudos_count_once_and_need_the_token(self):
         self.browser.sign_in()
-        _, page = self.browser.ask("GET", "/works/910001")
+        _, page = self.browser.ask("GET", "/works/910001?view_full_work=true")
         form = {"kudo[commentable_id]": "910001", "kudo[commentable_type]": "Work"}
         self.assertEqual(self.browser.ask("POST", "/kudos.js", form)[0], 422)
         form["authenticity_token"] = self.browser.token(page)
@@ -206,7 +219,7 @@ class FakeAO3(unittest.TestCase):
 
     def test_the_comment_notice_needs_the_new_cookie(self):
         self.browser.sign_in()
-        _, page = self.browser.ask("GET", "/works/910001")
+        _, page = self.browser.ask("GET", "/works/910001?view_full_work=true")
         before = dict(self.browser.jar)
         status, _ = self.browser.ask("POST", "/works/910001/comments", {
             "authenticity_token": self.browser.token(page), "comment[comment_content]": "Lovely tally.",
@@ -224,30 +237,30 @@ class FakeAO3(unittest.TestCase):
     def test_a_comment_that_waits_for_review_is_not_in_the_thread(self):
         self.browser.sign_in()
         for work, shown in ((910002, True), (910006, False)):
-            _, page = self.browser.ask("GET", f"/works/{work}")
+            _, page = self.browser.ask("GET", f"/works/{work}?view_full_work=true")
             self.browser.ask("POST", f"/works/{work}/comments", {
                 "authenticity_token": self.browser.token(page), "comment[pseud_id]": "7001",
                 "comment[comment_content]": "One.\r\n\r\nTwo."})
             self.assertEqual(server.ARCHIVE.world["works"][work]["comments"][0]["author"], "quill_tester")
-            _, page = self.browser.ask("GET", f"/works/{work}?show_comments=true")
+            _, page = self.browser.ask("GET", f"/works/{work}?show_comments=true&view_full_work=true")
             self.assertEqual("<p>One.</p><p>Two.</p>" in page, shown)
 
     def test_a_lost_answer_still_leaves_the_comment(self):
         self.browser.sign_in()
-        _, page = self.browser.ask("GET", "/works/910001")
+        _, page = self.browser.ask("GET", "/works/910001?view_full_work=true")
         server.ARCHIVE.faults.append({"method": "POST", "path": "/comments$", "kind": "lose-answer", "times": 1})
         with self.assertRaises((http.client.HTTPException, ConnectionError, ssl.SSLError)):
             self.browser.ask("POST", "/works/910001/comments", {
                 "authenticity_token": self.browser.token(page), "comment[comment_content]": "Heard you.",
                 "comment[pseud_id]": "7001"})
         self.assertEqual([c["text"] for c in server.ARCHIVE.world["works"][910001]["comments"]], ["Heard you."])
-        page = self.browser.ask("GET", "/works/910001?show_comments=true")[1]
+        page = self.browser.ask("GET", "/works/910001?show_comments=true&view_full_work=true")[1]
         self.assertIn("Heard you.", page)
         self.assertRegex(page, r'<span class="time">\d\d:\d\d[AP]M</span>')
 
     def test_a_comment_under_someone_elses_pseud_is_refused(self):
         self.browser.sign_in()
-        _, page = self.browser.ask("GET", "/works/910001")
+        _, page = self.browser.ask("GET", "/works/910001?view_full_work=true")
         _, page = self.browser.ask("POST", "/works/910001/comments", {
             "authenticity_token": self.browser.token(page), "comment[comment_content]": "Hello", "comment[pseud_id]": "7002"})
         self.assertIn('id="error"', page)
@@ -268,11 +281,11 @@ class FakeAO3(unittest.TestCase):
     def test_faults_come_in_order_and_run_out(self):
         for kind in ("maintenance", "rate-limit", "error"):
             server.ARCHIVE.faults.append({"path": "^/works/", "kind": kind, "times": 1})
-        got = [self.browser.ask("GET", "/works/910001")[0] for _ in range(4)]
+        got = [self.browser.ask("GET", "/works/910001?view_full_work=true")[0] for _ in range(4)]
         self.assertEqual(got, [503, 429, 500, 200])
         server.ARCHIVE.faults.append({"path": "^/works/", "kind": "error", "times": 9})
         self.browser.ask("GET", "/__fake__/recover")
-        self.assertEqual(self.browser.ask("GET", "/works/910001")[0], 200)
+        self.assertEqual(self.browser.ask("GET", "/works/910001?view_full_work=true")[0], 200)
 
     def test_a_dropped_download_is_short(self):
         server.ARCHIVE.faults.append({"path": "epub$", "kind": "drop", "times": 1})
@@ -289,17 +302,17 @@ class FakeAO3(unittest.TestCase):
     def test_the_summary_covers_the_whole_run(self):
         server.ARCHIVE.tally.clear()
         for work in (910001, 910002):
-            self.browser.ask("GET", f"/works/{work}")
+            self.browser.ask("GET", f"/works/{work}?view_full_work=true")
         server.ARCHIVE.reset()
         self.browser.ask("GET", "/secret")
         server.ARCHIVE.faults.append({"path": "^/works/", "kind": "maintenance", "times": 1})
-        self.browser.ask("GET", "/works/910001")
+        self.browser.ask("GET", "/works/910001?view_full_work=true")
         self.assertEqual(self.browser.ask("GET", "/__fake__/summary")[1].splitlines(), [
             "    1 GET  /secret 404 unknown", "    2 GET  /works/N 200", "    1 GET  /works/N 503 maintenance"])
 
     def test_changes_between_visits(self):
         server.ARCHIVE.change({"add_chapter": 910003})
-        self.assertIn('<dd class="chapters">3/?</dd>', self.browser.ask("GET", "/works/910003")[1])
+        self.assertIn('<dd class="chapters">3/?</dd>', self.browser.ask("GET", "/works/910003?view_full_work=true")[1])
         server.ARCHIVE.change({"delete_work": 910002})
         self.assertEqual(self.browser.ask("GET", "/works/910002")[0], 404)
 
