@@ -84,6 +84,19 @@ struct WorkZoomKeyTests {
         #expect(work.zoomKey == .local(work.id))
     }
 
+    /// A pushed screen can outlive the record a failed download made for it.
+    @Test func aDroppedRecordStillHasAKeyForItsScreen() throws {
+        let context = try makeContext()
+        let work = SavedWork(title: "Backed by AO3", author: "Writer")
+        work.ao3WorkID = 4242
+        context.insert(work)
+        try context.save()
+        #expect(work.pushedZoomKey == .ao3(4242))
+        context.delete(work)
+        try context.save()
+        #expect(work.pushedZoomKey == .local(WorkZoomKey.noCard))
+    }
+
     @Test func twoDifferentAO3WorksNeverShareAKey() {
         #expect(summary(1).zoomKey != summary(2).zoomKey)
     }

@@ -185,25 +185,10 @@ enum AO3HTMLLibraryStore {
         // A fresh copy starts at the beginning. Replacing an earlier copy keeps its place,
         // counted against the new number of chapters so the shelves' progress is right.
         if !hadCopy {
-            // An EPUB place (from another device, or a freed EPUB) carries over by its
-            // chapter, so the first HTML open goes on from there, not chapter 1.
-            let count = file.chapterIndex.count
-            var seeded = seededPlace(from: work, chapterCount: seedingFromChapters ?? count)
-            if let old = seedingFromChapters, var place = seeded {
-                place.chapterCount = count
-                // Fewer chapters now (some taken down): the place stays inside the copy.
-                place.chapterNumber = place.chapterNumber.map { min($0, count) }
-                // The end of the EPUB's last chapter (its last page starts a little short
-                // of 1): the top of the first new one.
-                if place.chapterNumber == old, place.fraction >= 0.95, count > old {
-                    place = Progress(
-                        chapter: place.chapter, fraction: 0, readAt: nil, chapterNumber: nil,
-                        chapterCount: count, chaptersBefore: old
-                    )
-                }
-                seeded = place
-            }
-            setProgress(seeded, forWorkID: workUUID)
+            setProgress(
+                carriedPlace(of: work, copyChapters: file.chapterIndex.count, epubChapters: seedingFromChapters),
+                forWorkID: workUUID
+            )
         } else if var place = cachedProgress(workUUID), !file.chapterIndex.isEmpty,
                   place.chapterCount != nil, place.chapterCount != file.chapterIndex.count {
             let count = file.chapterIndex.count
@@ -223,6 +208,43 @@ enum AO3HTMLLibraryStore {
         }
         AO3HTMLLibraryActivity.shared.noteChange()
         return file.chapterIndex.count
+    }
+
+    /// The EPUB's place, for a copy of `count` chapters that has none of its own.
+    private static func carriedPlace(of work: SavedWork, copyChapters count: Int, epubChapters: Int?) -> Progress? {
+        // An EPUB place (from another device, or a freed EPUB) carries over by its
+        // chapter, so the first HTML open goes on from there, not chapter 1.
+        var seeded = seededPlace(from: work, chapterCount: epubChapters ?? count)
+        if let old = epubChapters, var place = seeded {
+            place.chapterCount = count
+            // Fewer chapters now (some taken down): the place stays inside the copy.
+            place.chapterNumber = place.chapterNumber.map { min($0, count) }
+            // The end of the EPUB's last chapter (its last page starts a little short
+            // of 1): the top of the first new one.
+            if place.chapterNumber == old, place.fraction >= 0.95, count > old {
+                place = Progress(
+                    chapter: place.chapter, fraction: 0, readAt: nil, chapterNumber: nil,
+                    chapterCount: count, chaptersBefore: old
+                )
+            }
+            seeded = place
+        }
+        return seeded
+    }
+
+    /// The place to open the copy at. Until the copy itself was read, that is where the EPUB
+    /// is, which can have been read on since the copy came: Update from inside a book leaves
+    /// that book open.
+    static func placeToOpen(for work: SavedWork) -> Progress? {
+        let stored = cachedProgress(work.id)
+        guard stored?.readAt == nil, work.modelContext != nil, let copy = copyChapters(forWorkID: work.id),
+              let since = copy.since, let read = work.lastReadDate, read > since,
+              let place = carriedPlace(
+                of: work, copyChapters: copy.count, epubChapters: WorkReaderPreparation.epubChapterCount(of: work)
+              )
+        else { return stored }
+        setProgress(place, forWorkID: work.id)
+        return place
     }
 
     /// The HTML place for a work's EPUB place, by chapter number, or nil when it has
