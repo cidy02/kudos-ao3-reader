@@ -129,7 +129,15 @@ enum SyncFolderDisplayCopy {
 
     /// Phone test build: HTML copies and the place in them stay on this device.
     static var htmlCopiesNote: String {
-        AO3HTMLLibraryStore.hasAnyCopy ? " HTML downloads and where you are in them stay on this device." : ""
+        AO3HTMLLibraryStore.hasAnyCopy ? " HTML downloads and where you are in them stay on this device. "
+            + "Works you're part-way through in HTML aren't in Reading Now or History on your other devices." : ""
+    }
+
+    /// The same for a backup file.
+    static var htmlCopiesBackupNote: String {
+        AO3HTMLLibraryStore.hasAnyCopy ? " HTML downloads and where you are in them aren't in the file. "
+            + "Works you're part-way through in HTML leave Reading Now and History when you restore on another device."
+            : ""
     }
 
     static func removeDeviceTitle(deviceName: String) -> String {
