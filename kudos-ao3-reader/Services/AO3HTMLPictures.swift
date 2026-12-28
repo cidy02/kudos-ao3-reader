@@ -210,7 +210,10 @@ nonisolated enum AO3HTMLPictures {
     static func addRestored(_ names: [String], besideCopy copy: URL, data: (String) -> Data?) {
         var total = savedBytes(besideCopy: copy)
         let saved = savedNames(besideCopy: copy)
-        for name in names.prefix(maxPerWork) where isName(name) && !saved.contains(name) {
+        // A divider is one picture however often it is shown.
+        var seen = Set<String>()
+        let names = names.filter { isName($0) && seen.insert($0).inserted }
+        for name in names.prefix(maxPerWork) where !saved.contains(name) {
             guard let picture = data(name), picture.count <= maxBytes, mediaType(of: picture) != nil,
                   total + picture.count <= maxBytesPerWork else { continue }
             folderLock.lock()
