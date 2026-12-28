@@ -365,6 +365,76 @@ struct HTMLDownloadPathTests {
         #expect(work.deletedAt == nil)
     }
 
+    /// Deleted while it waits its turn: the download would bring it back, here and on
+    /// every device that syncs. One that was already deleted when it was asked for comes back.
+    @Test func aWorkDeletedWhileItWaitsStaysDeleted() async throws {
+        let ids = [910_000_041, 910_000_042, 910_000_043]
+        let context = try makeContext()
+        defer { ids.forEach { cleanUp(context, id: $0) } }
+        let first = record(ids[0], in: context), waiting = record(ids[1], in: context)
+        let (alreadyDeleted, _, _) = recentlyDeleted(ids[2], in: context)
+        var asked: [Int] = []
+        let queue = DownloadQueue(
+            downloadEPUB: { id, _ in
+                asked.append(id)
+                if id == ids[0] { PreservedWorkService.softDelete(waiting, in: context) }
+                throw AO3Error.notFound
+            },
+            verifyAvailability: { _, _ in }, sleep: { _ in }
+        )
+        queue.enqueue(ids.map { item($0) }, into: context)
+        await finish(queue)
+
+        #expect(asked == [ids[0], ids[2]])
+        #expect(waiting.isPendingDeletion)
+        #expect(queue.items.map(\.status) == [.failed, .skipped, .failed])
+        #expect(first.modelContext != nil && alreadyDeleted.modelContext != nil)
+    }
+
+    /// The same for a copy that arrived meanwhile: finding it must not undo the delete.
+    @Test func aWorkDeletedWithItsCopyWhileItWaitsStaysDeleted() async throws {
+        let ids = [910_000_044, 910_000_045]
+        let context = try makeContext()
+        defer { ids.forEach { cleanUp(context, id: $0) } }
+        record(ids[0], in: context)
+        let waiting = record(ids[1], in: context)
+        let queue = DownloadQueue(
+            downloadEPUB: { _, _ in
+                try FileManager.default.createDirectory(
+                    at: waiting.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
+                )
+                try Data("copy".utf8).write(to: waiting.fileURL)
+                waiting.hasEPUB = true
+                PreservedWorkService.softDelete(waiting, in: context)
+                throw AO3Error.notFound
+            },
+            verifyAvailability: { _, _ in }, sleep: { _ in }
+        )
+        queue.enqueue(ids.map { item($0) }, into: context)
+        await finish(queue)
+
+        #expect(waiting.isPendingDeletion)
+        #expect(waiting.deletedAt != nil)
+    }
+
+    /// Taken out of the collection that asked for it, while it waited.
+    @Test func aCollectionAsksOnlyForWhatItStillHolds() throws {
+        let context = try makeContext()
+        defer { cleanUp(context, id: 910_000_046) }
+        let work = record(910_000_046, in: context)
+        let collection = WorkCollection(name: "Harbor")
+        context.insert(collection)
+        collection.keepsWorksOffline = true
+        work.collections.append(collection)
+        let id = collection.id
+        #expect(KeepOffline.collection(id, keeps: work))
+        collection.keepsWorksOffline = false
+        #expect(!KeepOffline.collection(id, keeps: work))
+        collection.keepsWorksOffline = true
+        work.collections.removeAll()
+        #expect(!KeepOffline.collection(id, keeps: work))
+    }
+
     /// Work Details, a picker or the reader shows the work when its download fails.
     @Test func aRecordOnAScreenGoesWithTheScreen() async throws {
         let context = try makeContext()

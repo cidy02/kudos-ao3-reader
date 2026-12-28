@@ -2017,7 +2017,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
               )
         else { return }
         downloadQueue.enqueue([item], into: context, allowsItem: { _ in
-            work.modelContext != nil && !isWorkConcealed
+            work.modelContext != nil && !work.isPendingDeletion && !isWorkConcealed
         })
     }
 

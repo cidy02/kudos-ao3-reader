@@ -110,7 +110,7 @@ enum WorkDownload {
             (work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL)).map { ($0, work) }
         }, uniquingKeysWith: { first, _ in first })
         queue.enqueue(items, into: context, allowsItem: allowsWork.map { allowsWork in
-            { id in byID[id].map { $0.modelContext != nil && allowsWork($0) } ?? false }
+            { id in byID[id].map { $0.modelContext != nil && !$0.isPendingDeletion && allowsWork($0) } ?? false }
         })
     }
 

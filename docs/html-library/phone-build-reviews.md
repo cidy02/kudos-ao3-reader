@@ -1530,7 +1530,7 @@ from AO3 is forgotten at relaunch when no record is left to keep it; a copy that
 than AO3's count shows no news when the count returns to exactly that number; a linked chapter
 that fits on one screen doesn't count as read; Read's taking back of its record has no test.
 
-## Rounds 45 to 49 (2026-12-28)
+## Rounds 45 to 50 (2026-12-28)
 
 Six fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
 commits and the download itself, and in round 48 one on records that vanish while something waits
@@ -1576,6 +1576,13 @@ Fixed:
 - Insights didn't notice a read in an HTML copy after a day had passed.
 - The Sync Folder and Backup pages didn't say that works part-way through in HTML leave Reading
   Now and History on another device.
+- Older than this branch: a work deleted while it waited in the download queue was downloaded,
+  taken out of Recently Deleted and brought back on every device. Only a work that was already
+  deleted when its download was asked for comes back now. A work taken out of a Keep downloads
+  collection while it waited is skipped.
+- Older too: pull to refresh went on through every work after AO3 refused, was down or out of
+  reach. It stops, as downloads do.
+- Older too: a queue download that failed after its work was deleted for good read the record.
 
 For the owner to decide (the base does this too): a finished work that nothing keeps still loses
 its EPUB 60 days later (`WorkLifecycle.sweepHeldCopies`). AO3 sends no EPUBs any more, so it can
@@ -1584,7 +1591,7 @@ only come back as HTML.
 Left for later, all P2: a device without a copy goes on showing "+N new" after another device took
 the update as HTML; Folder Sync can upload a record that a running download made, and another
 device then keeps it after the download failed here; when AO3 answers an HTML Update with an EPUB,
-nothing says so.
+nothing says so; Download Whole Series counts mature works that Hide Mature covers (no titles).
 
 ## Mac needs
 
