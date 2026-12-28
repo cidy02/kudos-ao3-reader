@@ -410,6 +410,16 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(try AO3HTMLDownloadSanitizer.sanitize(clean) == clean)
     }
 
+    /// A paragraph inside formatting that ends without an end tag of its own. Nothing is
+    /// left open for a parser to close and reopen somewhere else.
+    @Test func aParagraphLeftOpenInsideFormattingEndsWithIt() throws {
+        let written = try fragment("<p><i>x<p>y</i></p><p>z</p>")
+        #expect(written == "<div><i>x<p>y</p></i></div><p>z</p>")
+        let body = try #require(SwiftSoup.parseBodyFragment(written).body())
+        #expect(try body.select("i").count == 1)
+        #expect(try body.select("body > p").text() == "z")
+    }
+
     /// The same inside what is thrown away: every start still gets its own end.
     @Test func aDroppedPlayerLeavesTheRestWhole() throws {
         let player = "<audio><p><b><div>x</div></b></p></audio>"
@@ -583,7 +593,7 @@ struct AO3HTMLDownloadSanitizerTests {
     }
 
     @Test(arguments: [
-        "<p><b class='k'>x</p>", "<p><i>x<p>y</i></p>", "<form><span></form>",
+        "<p><b class='k'>x</p>", "<form><span></form>",
         "<span><noscript></span>", "<select><title>hidden</title></select>",
         "<span></x></span>", "<b><i>x</b></i>", "<div><span></div>", "<a><a></a></a>"
     ])
