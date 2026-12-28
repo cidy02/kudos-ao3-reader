@@ -1354,7 +1354,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             queueNotice = "Details refreshed."
         } catch {
             loadError = "Refresh failed; existing details were left unchanged. "
-                + WorkMetadataRefresh.message(for: error)
+                + WorkMetadataRefresh.message(for: error, signedIn: auth.isLoggedIn)
         }
     }
 
@@ -1886,7 +1886,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         } catch is CancellationError {
             return
         } catch {
-            loadError = WorkMetadataRefresh.message(for: error)
+            loadError = WorkMetadataRefresh.message(for: error, signedIn: auth.isLoggedIn)
         }
     }
 
@@ -1917,7 +1917,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         } catch is CancellationError {
             return
         } catch {
-            loadError = WorkMetadataRefresh.message(for: error)
+            loadError = WorkMetadataRefresh.message(for: error, signedIn: auth.isLoggedIn)
         }
     }
 
