@@ -14,7 +14,7 @@ nonisolated struct KudosBackupExportPlan: Sendable {
         let entryName: String
         /// Nil for an entry made for the archive, which is `data`.
         let fileURL: URL?
-        var data: Data? = nil
+        var data: Data?
         var originalWorkTitle: String? = nil
         /// Left out when this entry is: a sidecar says nothing without its file.
         var requiresEntry: String? = nil

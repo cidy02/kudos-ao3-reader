@@ -189,12 +189,16 @@ nonisolated enum KudosBackupHTMLCopies {
         }
     }
 
+    private struct CheckedCopy {
+        let file: Data
+        let chapterTitles: [String]
+        let pictures: [String]
+    }
+
     /// The file may not be one this app wrote. Its text goes in only when it is what the
     /// sanitiser writes, the check the reader makes too (`AO3HTMLBook`), and everything around
     /// the text is written again.
-    private static func checkedCopy(
-        _ incoming: Incoming
-    ) throws -> (file: Data, chapterTitles: [String], pictures: [String]) {
+    private static func checkedCopy(_ incoming: Incoming) throws -> CheckedCopy {
         guard let file = incoming.entry(
             copyName(incoming.archivedID), maxBytes: AO3HTMLDownloadSanitizer.maxDocumentBytes
         ) else { throw AO3HTMLBook.LoadError.unreadable }
@@ -203,7 +207,10 @@ nonisolated enum KudosBackupHTMLCopies {
         guard case let .commit(accepted) = try AO3HTMLDownloadCommit.decide(sanitizedData: copy) else {
             throw AO3HTMLBook.LoadError.noText
         }
-        return (copy, accepted.chapterIndex.map(\.title), book.pages.indices.flatMap { book.pictureNames(at: $0) })
+        return CheckedCopy(
+            file: copy, chapterTitles: accepted.chapterIndex.map(\.title),
+            pictures: book.pages.indices.flatMap { book.pictureNames(at: $0) }
+        )
     }
 }
 
@@ -257,7 +264,9 @@ extension KudosBackupService {
                   // Merge has nothing to add to a whole copy that was read here.
                   replaces || !AO3HTMLLibraryStore.hasReadableHTML(for: work)
                   || !AO3HTMLLibraryStore.isRead(AO3HTMLLibraryStore.progress(forWorkID: id))
-                  || !pictures.isSubset(of: AO3HTMLPictures.savedNames(besideCopy: AO3HTMLLibraryStore.htmlURL(for: work)))
+                  || !pictures.isSubset(of: AO3HTMLPictures.savedNames(
+                      besideCopy: AO3HTMLLibraryStore.htmlURL(for: work)
+                  ))
             else { continue }
             // In a Replace, a second record of the same work only brings a longer copy.
             let isFirst = stateIsIn.insert(id).inserted

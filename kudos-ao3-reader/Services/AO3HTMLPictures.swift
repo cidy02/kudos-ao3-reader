@@ -240,7 +240,8 @@ nonisolated enum AO3HTMLPictures {
         }
         var known = saved
         let left = (wanted(besideCopy: copy) + incoming.prefix(maxPerWork)).filter { picture in
-            shown.contains(picture.name) && address(for: picture.url.absoluteString)?.absoluteString == picture.url.absoluteString
+            let source = picture.url.absoluteString
+            return shown.contains(picture.name) && address(for: source)?.absoluteString == source
                 && name(for: picture.url) == picture.name && known.insert(picture.name).inserted
         }
         if !left.isEmpty { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }

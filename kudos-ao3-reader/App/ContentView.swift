@@ -221,7 +221,9 @@ struct ContentView: View {
                 // 90-day window is swept whether or not Auto Sync is even on.
                 PreservedWorkService.sweepExpired(in: modelContext)
                 if BackupImportActivity.shared.takeUnfinished() {
-                    actionToast.showNotice("Kudos closed before a backup was fully imported. Import it again for the rest.")
+                    actionToast.showNotice(
+                        "Kudos closed before a backup was fully imported. Import it again for the rest."
+                    )
                 }
                 // Phone test build: HTML copies whose work is gone (see the function).
                 AO3HTMLLibraryStore.removeOrphanedCopies(in: modelContext)
