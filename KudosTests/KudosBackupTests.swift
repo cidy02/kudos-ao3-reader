@@ -1102,8 +1102,10 @@ struct KudosBackupTests {
         let streamed = try Data(contentsOf: destination)
         let inMemoryZip = try MiniZip(data: inMemory, limits: .backup)
         let streamedZip = try MiniZip(data: streamed, limits: .backup)
-        #expect(streamedZip.names == inMemoryZip.names)
-        for name in streamedZip.names where name != "manifest.json" {
+        // Only a backup file has HTML copies; the in-memory one is the sync folder's.
+        let names = streamedZip.names.filter { !$0.hasPrefix("HTML/") }
+        #expect(names == inMemoryZip.names)
+        for name in names where name != "manifest.json" {
             #expect(streamedZip.data(named: name) == inMemoryZip.data(named: name))
         }
 

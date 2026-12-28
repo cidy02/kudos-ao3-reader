@@ -23,6 +23,7 @@ manifest.json
 Works/<uuid>.epub
 Fonts/<safe-filename>
 Originals/<safe-filename>
+HTML/about.json
 HTML/<UPPERCASE-UUID>.html
 HTML/<UPPERCASE-UUID>.json
 HTML/<UPPERCASE-UUID>.pictures/<safe-filename>
@@ -32,7 +33,7 @@ HTML/<UPPERCASE-UUID>.pictures/<safe-filename>
 - Work EPUB paths use the work record UUID from the manifest (`KudosBackupWork.id`).
 - Font file names must be basename-only (no path separators).
 - `Originals/` holds the file a converted import was made from (`<UPPERCASE-UUID>.<ext>`) and its record (`<UPPERCASE-UUID>.conversion.json`); it has no manifest field.
-- `HTML/` holds a work's HTML copy as this app saved it (`<work uuid>.html`), the pictures it shows, and a JSON file with what the app keeps beside it: `progress` (the reading place), `chapters` (how many chapters the copy has), `opensHTML` (whether Read opens it) and `wantedPictures` (addresses of pictures that hadn't come yet). None of it has a manifest field, so the version stays 8. Only a build with the HTML library writes it (`KudosBackupHTMLCopies`), and only to a backup file, never to a sync folder. Android and older builds skip it. On a restore the copy goes in only when every tag in it is one this app writes, and a picture only when it is one.
+- `HTML/` holds a work's HTML copy as this app saved it (`<work uuid>.html`), the pictures it shows, and a JSON file with what the app keeps beside it: `progress` (the reading place), `chapters` (how many chapters the copy has), `opensHTML` (whether Read opens it) and `wantedPictures` (addresses of pictures that hadn't come yet). `HTML/about.json` (`{}`) is in every file from a build that carries copies, so that a work without one is known to have had none. None of it has a manifest field, so the version stays 8. Only a build with the HTML library writes it (`KudosBackupHTMLCopies`), and only to a backup file, never to a sync folder. Android and older builds skip it. On a restore the copy goes in only when every tag in it is one this app writes, and a picture only when it is one.
 - Directory-only entries are optional and ignored.
 
 This layout matches the historical directory-package tree so the same payload model

@@ -1677,6 +1677,44 @@ own, when the author added or removed an earlier chapter, can reopen it one chap
 Reading History can still take a work that another device updated to HTML (it stays in Recently
 Deleted); the "New chapters saved" notice shows when AO3's file has fewer chapters than before.
 
+## Backups with HTML copies, rounds 53 to 57 (2026-12-28)
+
+One fresh agent a round, each on the whole change (`dd259c850..`), on the reader branch only.
+
+| Round | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| 53 | 0 | 1 | 6 |
+| 54 | 0 | 3 | 2 |
+| 55 | 0 | 4 (one an old test) | 3 |
+| 56 | 1 (a test that didn't compile) | 0 | 5 |
+| 57 | 0 | 1 | 4 |
+
+Fixed, the ordinary ones first:
+
+- The place of a copy that couldn't be restored was dropped, and downloading the work again, as
+  the message advised, lost it for good. Places and choices go in before the first file now.
+- Undoing a Replace left Read on the HTML copy that the Replace had brought.
+- A divider shown many times used up a work's allowance of pictures, and later ones were missing.
+- A copy that was only opened here kept its first page instead of the backup's place, and one
+  only opened there won over an EPUB that was read here.
+- A place past the last chapter of the copy that is here went to the start of the work.
+- A work opened while the import ran lost its place.
+- An import that was cut short said nothing. The next launch does.
+- A Merge onto a device with a shorter EPUB hid its new chapters and still opened the EPUB.
+- A record that came with the backup was marked as changed now, and would have won over newer ones
+  on the reader's other devices.
+- The import's result was lost when the reader left the Backup page, Export could run beside it,
+  and Folder Sync called its wait an error.
+- The undo copy was written on the main thread, and Replace opened twice left two of them.
+
+Found on the way, older than this change: Settings' own export left out unsaved writing and the mail
+and subscription files, which `DATA_AND_PERSISTENCE_INVARIANTS.md` lists as part of a backup.
+
+Left for later, all P2: a reader open on the work in a second window writes its old place over the
+one a Replace put back (as with an EPUB on the base); a place whose copy couldn't be restored isn't
+in the next backup until the work is downloaded again; the sheet doesn't say when the undo copy left
+out a file that couldn't be read (nor does the base).
+
 ## The reader branch, the last run (2026-12-28)
 
 Rounds 50 to 52 above covered this branch too and left nothing serious or ordinary. GitHub's Mac

@@ -467,6 +467,12 @@ nonisolated struct KudosBackupContents {
         return Set(zip.names.compactMap(KudosBackupHTMLCopies.workID(ofCopy:))).sorted { $0.uuidString < $1.uuidString }
     }
 
+    /// Whether a work without an HTML copy in this file had none, or came from a build (or the
+    /// sync folder) that doesn't say.
+    nonisolated var carriesHTMLCopies: Bool {
+        zip?.uncompressedSize(named: KudosBackupHTMLCopies.markerName) != nil
+    }
+
     /// The pictures in this file, by the work whose copy shows them.
     nonisolated var htmlPictureNames: [UUID: Set<String>] {
         (zip?.names ?? []).reduce(into: [:]) { pictures, entry in
@@ -3290,6 +3296,8 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
     var failedHTMLCopies: Int = 0
     /// Pictures of HTML copies that are here and that the backup has, which couldn't be saved.
     var failedHTMLPictures: Int = 0
+    /// Places in HTML copies that the backup has and that couldn't be read.
+    var failedHTMLPlaces: Int = 0
 
     static func originalRestoreWarning(_ count: Int) -> String? {
         guard count > 0 else { return nil }
@@ -3353,7 +3361,12 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
         if failedHTMLCopies > 0 {
             parts.append("\(failedHTMLCopies.formatted()) HTML download\(failedHTMLCopies == 1 ? "" : "s") "
                 + "couldn't be restored. Check that there's free space, then import this backup again "
-                + "or download \(failedHTMLCopies == 1 ? "it" : "them") from AO3. Your place is kept.")
+                + "or download \(failedHTMLCopies == 1 ? "it" : "them") from AO3."
+                + (failedHTMLPlaces == 0 ? " Your place is kept." : ""))
+        }
+        if failedHTMLPlaces > 0 {
+            parts.append("Your place in \(failedHTMLPlaces.formatted()) HTML "
+                + "download\(failedHTMLPlaces == 1 ? "" : "s") couldn't be read from the backup.")
         }
         if failedHTMLPictures > 0 {
             parts.append("\(failedHTMLPictures.formatted()) picture\(failedHTMLPictures == 1 ? "" : "s") in HTML "
