@@ -451,6 +451,85 @@ struct HTMLBackupTests {
         }
     }
 
+    /// A Folder Sync iPad that still has the EPUB, and the phone's backup. What the phone's HTML
+    /// copy adds decides, not that an EPUB is here.
+    @Test(arguments: [
+        // Read later than the EPUB, not longer: goes on there.
+        (chapters: 2, readLater: true, opensHTML: true, isAtBackupsPlace: true),
+        // Longer, but the EPUB was read later: as Update here, which goes on from the EPUB.
+        (chapters: 3, readLater: false, opensHTML: true, isAtBackupsPlace: false),
+        (chapters: 2, readLater: false, opensHTML: false, isAtBackupsPlace: true)
+    ])
+    func mergeBesideAnEPUBOpensTheCopyThatGoesFurther(
+        chapters: Int, readLater: Bool, opensHTML: Bool, isAtBackupsPlace: Bool
+    ) async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_020, in: try makeContext())
+            try save(chapters == 3 ? Self.three : Self.two, for: theirs)
+            AO3HTMLLibraryStore.setCopyChapters(.init(count: chapters, postedThen: nil, since: nil), forWorkID: theirs.id)
+            AO3HTMLLibraryStore.setProgress(place(2, 0.5, of: chapters), forWorkID: theirs.id)
+            let archive = try backUp([theirs], defaults: defaults)
+
+            let context = try makeContext()
+            let mine = work(930_000_020, uuid: theirs.id, in: context)
+            mine.hasEPUB = true
+            mine.knownChapterCount = 2
+            mine.lastReadDate = Self.readAt.addingTimeInterval(readLater ? -3_600 : 3_600)
+            try Data("an EPUB".utf8).write(to: mine.fileURL)
+            try context.save()
+            defer {
+                AO3HTMLLibraryStore.removeCopy(forWorkID: mine.id)
+                try? FileManager.default.removeItem(at: mine.fileURL)
+            }
+            _ = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
+            )
+            #expect(mine.opensHTMLCopy == opensHTML)
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id)
+                == (isAtBackupsPlace ? place(2, 0.5, of: chapters) : nil))
+        }
+    }
+
+    // MARK: While it runs
+
+    /// Read on a work whose copy hasn't come in yet downloads one, which goes on from this.
+    @Test func thePlaceIsThereBeforeTheCopyIs() async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_021, in: try makeContext())
+            let id = theirs.id
+            defer { AO3HTMLLibraryStore.removeCopy(forWorkID: id) }
+            try save(Self.two, for: theirs)
+            AO3HTMLLibraryStore.setProgress(place(2, 0.5, of: 2), forWorkID: id)
+            let archive = try backUp([theirs], defaults: defaults)
+            let context = try makeContext()
+            let running = Task { @MainActor in
+                try await KudosBackupService.restoreFile(
+                    KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
+                )
+            }
+            while AO3HTMLLibraryStore.progress(forWorkID: id) == nil, !AO3HTMLLibraryStore.hasCopy(forWorkID: id) {
+                await Task.yield()
+            }
+            #expect(!AO3HTMLLibraryStore.hasCopy(forWorkID: id))
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: id) == place(2, 0.5, of: 2))
+            #expect(try await running.value.restoredHTMLCopies == 1)
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: id) == place(2, 0.5, of: 2))
+        }
+    }
+
+    @Test func anImportThatWasCutShortIsSaidOnce() {
+        let closed = BackupImportActivity()
+        closed.begin()
+        let relaunched = BackupImportActivity()
+        #expect(!closed.takeUnfinished())
+        #expect(relaunched.takeUnfinished())
+        #expect(!relaunched.takeUnfinished())
+        closed.end()
+        relaunched.begin()
+        relaunched.end()
+        #expect(!relaunched.takeUnfinished())
+    }
+
     // MARK: Pictures
 
     /// A divider shown more often than a work may have pictures costs one of them, and a second
@@ -626,6 +705,8 @@ struct HTMLBackupTests {
             #expect(summary.failedHTMLCopies == 1)
             let mine = try onlyWork(in: context)
             #expect(!AO3HTMLLibraryStore.hasReadableHTML(for: mine))
+            // A place alone holds no chapters, so "new chapters" doesn't count from it.
+            #expect(AO3HTMLLibraryStore.copyChapters(forWorkID: mine.id) == nil)
             try await AO3HTMLLibraryStore.install(download(Self.three), updatedAt: 1, for: mine)
             #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == place(2, 0.5, of: 3))
         }
