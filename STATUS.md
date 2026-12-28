@@ -6,14 +6,14 @@ Nothing here is merged anywhere; landing waits for the owner's yes.
 ## Job 1: the four screen branches
 
 Base for all four: `claude/kudos-iphone-redesign-74f213` at 8999ca50e. Test runs live on the throwaway branch
-`claude/job1-ci` (no app code, never merge it). Updated 28 December, 05:25 UTC.
+`claude/job1-ci` (no app code, never merge it). Updated 28 December, 10:25 UTC.
 
 | Branch | Commit | Compiles | Full tests | Review |
 |---|---|---|---|---|
-| claude/ui-lists | eabf52f9 | round 1 commit: yes, iPhone and Mac; this one: queued | queued | rounds 1 to 4 fixed |
-| claude/ui-reader | 89e50714 | round 1 commit: yes, iPhone; this one: queued | queued | rounds 1 to 4 fixed |
-| claude/ui-shell | be3accc1 | 614e128f: yes, iPhone; this one: queued | 614e128f: 5,269 run, only `.queueStorage` failed in 2 tests (a mistake in the test's own data, fixed) | rounds 1 to 4 fixed |
-| claude/ios-target-latest | 296c2920 | e42ae743: yes, for 27.3 and 27.2; this one: queued | queued | rounds 1 to 3 fixed, round 3 found nothing here |
+| claude/ui-lists | 3d49c844 | eabf52f9: yes, iPhone; this one: running, iPhone and Mac | eabf52f9: 5,335 run, 1 failed (its button couldn't be pressed by a test or VoiceOver's own action), fixed in this commit, running | rounds 1 to 4 fixed |
+| claude/ui-reader | fb3c4a7e | yes, iPhone and Mac | 5,298 run, 1 timing failure, passed when run again; 21 Mac reader tests pass | rounds 1 to 4 fixed |
+| claude/ui-shell | 6174c45c | yes, iPhone and Mac | 5,369 run, 3 timing failures, all passed when run again | rounds 1 to 4 fixed |
+| claude/ios-target-latest | 296c2920 | yes, iPhone for 27.3 and 27.2; Mac: running | 5,270 run, none failed | rounds 1 to 3 fixed, round 3 found nothing here |
 
 The base itself fails 4 of its 5,250 tests on the hosted Mac: `ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`
 always, the others now and then (`concealedAndRelocked`, `queuesInHideMode`, `aLineReadInScrollModeIsBelowTheTop`).
@@ -50,7 +50,9 @@ the comment away; a new test could never finish; on the Mac, a chapter whose fil
 screen that stayed, and a list thrown away after picking another order), both fixed with a test each.
 
 **Left**
-- The full test run of the newest commits, and a last look at round 4's two fixes. Lint passes on all four.
+- The last run of claude/ui-lists. Lint passes on all four.
+- Timing failures seen on a slow Mac only, in tests these branches don't change: the share sheet in
+  `concealedAndRelocked`, `aLineReadInScrollModeIsBelowTheTop`, `openWiresProductionDirectionalInputPath…`.
 - In the base: in a right-to-left book in pages, a jump to words (Find, Read Aloud) opens one page early. The cause is in
   the Readium fork, which is outside these branches.
 - In the base, not fixed here: a signed-in search or browse page that lands after sign-out still shows; a PDF converted
