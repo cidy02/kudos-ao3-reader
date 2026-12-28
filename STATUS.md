@@ -76,12 +76,12 @@ contains the tip, 8999ca50e. Test runs live on `claude/html-phone-build-ci` and 
 
 | Branch | Commit | Compiles | Full tests | Review |
 |---|---|---|---|---|
-| claude/html-phone-build | 17ff440c | iPhone and Mac did, at round 48 | running; at round 48 5,200 of 5,219 passed, and the only one that failed twice is the base's own | rounds 51 and 52 clean: nothing serious or ordinary |
-| claude/html-reader-parity | bbc7b79d | iPhone did, at round 48; Mac at round 6 | running; at round 48 5,475 of 5,495 passed, 2 failed twice (the base's own, and a test of ours that expected the old behaviour, fixed) | rounds 51 and 52 clean, as above |
+| claude/html-phone-build | 3c8942ec | iPhone and Mac, final code | 5,210 of 5,228 passed, 15 skipped; the 2 that failed twice fail on the base too | rounds 51 and 52 clean: nothing serious or ordinary |
+| claude/html-reader-parity | dd259c85 | iPhone and Mac, final code | 5,487 of 5,505 passed, 15 skipped; 2 failed and passed on the second try | rounds 51 and 52 clean, as above |
 
-What failed twice in those runs: two tests of ours, fixed since (one a wrong test, one a shaky one), and two of the base's own
-(`ConcealedWorkSweepTests/ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock` and
-`ReaderChromeAutoHideTests/theRealNavigatorReportsOnlyTheUserTurnsItLands`). The rest were skipped.
+The two that failed are both in `ConcealedWorkSweepTests` (`ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock` and
+`concealedAndRelocked`), and both fail on the base's own code too. The commits after the tested code change only documents and
+the lint baseline.
 
 Round 43 (b1cd02f4): one narrow serious and about seven ordinary problems, all fixed, with about 20 new tests.
 
@@ -122,7 +122,12 @@ more, so it can only come back as HTML.
 
 The smaller ones left for later are listed in `docs/html-library/phone-build-reviews.md`.
 
-Left: clean test runs on both newest commits, the lint baseline, and the owner's yes to land.
+Done as asked: both branches build, test and review clean. The reader branch contains the phone build and the integration tip
+8999ca50e, so it is the one to land.
+
+Still open in `docs/html-library/before-landing.md`, before HTML copies may be switched on outside test builds: backups don't
+carry HTML copies, their places and chapter counts; the Mac's HTML reader has had no try by hand; the outside review; and the
+owner's yes.
 
 ## Job 3: the CI/CD pipeline
 
