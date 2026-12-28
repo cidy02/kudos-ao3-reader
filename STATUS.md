@@ -6,17 +6,50 @@ Nothing here is merged anywhere; landing waits for the owner's yes.
 ## Job 1: the four screen branches
 
 Base for all four: `claude/kudos-iphone-redesign-74f213` at 8999ca50e. Test runs live on the throwaway branch
-`claude/job1-ci` (no app code, never merge it).
+`claude/job1-ci` (no app code, never merge it). Updated 28 December, 00:40 UTC.
 
 | Branch | Commit | Compiles | Full tests | Review |
 |---|---|---|---|---|
-| claude/ui-lists | 760af7ab | running | running | round 1 running |
-| claude/ui-reader | fc64588d | running | running | round 1 running |
-| claude/ui-shell | 8d7b207f | running | running | round 1 running |
-| claude/ios-target-latest | 5890a582 | running | running | round 1 running |
+| claude/ui-lists | abf2ea04 | round 1 commit: yes, iPhone and Mac; this one: running | round 1 commit: 5,332 run, 4 failed (below) | rounds 1 and 2 fixed, round 3 next |
+| claude/ui-reader | b446738c | running | round 1 commit: 5,295 run, 3 failed (below) | rounds 1 and 2 fixed, round 3 next |
+| claude/ui-shell | a9bc1c24 | round 1 commit: yes, iPhone and Mac; this one: running | round 1's tests didn't compile, fixed; running | rounds 1 and 2 fixed, round 3 next |
+| claude/ios-target-latest | 296c2920 | e42ae743: yes, for 27.3 and 27.2; this one: running | f852aba6: 5,267 run, 3 failed, since fixed | rounds 1 and 2 fixed, round 3 next |
 
-The hosted Mac has simulators up to iOS 27.2, so the last branch is compiled with its own minimum (27.3) and tested
-with the minimum lowered for the run only.
+The base itself fails 4 of its 5,250 tests on the hosted Mac: `ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`
+always, the others now and then (`concealedAndRelocked`, `queuesInHideMode`, `aLineReadInScrollModeIsBelowTheTop`).
+They wait too short a time on a slow Mac; the first now waits for its screen, on all four branches. Of the branches'
+own failures, one was real (`theEndCardSettingKeepsThePage`, fixed) and two more were waits.
+
+The hosted Mac has simulators up to iOS 27.2, so claude/ios-target-latest is compiled with its own minimum (27.3) and
+tested with the minimum lowered for the run only.
+
+**Round 1 (reviewed 760af7ab, fc64588d, 8d7b207f, 5890a582).** Problems on all four, all fixed. The main ones: a page
+that lost its place when a reader setting changed; searches, author lists, Inbox and Home lists that stayed on an old or
+empty screen after a failed, cancelled or replaced load; covered works named in a few questions and rows; works called
+"in progress" from a place only the EPUB reader saves; scanned PDF pages where a word was dropped or taken for a scene
+break; about fifteen tests that passed with their feature broken.
+
+**Round 2 (reviewed round 1's fixes and the rest again).** One serious problem and about ten medium ones, all fixed:
+- ui-shell: Clear Reading History also deleted works that were never opened (only in a queue or collection that keeps no
+  downloads, or with a file still on its way). That delete reaches every synced device. Now it takes only works that were
+  read and that nothing else holds. Also: picking works in a queue that goes away acted on another queue; the reading log
+  ended an unread visit at 50%; Home's subscriptions weren't read again after a change; the Inbox didn't load after
+  signing in; Subscribe, Mute and Block could leave a list loading for good.
+- ui-reader: the reload that keeps your place could hang or move the page; the Mac reader could finish a chapter twice on
+  a held arrow key.
+- ui-lists: Back could send a search you never sent; an Unfollow question closed by the lock came back at the next
+  reveal; the My copy test opened a page the app never opens.
+- ios-target-latest: a rule in every page's footer became a scene break on every page; a widely spaced `* * *` in a scan
+  was lost.
+
+**Left**
+- Round 3 on all four, then a last full test run and the lint baselines of ui-reader and ui-shell (lint fails on file
+  lengths only until then).
+- In the base, not fixed here: a signed-in search or browse page that lands after sign-out still shows; a PDF converted
+  again by a newer app version isn't sent to the other devices, each converts its own.
+- For the owner: Search's tag and collection counts, and Inbox rows, include works that are covered elsewhere.
+- Landing order later: ui-reader, ui-lists, ui-shell; only `.swiftlint-baseline.json` should conflict. Nothing lands
+  without the owner's yes. TASKS.md has no rows for these branches yet.
 
 ## Job 2: the HTML versions
 
