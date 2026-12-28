@@ -123,8 +123,19 @@ log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | 6ccbc9fe, [skip ci] | iPhone app, tests and Mac app: yes | not yet | round 2: pipeline done, tests to come |
-| claude/ci-pipeline-lab2 | 513660c8 | run 52193289305 waits for a Mac | | |
+| claude/ci-pipeline | e478cdbd, [skip ci] | iPhone app, tests and Mac app: yes | not yet | two rounds fixed, round 3 to come |
+| claude/ci-pipeline-lab2 | 21e706ec | under way | run 52284866177 | |
+
+**First full test run** (52273388492, December 28): 5,256 unit tests ran, 3 failed. The 44 others, which tap through the app
+or use the made-up AO3, got no Mac. Of the three:
+
+- Two lost against GitHub's slow Mac (the share sheet, and the page with the ratings on its way out). They wait properly now.
+- One shows a small app bug: after an update from the version on `main` all saved links have one identity.
+
+**The app doesn't open after an update from `main` if there is a saved search.** The filters added since then have no value in
+the older library, so it can't be opened and the app stops at every launch. Nothing is deleted. Without a saved search the
+update works. Both bugs are marked as known issues, and a test keeps watch on each. The first one waits for Yan's word on
+who fixes it.
 
 **Round 1** (three fresh agents), fixed:
 
@@ -152,5 +163,9 @@ AO3's tests, the three small checks (file names, negated expectations, licences)
 shellcheck, actionlint, zizmor, crate licences, mail core tests and clippy, editor tests and the editor's copy in the app,
 a job skipped without the plan saying so, and "CI passed" itself. New compiler warnings: seen red in run 52157903075.
 
-**Left:** a green full run, the allowed skips and the test floor, the breaks that need a Mac (unit, integration and screen
+**Round 2's tests, fixed** (one fresh agent on the integration tests): they delete, restore and read on two devices the way a
+reader does, and look at every fact. A signed-in reader gets AO3's notice in place of an adult work in chapters: also a
+known issue now. A new compiler warning no longer keeps the tests from running.
+
+**Left:** a green full run, the exact test floor, the breaks that need a Mac (unit, integration and screen
 tests, update from an older version, release builds, installable build), then review until a round is clean.
