@@ -233,9 +233,9 @@ The global 429 hold does not exist for these callers. `maintenanceHoldUntil` (`A
 
 Built 2026-12-28, without the schema fields and without a version 9: the copy, its pictures and what the device keeps beside it travel under `HTML/` in a version 8 backup file (`KudosBackupHTMLCopies`, `docs/KUDOSBACKUP_FORMAT.md`). Android reads every name under `Works/` as an EPUB and skips a prefix it doesn't know, and so does an older build of this app, so both restore the rest. A restore (`KudosBackupService.restoreFile`) merges the library first and then puts each copy in place:
 
-- Merge leaves a copy that is here, and its place, alone. A missing copy comes in, and Read goes on opening an EPUB that was here before.
+- Merge leaves a copy that is here alone, and a place that was read to in it. A copy that wasn't read yet takes the backup's place. A missing copy comes in, and Read goes on opening an EPUB that was here before.
 - Replace takes the backup's place and its choice of copy. A copy that is here gives way only to one with more chapters, because AO3 may not have a chapter any more.
-- The file may not be this app's. Its text goes in only when every tag is one the sanitiser writes, what is around the text is written again, a picture has to be one, and an address for a missing picture has to be one the app would ask. A copy that fails is counted in the restore's message and costs nothing else.
+- The file may not be this app's. Its text goes in only when every tag is one the sanitiser writes, what is around the text is written again, a picture has to be one, and an address for a missing picture has to be one the app would ask. A copy that fails is counted in the restore's message and costs nothing else: its place stays for the next download or import.
 
 The rest of this section is the plan for the build with schema fields.
 

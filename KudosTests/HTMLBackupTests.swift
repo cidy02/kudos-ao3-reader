@@ -308,6 +308,58 @@ struct HTMLBackupTests {
         }
     }
 
+    /// Downloaded again on a new phone before the backup was imported.
+    @Test func mergeGivesACopyThatWasNeverReadItsPlace() async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_012, in: try makeContext())
+            try save(Self.two, for: theirs)
+            AO3HTMLLibraryStore.setProgress(place(2, 0.6, of: 2), forWorkID: theirs.id)
+            let archive = try backUp([theirs], defaults: defaults)
+
+            let context = try makeContext()
+            let mine = work(930_000_012, uuid: theirs.id, in: context)
+            try context.save()
+            defer { AO3HTMLLibraryStore.removeCopy(forWorkID: mine.id) }
+            try save(Self.three, for: mine)
+            let here = try file(of: mine)
+            let summary = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
+            )
+            #expect(summary.restoredHTMLCopies == 0 && summary.failedHTMLCopies == 0)
+            #expect(try file(of: mine) == here)
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == place(2, 0.6, of: 3))
+        }
+    }
+
+    /// A record from the backup marked as changed now would win over newer ones on the
+    /// reader's other devices. One that was here has a new download, as after Download.
+    @Test(arguments: [true, false])
+    func onlyAWorkThatWasHereIsMarkedAsChanged(wasHere: Bool) async throws {
+        try await withDefaults { defaults in
+            let old = Date(timeIntervalSince1970: 1_750_000_000)
+            let theirs = work(930_000_013, in: try makeContext())
+            try save(Self.two, for: theirs)
+            theirs.downloadedAt = old
+            theirs.lastModifiedAt = old
+            let archive = try backUp([theirs], defaults: defaults)
+
+            let context = try makeContext()
+            defer { AO3HTMLLibraryStore.removeCopy(forWorkID: theirs.id) }
+            if wasHere {
+                let mine = work(930_000_013, uuid: theirs.id, in: context)
+                mine.downloadedAt = old
+                mine.lastModifiedAt = old
+                try context.save()
+            }
+            _ = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
+            )
+            let mine = try onlyWork(in: context)
+            #expect(try #require(mine.downloadedAt) >= LocalDataClearDialogs.firstHTMLDownloads)
+            #expect((mine.lastModifiedAt > old) == wasHere)
+        }
+    }
+
     // MARK: Replace
 
     /// AO3 may not have a chapter any more, so the longer copy stays; the place is the backup's.
@@ -332,9 +384,10 @@ struct HTMLBackupTests {
             AO3HTMLLibraryStore.setCopyChapters(.init(count: count, postedThen: nil, since: nil), forWorkID: mine.id)
             AO3HTMLLibraryStore.setProgress(place(1, 0.1, of: count, readAt: Date()), forWorkID: mine.id)
             let here = try file(of: mine)
-            _ = try await KudosBackupService.restoreFile(
+            let summary = try await KudosBackupService.restoreFile(
                 KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .replaceLibrary
             )
+            #expect(summary.restoredHTMLCopies == (backupIsLonger ? 1 : 0) && summary.failedHTMLCopies == 0)
             #expect(try file(of: mine) == (backupIsLonger ? backed : here))
             #expect(AO3HTMLLibraryStore.copyChapters(forWorkID: mine.id)?.count == 3)
             #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == place(2, 0.6, of: 3))
@@ -409,14 +462,15 @@ struct HTMLBackupTests {
         try await withDefaults { defaults in
             let theirs = work(930_000_009, in: try makeContext())
             try save(Self.three, for: theirs)
+            AO3HTMLLibraryStore.setProgress(place(2, 0.5, of: 3), forWorkID: theirs.id)
             let archive = try backUp([theirs], defaults: defaults)
 
             let context = try makeContext()
             let mine = work(930_000_009, uuid: theirs.id, in: context)
             try context.save()
             defer { AO3HTMLLibraryStore.removeCopy(forWorkID: mine.id) }
-            try save(Self.two, for: mine)
-            AO3HTMLLibraryStore.setProgress(place(1, 0.3, of: 2), forWorkID: mine.id)
+            try save(Self.three, for: mine)
+            AO3HTMLLibraryStore.setProgress(place(1, 0.3, of: 3), forWorkID: mine.id)
             let here = try file(of: mine)
             let summary = try await KudosBackupService.restoreFile(
                 contents(archive, changing: [KudosBackupHTMLCopies.copyName(theirs.id): Data("<html>".utf8)]),
@@ -425,7 +479,29 @@ struct HTMLBackupTests {
             #expect(summary.failedHTMLCopies == 1)
             #expect(try file(of: mine) == here)
             #expect(AO3HTMLLibraryStore.hasReadableHTML(for: mine))
-            #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == place(1, 0.3, of: 2))
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == place(2, 0.5, of: 3))
+        }
+    }
+
+    /// "Your place is kept": the next download goes on from it.
+    @Test func thePlaceOfACopyThatFailedWaitsForTheNextOne() async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_014, in: try makeContext())
+            try save(Self.two, for: theirs)
+            AO3HTMLLibraryStore.setProgress(place(2, 0.5, of: 2), forWorkID: theirs.id)
+            let archive = try backUp([theirs], defaults: defaults)
+
+            let context = try makeContext()
+            defer { AO3HTMLLibraryStore.removeCopy(forWorkID: theirs.id) }
+            let summary = try await KudosBackupService.restoreFile(
+                contents(archive, changing: [KudosBackupHTMLCopies.copyName(theirs.id): Data("<html>".utf8)]),
+                into: context, defaults: defaults, mode: .merge
+            )
+            #expect(summary.failedHTMLCopies == 1)
+            let mine = try onlyWork(in: context)
+            #expect(!AO3HTMLLibraryStore.hasReadableHTML(for: mine))
+            try await AO3HTMLLibraryStore.install(download(Self.three), updatedAt: 1, for: mine)
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == place(2, 0.5, of: 3))
         }
     }
 

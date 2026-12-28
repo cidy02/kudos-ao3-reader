@@ -121,12 +121,17 @@ nonisolated enum AO3HTMLDownloadCommit {
     }
 
     /// Puts a copy from a backup file in place. The caller has checked it (`KudosBackupHTMLCopies`).
-    static func install(checked data: Data, at destinationURL: URL, attributeSibling: URL?) throws {
+    /// `isWanted` is asked once nothing else can put a copy here: false leaves things as they are.
+    static func install(
+        checked data: Data, at destinationURL: URL, attributeSibling: URL?, isWanted: () -> Bool
+    ) throws -> Bool {
         try installLock.withLock {
+            guard isWanted() else { return false }
             try installDurableHTMLFile(
                 data, at: destinationURL,
                 attributes: attributeSibling.flatMap(FileAttributes.read) ?? .folderDefault, operations: .live
             )
+            return true
         }
     }
 

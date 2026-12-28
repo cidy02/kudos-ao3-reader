@@ -156,6 +156,10 @@ struct FolderSyncObserver: View {
         folderSyncUpTask?.cancel()
         folderSyncUpTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 7_000_000_000)
+            // A backup file goes on being imported for a while after its first save.
+            while !Task.isCancelled, PersistenceOperationGate.active == .backupImport {
+                try? await Task.sleep(for: .seconds(2))
+            }
             // A sync that ran meanwhile has uploaded this change already.
             guard !Task.isCancelled, FolderSyncService.snapshot().isDirty else { return }
             _ = try? await FolderSyncService.syncUp(in: modelContext)

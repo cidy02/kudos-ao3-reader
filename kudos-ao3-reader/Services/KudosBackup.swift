@@ -3344,7 +3344,8 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
         if let warning = Self.originalRestoreWarning(failedOriginals) { parts.append(warning) }
         if failedHTMLCopies > 0 {
             parts.append("\(failedHTMLCopies.formatted()) HTML download\(failedHTMLCopies == 1 ? "" : "s") "
-                + "couldn't be restored. You can download \(failedHTMLCopies == 1 ? "it" : "them") from AO3 again.")
+                + "couldn't be restored. Check that there's free space, then import this backup again "
+                + "or download \(failedHTMLCopies == 1 ? "it" : "them") from AO3. Your place is kept.")
         }
         if skippedInvalidEPUBs > 0 {
             parts.append("Skipped \(skippedInvalidEPUBs) invalid EPUB file"
