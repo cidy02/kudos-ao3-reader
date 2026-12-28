@@ -24,8 +24,8 @@ final class ActionToastCenter {
         active.flatMap { $0.allowsUndo() ? $0 : nil }
     }
     private var dismissTask: Task<Void, Never>?
-    /// A notice that came while Undo was on offer: shown when that toast is gone.
-    private var waitingNotice: String?
+    /// Notices that came while Undo was on offer: shown in turn when that toast is gone.
+    private var waitingNotices: [String] = []
 
     let defaultDuration: Duration
     let voiceOverDuration: Duration
@@ -64,7 +64,7 @@ final class ActionToastCenter {
     /// has only that toast to take a removal back.
     func showNotice(_ message: String) {
         if current?.offersUndo == true {
-            waitingNotice = message
+            if !waitingNotices.contains(message) { waitingNotices.append(message) }
             return
         }
         let toast = ActiveToast(message: message, allowsUndo: { true }, undoAction: {}, offersUndo: false)
@@ -75,14 +75,14 @@ final class ActionToastCenter {
             try? await Task.sleep(for: timeout)
             guard !Task.isCancelled, self?.active?.id == toast.id else { return }
             self?.active = nil
+            self?.showWaitingNotice()
         }
         announce(message)
     }
 
     private func showWaitingNotice() {
-        guard let message = waitingNotice else { return }
-        waitingNotice = nil
-        showNotice(message)
+        guard !waitingNotices.isEmpty else { return }
+        showNotice(waitingNotices.removeFirst())
     }
 
     func show(

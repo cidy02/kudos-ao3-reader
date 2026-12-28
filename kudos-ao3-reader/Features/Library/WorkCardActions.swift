@@ -81,6 +81,34 @@ struct LocalWorkDestinationView: View {
     }
 }
 
+/// The reader for the copy that Read opens, kept until the reader leaves it: an Update
+/// from inside the book can change which copy opens next, not the one on screen.
+struct OpenedCopyReader: View {
+    let work: SavedWork
+    var remote: AO3WorkSummary?
+    var startsReadAloud = false
+    var opensContents = false
+    /// A chapter link's chapter, in the EPUB and in the HTML copy.
+    var initialSpineIndex: Int?
+    var startChapter: Int?
+    @State private var shown: WorkReaderPreparation.Copy?
+
+    var body: some View {
+        if WorkReaderPreparation.copyToRead(for: work, shown: shown) == .html {
+            HTMLReaderView(
+                work: work, remote: remote, requestedReadAloud: startsReadAloud,
+                opensContents: opensContents, startChapter: startChapter
+            )
+            .onAppear { shown = .html }
+        } else {
+            BookReaderView(
+                work: work, startsReadAloud: startsReadAloud, initialSpineIndex: initialSpineIndex, remote: remote
+            )
+            .onAppear { shown = .epub }
+        }
+    }
+}
+
 private struct LocalWorkReaderDestination: View {
     let work: SavedWork
     var remote: AO3WorkSummary?
@@ -90,9 +118,9 @@ private struct LocalWorkReaderDestination: View {
     @Environment(\.modelContext) private var context
     @State private var phase: Phase = .opening
     @State private var didPrepare = false
-    @State private var shown: Copy?
-
-    private enum Copy { case epub, html }
+    /// Counts cancelled opens, so the page tries again if it is still wanted.
+    @State private var retries = 0
+    @State private var shown: WorkReaderPreparation.Copy?
 
     private enum Phase: Equatable {
         case opening
@@ -100,22 +128,12 @@ private struct LocalWorkReaderDestination: View {
         case failed(String)
     }
 
-    /// The copy to read. An Update that ends meanwhile can change which one opens, and the
-    /// one on screen stays until the reader leaves it.
-    private var copy: Copy? {
-        let hasHTML = AO3HTMLLibraryStore.hasReadableHTML(for: work)
-        if shown == .html, hasHTML { return .html }
-        if shown == .epub, work.hasEPUB, FileManager.default.fileExists(atPath: work.fileURL.path) { return .epub }
-        if WorkReaderPreparation.hasReadableEPUB(for: work) { return .epub }
-        return hasHTML ? .html : nil
-    }
-
     var body: some View {
         // A copy that arrived elsewhere (from Work Details, after this open failed) takes
         // over the failure page; HTML copies live outside the model, so ask for them.
         _ = AO3HTMLLibraryActivity.shared.revision
         return Group {
-            switch copy {
+            switch WorkReaderPreparation.copyToRead(for: work, shown: shown) {
             case .epub:
                 BookReaderView(work: work, startsReadAloud: startsReadAloud, remote: remote)
                     .onAppear {
@@ -132,7 +150,7 @@ private struct LocalWorkReaderDestination: View {
                 restorationView.workPrivacyBoundary(.work(CanonicalWork(local: work, remote: remote)))
             }
         }
-        .task(id: canPrepare) { if canPrepare { await prepareForReading() } }
+        .task(id: "\(canPrepare)|\(retries)") { if canPrepare { await prepareForReading() } }
     }
 
     private var privacy = WorkPresentationPrivacy()
@@ -184,6 +202,9 @@ private struct LocalWorkReaderDestination: View {
             phase = .opening
         } catch is CancellationError {
             didPrepare = false
+            // Hidden and shown again while the download ran: the second try saw this one
+            // still at work and left it to it.
+            if Task.isCancelled { retries += 1 }
             // The view's own task ending is silent. A download that stopped by itself
             // (a sign-out, say) says so, or the page would wait forever.
             phase = Task.isCancelled
@@ -378,6 +399,19 @@ enum WorkReaderPreparation {
     @MainActor
     static func hasReadableCopy(for work: SavedWork) -> Bool {
         hasReadableEPUB(for: work) || AO3HTMLLibraryStore.hasReadableHTML(for: work)
+    }
+
+    enum Copy { case epub, html }
+
+    /// The copy a reader shows. The one on screen (`shown`) stays while its file is there: an
+    /// Update that ends meanwhile can change which one Read opens next.
+    @MainActor
+    static func copyToRead(for work: SavedWork, shown: Copy?) -> Copy? {
+        let hasHTML = AO3HTMLLibraryStore.hasReadableHTML(for: work)
+        if shown == .html, hasHTML { return .html }
+        if shown == .epub, work.hasEPUB, FileManager.default.fileExists(atPath: work.fileURL.path) { return .epub }
+        if hasReadableEPUB(for: work) { return .epub }
+        return hasHTML ? .html : nil
     }
 
     /// Works whose download-menu fetch is running, with the callers waiting on it.
@@ -1462,11 +1496,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
             // LocalWorkContextMenuModifier. Delete keeps its system red regardless.
             .tint(Color.primary)
             .navigationDestination(item: $readerWork) { saved in
-                if !WorkReaderPreparation.hasReadableEPUB(for: saved), AO3HTMLLibraryStore.hasReadableHTML(for: saved) {
-                    HTMLReaderView(work: saved, remote: work)
-                } else {
-                    BookReaderView(work: saved, remote: work)
-                }
+                OpenedCopyReader(work: saved, remote: work)
             }
             .sheet(item: $queueWork) {
                 AddToQueueView(

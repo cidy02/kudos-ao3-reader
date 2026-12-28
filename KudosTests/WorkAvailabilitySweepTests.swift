@@ -291,6 +291,26 @@ struct WorkAvailabilitySweepTests {
         #expect(!work.ao3Unavailable)
     }
 
+    /// A work whose tags were never fetched is asked about through them.
+    @Test func aWorkThatStillNeedsItsTagsAnswersTheSame() async throws {
+        let context = try makeContext()
+        let work = ao3Work(context, id: 10)
+        #expect(work.needsAO3Refresh)
+        var verdict = await WorkTags.refreshFromAO3(for: work, in: context) { _ in
+            throw AO3Error.authenticationRequired
+        }
+        #expect(verdict == .signInOnly)
+
+        // AO3 asked for a pause: not this work's try, so its tags don't wait a day.
+        let paused = ao3Work(context, id: 11)
+        verdict = await WorkTags.refreshFromAO3(for: paused, in: context) { _ in
+            throw AO3Error.rateLimited(retryAfter: 600)
+        }
+        #expect(verdict == .inconclusive)
+        #expect(paused.lastTagRefreshAttemptAt == nil)
+        #expect(paused.needsAO3Refresh)
+    }
+
     /// The same page as AO3's answer to an anonymous request for a work's page.
     @Test func aWorkPageThatIsAO3sSignInPageAsksForASignIn() async throws {
         let configuration = URLSessionConfiguration.ephemeral
