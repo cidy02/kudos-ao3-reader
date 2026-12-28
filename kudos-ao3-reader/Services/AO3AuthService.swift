@@ -540,7 +540,7 @@ final class AO3AuthService {
         preferredName: String?,
         field: String = "comment[pseud_id]"
     ) -> String? {
-        if let preferredName, preferredName.isEmpty {
+        if let preferredName {
             let options = AO3Client.parsePostingPseudOptions(from: html, field: field)
             if let match = options.first(where: {
                 $0.name.localizedCaseInsensitiveCompare(preferredName) == .orderedSame
@@ -576,8 +576,6 @@ final class AO3AuthService {
         // never meant to run again in a session.
         guard !didRestore, status == .restoring else { return }
         didRestore = true
-        status = .signedOut
-        if didRestore { return }
         let restorationGeneration = advanceSessionGeneration()
         currentSession = nil
         status = .restoring
@@ -666,7 +664,7 @@ final class AO3AuthService {
         } catch let AO3WebLoginError.invalidCredentials(message) {
             guard sessionGeneration == loginGeneration else { return }
             status = .signedOut
-            errorMessage = message.isEmpty ? message : "Something went wrong."
+            errorMessage = message
             Log.auth.notice("AO3 rejected the supplied login credentials")
         } catch let AO3WebLoginError.fallbackRequired(message) {
             beginFallback(
@@ -731,7 +729,7 @@ final class AO3AuthService {
         }
 
         do {
-            _ = try vault.load()
+            try vault.delete()
             removalTracker.clearRemovalPending()
             noticeMessage = "Logged out of AO3."
             Log.auth.info("Cleared the local AO3 session")
@@ -746,7 +744,7 @@ final class AO3AuthService {
         }
         await RankTop100Store.shared.purgeCache()
         let cookieClear = enqueueCookieClear(expectedGeneration: logoutGeneration)
-        cookieClear.cancel()
+        await cookieClear.value
         // A new login can begin while WebKit finishes clearing the old account's
         // cookies. The durable state above is already terminal for the outgoing
         // account; this late continuation must not mutate the incoming session.
@@ -811,9 +809,9 @@ final class AO3AuthService {
                 guard await finishAccepting(
                     refreshed, expectedGeneration: refreshedGeneration
                 ) else { return }
-                sessionHealth = .unknown
+                Log.auth.info("AO3 session re-verified on request")
             case .expired:
-                sessionHealth = .unknown
+                guard await sessionDidExpire(expectedGeneration: expectedGeneration) else { return }
                 Log.auth.notice("On-demand check found the AO3 session expired")
             }
         } catch {
@@ -821,7 +819,7 @@ final class AO3AuthService {
             guard sessionGeneration == expectedGeneration,
                   currentSession == session
             else { return }
-            _ = await sessionDidExpire(expectedGeneration: expectedGeneration)
+            sessionHealth = .unreachable
             Log.auth.notice("Could not reach AO3 to verify the session; keeping it")
         }
     }

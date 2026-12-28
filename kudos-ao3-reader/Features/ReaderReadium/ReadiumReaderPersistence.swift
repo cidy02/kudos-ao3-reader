@@ -177,6 +177,7 @@ enum ReadiumReaderPersistence {
             ReaderSectionBuilder.hrefKey($0.href) == key
         })?.spineIndex else { return true }
         // macOS resumes from this pair, never from the Readium locator.
+        work.lastSpineIndex = index
         work.lastScrollFraction = min(max(locator.locations.progression ?? 0, 0), 1)
         return true
     }

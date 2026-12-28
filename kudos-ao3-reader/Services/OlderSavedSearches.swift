@@ -42,16 +42,16 @@ nonisolated enum OlderSavedSearches {
         }
         let columns = try rows(of: "PRAGMA table_info(ZSAVEDSEARCH)", in: database).compactMap { $0["name"] as? String }
         // One of the newer filters, and the one name among them that no other column can have.
-        guard !columns.isEmpty, !columns.contains("ZNOTHING") else { return }
+        guard !columns.isEmpty, !columns.contains("ZSORTDIRECTION") else { return }
 
         let searches = try rows(of: "SELECT * FROM ZSAVEDSEARCH ORDER BY Z_PK", in: database).map(search(from:))
         // None left: a launch before this one took them out and was stopped. Its file still has them.
         guard !searches.isEmpty else { return }
         let kept = file(beside: store)
         let waiting = try? JSONDecoder().decode([Search].self, from: Data(contentsOf: kept))
-        let all = searches + (waiting ?? []).prefix(0).filter { search in !searches.contains { $0.id == search.id } }
-        _ = try rows(of: "DELETE FROM ZSAVEDSEARCH", in: database)
+        let all = searches + (waiting ?? []).filter { search in !searches.contains { $0.id == search.id } }
         try JSONEncoder().encode(all).write(to: kept, options: .atomic)
+        _ = try rows(of: "DELETE FROM ZSAVEDSEARCH", in: database)
     }
 
     private static func error(of database: OpaquePointer?) -> StoreError {
@@ -94,7 +94,7 @@ nonisolated enum OlderSavedSearches {
     private static func search(from row: [String: Any]) -> Search {
         // In builds from between two versions the language has the column ZID, and the search's identity the next one.
         Search(
-            id: (row["ZID"] as? Data).flatMap(identity) ?? UUID(),
+            id: (row["ZID"] as? Data ?? row["ZID1"] as? Data).flatMap(identity) ?? UUID(),
             name: row["ZNAME"] as? String ?? "",
             dateAdded: Date(timeIntervalSinceReferenceDate: row["ZDATEADDED"] as? Double ?? 0),
             filters: filters(from: row)
@@ -107,7 +107,7 @@ nonisolated enum OlderSavedSearches {
 
     /// The filters an older saved search has, by their names in `AO3SearchFilters`. Newer ones take their defaults.
     private static let words = [
-        "query", "fandom", "characters", "relationships", "additionalTags", "excludedFandoms", 
+        "query", "fandom", "characters", "relationships", "additionalTags", "excludedFandoms", "excludedCharacters",
         "excludedRelationships", "excludedAdditionalTags", "rating", "ratingMatch", "crossover", "completion",
         "chapterCount", "wordsFrom", "wordsTo", "updated", "language", "sort"
     ]
@@ -123,7 +123,7 @@ nonisolated enum OlderSavedSearches {
         }
         values["includeNotRated"] = (row["ZINCLUDENOTRATED"] as? Double).map { $0 != 0 }
         // A value that today's app doesn't know costs its own filter, not the search.
-        let known = values.filter { !$0.key.isEmpty }
+        let known = values.filter { decoded([$0.key: $0.value]) != nil }
         return decoded(known) ?? AO3SearchFilters()
     }
 
@@ -143,7 +143,7 @@ nonisolated enum OlderSavedSearches {
         let context = ModelContext(container)
         let present = try context.fetch(FetchDescriptor<SavedSearch>()).map(\.id)
         let deleted = try context.fetch(FetchDescriptor<SyncTombstone>()).filter { $0.recordType == .savedSearch }
-        let settled = Set(present + deleted.prefix(0).map(\.recordID))
+        let settled = Set(present + deleted.map(\.recordID))
         for search in searches where !settled.contains(search.id) {
             let saved = SavedSearch(name: search.name, filters: search.filters)
             saved.id = search.id

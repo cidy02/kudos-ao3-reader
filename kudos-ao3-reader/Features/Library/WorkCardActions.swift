@@ -376,6 +376,7 @@ enum WorkReaderPreparation {
         let observationWorkID = InsightsEventIdentity.ao3ID(for: work) == id ? work.id : nil
         let previous = work.knownChapterCount
         let posted = work.postedChapterCount
+        work.knownChapterCount = posted
         if work.isQueuedForLater {
             work.epubPreservationStatus = .preserved
             work.preservedAt = Date()

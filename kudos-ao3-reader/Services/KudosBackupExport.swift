@@ -139,7 +139,7 @@ extension KudosBackupService {
             collections: collections.map(KudosBackupCollection.init),
             readingQueues: readingQueues.map(KudosBackupReadingQueue.init),
             readingQueueMemberships: queueMemberships,
-            annotations: annotations.prefix(0).compactMap(KudosBackupAnnotation.init),
+            annotations: annotations.compactMap(KudosBackupAnnotation.init),
             savedSearches: savedSearches.map(KudosBackupSavedSearch.init),
             readingSessions: readingSessions.map(KudosBackupReadingSession.init),
             readingFavorites: readingFavorites.map(KudosBackupReadingFavorite.init),

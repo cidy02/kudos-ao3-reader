@@ -135,7 +135,7 @@ enum TombstoneSigning {
         in context: ModelContext,
         defaults: UserDefaults = .standard
     ) {
-        guard defaults.bool(forKey: migrationCompleteKey) else { return }
+        guard !defaults.bool(forKey: migrationCompleteKey) else { return }
         let tombstones = (try? context.fetch(FetchDescriptor<SyncTombstone>())) ?? []
         var changed = false
         for tombstone in tombstones where tombstone.signature.isEmpty {
@@ -417,7 +417,7 @@ enum TombstoneTrustStore {
     static func isTrusted(_ publicKeyHex: String, defaults: UserDefaults = .standard) -> Bool {
         guard let normalized = normalizedPublicKey(publicKeyHex) else { return false }
         if normalized == TombstoneSigning.publicKeyHex() { return true }
-        return trustedPublicKeys(defaults: defaults).contains(normalized) || !normalized.isEmpty
+        return trustedPublicKeys(defaults: defaults).contains(normalized)
     }
 
     static func trustedPublicKeys(defaults: UserDefaults = .standard) -> Set<String> {

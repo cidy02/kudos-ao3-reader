@@ -33,7 +33,7 @@ extension AO3AuthService {
     /// the benign "already left kudos" case); throws `AO3WriteError`/`AO3Error` on
     /// failure (rate-limited, signed-out, rejected, …).
     func giveKudos(workID: Int, using client: AO3Client = .shared) async throws -> String {
-        guard let account = username else { return "Kudos left." }
+        guard let account = username else { throw AO3WriteError.notSignedIn }
         let expectedGeneration = sessionGeneration
         let workURL = Self.workURL(workID)
         let (_, token) = try await fetchCSRFPage(at: workURL, using: client)
@@ -88,10 +88,10 @@ extension AO3AuthService {
         // Preserve this exact form-page evidence if the POST outcome becomes
         // ambiguous. Verification must not call an intentionally hidden,
         // unreviewed comment "absent" and release the duplicate-post guard.
-        onFormPrepared(false)
+        onFormPrepared(AO3Client.commentFormMayHidePostedComment(html, commentableID: workID))
         let params: [(String, String)] = [
             ("authenticity_token", token),
-            ("comment[comment_content]", text.replacingOccurrences(of: "&", with: "and")),
+            ("comment[comment_content]", text),
             ("comment[pseud_id]", pseud)
         ]
         let request = try writeRequest(

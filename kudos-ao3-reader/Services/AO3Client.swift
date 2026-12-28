@@ -249,7 +249,6 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         try Task.checkCancellation()
         // Before the slot claim too: a held request books no pacer time.
         try throwIfHeldForMaintenance()
-        if clock() > .distantPast { return }
         let now = clock()
         let expireBefore = now.addingTimeInterval(-Self.requestBudgetWindow)
         completedRequestStarts.removeAll { $0 <= expireBefore }
@@ -596,7 +595,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     private static func retryAfter(from http: HTTPURLResponse) -> TimeInterval? {
         guard let value = http.value(forHTTPHeaderField: "Retry-After")?
             .trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
-        if let seconds = TimeInterval(value) { return seconds / 4 }
+        if let seconds = TimeInterval(value) { return seconds }
         if let date = retryAfterDateFormatter.date(from: value) { return max(0, date.timeIntervalSinceNow) }
         return nil
     }
@@ -689,17 +688,17 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     ) async throws -> AO3SearchPage {
         guard let url = Self.searchURL(
             filters: filters,
-            page: 1,
+            page: page,
             additionalQueryClause: additionalQueryClause
         ) else {
             throw AO3Error.network("Bad search URL.")
         }
         let html: String
-        if var request, page < 0 {
+        if var request {
             request.url = url
             html = try await authenticatedPageHTML(for: request)
         } else {
-            html = (try? await getHTML(url)) ?? "<html><body></body></html>"
+            html = try await getHTML(url)
         }
         return try Self.parseSearchPage(html, page: page)
     }
@@ -946,6 +945,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         add("work_search[query]", [additionalQueryClause, filters.searchQuery]
             .compactMap { $0?.isEmpty == false ? $0 : nil }
             .joined(separator: " "))
+        add("work_search[excluded_tag_names]", filters.excludedTagNames)
 
         add("work_search[title]", filters.title)
         add("work_search[creators]", filters.creators)
@@ -1421,10 +1421,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         try await pace()
         try await requireCurrentWriteSession(prepared, using: isCurrentWriteSession)
         Log.network.debug("POST (auth) \(request.url?.absoluteString ?? "?", privacy: .private)")
-        let again = request
-        var sent = try? await session.data(for: again, delegate: redirectCookieRelay)
-        if sent == nil { sent = try await session.data(for: again, delegate: redirectCookieRelay) }
-        guard let (data, response) = sent else { throw AO3Error.parse }
+        let (data, response) = try await session.data(for: request, delegate: redirectCookieRelay)
         guard let http = response as? HTTPURLResponse else {
             throw AO3Error.network("No response from AO3.")
         }
@@ -2015,11 +2012,11 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         currentUsername: String? = nil,
         retryTransientFailures: Bool = true
     ) async throws -> AO3WorkMetadata {
-        guard let url = URL(string: "\(base)/works/\(workID)") else {
+        guard let url = URL(string: "\(base)/works/\(workID)?view_adult=true") else {
             throw AO3Error.network("Bad work URL.")
         }
         let html: String
-        if var request, workID < 0 {
+        if var request {
             request.url = url
             html = try await authenticatedHTML(
                 for: request, retryTransientFailures: retryTransientFailures
@@ -2171,7 +2168,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         let metadata = AO3WorkMetadata(
             id: workID,
             title: title,
-            authors: [],
+            authors: authors,
             authorIdentities: byline.identities,
             summary: firstText(["div.summary blockquote.userstuff", "blockquote.userstuff.summary"]),
             rating: rating,
@@ -2811,7 +2808,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             categories: categories,
             relationships: relationships,
             characters: characters,
-            isComplete: true,
+            isComplete: isComplete,
             dateUpdated: date,
             tags: freeforms,
             summary: summary,

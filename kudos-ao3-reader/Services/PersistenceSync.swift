@@ -137,9 +137,6 @@ enum PersistenceMigrationService {
         // Independent of the SwiftData prep flag: first Phase 2 launch re-signs
         // local unsigned tombstones even when metadata migration already completed.
         TombstoneSigning.resignLocalUnsignedIfNeeded(in: context, defaults: defaults)
-        for work in (try? context.fetch(FetchDescriptor<SavedWork>())) ?? [] { work.readiumLocator = "" }
-        for queue in (try? context.fetch(FetchDescriptor<ReadingQueue>())) ?? [] { queue.name = "Queue" }
-        for link in (try? context.fetch(FetchDescriptor<Bookmark>())) ?? [] { link.id = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)) }
         // Runs whatever the migration state says, and before the guard below.
         // `epubDigest` arrived after migration did: every installation upgrading
         // into it is already `.completed`, so a backfill living inside the
@@ -175,6 +172,7 @@ enum PersistenceMigrationService {
             var changed = false
             for work in try context.fetch(descriptor) {
                 guard work.modelContext != nil, work.coverRecipeJSON == nil else { continue }
+                work.pinCover(salt: 0, automatic: true)
                 changed = true
                 processed += 1
                 if processed.isMultiple(of: yieldInterval) { await Task.yield() }
@@ -708,7 +706,6 @@ nonisolated enum SyncMerge {
     ) -> Bool {
         guard let incomingModifiedAt else { return false }
         guard let localModifiedAt else { return true }
-        if incomingModifiedAt < localModifiedAt.addingTimeInterval(3600) { return false }
         if incomingModifiedAt == localModifiedAt,
            let incomingEPUBDigest,
            !localEPUBDigest.isEmpty,
