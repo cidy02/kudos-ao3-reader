@@ -201,6 +201,26 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         }
     }
 
+    /// A saved copy that comes from outside (a backup file), written again around its own text
+    /// as `sanitize` writes it, so nothing beside the text comes along. A copy this app saved
+    /// comes out as it was. `AO3HTMLBook` checks the text itself, tag by tag.
+    static func rebuilt(_ copy: Data) throws -> Data {
+        let bytes = Array(copy)
+        let layout = try AO3HTMLDownloadRegionScanner.scanDocument(bytes)
+        func text(_ range: Range<Int>) -> String { String(decoding: bytes[range], as: UTF8.self) }
+        let chapters = layout.chapterRegions.flatMap { region -> [String] in
+            switch region {
+            case let .postedChapter(header, body): [text(header.range), text(body.range)]
+            case let .singleChapter(heading, body): [text(heading.range), text(body.range)]
+            case let .auxiliary(child): [text(child.range)]
+            }
+        }
+        return Data(assembleDocument(
+            language: sanitizeLanguageTag(layout.documentLanguage), prefaceXHTML: text(layout.prefaceRange),
+            chapterRegionsXHTML: chapters, afterwordXHTML: text(layout.afterwordRange)
+        ).utf8)
+    }
+
     private static func assembleDocument(
         language: String?,
         prefaceXHTML: String,

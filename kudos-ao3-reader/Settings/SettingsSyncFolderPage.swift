@@ -130,16 +130,9 @@ enum SyncFolderDisplayCopy {
     /// Phone test build: HTML copies, the place in them and the marks made in them stay on
     /// this device (`FolderSyncService` leaves those marks out).
     static var htmlCopiesNote: String {
-        AO3HTMLLibraryStore.hasAnyCopy ? " HTML downloads stay on this device, and so do your place, "
+        AO3HTMLLibraryGate.isEnabled ? " HTML downloads stay on the device that made them, and so do your place, "
             + "highlights, notes and bookmarks in them. Works you're part-way through in HTML aren't in "
-            + "Reading Now or History on your other devices." : ""
-    }
-
-    /// The same for a backup file.
-    static var htmlCopiesBackupNote: String {
-        AO3HTMLLibraryStore.hasAnyCopy ? " HTML downloads and where you are in them aren't in the file. "
-            + "Works you're part-way through in HTML leave Reading Now and History when you restore on another device."
-            : ""
+            + "Reading Now or History on your other devices. A backup file does include them." : ""
     }
 
     static func removeDeviceTitle(deviceName: String) -> String {

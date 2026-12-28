@@ -695,7 +695,7 @@ enum WorkReaderPreparation {
     /// device without a copy that nobody reads the work, and its Clear Reading History would
     /// take the work, and the copy, from here too. So the copy counts as a new download.
     @MainActor
-    private static func noteHTMLDownload(of work: SavedWork) {
+    static func noteHTMLDownload(of work: SavedWork) {
         if (work.downloadedAt ?? .distantPast) < LocalDataClearDialogs.firstHTMLDownloads {
             work.downloadedAt = Date()
         }

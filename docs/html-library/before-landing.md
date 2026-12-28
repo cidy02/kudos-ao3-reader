@@ -11,15 +11,16 @@ It may land as `true` only when all of these hold:
    reading place (`htmlReader.progress.<uuid>`), its chapter count
    (`htmlReader.chapters.<uuid>`) and the copy choice
    (`htmlReader.opensHTML.<uuid>`), and a restore (merge and replace) brings them
-   back to the right work.
+   back to the right work. Built 2026-12-28 (`KudosBackupHTMLCopies`, `HTML/` in
+   `docs/KUDOSBACKUP_FORMAT.md`), pictures included.
 2. **Folder Sync carries them**, or Settings says plainly on every device that HTML
-   copies and their places stay on the device that made them. Today the backup and
-   Folder Sync pages only add a note when this device has HTML copies.
+   copies and their places stay on the device that made them. Since 2026-12-28 the
+   Sync Folder page says so on every device.
 3. **A copy's chapter count travels with it.** After a restore or sync,
    `knownChapterCount` must not say chapters were seen that no copy on this device
    holds (see round 24 in `phone-build-reviews.md`). Since round 43 each HTML copy keeps
-   its own count (`htmlReader.chapters.<uuid>`) and "new chapters" uses it, so what is
-   left is carrying that count with the copy in a backup.
+   its own count (`htmlReader.chapters.<uuid>`) and "new chapters" uses it, and since
+   2026-12-28 a backup carries that count. Folder Sync carries neither.
 4. **The HTML reader reaches parity** for what a switched work loses: highlights,
    bookmarks and Read Aloud. Done on iPhone and iPad (`claude/html-reader-parity`: an HTML
    copy opens in the EPUB reader); on the Mac the copy menu stays the way to the EPUB.

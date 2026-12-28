@@ -1564,10 +1564,15 @@ to another site keeps room for the old ones and can leave some out.
 ## Rounds 45 to 52 (2026-12-28)
 
 Nine fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
-commits and the download itself, and in round 48 one on records that vanish while something waits
-and one on this build's own reader, then one on round 48's fixes, and one on
-round 49's fixes and downloads of many works, and one on round 50's fixes and backups, Folder Sync
-and deletes, and a last look at round 51's fixes. GitHub's Mac built both apps at 3e33cfaca.
+commits and the download itself, and in round 48 one on records that vanish while something
+waits and one on this build's own reader, then one on round 48's fixes, and one on round 49's
+fixes and downloads of many works, and one on round 50's fixes and backups, Folder Sync and
+deletes, and a last look at round 51's fixes. GitHub's Mac built both apps on the final code
+(605c45e90) and ran every iPhone test: 5,210 of 5,228 passed and 15 were skipped. Two failed
+twice, both in `ConcealedWorkSweepTests`:
+`ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`, and `concealedAndRelocked`, where
+the reader needed more than the test's ten seconds to open a book. Both fail on the base's own
+code too.
 
 | Round | P0 | P1 | P2 |
 | --- | --- | --- | --- |
@@ -1671,6 +1676,14 @@ Left for later, all P2: Update from inside an open HTML book whose chapters have
 own, when the author added or removed an earlier chapter, can reopen it one chapter off; Clear
 Reading History can still take a work that another device updated to HTML (it stays in Recently
 Deleted); the "New chapters saved" notice shows when AO3's file has fewer chapters than before.
+
+## The reader branch, the last run (2026-12-28)
+
+Rounds 50 to 52 above covered this branch too and left nothing serious or ordinary. GitHub's Mac
+built both apps on the final code (bbc7b79da) and ran every iPhone test: 5,487 of 5,505 passed
+and 15 were skipped. Two in `ConcealedWorkSweepTests` failed and passed when they ran again:
+`ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock` and `concealedAndRelocked`, which
+the base's own code fails too.
 
 ## Mac needs
 
