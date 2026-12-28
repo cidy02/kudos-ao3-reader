@@ -1533,10 +1533,15 @@ that fits on one screen doesn't count as read; Read's taking back of its record 
 ## Rounds 45 to 52 (2026-12-28)
 
 Nine fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
-commits and the download itself, and in round 48 one on records that vanish while something waits
-and one on this build's own reader, then one on round 48's fixes, and one on
-round 49's fixes and downloads of many works, and one on round 50's fixes and backups, Folder Sync
-and deletes, and a last look at round 51's fixes. GitHub's Mac built both apps at 3e33cfaca.
+commits and the download itself, and in round 48 one on records that vanish while something
+waits and one on this build's own reader, then one on round 48's fixes, and one on round 49's
+fixes and downloads of many works, and one on round 50's fixes and backups, Folder Sync and
+deletes, and a last look at round 51's fixes. GitHub's Mac built both apps on the final code
+(605c45e90) and ran every iPhone test: 5,210 of 5,228 passed and 15 were skipped. Two failed
+twice, both in `ConcealedWorkSweepTests`:
+`ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`, and `concealedAndRelocked`, where
+the reader needed more than the test's ten seconds to open a book. Both fail on the base's own
+code too.
 
 | Round | P0 | P1 | P2 |
 | --- | --- | --- | --- |
