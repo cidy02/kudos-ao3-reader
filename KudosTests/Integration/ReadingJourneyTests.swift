@@ -173,7 +173,7 @@ private final class ReaderScreen {
         guard let controller else { return "nothing" }
         let children = controller.children.map(outline).joined(separator: ", ")
         // Without the types inside: a hosted view's name runs to pages.
-        return "\(type(of: controller))".prefix { $0 != "<" } + (children.isEmpty ? "" : " [\(children)]")
+        return String("\(type(of: controller))".prefix { $0 != "<" }) + (children.isEmpty ? "" : " [\(children)]")
     }
 
     private static func findNavigator(in controller: UIViewController?) -> EPUBNavigatorViewController? {
