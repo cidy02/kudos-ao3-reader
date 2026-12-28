@@ -7,6 +7,9 @@ import re
 import zipfile
 
 e = html.escape
+# One grey dot, for a reader without a picture.
+ICON = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108000000003a7e9b55"
+                     "0000000a49444154789c636800000082008177cd72b60000000049454e44ae426082")
 
 
 def words(work):

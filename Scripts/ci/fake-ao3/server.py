@@ -255,6 +255,7 @@ class Handler(BaseHTTPRequestHandler):
     ROUTES = [
         ("GET", r"/", "home"),
         ("GET", r"/lost_cookie", "lost_cookie"),
+        ("GET", r"/images/skins/iconsets/default/icon_user\.png", "show_icon"),
         ("GET", r"/users/login", "login_form"),
         ("POST", r"/users/login", "log_in"),
         ("GET", r"/users/(\w+)", "show_reader"),
@@ -308,6 +309,9 @@ class Handler(BaseHTTPRequestHandler):
             ARCHIVE.remembered[value] = name
             self.set_cookies.append(f"{REMEMBER}={value}; path=/; max-age=1209600; secure; HttpOnly")
         return self.redirect("/")
+
+    def show_icon(self):
+        self.send(200, pages.ICON, "image/png", [("Cache-Control", "max-age=600, public")])
 
     def show_reader(self, name):
         reader = ARCHIVE.world["readers"].get(name)

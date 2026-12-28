@@ -114,7 +114,20 @@ final class FirstEveningTests: XCTestCase {
 
     private func openTheWork(in app: XCUIApplication) {
         search(for: work.search, in: app)
-        tap(named(work.title, in: app.staticTexts), "the work among the results", timeout: 90)
+        // A cover carries its title too, in letters too small to tap. The row's own words are the largest.
+        let titles = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", work.title))
+        var row: XCUIElement?
+        var place = CGRect.null
+        let isStill = wait(upTo: 90) {
+            let largest = titles.allElementsBoundByIndex.filter { isOnScreen($0, of: app) }
+                .max { $0.frame.height * $0.frame.width < $1.frame.height * $1.frame.width }
+            defer { place = largest?.frame ?? .null }
+            row = largest
+            return largest.map { $0.frame == place } ?? false
+        }
+        if !isStill { print("On screen instead of the results:\n\(app.debugDescription)") }
+        XCTAssertTrue(isStill, "Never saw the work among the results.")
+        row?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     private func search(for words: String, in app: XCUIApplication) {
@@ -201,13 +214,20 @@ final class FirstEveningTests: XCTestCase {
         query.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
+    /// `isHittable` fails the test for an element that has no place on the screen, so this looks at the place first.
+    private func isOnScreen(_ element: XCUIElement, of app: XCUIApplication) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        return !frame.isEmpty && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
     /// Taps where the element is, as a finger does.
     private func tap(_ element: XCUIElement, _ what: String, timeout: TimeInterval = 30) {
         let element = element.firstMatch
         let isThere = element.waitForExistence(timeout: timeout)
         if !isThere { print("On screen instead of \(what):\n\(XCUIApplication().debugDescription)") }
         XCTAssertTrue(isThere, "Never saw \(what).")
-        _ = wait(upTo: 5) { element.isHittable }
+        _ = wait(upTo: 5) { isOnScreen(element, of: XCUIApplication()) && element.isHittable }
         element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
