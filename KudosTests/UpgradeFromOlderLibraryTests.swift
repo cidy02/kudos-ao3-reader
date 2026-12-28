@@ -135,7 +135,7 @@ struct UpgradeFromOlderLibraryTests {
     func savedSearchesKeepTheirFilters(_ name: String) async throws {
         let library = try OlderLibrary(name)
         defer { library.remove() }
-        try await withKnownIssue("A library with a saved search from August 11, 2026 doesn't open.") {
+        await withKnownIssue("A library with a saved search from August 11, 2026 doesn't open.") {
             let context = try library.open(withoutSavedSearches: false)
             await library.launch(context)
 
