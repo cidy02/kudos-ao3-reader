@@ -75,11 +75,11 @@ struct AO3WorkActionsTopRow: View {
     @Bindable var actions: AO3WorkActionsModel
     var onSubscribeSuccess: (() -> Void)?
     var onKudosSuccess: (() -> Void)?
-    var shareURL: URL?
-    var hasGivenKudos: Bool
     /// The screen under the menu says why a kudos failed (Work Detail's stats card does).
     /// The macOS reader has no such place outside its end card.
     var showsKudosFailure = false
+    var shareURL: URL?
+    var hasGivenKudos: Bool
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(\.accentFill) private var accentFill

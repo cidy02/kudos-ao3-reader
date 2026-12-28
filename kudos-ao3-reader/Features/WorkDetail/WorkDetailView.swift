@@ -870,9 +870,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                             workID: id, actions: workActions,
                             onSubscribeSuccess: downloadIfSubscribedWithoutEPUB,
                             onKudosSuccess: markKudosGiven,
+                            showsKudosFailure: true,
                             shareURL: ao3URL,
-                            hasGivenKudos: localWork?.hasGivenKudos ?? false,
-                            showsKudosFailure: true
+                            hasGivenKudos: localWork?.hasGivenKudos ?? false
                         )
                     } else {
                         localWorkTopRow(share: ao3URL ?? localWork.flatMap { WorkShareLink.url(for: $0) })
