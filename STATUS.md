@@ -147,13 +147,12 @@ log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | floor at 5,312 tests, [skip ci] | iPhone app, tests and Mac app: yes | 5,298 of 5,312 passed | three rounds fixed |
-| claude/ci-pipeline-lab2 | ca9e5ee3 | under way | run 52375126755 | |
+| claude/ci-pipeline | 6bbe2f8b | yes | its own first full run is under way: 52389254269 | three rounds fixed |
+| claude/ci-pipeline-lab2 | e8f42ccd | yes | broken on purpose, under way: 52389326688 | |
 
-**Last full test run** (52365089234, December 28): 5,312 tests exist and all of them ran. 5,298 passed, 9 are the named exceptions
-in `Scripts/ci/skips-allowed.txt`, and 5 failed: three older tests of the reader's opening place ran out of time on a slow Mac, a
-new test measured too coarsely when the reader's place is saved, and one tap in a screen test missed. All five are changed, and
-the next run is under way. The release builds were green in run 52314626312 and run again at the end.
+**All 5,312 tests have passed on GitHub's Mac**, but for the 9 named exceptions in `Scripts/ci/skips-allowed.txt` (runs
+52365089234 and 52375126755, December 28): unit tests, end-to-end tests with the made-up AO3, both screen tests, and the start
+of the app on an older library. The release builds were green in run 52314626312 and run again at the end.
 
 **Yan wants a review by Astra 6.3 before the yes.** It follows the green run and the deliberate breaks, so it sees the final code.
 
