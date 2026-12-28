@@ -47,6 +47,8 @@ enum WorkMetadataRefresh {
                 summary.failed += 1
                 break
             }
+            // Before the wait: the work can be deleted during it.
+            let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) ?? -1
             do {
                 try await refresh(work, in: context, auth: auth)
                 summary.refreshed += 1
@@ -60,7 +62,6 @@ enum WorkMetadataRefresh {
                 break
             } catch {
                 summary.failed += 1
-                let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) ?? -1
                 Log.network.notice(
                     "Metadata refresh failed for work \(id, privacy: .private(mask: .hash)): \(message(for: error), privacy: .public)"
                 )

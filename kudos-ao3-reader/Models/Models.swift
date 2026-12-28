@@ -810,6 +810,12 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         return hasStartedReading ? .inProgress : .unread
     }
 
+    /// A record without a copy that never had one: its download didn't finish. A freed work
+    /// has the date of its download.
+    var neverHadCopy: Bool {
+        !hasLocalCopy && downloadedAt == nil && !hasStartedReading && !isFinished
+    }
+
     /// Started but not finished, with its EPUB on disk — the in-progress / "Reading
     /// Now" state shared by the Home and Library shelves.
     var isInProgress: Bool {

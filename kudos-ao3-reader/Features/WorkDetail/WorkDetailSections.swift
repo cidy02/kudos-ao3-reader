@@ -392,7 +392,8 @@ extension WorkDetailView {
             return "Downloaded"
         }
         // A copy fetched only to read: here for now, but not kept.
-        if copy != nil { return "Not downloaded" }
+        // Or never here at all: its download didn't finish.
+        if copy != nil || work.neverHadCopy { return "Not downloaded" }
         // Only an AO3-identified work can actually re-download; an imported EPUB
         // with a missing file has no recovery path to promise.
         return ao3WorkID != nil
