@@ -82,7 +82,9 @@ extension IntegrationSuites {
                 let short = try old.work(Work.short)
                 var bytes = try Data(contentsOf: backup)
                 let name = try #require(bytes.range(of: Data("Works/\(short.id.uuidString).epub".utf8)))
-                bytes[name.upperBound + 200] ^= 0xFF
+                // In the middle, where its text is: the book's own list of files stays whole, so only the backup's
+                // checksum can tell.
+                bytes[name.upperBound + (try Data(contentsOf: short.fileURL)).count / 2] ^= 0xFF
                 try bytes.write(to: backup)
 
                 _ = try restore(backup, on: old)

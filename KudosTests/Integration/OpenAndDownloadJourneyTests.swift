@@ -156,6 +156,21 @@ extension IntegrationSuites {
 
         // MARK: New chapters
 
+        /// A book saved in Safari comes without its work page. How far the work has come stands in the book itself.
+        @Test func aBookFromSafariSaysHowFarItHasCome() async throws {
+            try await journey { phone in
+                let saved = try await phone.client.downloadEPUB(workID: Work.unfinished)
+                let file = phone.folder.appendingPathComponent("From Safari.epub")
+                try FileManager.default.moveItem(at: saved, to: file)
+                let outcome = try await importUserEPUB(file, verifyAvailability: false, into: phone.context)
+                guard case .imported(let work) = outcome else {
+                    Issue.record("the book was new, and the app says \(outcome)")
+                    return
+                }
+                #expect(work.chapters == "2/?")
+            }
+        }
+
         /// The update check finds a new chapter with one search. A maintenance page
         /// in place of the new file leaves the old book as it was, and the next try
         /// brings the chapter without losing the reader's place.
