@@ -253,6 +253,10 @@ class Handler(BaseHTTPRequestHandler):
         ("GET", r"/lost_cookie", "lost_cookie"),
         ("GET", r"/users/login", "login_form"),
         ("POST", r"/users/login", "log_in"),
+        ("GET", r"/users/(\w+)", "show_reader"),
+        ("GET", r"/users/(\w+)/profile", "show_reader"),
+        ("GET", r"/users/(\w+)/inbox", "show_inbox"),
+        ("GET", r"/users/(\w+)/subscriptions", "show_subscriptions"),
         ("GET", r"/works/search", "search"),
         ("GET", r"/works/(\d+)", "show_work"),
         ("GET", r"/works/(\d+)/chapters/(\d+)", "show_work"),
@@ -268,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
         for wanted, pattern, name in self.ROUTES:
             match = re.fullmatch(pattern, path)
             if match and wanted == method:
-                arguments = [int(group) for group in match.groups()]
+                arguments = [int(group) if group.isdigit() else group for group in match.groups()]
                 return getattr(self, name)(*arguments, **({"form": form} if method == "POST" else {}))
         # A web view may look for the site's icon by itself; nothing of the app's asked for it.
         self.record["unknown"] = not re.match(r"/(favicon\.ico|apple-touch-icon)", path)
@@ -300,6 +304,27 @@ class Handler(BaseHTTPRequestHandler):
             ARCHIVE.remembered[value] = name
             self.set_cookies.append(f"{REMEMBER}={value}; path=/; max-age=1209600; secure; HttpOnly")
         return self.redirect("/")
+
+    def show_reader(self, name):
+        reader = ARCHIVE.world["readers"].get(name)
+        if reader is None:
+            self.record["unknown"] = True  # no test asks for anybody else, so the app made this address up
+            return self.missing()
+        profile = self.path.partition("?")[0].endswith("/profile")
+        self.page((pages.profile if profile else pages.dashboard)(name, reader["pseuds"]),
+                  main_class="profile-show" if profile else "users-show")
+
+    def show_inbox(self, name):
+        self.only_for(name, pages.inbox())
+
+    def show_subscriptions(self, name):
+        self.only_for(name, pages.subscriptions())
+
+    def only_for(self, name, body):
+        if self.session["reader"] == name:
+            return self.page(body)
+        self.session["flash"] = ("error", "This page is only for the reader whose it is.")
+        self.redirect(f"/users/{self.session['reader']}" if self.session["reader"] else "/users/login")
 
     def visible(self, work):
         return self.session["reader"] or not work["restricted"]

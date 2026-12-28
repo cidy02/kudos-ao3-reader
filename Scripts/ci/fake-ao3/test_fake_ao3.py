@@ -124,6 +124,23 @@ class FakeAO3(unittest.TestCase):
         self.assertIn("logged-out", self.browser.ask("GET", "/")[1])
         self.assertNotIn("user_credentials", self.browser.jar)
 
+    def test_a_reader_has_a_page_and_keeps_the_private_ones(self):
+        self.browser.sign_in()
+        for path, words in (("", 'class="user home"'), ("/profile", 'class="user home profile"'),
+                            ("/inbox", "My Inbox (0 comments, 0 unread)"),
+                            ("/subscriptions", '<dl class="subscription index group">')):
+            status, page = self.browser.ask("GET", "/users/quill_tester" + path)
+            self.assertEqual((status, words in page), (200, True), path)
+            self.assertNotIn("unknown", server.ARCHIVE.requests[-1])
+        self.assertEqual(self.browser.ask("GET", "/users/two_pens")[0], 200)
+        self.assertEqual(self.browser.ask("GET", "/users/two_pens/inbox")[0], 302)
+        self.assertTrue(self.browser.location.endswith("/users/quill_tester"))
+        self.assertEqual(self.browser.ask("GET", "/users/nobody")[0], 404)
+        self.assertTrue(server.ARCHIVE.requests[-1]["unknown"])
+        guest = Browser(self.servers[0].server_port, self.trust)
+        guest.ask("GET", "/users/quill_tester/subscriptions")
+        self.assertTrue(guest.location.endswith("/users/login"))
+
     def test_only_the_remember_me_cookie_brings_a_reader_back(self):
         self.browser.sign_in()
         del self.browser.jar["_otwarchive_session"], self.browser.jar["remember_user_token"]
