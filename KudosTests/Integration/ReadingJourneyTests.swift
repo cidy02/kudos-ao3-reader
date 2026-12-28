@@ -68,27 +68,30 @@ extension IntegrationSuites {
                 // The first turn is saved at once, and the next one not before two seconds later. A place that is
                 // there earlier can only come from closing. A Mac too slow to tell the two apart gets another try.
                 var savedByClosing = false
+                var tries: [String] = []
                 for _ in 1 ... 5 where !savedByClosing {
                     let screen = try await ReaderScreen(work, on: phone)
                     try await screen.go(toChapter: 2, progression: 0.2)
                     let opening = try await screen.settledParagraphs()
-                    let start = ContinuousClock.now
-                    for _ in 1 ... 2 {
-                        let turned = await screen.navigator.goForward(options: NavigatorGoOptions())
-                        #expect(turned)
-                        try await Task.sleep(for: .milliseconds(600))
-                    }
+                    let start = work.readiumLocator
+                    try await screen.turnPage()
+                    try await eventually("the first turn was never saved") { work.readiumLocator != start }
+                    let firstSave = ContinuousClock.now
+                    let before = work.readiumLocator
+                    try await screen.turnPage()
                     left = try #require(await screen.paragraphs().last)
                     #expect(!opening.contains(left), "the pages never turned: \(opening), \(left)")
-                    let before = work.readiumLocator
+                    let closed = ContinuousClock.now - firstSave
                     screen.leave()
-                    while work.readiumLocator == before, ContinuousClock.now - start < .seconds(4) {
+                    while work.readiumLocator == before, ContinuousClock.now - firstSave < .seconds(4) {
                         try await Task.sleep(for: .milliseconds(20))
                     }
-                    savedByClosing = work.readiumLocator != before && ContinuousClock.now - start < .seconds(2)
+                    let saved = ContinuousClock.now - firstSave
+                    savedByClosing = work.readiumLocator != before && saved < .seconds(1.9)
+                    tries.append("closed after \(closed), saved after \(saved)")
                     try await screen.close()
                 }
-                #expect(savedByClosing, "closing never saved the page turned last")
+                #expect(savedByClosing, "closing never saved the page turned last: \(tries)")
 
                 try phone.relaunch()
                 let screen = try await ReaderScreen(try phone.work(FakeAO3.Work.threeChapters), on: phone)
@@ -206,6 +209,14 @@ private final class ReaderScreen {
             return ContinuousClock.now - since > .seconds(2)
         }
         return last
+    }
+
+    /// Turns one page, and waits until the navigator has told the app about the new place.
+    func turnPage() async throws {
+        let before = navigator.currentLocation
+        let turned = await navigator.goForward(options: NavigatorGoOptions(animated: false))
+        #expect(turned)
+        try await eventually("the page never turned") { navigator.currentLocation != before }
     }
 
     func leave() {

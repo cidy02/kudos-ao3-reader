@@ -42,7 +42,7 @@ class Browser:
                 del self.jar[name]
         line.close()
         self.location, self.headers = answer.headers.get("Location"), answer.headers
-        return answer.status, data if answer.headers.get("Content-Type") == "application/epub+zip" else data.decode()
+        return answer.status, data if answer.headers.get("Content-Type") == "application/epub+zip" else data.decode(errors="replace")
 
     def token(self, page):
         return re.search(r'name="csrf-token" content="([^"]+)"', page)[1]
@@ -132,6 +132,9 @@ class FakeAO3(unittest.TestCase):
             status, page = self.browser.ask("GET", "/users/quill_tester" + path)
             self.assertEqual((status, words in page), (200, True), path)
             self.assertNotIn("unknown", server.ARCHIVE.requests[-1])
+        self.assertIn('src="/images/skins/iconsets/default/icon_user.png"', self.browser.ask("GET", "/users/quill_tester")[1])
+        self.assertIn("PNG", self.browser.ask("GET", "/images/skins/iconsets/default/icon_user.png")[1])
+        self.assertNotIn("unknown", server.ARCHIVE.requests[-1])
         self.assertEqual(self.browser.ask("GET", "/users/two_pens")[0], 200)
         self.assertEqual(self.browser.ask("GET", "/users/two_pens/inbox")[0], 302)
         self.assertTrue(self.browser.location.endswith("/users/quill_tester"))
