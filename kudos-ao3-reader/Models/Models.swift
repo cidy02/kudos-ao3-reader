@@ -758,6 +758,7 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// Phone test build: this work is read in the HTML reader (an HTML copy with a
     /// place, and no EPUB file), so its place is the HTML one, not an EPUB place left
     /// from before the EPUB was freed. The file is checked only for such works.
+    /// Until the copy itself is read, a later read of the EPUB counts instead.
     var usesHTMLPlace: Bool {
         AO3HTMLLibraryStore.hasCopy(forWorkID: id)
             && AO3HTMLLibraryStore.placeStands(forWorkID: id, epubPlaceKey: epubPlaceKey) && opensHTMLCopy

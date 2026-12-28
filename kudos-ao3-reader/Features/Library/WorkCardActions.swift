@@ -118,6 +118,7 @@ private struct LocalWorkReaderDestination: View {
             }
         }
         .task(id: "\(canPrepare)|\(retries)") { if canPrepare { await prepareForReading() } }
+        .holdsWorkRecords([work])
     }
 
     private var privacy = WorkPresentationPrivacy()
