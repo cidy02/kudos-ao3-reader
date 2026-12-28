@@ -1,8 +1,8 @@
 [
- {"kind": "ios", "name": "ui-shell", "ref": "bace74d3d39b5e9341f8f059b3177c2302e76cbb"},
- {"kind": "ios", "name": "ui-reader", "ref": "90cb4869ea7df15d7eb5253ec9bc2c74739cc9c9"},
- {"kind": "ios", "name": "ui-lists", "ref": "bd6817fcd12d2861f37eb31d4261f32fb958ce7c"},
- {"kind": "mactest", "name": "ui-reader", "ref": "90cb4869ea7df15d7eb5253ec9bc2c74739cc9c9", "suites": ["ReaderControllerSkeletonTests", "ReaderControllerM8Tests", "ReaderOpeningFadeTests"]},
- {"kind": "ios", "name": "ios-target-latest", "ref": "e42ae7435286af528f4d1eeb6b950fed51a6e411", "minimum": "27.2", "runtime": "27.3", "suites": ["ConcealedWorkSweepTests", "ReaderChromeAutoHideTests", "PDFWorkConverterTests", "PDFParagraphRepairTests"]},
- {"kind": "mac", "name": "ios-target-latest", "ref": "e42ae7435286af528f4d1eeb6b950fed51a6e411"}
+ {"kind": "ios", "name": "ui-reader", "ref": "b446738c2a819a5b39eb6426f261ca8941462263"},
+ {"kind": "ios", "name": "ui-shell", "ref": "a9bc1c2404a70035fbf2cc46ae41f770ce26859a"},
+ {"kind": "ios", "name": "ui-lists", "ref": "abf2ea04673959b143d659671ce666be7068127b"},
+ {"kind": "ios", "name": "ios-target-latest", "ref": "296c2920aa6127431edfe882f559ce0e2f83c166", "minimum": "27.2", "runtime": "27.3"},
+ {"kind": "mactest", "name": "ui-reader", "ref": "b446738c2a819a5b39eb6426f261ca8941462263", "suites": ["ReaderControllerSkeletonTests", "ReaderControllerM8Tests", "ReaderOpeningFadeTests"]},
+ {"kind": "mac", "name": "ui-shell", "ref": "a9bc1c2404a70035fbf2cc46ae41f770ce26859a"}
 ]
