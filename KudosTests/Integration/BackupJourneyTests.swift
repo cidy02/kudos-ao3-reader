@@ -20,7 +20,7 @@ extension IntegrationSuites {
 
                 let summary = try restore(backup, on: new)
 
-                #expect(try new.facts() == facts)
+                try expectSame(new.facts(), facts)
                 #expect(facts.books.count == 2)
                 #expect(facts.queues == ["Rainy days": [Work.short, Work.threeChapters]])
                 #expect(facts.notes.count == 1)
@@ -31,9 +31,9 @@ extension IntegrationSuites {
 
                 // Bringing the same backup in again adds nothing.
                 _ = try restore(backup, on: new)
-                #expect(try new.facts() == facts)
+                try expectSame(new.facts(), facts)
                 try new.relaunch()
-                #expect(try new.facts() == facts)
+                try expectSame(new.facts(), facts)
             }
         }
 
@@ -49,7 +49,7 @@ extension IntegrationSuites {
 
                 _ = try restore(backup, on: phone)
 
-                #expect(try phone.facts() == facts)
+                try expectSame(phone.facts(), facts)
             }
         }
 
@@ -66,7 +66,7 @@ extension IntegrationSuites {
                 for bytes in files {
                     try bytes.write(to: damaged)
                     #expect(throws: (any Error).self, "\(bytes.count) bytes") { try restore(damaged, on: phone) }
-                    #expect(try phone.facts() == facts)
+                    try expectSame(phone.facts(), facts)
                 }
             }
         }
@@ -86,7 +86,7 @@ extension IntegrationSuites {
                 try bytes.write(to: backup)
 
                 _ = try restore(backup, on: old)
-                #expect(try old.facts() == facts)
+                try expectSame(old.facts(), facts)
 
                 for work in try old.works() { try FileManager.default.removeItem(at: work.fileURL) }
                 let summary = try restore(backup, on: new)

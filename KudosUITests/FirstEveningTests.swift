@@ -30,6 +30,7 @@ final class FirstEveningTests: XCTestCase {
         _ = app.wait(for: .runningBackgroundSuspended, timeout: 10)
         app.terminate()
         app.launch()
+        goHome(in: app)
 
         XCTAssertTrue(app.buttons["Account"].waitForExistence(timeout: 60), "Signed out after the first evening.")
         let resume = app.buttons["Resume"]
@@ -71,7 +72,13 @@ final class FirstEveningTests: XCTestCase {
         return app
     }
 
+    /// The app opens on the tab it was left on, which another test may have changed.
+    private func goHome(in app: XCUIApplication) {
+        tap(app.tabBars.buttons["Home"], "the Home tab", timeout: 120)
+    }
+
     private func signIn(in app: XCUIApplication) {
+        goHome(in: app)
         tap(app.buttons["Log in to AO3"], "Log in to AO3, on Home", timeout: 120)
         tap(app.buttons["Log In to AO3"], "Log In to AO3, on the account sheet")
 

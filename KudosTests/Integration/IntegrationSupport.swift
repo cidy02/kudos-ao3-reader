@@ -47,6 +47,11 @@ func eventually(
     try #require(try await holds(), what, sourceLocation: sourceLocation)
 }
 
+/// Like `#expect(now == before)`, which doesn't show the values when one of them has to be fetched with `try`.
+func expectSame<Value: Equatable>(_ now: Value, _ before: Value, sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(now == before, sourceLocation: sourceLocation)
+}
+
 // MARK: - The made-up AO3
 
 /// Talks to the made-up AO3's own `/__fake__/` addresses: what it was asked,
@@ -137,6 +142,9 @@ enum FakeAO3 {
         try #require(try await get(Greeting.self, "hello").marker == expected)
         _ = try await ask("reset")
         await AO3Client.shared.invalidateCachedResponses()
+        // What an earlier journey agreed to, such as adult content, isn't agreed to in this one.
+        let jar = await AO3Client.shared.session.configuration.httpCookieStorage
+        for cookie in jar?.cookies ?? [] { jar?.deleteCookie(cookie) }
         await AO3CookieBridge.clearAO3Cookies()
     }
 

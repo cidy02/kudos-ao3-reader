@@ -19,14 +19,14 @@ extension IntegrationSuites {
 
                 try await sync(tablet)
 
-                #expect(try tablet.facts() == facts)
+                try expectSame(tablet.facts(), facts)
                 #expect(tablet.defaults.double(forKey: "readerFontPt") == 23)
                 #expect(try tablet.liveWorks().allSatisfy { $0.epubDigest == Storage.fileDigest(at: $0.fileURL) })
                 // Another round with nothing new changes nothing on either side.
                 try await sync(phone)
                 try await sync(tablet)
-                #expect(try phone.facts() == facts)
-                #expect(try tablet.facts() == facts)
+                try expectSame(phone.facts(), facts)
+                try expectSame(tablet.facts(), facts)
             }
         }
 
@@ -115,8 +115,8 @@ extension IntegrationSuites {
                 #expect(isBack)
                 try await sync(tablet)
                 try await sync(phone)
-                #expect(try tablet.facts() == facts)
-                #expect(try phone.facts() == facts)
+                try expectSame(tablet.facts(), facts)
+                try expectSame(phone.facts(), facts)
             }
         }
 
@@ -138,8 +138,8 @@ extension IntegrationSuites {
                 try await sync(stranger)
                 try await sync(phone)
                 try await sync(tablet)
-                #expect(try phone.facts() == facts)
-                #expect(try tablet.facts() == facts)
+                try expectSame(phone.facts(), facts)
+                try expectSame(tablet.facts(), facts)
                 await stranger.wipe()
             }
         }
@@ -162,6 +162,8 @@ extension IntegrationSuites {
                 let kept = try tablet.work(Work.short)
                 #expect(kept.hasEPUB)
                 #expect(try Data(contentsOf: kept.fileURL) == book)
+                // A book that was already there gets its fingerprint at the next launch. A wrong one would stay wrong.
+                await PersistenceMigrationService.backfillEPUBDigests(in: tablet.context)
                 #expect(kept.epubDigest == Storage.fileDigest(at: kept.fileURL))
             }
         }
@@ -179,14 +181,14 @@ extension IntegrationSuites {
                 // `facts` also checks that no work is there twice.
                 let books = try phone.facts().books
                 #expect(Set(books.keys) == [Work.short, Work.threeChapters, Work.moderated])
-                #expect(try tablet.facts().books == books)
+                try expectSame(tablet.facts().books, books)
 
                 // A third device has only the folder to get them from.
                 for device in [phone, tablet] { try takeAwayFiles(of: device) }
                 let third = try Phone()
                 try FolderSyncService.connect(to: sharedFolder(of: phone), defaults: third.defaults)
                 try await sync(third)
-                #expect(try third.facts().books == books)
+                try expectSame(third.facts().books, books)
                 await third.wipe()
             }
         }

@@ -277,6 +277,8 @@ class FakeAO3(unittest.TestCase):
             import xml.dom.minidom
             for name in book.namelist()[1:]:
                 xml.dom.minidom.parseString(book.read(name))
+            self.assertIn(b"<dc:subject>General Audiences</dc:subject>", book.read("content.opf"))
+        self.assertEqual(self.browser.ask("GET", "/downloads/910001/work.epub")[1], data, "the same file every time")
 
     def test_faults_come_in_order_and_run_out(self):
         for kind in ("maintenance", "rate-limit", "error"):

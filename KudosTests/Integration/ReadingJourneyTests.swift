@@ -108,9 +108,15 @@ private final class ReaderScreen {
         self.window = window
 
         var found: EPUBNavigatorViewController?
-        try await eventually("the reader never showed the book", within: .seconds(90)) {
-            found = Self.findNavigator(in: window.rootViewController)
-            return found?.viewport != nil
+        do {
+            try await eventually("the reader never showed the book", within: .seconds(90)) {
+                found = Self.findNavigator(in: window.rootViewController)
+                return found?.viewport != nil
+            }
+        } catch {
+            let shown = Self.outline(of: window.rootViewController)
+            Issue.record("\(work.title), rated \(work.rating), book here: \(work.hasEPUB). On screen: \(shown)")
+            throw error
         }
         navigator = try #require(found)
     }
@@ -136,6 +142,12 @@ private final class ReaderScreen {
             ))
             .modelContainer(phone.library)
             .defaultAppStorage(phone.defaults)
+    }
+
+    private static func outline(of controller: UIViewController?) -> String {
+        guard let controller else { return "nothing" }
+        let children = controller.children.map(outline).joined(separator: ", ")
+        return "\(type(of: controller))" + (children.isEmpty ? "" : " [\(children)]")
     }
 
     private static func findNavigator(in controller: UIViewController?) -> EPUBNavigatorViewController? {
