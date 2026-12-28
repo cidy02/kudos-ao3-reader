@@ -735,7 +735,14 @@ enum WorkReaderPreparation {
             if !hadCopy || work.modelContext == nil { AO3HTMLLibraryStore.removeCopy(forWorkID: workUUID) }
             throw CancellationError()
         }
-        if !hadCopy { AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID) }
+        if !hadCopy {
+            AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID)
+            // A new download, as above: once a device frees its EPUB, only this date tells
+            // it that the work may be read as HTML here.
+            if (work.downloadedAt ?? .distantPast) < LocalDataClearDialogs.firstHTMLDownloads {
+                work.downloadedAt = Date()
+            }
+        }
         AO3HTMLLibraryActivity.shared.noteChange()
         let observationWorkID = InsightsEventIdentity.ao3ID(for: work) == id ? work.id : nil
         let posted = max(work.postedChapterCount, chapterCount)

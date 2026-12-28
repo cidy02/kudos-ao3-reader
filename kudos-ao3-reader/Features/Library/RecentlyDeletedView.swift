@@ -830,7 +830,12 @@ extension RecentlyDeletedEntry {
         )
     }
 
-    private static func heldCopyDeletionMessage(_ work: SavedWork) -> String {
+    static func heldCopyDeletionMessage(_ work: SavedWork) -> String {
+        // Phone test build: only the EPUB goes, and AO3 may send the work as HTML now.
+        if AO3HTMLLibraryStore.hasCopy(forWorkID: work.id) {
+            return "Kudos removes this work's EPUB copy from your device now. Its HTML copy stays, and so "
+                + "does the work in your reading history."
+        }
         let reason = WorkRedownloadability.of(work)
         if !reason.canRedownload {
             return PreservedWorkService.deleteConfirmationMessage(
@@ -841,6 +846,7 @@ extension RecentlyDeletedEntry {
         }
         return "Kudos removes this work's copy from your device now. The work stays in your "
             + "reading history, and you can download it again from AO3."
+            + (AO3HTMLLibraryStore.mentionsHTMLCopies ? " AO3 may send it as HTML." : "")
     }
 }
 
