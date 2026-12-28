@@ -247,11 +247,14 @@ struct AO3HTMLPictureSaverTests {
 
         func copy(_ id: UUID) -> URL { folder.appendingPathComponent("\(id.uuidString).html") }
 
+        let isInLibrary = Switch()
+
         func saver(rest: TimeInterval = 0) -> AO3HTMLPictureSaver {
-            let (folder, sites, isOn) = (folder, sites, isOn)
+            let (folder, sites, isOn, isInLibrary) = (folder, sites, isOn, isInLibrary)
             return AO3HTMLPictureSaver(
                 pause: .zero, rest: rest, defaults: defaults, isOn: { isOn.value },
-                copy: { folder.appendingPathComponent("\($0.uuidString).html") }, fetch: { sites.ask($0) }
+                copy: { folder.appendingPathComponent("\($0.uuidString).html") },
+                isInLibrary: { _ in isInLibrary.value }, fetch: { sites.ask($0) }
             )
         }
 
@@ -391,6 +394,7 @@ struct AO3HTMLPictureSaverTests {
         let saver = AO3HTMLPictureSaver(
             pause: .zero, defaults: test.defaults, isOn: { true },
             copy: { folder.appendingPathComponent("\($0.uuidString).html") },
+            isInLibrary: { _ in true },
             fetch: { url in
                 let answer = sites.ask(url)
                 guard sites.asked.count == 1 else { return answer }
@@ -476,12 +480,38 @@ struct AO3HTMLPictureSaverTests {
         #expect(try AO3HTMLPictures.wanted(besideCopy: copy) == [picture(1)])
     }
 
+    /// A deleted work's pictures are on other people's sites: none is asked for until the
+    /// work comes back, and then the rest are.
+    @Test func aDeletedWorksPicturesWaitForRestore() async throws {
+        let test = try setup(), id = UUID(), other = UUID(), saver = test.saver()
+        try test.want(["a.example.com/1", "a.example.com/2"], for: id)
+        test.sites.onAsking("a.example.com/1") { test.isInLibrary.value = false }
+        await saver.save(forWorkID: id)
+        await saver.wait(forWorkID: id, atMost: .seconds(20))
+        #expect(test.sites.asked == ["a.example.com/1"])
+        #expect(test.unfinished == [id.uuidString])
+
+        // The app comes back to the front, and still nobody is asked.
+        await saver.resume()
+        await saver.wait(forWorkID: id, atMost: .seconds(20))
+        #expect(test.sites.asked.count == 1)
+
+        test.isInLibrary.value = true
+        try test.want(["b.example.com/1"], for: other)
+        await saver.save(forWorkID: other)
+        await saver.resume()
+        await saver.wait(forWorkID: id, atMost: .seconds(20))
+        while !test.unfinished.isEmpty, test.sites.asked.count < 5 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(Set(test.sites.asked) == ["a.example.com/1", "a.example.com/2", "b.example.com/1"])
+    }
+
     @Test(.timeLimit(.minutes(1))) func waitingEndsAtItsLimit() async throws {
         let test = try setup(), id = UUID(), folder = test.folder
         try test.want(["a.example.com/1"], for: id)
         let saver = AO3HTMLPictureSaver(
             pause: .zero, defaults: test.defaults, isOn: { true },
             copy: { folder.appendingPathComponent("\($0.uuidString).html") },
+            isInLibrary: { _ in true },
             fetch: { _ in
                 try await Task.sleep(for: .seconds(600))
                 return .refused

@@ -8,7 +8,7 @@ nonisolated extension AO3HTMLLibraryStore.Progress {
     /// open book has no such page.
     init?(
         href: String, progression: Double, locator: String,
-        sections: [ReaderSection], replacing previous: Self?, at date: Date
+        sections: [ReaderSection], replacing previous: Self?, copyHolds held: Int? = nil, at date: Date
     ) {
         let key = ReaderSectionBuilder.hrefKey(href)
         guard let index = sections.firstIndex(where: { ReaderSectionBuilder.hrefKey($0.href) == key }) else {
@@ -21,8 +21,8 @@ nonisolated extension AO3HTMLLibraryStore.Progress {
             readAt: date,
             chapterNumber: number,
             // Update can replace the file under an open reader. The book on screen then
-            // counts too few chapters, and `install` already counted the new ones.
-            chapterCount: max(previous?.chapterCount ?? 0, sections.count { $0.kind == .chapter }),
+            // counts too few chapters, or too many, and `install` already counted the new ones.
+            chapterCount: held ?? max(previous?.chapterCount ?? 0, sections.count { $0.kind == .chapter }),
             chaptersBefore: number == nil ? sections[..<index].count { $0.kind == .chapter } : nil,
             locator: locator
         )

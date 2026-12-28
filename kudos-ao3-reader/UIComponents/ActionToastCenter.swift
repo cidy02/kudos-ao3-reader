@@ -24,6 +24,8 @@ final class ActionToastCenter {
         active.flatMap { $0.allowsUndo() ? $0 : nil }
     }
     private var dismissTask: Task<Void, Never>?
+    /// A notice that came while Undo was on offer: shown when that toast is gone.
+    private var waitingNotice: String?
 
     let defaultDuration: Duration
     let voiceOverDuration: Duration
@@ -52,13 +54,19 @@ final class ActionToastCenter {
             try? await Task.sleep(for: timeout)
             guard !Task.isCancelled, self?.active?.id == toast.id else { return }
             self?.active = nil
+            self?.showWaitingNotice()
         }
         announce("\(message) Undo available.")
     }
 
     /// A message with no Undo, shown where a control that started work is gone by
-    /// the time it fails (a menu or swipe action).
+    /// the time it fails (a menu or swipe action). It never takes an Undo away: the reader
+    /// has only that toast to take a removal back.
     func showNotice(_ message: String) {
+        if current?.offersUndo == true {
+            waitingNotice = message
+            return
+        }
         let toast = ActiveToast(message: message, allowsUndo: { true }, undoAction: {}, offersUndo: false)
         active = toast
         dismissTask?.cancel()
@@ -69,6 +77,12 @@ final class ActionToastCenter {
             self?.active = nil
         }
         announce(message)
+    }
+
+    private func showWaitingNotice() {
+        guard let message = waitingNotice else { return }
+        waitingNotice = nil
+        showNotice(message)
     }
 
     func show(
@@ -92,12 +106,14 @@ final class ActionToastCenter {
         active = nil
         toast.undoAction()
         announce("Undone.")
+        showWaitingNotice()
     }
 
     func dismiss() {
         dismissTask?.cancel()
         dismissTask = nil
         active = nil
+        showWaitingNotice()
     }
 
     func dismissIfUnavailable() {

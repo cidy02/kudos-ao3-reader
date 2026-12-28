@@ -494,4 +494,32 @@ struct AO3HTMLReadingPlaceTests {
         defer { withExtendedLifetime(context) {} }
         #expect(AO3HTMLLibraryStore.seededPlace(from: work, chapterTitles: ["Chapter 1", "Chapter 2"]) == nil)
     }
+
+    /// An old build on a Mac kept only the page of the EPUB. Its reader goes on from that
+    /// chapter, not from the first.
+    @MainActor
+    @Test func aPlaceThatIsOnlyAPageIsBroughtToo() throws {
+        let (work, context) = try work()
+        defer { withExtendedLifetime(context) {} }
+        work.lastSpineIndex = 3
+        let titles = (1...5).map { "Chapter \($0)" }
+        let place = AO3HTMLLibraryStore.seededPlace(from: work, chapterTitles: titles)
+        #expect(place?.chapterNumber == 3)
+        #expect(place?.fraction == 0)
+        // Never past the end of a shorter copy.
+        work.lastSpineIndex = 40
+        #expect(AO3HTMLLibraryStore.seededPlace(from: work, chapterTitles: titles)?.chapterNumber == 5)
+    }
+
+    /// Update took chapters away while the longer copy was still open. The place counts the
+    /// copy that is saved, or its end would never be reached on the shelves.
+    @Test func aPlaceCountsTheChaptersOfTheSavedCopy() throws {
+        let book = try book(chapters: 5)
+        let place = try #require(Place(
+            href: AO3HTMLBook.href(ofChapter: 2), progression: 0.5, locator: "",
+            sections: book.sections, replacing: nil, copyHolds: 3, at: Date()
+        ))
+        #expect(place.chapterCount == 3)
+        #expect(place.chapterNumber == 2)
+    }
 }

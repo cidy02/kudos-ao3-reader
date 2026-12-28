@@ -10,22 +10,23 @@ enum WorkTags {
     /// fetched, if there's no AO3 work id, or if AO3 returns nothing — staying
     /// un-flagged in those last cases so a later attempt can still succeed.
     @MainActor
+    @discardableResult
     static func refreshFromAO3(
         for work: SavedWork,
         in context: ModelContext,
         fetchMetadata: WorkAvailability.MetadataFetch? = nil
-    ) async {
+    ) async -> WorkAvailability.Verdict {
         // Callers fire this as a detached best-effort Task, so the work can already be
         // deleted (or, in tests, its whole container torn down) by the time this runs —
         // and touching any attribute of an invalidated model is a SwiftData assertion
         // crash. Same liveness guard PersistenceMigrationService uses.
         guard work.modelContext != nil, !work.isPendingDeletion,
-              let id = work.ao3WorkID ?? ao3WorkID(from: work.sourceURL) else { return }
+              let id = work.ao3WorkID ?? ao3WorkID(from: work.sourceURL) else { return .unchecked }
         work.ao3WorkID = id
         // Fetch when never fetched, when fetched before categorized tags existed, or
         // when the newer filter metadata (warnings/categories/language/word count) is
         // still absent — so works saved by an older build gain all of it.
-        guard work.needsAO3Refresh else { return }
+        guard work.needsAO3Refresh else { return .unchecked }
         // Stamp every attempt so a locked/failing work waits out the cooldown before
         // the next try. The success/404 paths save it; on a pure failure it lives
         // only for this session, which is enough to stop same-session re-fetches.
@@ -38,8 +39,8 @@ enum WorkTags {
             let metadata = try await (fetchMetadata ?? { try await AO3Client.shared.workMetadata(workID: $0) })(id)
             let groups = metadata.tagGroups
             // Re-check after the network await — the work can be deleted mid-fetch.
-            guard work.modelContext != nil, !work.isPendingDeletion else { return }
-            guard !groups.isEmpty else { return } // locked/empty page — keep EPUB tags, retry later
+            guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
+            guard !groups.isEmpty else { return .inconclusive } // locked/empty page — keep EPUB tags, retry later
             let hadEmptyFandoms = work.workFandoms.isEmpty
             let hadZeroWords = work.wordCount == 0
             // A record made from an id alone (a copy kept while orphaning works) has no names.
@@ -91,18 +92,24 @@ enum WorkTags {
                     postedDate: WorkStat.date(from: metadata.dateUpdated), in: context.container
                 )
             }
+            return .present
         } catch AO3Error.notFound {
             // 404 — the work has been deleted from AO3. Stop re-fetching it and keep
             // whatever tags it already has (EPUB-derived or a prior AO3 fetch).
-            guard work.modelContext != nil, !work.isPendingDeletion else { return }
+            guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
             work.markModified()
             WorkAvailability.record(.deleted, on: work, in: context)
+            return .deleted
         } catch is CancellationError where work.modelContext != nil {
             // Cancelled, so not an attempt: the cooldown would hide the work from
             // the next sweep for nothing (T-255). A deleted work falls through.
             work.lastTagRefreshAttemptAt = previousAttempt
+            return .unchecked
+        } catch AO3Error.authenticationRequired {
+            return .signInOnly
         } catch {
             // Other network or parse failure: keep the EPUB-derived tags and retry next time.
+            return .inconclusive
         }
     }
 

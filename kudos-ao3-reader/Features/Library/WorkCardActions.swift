@@ -470,7 +470,7 @@ enum WorkReaderPreparation {
                 if forReading { work.isFinished = false }
                 // The copy holds the chapters it has: no "new chapters" for those. A work
                 // that came without a count (an update mail) starts with this one.
-                work.knownChapterCount = max(work.knownChapterCount, chapterCount)
+                work.noteHTMLChapters(chapterCount)
                 // As an EPUB import does: the first copy's date. A first HTML copy of a work
                 // whose EPUB was freed counts as a new download: that date syncs, and it is
                 // how another device knows the work may be read here (Clear Reading History).
@@ -650,6 +650,7 @@ enum WorkReaderPreparation {
     ) async throws {
         guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
         let workUUID = work.id
+        let previous = work.seenChapterCount
         let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
         let chapterCount = try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
         guard work.modelContext != nil, !work.isPendingDeletion else {
@@ -659,9 +660,8 @@ enum WorkReaderPreparation {
         if !hadCopy { AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID) }
         AO3HTMLLibraryActivity.shared.noteChange()
         let observationWorkID = InsightsEventIdentity.ao3ID(for: work) == id ? work.id : nil
-        let previous = work.knownChapterCount
         let posted = max(work.postedChapterCount, chapterCount)
-        work.knownChapterCount = posted
+        work.noteHTMLChapters(posted)
         work.markModified()
         context.saveBestEffort(reason: "Saving after switching to an HTML copy failed")
         WorkAvailability.record(.present, on: work, in: context)
@@ -682,7 +682,7 @@ enum WorkReaderPreparation {
     ) async throws -> Bool {
         guard AO3HTMLLibraryGate.isEnabled, work.modelContext != nil, work.hasUpdate,
               !hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) else { return true }
-        let previous = work.knownChapterCount
+        let previous = work.seenChapterCount
         let copyURL = AO3HTMLLibraryStore.htmlURL(for: work)
         func copyDate() -> Date? {
             (try? FileManager.default.attributesOfItem(atPath: copyURL.path))?[.modificationDate] as? Date
@@ -696,10 +696,9 @@ enum WorkReaderPreparation {
         // came instead sits beside it, in the copy menu, and the copy that opens is
         // still behind.
         guard copyDate() != before else { return false }
-        // The chapters the copy holds, which AO3's last count may trail or lead.
-        // The install already counted the copy's chapters (`knownChapterCount`).
-        let posted = max(previous, work.knownChapterCount)
-        work.knownChapterCount = posted
+        // The chapters the copy holds, which AO3's last count may trail or lead. The
+        // download above already counted them (`noteHTMLChapters`).
+        let posted = max(previous, work.seenChapterCount)
         work.markModified()
         context.saveBestEffort(reason: "Saving an updated HTML copy failed")
         if let id = work.ao3WorkID, InsightsEventIdentity.ao3ID(for: work) == id {

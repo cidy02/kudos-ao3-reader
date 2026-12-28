@@ -87,9 +87,9 @@ struct HTMLCopySafetyTests {
         #expect(Set(cleared.map(\.id)) == [older.id, opened.id])
     }
 
-    /// The sync merge itself, not only the rule it asks: a restored backup that still says
-    /// "deleted from AO3" doesn't undo a later check, and a later one that says so counts.
-    @Test func aRestoredBackupKeepsTheNewerAnswerAboutAO3() throws {
+    /// The sync merge itself, not only the rule it asks: another device's record that still
+    /// says "deleted from AO3" doesn't undo a later check, and a later one that says so counts.
+    @Test func theSyncMergeKeepsTheNewerAnswerAboutAO3() throws {
         let checked = Date().addingTimeInterval(-3_600)
         for (backupIsNewer, expected) in [(false, false), (true, true)] {
             let source = try makeContext()
@@ -112,7 +112,7 @@ struct HTMLCopySafetyTests {
             mine.lastAvailabilityCheck = checked
             context.insert(mine)
             try context.save()
-            _ = try KudosBackupService.restore(contents, into: context, defaults: defaults, mode: .merge)
+            _ = try KudosBackupService.restore(contents, into: context, defaults: defaults, mode: .reconcile)
             let merged = try #require(try context.fetch(FetchDescriptor<SavedWork>()).first)
             #expect(merged.ao3Unavailable == expected)
         }
@@ -284,6 +284,23 @@ struct HTMLCopySafetyTests {
         work.chapters = "3/4"
         #expect(work.hasUpdate)
         #expect(ReaderChapterEndFacts.isCopyBehind(work: work, copy: .html, storyChapters: 2))
+        #expect(ReaderChapterEndFacts.hasMoreInHTMLCopy(work: work, copy: .html, storyChapters: 2))
+    }
+
+    /// The end of an open EPUB isn't the end of the work while the HTML copy beside it has
+    /// more. An EPUB from elsewhere that lists one chapter for twelve still finishes it.
+    @Test func anEPUBWhoseChaptersAreAllSeenFinishesTheWork() async throws {
+        let context = try makeContext()
+        let work = try await htmlWork(920_000_041, in: context)
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        work.chapters = "2/2"
+        work.knownChapterCount = 1
+        #expect(ReaderChapterEndFacts.hasMoreInHTMLCopy(work: work, copy: .epub, storyChapters: 1))
+        work.knownChapterCount = 2
+        #expect(!ReaderChapterEndFacts.hasMoreInHTMLCopy(work: work, copy: .epub, storyChapters: 1))
+        AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+        work.knownChapterCount = 1
+        #expect(!ReaderChapterEndFacts.hasMoreInHTMLCopy(work: work, copy: .epub, storyChapters: 1))
     }
 
     @Test func aLongerChapterListKeepsThePlannedTotal() {

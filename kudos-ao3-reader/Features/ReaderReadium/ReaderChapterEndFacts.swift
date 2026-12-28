@@ -97,6 +97,16 @@ enum ReaderChapterEndFacts {
         return isCopyBehind(postedChapters: work.postedChapterCount, epubStoryChapters: storyChapters)
     }
 
+    /// Update can bring an HTML copy with more chapters than the open book. The book's end is
+    /// not the end of the work then. An EPUB from elsewhere can list fewer chapters than it
+    /// holds, so an EPUB whose chapters are all counted as seen ends the work as it always did.
+    @MainActor
+    static func hasMoreInHTMLCopy(work: SavedWork, copy: ReaderCopy, storyChapters: Int) -> Bool {
+        guard AO3HTMLLibraryStore.hasCopy(forWorkID: work.id) else { return false }
+        if copy == .epub, work.knownChapterCount > 0, work.knownChapterCount >= work.postedChapterCount { return false }
+        return isCopyBehind(work: work, copy: copy, storyChapters: storyChapters)
+    }
+
     /// Largest chapter source the optional note preview will parse.
     nonisolated static let maxNoteSourceBytes = 2_000_000
 
