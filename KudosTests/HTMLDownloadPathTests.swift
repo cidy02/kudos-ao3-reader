@@ -487,6 +487,29 @@ struct HTMLDownloadPathTests {
         #expect(work.newChapterCount == 1)
     }
 
+    /// Caught up in an EPUB that was freed since, with its place in the Afterword. AO3 has
+    /// posted one more chapter: the copy opens at its top, not at its end.
+    @Test func aFreedEPUBsPlaceDoesntSkipTheNewChapter() async throws {
+        let id = 910_000_035
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        work.chapters = "2/?"
+        work.knownChapterCount = 1
+        work.readiumLocator = #"{"href":"afterword.xhtml","type":"application/xhtml+xml","title":"Afterword","#
+            + #""locations":{"progression":0.5,"totalProgression":0.99}}"#
+        let ao3 = try FakeAO3(id: id)
+        ao3.copy = Data(try FakeAO3.fixture("ao3_download_multi_chapter").utf8)
+        try await WorkReaderPreparation.restoreReadableEPUB(
+            for: work, in: context, signedIn: false, forReading: true, requests: ao3.requests
+        )
+        let place = try #require(AO3HTMLLibraryStore.progress(forWorkID: work.id))
+        #expect(place.chapterCount == 2)
+        #expect(place.chaptersBefore == 1)
+        #expect(place.fraction < 1)
+        #expect((work.readingProgress ?? 0) < 0.9)
+    }
+
     /// The iPhone freed its EPUB and downloads the work again, as HTML. The iPad still has
     /// the EPUB, and the count that syncs is the EPUB's.
     @Test func anHTMLDownloadLeavesAnotherDevicesEPUBBehind() async throws {

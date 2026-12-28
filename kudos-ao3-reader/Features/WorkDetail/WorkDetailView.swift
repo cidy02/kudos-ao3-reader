@@ -1857,7 +1857,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             let chapters = try await AO3RequestCoordinator.shared.withSlot {
                 try await AO3Client.shared.chapterIndex(workID: workID, request: request)
             }
-            guard auth.sessionGeneration == generation else { throw CancellationError() }
+            guard auth.sessionGeneration == generation, work.modelContext != nil else { throw CancellationError() }
             let fileURL = work.fileURL
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("linked-chapter-\(UUID().uuidString)", isDirectory: true)
@@ -1871,7 +1871,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     }, spineHrefs: document.spineURLs.map(\.absoluteString)
                 )
             }.value
-            guard auth.sessionGeneration == generation, !Task.isCancelled else { throw CancellationError() }
+            guard auth.sessionGeneration == generation, !Task.isCancelled, work.modelContext != nil else {
+                throw CancellationError()
+            }
             guard let spineIndex = LinkedChapterTarget.spineIndex(
                 chapterID: linkedChapterID, chapters: chapters, sections: sections
             ) else {
