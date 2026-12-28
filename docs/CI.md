@@ -58,7 +58,7 @@ cheerful. Failed tests aren't tried again.
 ## When something is red
 
 - **A test:** the job's log names it with its reason. The whole record is under the run, "failed-…", for 7 days.
-- **A Mac job "cancelled" with no log:** GitHub had no Mac to give ("not acquired by Runner"), or the job ran out of time.
+- **A Mac job "cancelled" with no log:** GitHub had no Mac to give within 15 minutes ("not acquired by Runner"), or the job ran out of time.
   Use "Re-run failed jobs", within three days: until then the build is kept.
 - **Nothing ran at all:** the message of the last commit says `[skip ci]`. GitHub then starts no run, for a pull request
   either, and "CI passed" never comes. Keep those words out of a squash merge's message.
