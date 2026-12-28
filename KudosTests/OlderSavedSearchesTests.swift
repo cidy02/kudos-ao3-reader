@@ -180,7 +180,7 @@ struct OlderSavedSearchesTests {
         let schema = Schema([AutumnLibrary.SavedSearch.self])
         let place = ModelConfiguration(schema: schema, url: store)
         let context = try ModelContext(ModelContainer(for: schema, configurations: [place]))
-        var filters = AutumnLibrary.Filters()
+        var filters = AutumnLibrary.AO3SearchFilters()
         filters.query = "quay"
         filters.title = "Harbour"
         filters.rating = .teen
@@ -219,9 +219,10 @@ struct OlderSavedSearchesTests {
 }
 }
 
-/// Saved searches as the app kept them between September and December 2026, under the same names.
+/// Saved searches as the app kept them between September and December 2026, under the same names, because the
+/// store holds them by name.
 enum AutumnLibrary {
-    nonisolated struct Filters: Codable {
+    nonisolated struct AO3SearchFilters: Codable {
         var query = ""
         var title = ""
         var creators = ""
@@ -233,16 +234,16 @@ enum AutumnLibrary {
         var excludedCharacters = ""
         var excludedRelationships = ""
         var excludedAdditionalTags = ""
-        var rating = AO3SearchFilters.Rating.any
-        var ratingMatch = AO3SearchFilters.RatingMatch.exact
+        var rating = Kudos.AO3SearchFilters.Rating.any
+        var ratingMatch = Kudos.AO3SearchFilters.RatingMatch.exact
         var includeNotRated = true
-        var warnings: Set<AO3SearchFilters.Warning> = []
-        var excludedWarnings: Set<AO3SearchFilters.Warning> = []
-        var categories: Set<AO3SearchFilters.Category> = []
-        var excludedCategories: Set<AO3SearchFilters.Category> = []
-        var crossover = AO3SearchFilters.Crossover.any
-        var completion = AO3SearchFilters.Completion.any
-        var chapterCount = AO3SearchFilters.ChapterCount.any
+        var warnings: Set<Kudos.AO3SearchFilters.Warning> = []
+        var excludedWarnings: Set<Kudos.AO3SearchFilters.Warning> = []
+        var categories: Set<Kudos.AO3SearchFilters.Category> = []
+        var excludedCategories: Set<Kudos.AO3SearchFilters.Category> = []
+        var crossover = Kudos.AO3SearchFilters.Crossover.any
+        var completion = Kudos.AO3SearchFilters.Completion.any
+        var chapterCount = Kudos.AO3SearchFilters.ChapterCount.any
         var wordsFrom = ""
         var wordsTo = ""
         var hitsFrom = ""
@@ -253,22 +254,22 @@ enum AutumnLibrary {
         var commentsTo = ""
         var bookmarksFrom = ""
         var bookmarksTo = ""
-        var updated = AO3SearchFilters.Updated.any
+        var updated = Kudos.AO3SearchFilters.Updated.any
         var dateFrom: Date?
         var dateTo: Date?
-        var language = AO3SearchFilters.Language.any
-        var sort = AO3SearchFilters.Sort.relevance
-        var sortDirection = AO3SearchFilters.SortDirection.descending
+        var language = Kudos.AO3SearchFilters.Language.any
+        var sort = Kudos.AO3SearchFilters.Sort.relevance
+        var sortDirection = Kudos.AO3SearchFilters.SortDirection.descending
     }
 
     @Model final class SavedSearch {
         var id: UUID = UUID()
         var name: String = ""
         var dateAdded: Date = Date()
-        var filters: Filters = Filters()
+        var filters: AO3SearchFilters = AO3SearchFilters()
         var lastOpenedAt: Date?
 
-        init(name: String, filters: Filters) {
+        init(name: String, filters: AO3SearchFilters) {
             self.name = name
             self.filters = filters
         }
