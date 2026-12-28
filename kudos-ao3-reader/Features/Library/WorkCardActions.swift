@@ -496,15 +496,7 @@ enum WorkReaderPreparation {
                 // The copy holds the chapters it has: no "new chapters" for those. A work
                 // that came without a count (an update mail) starts with this one.
                 work.noteHTMLChapters(chapterCount)
-                // As an EPUB import does: the first copy's date. A first HTML copy of a work
-                // whose EPUB was freed counts as a new download: that date syncs, and it is
-                // how another device knows the work may be read here (Clear Reading History).
-                let firstHTML = LocalDataClearDialogs.firstHTMLDownloads
-                if !hadCopy, !hadEPUBFile, (work.downloadedAt ?? .distantPast) < firstHTML {
-                    work.downloadedAt = Date()
-                } else if work.downloadedAt == nil {
-                    work.downloadedAt = Date()
-                }
+                noteHTMLDownload(of: work)
                 // The queue's preservation status stays as it is: it describes the
                 // EPUB, and this build adds no HTML state to the store. The copy is in
                 // place, so a failed save (a full disk) doesn't make the download fail.
@@ -682,14 +674,8 @@ enum WorkReaderPreparation {
             if !hadCopy || work.modelContext == nil { AO3HTMLLibraryStore.removeCopy(forWorkID: workUUID) }
             throw CancellationError()
         }
-        if !hadCopy {
-            AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID)
-            // A new download, as above: once a device frees its EPUB, only this date tells
-            // it that the work may be read as HTML here.
-            if (work.downloadedAt ?? .distantPast) < LocalDataClearDialogs.firstHTMLDownloads {
-                work.downloadedAt = Date()
-            }
-        }
+        if !hadCopy { AO3HTMLLibraryStore.setOpensHTML(true, forWorkID: workUUID) }
+        noteHTMLDownload(of: work)
         AO3HTMLLibraryActivity.shared.noteChange()
         let observationWorkID = InsightsEventIdentity.ao3ID(for: work) == id ? work.id : nil
         let posted = max(work.postedChapterCount, chapterCount)
@@ -702,6 +688,16 @@ enum WorkReaderPreparation {
                 ao3WorkID: id, workID: observationWorkID, previous: previous,
                 posted: posted, detectedAt: Date(), postedDate: nil, in: context.container
             )
+        }
+    }
+
+    /// HTML copies don't sync and this date does. A date from before AO3 sent HTML tells a
+    /// device without a copy that nobody reads the work, and its Clear Reading History would
+    /// take the work, and the copy, from here too. So the copy counts as a new download.
+    @MainActor
+    private static func noteHTMLDownload(of work: SavedWork) {
+        if (work.downloadedAt ?? .distantPast) < LocalDataClearDialogs.firstHTMLDownloads {
+            work.downloadedAt = Date()
         }
     }
 
