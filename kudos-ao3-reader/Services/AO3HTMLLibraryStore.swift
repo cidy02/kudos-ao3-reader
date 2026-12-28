@@ -338,7 +338,7 @@ enum AO3HTMLLibraryStore {
         return seeded
     }
 
-    private static func hasEPUBPlace(_ work: SavedWork) -> Bool {
+    static func hasEPUBPlace(_ work: SavedWork) -> Bool {
         !work.readiumLocator.isEmpty || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
     }
 

@@ -192,7 +192,7 @@ nonisolated enum AO3HTMLPictures {
         return result
     }
 
-    private static func setWanted(_ pictures: [Picture], besideCopy copy: URL) throws {
+    static func setWanted(_ pictures: [Picture], besideCopy copy: URL) throws {
         let file = folder(besideCopy: copy).appendingPathComponent(wantedName)
         guard !pictures.isEmpty else {
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }

@@ -3288,6 +3288,8 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
     /// Phone test build: HTML copies put back from a backup file, and ones that weren't.
     var restoredHTMLCopies: Int = 0
     var failedHTMLCopies: Int = 0
+    /// Pictures of HTML copies that are here and that the backup has, which couldn't be saved.
+    var failedHTMLPictures: Int = 0
 
     static func originalRestoreWarning(_ count: Int) -> String? {
         guard count > 0 else { return nil }
@@ -3352,6 +3354,10 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
             parts.append("\(failedHTMLCopies.formatted()) HTML download\(failedHTMLCopies == 1 ? "" : "s") "
                 + "couldn't be restored. Check that there's free space, then import this backup again "
                 + "or download \(failedHTMLCopies == 1 ? "it" : "them") from AO3. Your place is kept.")
+        }
+        if failedHTMLPictures > 0 {
+            parts.append("\(failedHTMLPictures.formatted()) picture\(failedHTMLPictures == 1 ? "" : "s") in HTML "
+                + "downloads couldn't be saved. Check that there's free space, then import this backup again.")
         }
         if skippedInvalidEPUBs > 0 {
             parts.append("Skipped \(skippedInvalidEPUBs) invalid EPUB file"
