@@ -32,6 +32,10 @@ struct HTMLChapterLengthsTests {
         let file = try savedDownload("ao3_download_multi_chapter")
         let cache = file.deletingLastPathComponent().appendingPathComponent("cache", isDirectory: true)
         let id = UUID()
+        // A whole second: a finer time can come back a hair off after it is set again below.
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_796_600_000)], ofItemAtPath: file.path
+        )
 
         let first = ChapterLengthCache.htmlLengths(workID: id, fileURL: file, directory: cache)
         #expect(first?.words == [29, 20])
