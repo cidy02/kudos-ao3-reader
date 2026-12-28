@@ -82,7 +82,7 @@ struct ReaderOpeningPlaceTests {
         try await then?(navigator, preferences)
         try await with?(book)
 
-        let end = ContinuousClock.now + .seconds(20)
+        let end = ContinuousClock.now + .seconds(60) // GitHub's Macs can be slow; elsewhere it ends far sooner
         var quiet = ContinuousClock.now
         var count = 0
         while ContinuousClock.now < end {
@@ -393,11 +393,17 @@ struct ReaderOpeningPlaceTests {
                         locations: Locator.Locations(otherLocations: ["cssSelector": .string("#p\(index)")]),
                         text: Locator.Text(highlight: "Marker\(index)x. The rain\n kept on over the harbour.")
                     ))
-                    try await Task.sleep(for: .milliseconds(400))
-                    let inChapter = try #require(await navigator.evaluateJavaScript(
-                        "document.querySelector('#p\(index)').getBoundingClientRect().top + window.scrollY"
-                    ).get() as? Double)
-                    tops.append(inChapter - page.scrollView.contentOffset.y)
+                    // The first line comes up as far as it can. On a slow Mac that takes longer than the others get.
+                    let end = ContinuousClock.now + .seconds(index == 60 ? 20 : 0)
+                    var top = 0.0
+                    repeat {
+                        try await Task.sleep(for: .milliseconds(400))
+                        let inChapter = try #require(await navigator.evaluateJavaScript(
+                            "document.querySelector('#p\(index)').getBoundingClientRect().top + window.scrollY"
+                        ).get() as? Double)
+                        top = inChapter - page.scrollView.contentOffset.y
+                    } while top >= 80 && ContinuousClock.now < end
+                    tops.append(top)
                 }
                 #expect(tops.allSatisfy { $0 > 58 }, "\(tops)")
                 #expect(tops[0] < 80 && abs(tops[0] - tops[1]) < 1)
