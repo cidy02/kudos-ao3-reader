@@ -1561,15 +1561,16 @@ short prologue counts as more than it is until the work is finished; a bookmark 
 pages of a long EPUB chapter can't be placed in the HTML copy; an Update whose pictures moved
 to another site keeps room for the old ones and can leave some out.
 
-## Rounds 45 and 46 (2026-12-28)
+## Rounds 45 to 47 (2026-12-28)
 
-Two fresh reviewers in all: one on the newest commits, one on the whole branch. GitHub's Mac
-built both apps at 3e33cfaca.
+Three fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
+commits and the download itself. GitHub's Mac built both apps at 3e33cfaca.
 
 | Round | P0 | P1 | P2 |
 | --- | --- | --- | --- |
 | 45, newest commits | 0 | 0 | 2 |
 | 46, whole branch | 0 | 2 (one is the base's) | 3 |
+| 47, newest commits and downloads | 1 (a likely crash, rare) | 1 | 2 |
 
 Round 45's fixes also take in what the reader branch's round 6 found in shared code.
 
@@ -1583,6 +1584,11 @@ Fixed:
 - Refresh told someone who never signed in that their session had expired.
 - During a pause that AO3 asked for, opening Library made works wait a day for their tags.
 - A second notice that came while Undo was on offer replaced the first.
+- Tap a card while its Download runs, and the download fails: the record it had made was dropped
+  under the page that waited for it, which then read a deleted model. Pages opened from a card
+  read nothing from a dropped record and say what happened.
+- Update from inside an EPUB carried the place over once, so what was read on in that book was
+  missing when the new HTML copy opened. An unread copy opens where the EPUB was read to.
 - Insights didn't notice a read in an HTML copy after a day had passed.
 - The Sync Folder and Backup pages didn't say that works part-way through in HTML leave Reading
   Now and History on another device.
