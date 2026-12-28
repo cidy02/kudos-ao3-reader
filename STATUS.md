@@ -136,18 +136,19 @@ log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | b444c47a, [skip ci] | iPhone app, tests and Mac app: yes, up to 1802af6a | not yet | round 3 has begun |
-| claude/ci-pipeline-lab2 | same, without the last commit | yes | run 52314626312 | |
+| claude/ci-pipeline | c6440732, [skip ci] | up to 1802af6a | not yet | three rounds fixed |
+| claude/ci-pipeline-lab2 | 07100155 | under way | run 52329914110 | |
 
-**First runs with everything** (December 28): about 5,200 unit tests ran, and four failed over two runs. Of the 46 tests that
-tap through the app or use the made-up AO3, 44 ran for the first time and six failed, all through mistakes in the tests or in
-the made-up AO3. Fixed. The Mac app and the released iPhone app build and pass their checks.
+**First runs with everything** (December 28): the unit tests are down to the update tests below. All 44 end-to-end tests with
+the made-up AO3 pass, one of them as a known issue. The Mac app and the released iPhone app build and pass their checks. Of
+the two tests that tap through the screens one passes; the other stopped because the made-up AO3 had no page for the reader
+who signed in. It has one now.
 
 **The app didn't open after an update from `main` if there was a saved search.** The filters added since then had no value in
 the older library, so it couldn't be opened and the app stopped at every launch. On Yan's word it's fixed here, in commits of
-its own (dc192ef6, e9b26138, fe63a570, b444c47a), so it can land without the pipeline. The saved searches are taken out before
-the library opens and put back after. A fresh reviewer found nothing serious in it; four small points are fixed. The tests for
-it are running.
+its own: dc192ef6, e9b26138, fe63a570, b444c47a, d207073c, cc134717. Their part in the app also applies to the redesign
+branch by itself. The app now opens the older library with both saved searches, as a debug build and as it's released. The
+new unit tests run next: a library without its journal file couldn't be read at first.
 
 **Also found:** after that update all saved links have one identity. Small; it's marked as a known issue, and a test keeps
 watch on it.
@@ -181,6 +182,15 @@ a job skipped without the plan saying so, and "CI passed" itself. New compiler w
 **Round 2's tests, fixed** (one fresh agent on the integration tests): they delete, restore and read on two devices the way a
 reader does, and look at every fact. A signed-in reader gets AO3's notice in place of an adult work in chapters: also a
 known issue now. A new compiler warning no longer keeps the tests from running.
+
+**Round 3** (three fresh agents), fixed:
+
+- Crash fix: nothing serious, four small points.
+- Pipeline: an installable build that failed was forgotten after the next push of prose; five tests are compiled only for the
+  Mac and never ran, which nothing said; eight small points.
+- End-to-end tests: two libraries that become one now also bring queues, collections and notes on a work that both have; the
+  reader's last page can't be saved by chance any more; a failed search now follows one that found something. The plain
+  Delete on an unpaired device stays with T-242.
 
 **Left:** a green full run, the exact test floor, the breaks that need a Mac (unit, integration and screen
 tests, update from an older version, release builds, installable build), then review until a round is clean.
