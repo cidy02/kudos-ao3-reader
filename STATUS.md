@@ -6,14 +6,14 @@ Nothing here is merged anywhere; landing waits for the owner's yes.
 ## Job 1: the four screen branches
 
 Base for all four: `claude/kudos-iphone-redesign-74f213` at 8999ca50e. Test runs live on the throwaway branch
-`claude/job1-ci` (no app code, never merge it). Updated 28 December, 00:40 UTC.
+`claude/job1-ci` (no app code, never merge it). Updated 28 December, 05:25 UTC.
 
 | Branch | Commit | Compiles | Full tests | Review |
 |---|---|---|---|---|
-| claude/ui-lists | abf2ea04 | round 1 commit: yes, iPhone and Mac; this one: running | round 1 commit: 5,332 run, 4 failed (below) | rounds 1 and 2 fixed, round 3 next |
-| claude/ui-reader | b446738c | running | round 1 commit: 5,295 run, 3 failed (below) | rounds 1 and 2 fixed, round 3 next |
-| claude/ui-shell | a9bc1c24 | round 1 commit: yes, iPhone and Mac; this one: running | round 1's tests didn't compile, fixed; running | rounds 1 and 2 fixed, round 3 next |
-| claude/ios-target-latest | 296c2920 | e42ae743: yes, for 27.3 and 27.2; this one: running | f852aba6: 5,267 run, 3 failed, since fixed | rounds 1 and 2 fixed, round 3 next |
+| claude/ui-lists | eabf52f9 | round 1 commit: yes, iPhone and Mac; this one: queued | queued | rounds 1 to 4 fixed |
+| claude/ui-reader | 89e50714 | round 1 commit: yes, iPhone; this one: queued | queued | rounds 1 to 4 fixed |
+| claude/ui-shell | be3accc1 | 614e128f: yes, iPhone; this one: queued | 614e128f: 5,269 run, only `.queueStorage` failed in 2 tests (a mistake in the test's own data, fixed) | rounds 1 to 4 fixed |
+| claude/ios-target-latest | 296c2920 | e42ae743: yes, for 27.3 and 27.2; this one: queued | queued | rounds 1 to 3 fixed, round 3 found nothing here |
 
 The base itself fails 4 of its 5,250 tests on the hosted Mac: `ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`
 always, the others now and then (`concealedAndRelocked`, `queuesInHideMode`, `aLineReadInScrollModeIsBelowTheTop`).
@@ -42,9 +42,17 @@ break; about fifteen tests that passed with their feature broken.
 - ios-target-latest: a rule in every page's footer became a scene break on every page; a widely spaced `* * *` in a scan
   was lost.
 
+**Round 3 (reviewed abf2ea04, b446738c, a9bc1c24, 296c2920).** Nothing serious. Fixed: in a right-to-left book, changing
+"Card at chapter ends" went back a page and saved that one; refreshing while an Inbox comment was still loading threw
+the comment away; a new test could never finish; on the Mac, a chapter whose file is missing stopped Next and Previous.
+
+**Round 4 (reviewed round 3's fixes).** Nothing serious. Two medium problems with refreshing an Inbox comment (a loading
+screen that stayed, and a list thrown away after picking another order), both fixed with a test each.
+
 **Left**
-- Round 3 on all four, then a last full test run and the lint baselines of ui-reader and ui-shell (lint fails on file
-  lengths only until then).
+- The full test run of the newest commits, and a last look at round 4's two fixes. Lint passes on all four.
+- In the base: in a right-to-left book in pages, a jump to words (Find, Read Aloud) opens one page early. The cause is in
+  the Readium fork, which is outside these branches.
 - In the base, not fixed here: a signed-in search or browse page that lands after sign-out still shows; a PDF converted
   again by a newer app version isn't sent to the other devices, each converts its own.
 - For the owner: Search's tag and collection counts, and Inbox rows, include works that are covered elsewhere.
