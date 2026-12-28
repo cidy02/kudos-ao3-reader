@@ -407,7 +407,7 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(chapters.count == 1)
         #expect(chapters.first?.proseText.contains("Three") == true)
         // What was saved opens again.
-        #expect(try AO3HTMLDownloadSanitizer.sanitize(Data(clean.utf8)) == clean)
+        #expect(try AO3HTMLDownloadSanitizer.sanitize(clean) == clean)
     }
 
     /// The same inside what is thrown away: every start still gets its own end.

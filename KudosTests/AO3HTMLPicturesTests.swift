@@ -142,6 +142,19 @@ struct AO3HTMLPicturesTests {
         #expect(!FileManager.default.fileExists(atPath: AO3HTMLPictures.folder(besideCopy: url).path))
     }
 
+    /// Privacy & Data counts a read copy's pictures with the copy, not as a download.
+    @Test func storageCountsAFolderOfPictures() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let copy = folder.appendingPathComponent("work.html")
+        let pictures = AO3HTMLPictures.folder(besideCopy: copy)
+        try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
+        try Data(count: 1_000).write(to: copy)
+        try Data(count: 40_000).write(to: pictures.appendingPathComponent("1.png"))
+        let measured = await LocalDataFootprintScanner.measure(readingCopies: [copy, pictures])
+        #expect(measured.readingCopyBytes >= 41_000)
+    }
+
     @Test func aChapterCanBeOnlyAPicture() throws {
         let url = try saved("<p><img src=\"\(Self.site)/1.png\" /></p>")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

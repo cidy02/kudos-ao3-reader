@@ -41,8 +41,10 @@ struct HTMLReaderBlocksView: View {
     let size: Double
     /// How far down it opens, 0…1 of what can be scrolled.
     let start: Double
-    /// Called with 0…1 as the reader scrolls. Never for text that fits the window.
-    let onScroll: (Double) -> Void
+    /// Called with 0…1 as the reader scrolls, and with nil once all of it is in the window.
+    let onScroll: (Double?) -> Void
+
+    private nonisolated enum Reach: Equatable, Sendable { case unknown, fits, scrolled(Double) }
 
     /// The scroll view says where it is before it has gone to `start`. That isn't the reader.
     @State private var isPlaced = false
@@ -57,13 +59,17 @@ struct HTMLReaderBlocksView: View {
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(UnitPoint(x: 0.5, y: start), for: .initialOffset)
-        .onScrollGeometryChange(for: Optional<Double>.self) { geometry in
+        .onScrollGeometryChange(for: Reach.self) { geometry in
+            guard geometry.containerSize.height > 0, geometry.contentSize.height > 0 else { return .unknown }
             let range = geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
                 - geometry.containerSize.height
-            guard range > 1 else { return nil }
-            return min(max((geometry.contentOffset.y + geometry.contentInsets.top) / range, 0), 1)
-        } action: { _, value in
-            guard let value else { return }
+            guard range > 1 else { return .fits }
+            // The last line in view is the end, whatever the insets add below it.
+            if geometry.visibleRect.maxY >= geometry.contentSize.height - 1 { return .scrolled(1) }
+            return .scrolled(min(max((geometry.contentOffset.y + geometry.contentInsets.top) / range, 0), 1))
+        } action: { _, reach in
+            if reach == .fits { return onScroll(nil) }
+            guard case let .scrolled(value) = reach else { return }
             if !isPlaced {
                 guard abs(value - start) < 0.02 else { return }
                 isPlaced = true

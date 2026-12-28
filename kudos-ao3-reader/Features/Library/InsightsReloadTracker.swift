@@ -130,7 +130,8 @@ nonisolated enum InsightsReloadDigest {
             hasher.mix(work.lastReadDate.map { calendar.startOfDay(for: $0).timeIntervalSince1970 })
         }
 
-        hasher.mix(openedRecencyBucket(work.lastReadDate, now: now, calendar: calendar))
+        // Also a read in an HTML copy, which writes no synced date.
+        hasher.mix(openedRecencyBucket(work.shelfLastReadDate, now: now, calendar: calendar))
         if !work.isComplete {
             hasher.mix(wipFreshnessBucket(for: work, now: now, calendar: calendar))
         }

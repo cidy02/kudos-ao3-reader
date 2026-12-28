@@ -64,8 +64,10 @@ nonisolated enum LocalDataFootprintScanner {
     static func measure(readingCopies: [URL] = []) async -> LocalStorageFootprint {
         await Task.detached(priority: .utility) {
             let readingCopyBytes = readingCopies.reduce(Int64(0)) { total, url in
-                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                return total + Int64(size)
+                // An HTML copy's pictures are a folder.
+                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+                if values?.isDirectory == true { return total + directorySize(of: url) }
+                return total + Int64(values?.fileSize ?? 0)
             }
             return LocalStorageFootprint(
                 downloadedWorkBytes: max(0, directorySize(of: Storage.worksDirectory) - readingCopyBytes),

@@ -290,4 +290,64 @@ struct WorkAvailabilitySweepTests {
         #expect(work.lastAvailabilityCheck == nil)
         #expect(!work.ao3Unavailable)
     }
+
+    /// A work whose tags were never fetched is asked about through them.
+    @Test func aWorkThatStillNeedsItsTagsAnswersTheSame() async throws {
+        let context = try makeContext()
+        let work = ao3Work(context, id: 10)
+        #expect(work.needsAO3Refresh)
+        var verdict = await WorkTags.refreshFromAO3(for: work, in: context) { _ in
+            throw AO3Error.authenticationRequired
+        }
+        #expect(verdict == .signInOnly)
+
+        // AO3 asked for a pause: not this work's try, so its tags don't wait a day.
+        let paused = ao3Work(context, id: 11)
+        verdict = await WorkTags.refreshFromAO3(for: paused, in: context) { _ in
+            throw AO3Error.rateLimited(retryAfter: 600)
+        }
+        #expect(verdict == .inconclusive)
+        #expect(paused.lastTagRefreshAttemptAt == nil)
+        #expect(paused.needsAO3Refresh)
+    }
+
+    /// The same page as AO3's answer to an anonymous request for a work's page.
+    @Test func aWorkPageThatIsAO3sSignInPageAsksForASignIn() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SignInPageProbe.self]
+        let client = AO3Client(session: URLSession(configuration: configuration))
+        await #expect(throws: AO3Error.authenticationRequired) {
+            _ = try await client.workMetadata(workID: 9)
+        }
+        let signedOut = WorkMetadataRefresh.message(for: AO3Error.authenticationRequired, signedIn: false)
+        #expect(signedOut.contains("registered users"))
+        #expect(WorkMetadataRefresh.message(for: AO3Error.authenticationRequired) != signedOut)
+    }
+}
+
+/// Answers every request with AO3's sign-in page.
+private final class SignInPageProbe: URLProtocol, @unchecked Sendable {
+    // swiftlint:disable:next static_over_final_class
+    override class func canInit(with request: URLRequest) -> Bool { true }
+
+    // swiftlint:disable:next static_over_final_class
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let page = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "Fixtures/ao3_download_restricted_signed_out.html")
+        guard let url = request.url, let body = try? Data(contentsOf: page),
+              let response = HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/html"]
+              )
+        else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

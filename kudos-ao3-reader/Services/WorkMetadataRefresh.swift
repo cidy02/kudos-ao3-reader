@@ -135,8 +135,12 @@ enum WorkMetadataRefresh {
         return try? auth.authenticatedRequest(for: url)
     }
 
-    static func message(for error: Error) -> String {
-        UserFacingError.message(for: error)
+    /// `signedIn`: someone who never signed in has no session that could have expired.
+    static func message(for error: Error, signedIn: Bool = true) -> String {
+        if !signedIn, (error as? AO3Error) == .authenticationRequired {
+            return "This work is for registered users. Sign in to AO3 to see it."
+        }
+        return UserFacingError.message(for: error)
     }
 
     // Field-level merge guards are deliberately explicit for refresh safety.

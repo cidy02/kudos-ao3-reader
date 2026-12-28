@@ -90,6 +90,17 @@ struct HTMLReaderView: View {
                 // Shelves catch up with the last place once the reader closes.
                 AO3HTMLLibraryActivity.shared.noteChange()
             }
+            // `onDisappear` doesn't run when the whole app quits with the reader open, as in
+            // the EPUB reader.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                guard let sections else { return }
+                saveProgress()
+                noteEndIfReached(sections)
+                ReadingLogService.endSession(for: work, now: Date())
+                work.modelContext?.saveBestEffort(reason: "Saving on quit failed")
+                // Quitting can beat the sync observer's own notice of this save.
+                FolderSyncService.markDirty()
+            }
             .keepScreenAwakeWhileReading()
             .workPrivacyBoundary(privacyTarget)
             // As the EPUB reader: bars, title, status bar and scroll indicator follow
@@ -106,7 +117,9 @@ struct HTMLReaderView: View {
                 start: fraction,
                 onScroll: scrolled(to:)
             )
-            .id("\(index)|\(part)|\(jumps)")
+            // A new text size opens a new view at the same place: in the old one the text
+            // would move under the reader.
+            .id("\(index)|\(part)|\(jumps)|\(fontSizePt * fontScale)")
         } else if let loadError {
             ContentUnavailableView {
                 Label("Couldn't Open Reader", systemImage: "exclamationmark.triangle")
@@ -127,10 +140,11 @@ struct HTMLReaderView: View {
         }
     }
 
-    private func scrolled(to value: Double) {
+    private func scrolled(to value: Double?) {
+        place.fits = value == nil
+        guard let value else { return }
         if holdsSavedPlace, abs(value - heldFrom) > 0.02 { holdsSavedPlace = false }
         fraction = value
-        place.canScroll = true
         noteReading()
     }
 
@@ -258,7 +272,7 @@ struct HTMLReaderView: View {
         index = position
         part = 0
         fraction = 0
-        place.canScroll = false
+        place.fits = false
         jumps += 1
         saveProgress()
         noteReading(force: true)
@@ -269,8 +283,8 @@ struct HTMLReaderView: View {
             showPart(part + 1, at: 0)
         } else {
             // Next from the last chapter's end (into the Afterword) is reaching the end.
-            // Armed: not a reread. A chapter that fits the window has no end to scroll to.
-            if let sections, isOnLastPart(sections), place.endArmed, fraction >= 0.9 || !place.canScroll {
+            // Armed: not a reread. All of it in the window, there is no end to scroll to.
+            if let sections, isOnLastPart(sections), place.fits || (place.endArmed && fraction >= 0.9) {
                 noteEndIfReached(sections, movingPastEnd: true)
             }
             go(to: index + 1)
@@ -296,6 +310,8 @@ struct HTMLReaderView: View {
         let now = Date()
         guard force || now.timeIntervalSince(place.lastActivityNote) >= 5 else { return }
         place.lastActivityNote = now
+        // A crash or a forced quit loses a few seconds, not the chapter.
+        saveProgress()
         let chapterNumber = sections[index].isChapter ? sections[...index].count(where: \.isChapter) : nil
         ReadingLogService.noteActivity(
             for: work, chapter: .init(spineIndex: index, storyChapter: chapterNumber), now: now
@@ -364,7 +380,7 @@ struct HTMLReaderView: View {
         holdsSavedPlace = false
         part = newPart
         fraction = place
-        self.place.canScroll = false
+        self.place.fits = false
         saveProgress()
         noteReading(force: true)
     }
@@ -609,7 +625,7 @@ final class HTMLReadingPlace {
     /// The reader was on the last part short of its end in this sitting, so reaching
     /// the end now counts.
     var endArmed = false
-    /// The text on screen is longer than the window, so `fraction` says how far it was read.
-    var canScroll = false
+    /// All of the text is in the window: there is nothing to scroll, so Next is its end.
+    var fits = false
 }
 #endif

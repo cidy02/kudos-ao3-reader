@@ -1271,6 +1271,13 @@ struct ReadingQueueTests {
         stopped.setReadingStatus(.stopped)
         ReadingQueueService.discardUnattachedMetadataIfNeeded(stopped, in: context)
         #expect(stopped.modelContext != nil)
+
+        // Read as HTML before a restore, or on another device: neither the copy nor its
+        // reading date came along, and the work still isn't the picker's to drop.
+        let restored = try ReadingQueueService.ensureLocalMetadata(for: summary(8805), in: context)
+        restored.downloadedAt = Date()
+        ReadingQueueService.discardUnattachedMetadataIfNeeded(restored, in: context)
+        #expect(restored.modelContext != nil)
     }
 
     @Test func createQueueAppendsChosenWorksAfterTheSavedForLaterCopy() throws {
