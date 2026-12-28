@@ -580,6 +580,7 @@ struct HTMLDownloadPathTests {
         work.hasEPUB = true
         work.chapters = "2/2"
         work.knownChapterCount = 1
+        work.downloadedAt = LocalDataClearDialogs.firstHTMLDownloads.addingTimeInterval(-90 * 86_400)
         try Data("an invented EPUB".utf8).write(to: work.fileURL)
         let ao3 = try FakeAO3(id: id)
         ao3.copy = Data(try FakeAO3.fixture("ao3_download_multi_chapter").utf8)
@@ -591,6 +592,8 @@ struct HTMLDownloadPathTests {
         #expect(AO3HTMLLibraryStore.opensHTML(forWorkID: work.id))
         #expect(!WorkReaderPreparation.hasReadableEPUB(for: work))
         #expect(!work.hasUpdate)
+        // Another device frees its EPUB: its Clear Reading History leaves this work alone.
+        #expect(LocalDataClearDialogs.mayHaveCopyElsewhere(work))
         // The EPUB and its highlights stay beside it.
         #expect(work.hasEPUB)
         #expect(FileManager.default.fileExists(atPath: work.fileURL.path))

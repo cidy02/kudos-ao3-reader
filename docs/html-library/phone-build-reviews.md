@@ -1530,12 +1530,13 @@ from AO3 is forgotten at relaunch when no record is left to keep it; a copy that
 than AO3's count shows no news when the count returns to exactly that number; a linked chapter
 that fits on one screen doesn't count as read; Read's taking back of its record has no test.
 
-## Rounds 45 to 50 (2026-12-28)
+## Rounds 45 to 51 (2026-12-28)
 
-Seven fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
+Eight fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
 commits and the download itself, and in round 48 one on records that vanish while something waits
 and one on this build's own reader, then one on round 48's fixes, and one on
-round 49's fixes and downloads of many works. GitHub's Mac built both apps at 3e33cfaca.
+round 49's fixes and downloads of many works, and one on round 50's fixes and backups, Folder Sync
+and deletes. GitHub's Mac built both apps at 3e33cfaca.
 
 | Round | P0 | P1 | P2 |
 | --- | --- | --- | --- |
@@ -1544,7 +1545,8 @@ round 49's fixes and downloads of many works. GitHub's Mac built both apps at 3e
 | 47, newest commits and downloads | 1 (a likely crash, rare) | 1 | 2 |
 | 48, vanishing records and the reader | 4 (likely crashes, rare; one is partly the base's) | 2 | 5 |
 | 49, round 48's fixes | 0 | 1 (from round 48's fix) | 7 |
-| 50 | 0 | 1 | 5 |
+| 50, round 49's fixes and downloads of many works | 0 | 1 (the base's) | 5 |
+| 51, round 50's fixes, backups, sync and deletes | 0 | 0 | 4 |
 
 Round 45's fixes also take in what the reader branch's round 6 found in shared code.
 
@@ -1585,6 +1587,12 @@ Fixed:
 - Older too: pull to refresh went on through every work after AO3 refused, was down or out of
   reach. It stops, as downloads do.
 - Older too: a queue download that failed after its work was deleted for good read the record.
+- An EPUB work whose Update came as HTML kept its old download date, so Clear Reading History on
+  a device that had freed the EPUB could move the work to Recently Deleted here too. The date moves.
+- A work deleted while its series was being added to a queue came back or ended the whole run.
+- Recently Deleted said that a finished work's copy goes when only its EPUB does.
+- New tests: Delete Permanently takes the HTML copy and its place; an EPUB from a backup or Folder
+  Sync doesn't take over from the HTML copy; a series run goes on past a deleted work.
 
 For the owner to decide (the base does this too): a finished work that nothing keeps still loses
 its EPUB 60 days later (`WorkLifecycle.sweepHeldCopies`). AO3 sends no EPUBs any more, so it can
@@ -1593,7 +1601,8 @@ only come back as HTML.
 Left for later, all P2: a device without a copy goes on showing "+N new" after another device took
 the update as HTML; Folder Sync can upload a record that a running download made, and another
 device then keeps it after the download failed here; when AO3 answers an HTML Update with an EPUB,
-nothing says so; Download Whole Series counts mature works that Hide Mature covers (no titles).
+nothing says so; Download Whole Series counts mature works that Hide Mature covers (no titles), and brings back a work that was deleted for
+good while it waited.
 
 ## Mac needs
 
