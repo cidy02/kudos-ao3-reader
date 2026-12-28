@@ -50,26 +50,38 @@ Left: clean test runs on both, the lint baseline, and review rounds until nothin
 ## Job 3: the CI/CD pipeline
 
 `claude/ci-pipeline` is the clean version (base 8999ca50e). `claude/ci-pipeline-lab2` is the lab: the same files plus extra
-log output. Test runs happen there; never merge it.
+log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | see its tip, [skip ci] | not yet proven | not yet | round 1 done and fixed |
-| claude/ci-pipeline-lab2 | 722e43a5 | queued for the Mac | queued | |
+| claude/ci-pipeline | 6ccbc9fe, [skip ci] | iPhone app, tests and Mac app: yes | not yet | round 2: pipeline done, tests to come |
+| claude/ci-pipeline-lab2 | 513660c8 | run 52193289305 waits for a Mac | | |
 
-Run 52074701726, read: the iPhone build stopped at three integration tests that didn't compile (a closure whose only `try`
-is inside `#expect` counts as one that can't throw). The other red jobs were already fixed on the clean branch.
-
-Round 1 (three fresh agents), all fixed unless listed as left:
+**Round 1** (three fresh agents), fixed:
 
 - A branch that passed could be merged into the redesign branch without the Mac app ever being built.
 - "Installable build" was skipped on nearly every push, because Android was.
-- With nothing to compare, Android wasn't looked at, and that counted as passed from then on.
 - The mail core's licence check left out the part that is linked into the app.
 - MuPDF was fetched by a tag that can move. It's checked by commit now.
 - A test that fails as a "known issue" counted as passed. It needs a reason in the list now.
 - Tests that couldn't fail: sync deletes between devices with one shared key, a book lost in sync, a place or a download the
   app forgot to save, a made-up AO3 that took a session real AO3 ends, an update that switches Hide Mature off.
 
-Left: a compiled and green full run, the allowed skips and the test floor, every check proven by a deliberate break, then
-review until a round is clean.
+**Round 2** (one fresh agent on the pipeline; nothing serious found), fixed:
+
+- Every test runs in a debug build. On the release branches the iPhone app is now also built as it's released, and started.
+- A note pushed right after a change stopped that change's installable build, and then passed in its place.
+- A push's green result could have answered for a pull request into main. The two have different names now.
+- A hung test left no record. MuPDF and FluidAudio could move without a new look at their licence. A build that lost its
+  widgets or its editor would have been handed out.
+
+**Android:** its folder at this base fails one test and lint, so no branch could have passed. It's left out while the
+folder is unchanged; any change to it brings the check back.
+
+**Proven by a deliberate break on the lab (red for the planted reason, then reverted):** the CI's own scripts, the made-up
+AO3's tests, the three small checks (file names, negated expectations, licences), invariants, Mac entitlements, SwiftLint,
+shellcheck, actionlint, zizmor, crate licences, mail core tests and clippy, editor tests and the editor's copy in the app,
+a job skipped without the plan saying so, and "CI passed" itself. New compiler warnings: seen red in run 52157903075.
+
+**Left:** a green full run, the allowed skips and the test floor, the breaks that need a Mac (unit, integration and screen
+tests, update from an older version, release builds, installable build), then review until a round is clean.
