@@ -63,21 +63,35 @@ extension IntegrationSuites {
                     defaults.set((scroll ? ReadingMode.scroll : .paged).rawValue, forKey: ReaderScreen.modeKey)
                 }
                 #expect(try await phone.download(FakeAO3.Work.threeChapters) == [.done])
-                var screen = try await ReaderScreen(try phone.work(FakeAO3.Work.threeChapters), on: phone)
-                try await screen.go(toChapter: 2, progression: 0.2)
-                let opening = try await screen.settledParagraphs()
-                // The first turn is saved at once, and the next one not before two seconds later.
-                for _ in 1 ... 2 {
-                    let turned = await screen.navigator.goForward(options: NavigatorGoOptions())
-                    #expect(turned)
-                    try await Task.sleep(for: .milliseconds(600))
+                let work = try phone.work(FakeAO3.Work.threeChapters)
+                var left = ""
+                // The first turn is saved at once, and the next one not before two seconds later. A place that is
+                // there earlier can only come from closing. A Mac too slow to tell the two apart gets another try.
+                var savedByClosing = false
+                for _ in 1 ... 5 where !savedByClosing {
+                    let screen = try await ReaderScreen(work, on: phone)
+                    try await screen.go(toChapter: 2, progression: 0.2)
+                    let opening = try await screen.settledParagraphs()
+                    let start = ContinuousClock.now
+                    for _ in 1 ... 2 {
+                        let turned = await screen.navigator.goForward(options: NavigatorGoOptions())
+                        #expect(turned)
+                        try await Task.sleep(for: .milliseconds(600))
+                    }
+                    left = try #require(await screen.paragraphs().last)
+                    #expect(!opening.contains(left), "the pages never turned: \(opening), \(left)")
+                    let before = work.readiumLocator
+                    screen.leave()
+                    while work.readiumLocator == before, ContinuousClock.now - start < .seconds(4) {
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                    savedByClosing = work.readiumLocator != before && ContinuousClock.now - start < .seconds(2)
+                    try await screen.close()
                 }
-                let left = try #require(await screen.paragraphs().last)
-                #expect(!opening.contains(left), "the pages never turned: \(opening), \(left)")
-                try await screen.close()
+                #expect(savedByClosing, "closing never saved the page turned last")
 
                 try phone.relaunch()
-                screen = try await ReaderScreen(try phone.work(FakeAO3.Work.threeChapters), on: phone)
+                let screen = try await ReaderScreen(try phone.work(FakeAO3.Work.threeChapters), on: phone)
                 let found = try await screen.settledParagraphs()
                 #expect(found.contains(left), "left at \(left), found \(found)")
                 try await screen.close()
@@ -194,10 +208,14 @@ private final class ReaderScreen {
         return last
     }
 
-    /// Leaves the reader the way going back does, and lets it write its last word.
-    func close() async throws {
+    func leave() {
         window.isHidden = true
         window.rootViewController = nil
+    }
+
+    /// Leaves the reader the way going back does, and lets it write its last word.
+    func close() async throws {
+        leave()
         try await Task.sleep(for: .seconds(1))
         try await eventually("the reader never saved the place it was closed at") {
             !context.hasChanges && !work.readiumLocator.isEmpty

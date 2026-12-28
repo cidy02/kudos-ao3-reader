@@ -46,17 +46,28 @@ final class FirstEveningTests: XCTestCase {
         try skipUnlessAO3IsMadeUp()
         continueAfterFailure = false
         try askMadeUpAO3("reset")
-        try askMadeUpAO3("fail", ["kind": "error", "path": "^/works/search", "times": 99])
 
+        // The author of two works, and then one more word that only one of them has.
         let app = openedApp()
-        search(in: app)
+        search(for: "saltmarsh", in: app)
+        let other = named("Low Tide Ledger", in: app.staticTexts)
+        XCTAssertTrue(other.waitForExistence(timeout: 90), "The first search found nothing.")
+
+        try askMadeUpAO3("fail", ["kind": "error", "path": "^/works/search", "times": 99])
+        let filled = app.textFields["Library and AO3"]
+        tap(filled.exists ? filled : app.textFields.firstMatch, "the search field, with the first word in it")
+        app.typeText(" \(work.search)\n")
         let said = named("AO3 had a server problem", in: app.staticTexts).waitForExistence(timeout: 90)
         if !said { print("On screen after the failed search:\n\(app.debugDescription)") }
         XCTAssertTrue(said, "The search failed, and the screen doesn't say so.")
+        for title in ["Low Tide Ledger", work.title] {
+            XCTAssertFalse(named(title, in: app.staticTexts).exists, "\(title) is still there from the first search.")
+        }
 
         try askMadeUpAO3("recover")
         tap(app.buttons["Try Again"], "Try Again")
         XCTAssertTrue(named(work.title, in: app.staticTexts).waitForExistence(timeout: 90), "Try Again found nothing.")
+        XCTAssertFalse(other.exists, "Try Again asked for something else.")
     }
 
     // MARK: - The evening, step by step
@@ -102,18 +113,18 @@ final class FirstEveningTests: XCTestCase {
     }
 
     private func openTheWork(in app: XCUIApplication) {
-        search(in: app)
+        search(for: work.search, in: app)
         tap(named(work.title, in: app.staticTexts), "the work among the results", timeout: 90)
     }
 
-    private func search(in app: XCUIApplication) {
+    private func search(for words: String, in app: XCUIApplication) {
         let tab = app.tabBars.buttons["Search"]
         let button = app.buttons["Search"].firstMatch
         _ = wait(upTo: 120) { tab.exists || button.exists }
         tap(tab.exists ? tab : button, "the Search tab")
         let field = app.textFields["Library and AO3"]
         tap(field, "the search field")
-        field.typeText(work.search + "\n")
+        field.typeText(words + "\n")
     }
 
     /// Download, from the work's own menu, until the menu says the work is here.

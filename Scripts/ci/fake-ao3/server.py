@@ -57,6 +57,7 @@ class Archive:
             self.remembered = {}  # remember-me value -> reader
             self.requests = []
             self.faults = []
+            self.keep_for = 600  # seconds that a guest may keep a page of search results, as on AO3
 
     def new_session(self, reader=None, flash=None):
         value = secrets.token_hex(24)
@@ -64,7 +65,8 @@ class Archive:
         return value
 
     def change(self, what):
-        """What happens on AO3 between two visits: a new chapter, a deleted work, sessions that ran out."""
+        """What happens on AO3 between two visits: a new chapter, a deleted work, sessions that ran out, and how long a
+        page may be kept."""
         works = self.world["works"]
         if "add_chapter" in what:
             work = works[what["add_chapter"]]
@@ -76,6 +78,8 @@ class Archive:
         elif what.get("end_sessions"):
             self.sessions.clear()
             self.remembered.clear()
+        elif "keep_for" in what:
+            self.keep_for = int(what["keep_for"])
         else:
             raise ValueError(f"unknown change: {what}")
 
@@ -200,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
         top = pages.flash(*notice) if notice[0] in ("notice", "error", "alert") else ""
         text = pages.layout(body, token=self.session["token"], reader=self.session["reader"], flash=top,
                             main_class=main_class, title=title)
-        cache = "max-age=600, public" if cacheable and not self.session["reader"] else "max-age=0, private, must-revalidate"
+        cache = f"max-age={ARCHIVE.keep_for}, public" if cacheable and not self.session["reader"] else "max-age=0, private, must-revalidate"
         self.send(status, text, headers=[("Cache-Control", cache)])
 
     def redirect(self, path):

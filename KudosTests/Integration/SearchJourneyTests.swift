@@ -98,11 +98,13 @@ extension IntegrationSuites {
                 filters.query = "submarine accountants"
                 #expect(try await phone.client.search(filters: filters).works.isEmpty)
 
-                // Also when AO3 answered this very question a while ago.
+                // Also when AO3 answered this very question a while ago: longer than the page may be kept, which the
+                // made-up AO3 makes a second here, and not ten minutes.
+                try await FakeAO3.letPagesBeKept(seconds: 1)
                 filters.query = "harbour"
                 let earlier = try await phone.client.search(filters: filters)
                 #expect(!earlier.works.isEmpty)
-                await phone.client.invalidateCachedResponses()
+                try await Task.sleep(for: .seconds(2))
                 try await FakeAO3.go(wrong: .error, at: "^/works/search", times: 10)
                 await #expect(throws: AO3Error.server(status: 500)) {
                     try await phone.client.search(filters: filters)

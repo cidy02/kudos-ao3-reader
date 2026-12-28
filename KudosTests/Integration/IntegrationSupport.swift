@@ -173,6 +173,7 @@ enum FakeAO3 {
 
     static func postChapter(to id: Int) async throws { _ = try await ask("change", ["add_chapter": id]) }
     static func deleteWork(_ id: Int) async throws { _ = try await ask("change", ["delete_work": id]) }
+    static func letPagesBeKept(seconds: Int) async throws { _ = try await ask("change", ["keep_for": seconds]) }
     static func endSessions() async throws { _ = try await ask("change", ["end_sessions": true]) }
 
     private static func get<Answer: Decodable>(_: Answer.Type, _ action: String) async throws -> Answer {

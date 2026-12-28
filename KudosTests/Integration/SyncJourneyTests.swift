@@ -120,8 +120,9 @@ extension IntegrationSuites {
             }
         }
 
-        /// Whoever can write to the folder can leave deletes in it. Only those from a paired device count.
-        @Test func aDeleteFromAnUnpairedDeviceTakesNothing() async throws {
+        /// Delete Permanently, and the deletes that have no Recently Deleted, count only from a paired device.
+        /// (The plain Delete isn't held to that yet: T-242.)
+        @Test func aPermanentDeleteFromAnUnpairedDeviceTakesNothing() async throws {
             try await twoDevices { phone, tablet in
                 try await phone.stockLibrary()
                 let facts = try phone.facts()
@@ -144,8 +145,9 @@ extension IntegrationSuites {
             }
         }
 
-        /// Remove Download makes room on one device. The other keeps its book.
-        @Test func aRemovedDownloadStaysOnTheOtherDevice() async throws {
+        /// Clearing finished downloads makes room on one device. The other keeps its book. (Remove Download only stops
+        /// keeping a work, and leaves the file.)
+        @Test func aClearedDownloadStaysOnTheOtherDevice() async throws {
             try await twoDevices { phone, tablet in
                 try await phone.stockLibrary()
                 try await sync(phone)
@@ -174,21 +176,30 @@ extension IntegrationSuites {
             try await twoDevices { phone, tablet in
                 #expect(try await phone.download(Work.short, Work.threeChapters) == [.done, .done])
                 #expect(try await tablet.download(Work.short, Work.moderated) == [.done, .done])
+                // The work they both have is a different record on each. What hangs on it has to find the one that stays.
+                try leaveTraces("Phone", chapters: 1, on: phone)
+                try leaveTraces("Tablet", chapters: 2, on: tablet)
                 try await sync(phone)
                 try await sync(tablet)
                 try await sync(phone)
 
                 // `facts` also checks that no work is there twice.
-                let books = try phone.facts().books
+                let facts = try phone.facts()
+                let books = facts.books
                 #expect(Set(books.keys) == [Work.short, Work.threeChapters, Work.moderated])
-                try expectSame(tablet.facts().books, books)
+                for device in ["Phone", "Tablet"] {
+                    #expect(facts.queues[device] == [Work.short])
+                    #expect(facts.collections[device] == [Work.short])
+                }
+                #expect(facts.notes == ["\(Work.short): Phone / seen", "\(Work.short): Tablet / seen"])
+                try expectSame(tablet.facts(), facts)
 
                 // A third device has only the folder to get them from.
                 for device in [phone, tablet] { try takeAwayFiles(of: device) }
                 let third = try Phone()
                 try FolderSyncService.connect(to: sharedFolder(of: phone), defaults: third.defaults)
                 try await sync(third)
-                try expectSame(third.facts().books, books)
+                try expectSame(third.facts(), facts)
                 await third.wipe()
             }
         }
@@ -213,6 +224,22 @@ extension IntegrationSuites {
                 }
                 await tablet.wipe()
             }
+        }
+
+        /// A queue, a collection and a note of this name, all on the work that both devices have.
+        private func leaveTraces(_ name: String, chapters: Int, on device: Phone) throws {
+            let work = try device.work(Work.short)
+            let queue = ReadingQueueService.createQueue(named: name, in: device.context)
+            ReadingQueueService.add(work, to: queue, in: device.context)
+            let collection = WorkCollection(name: name)
+            device.context.insert(collection)
+            CollectionWorkPicker.add([work], to: collection, in: device.context)
+            // Two notes on one passage would become one, so each has a place of its own.
+            device.context.insert(ReadingAnnotation(
+                work: work, kind: .highlight, locatorString: Phone.place(inChapter: 1, of: chapters),
+                selectedText: name, note: "seen"
+            ))
+            try device.context.save()
         }
 
         private func sharedFolder(of phone: Phone) -> URL {
@@ -243,7 +270,8 @@ extension IntegrationSuites {
             try book.write(to: file)
         }
 
-        /// As the search screen and the reader do it.
+        /// Notes go the way the reader deletes them. The search screen has no function to call, so its two steps are
+        /// repeated here (`SearchView.deleteSavedSearches`).
         private func deleteSearchesAndNotes(on device: Phone) async throws {
             try await device.asItself {
                 for search in try device.all(SavedSearch.self) {
@@ -251,8 +279,7 @@ extension IntegrationSuites {
                     device.context.delete(search)
                 }
                 for note in try device.all(ReadingAnnotation.self) {
-                    SyncTombstones.recordDeletion(of: note, in: device.context, reason: "annotationDeleted")
-                    device.context.delete(note)
+                    ReadiumReaderPersistence.deleteAnnotation(note, in: device.context)
                 }
                 try device.context.save()
             }

@@ -41,7 +41,7 @@ class Browser:
             if "max-age=0" in rest:
                 del self.jar[name]
         line.close()
-        self.location = answer.headers.get("Location")
+        self.location, self.headers = answer.headers.get("Location"), answer.headers
         return answer.status, data if answer.headers.get("Content-Type") == "application/epub+zip" else data.decode()
 
     def token(self, page):
@@ -334,6 +334,9 @@ class FakeAO3(unittest.TestCase):
         self.assertIn('<dd class="chapters">3/?</dd>', self.browser.ask("GET", "/works/910003?view_full_work=true")[1])
         server.ARCHIVE.change({"delete_work": 910002})
         self.assertEqual(self.browser.ask("GET", "/works/910002")[0], 404)
+        server.ARCHIVE.change({"keep_for": 1})
+        self.browser.ask("GET", "/works/search?work_search%5Bquery%5D=tally")
+        self.assertEqual(self.browser.headers["Cache-Control"], "max-age=1, public")
 
 
 if __name__ == "__main__":
