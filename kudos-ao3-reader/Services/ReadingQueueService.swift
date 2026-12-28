@@ -1541,6 +1541,9 @@ enum ReadingQueueService {
               !work.hasGivenKudos,
               !work.hasRecordedStatus,
               work.lastReadDate == nil,
+              // Its copy was here, or is on another device: a restored or synced work. An
+              // HTML copy's reading place and date don't travel with the record.
+              work.downloadedAt == nil,
               work.readiumLocator.isEmpty,
               work.lastSpineIndex == 0,
               work.lastScrollFraction == 0
