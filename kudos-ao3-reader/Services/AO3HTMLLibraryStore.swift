@@ -309,7 +309,7 @@ enum AO3HTMLLibraryStore {
 
     /// How many chapters the EPUB holds: a copy with `count` of them can have more. Counted in
     /// the file where it has been, since the work's own count moves on when AO3's does.
-    private static func epubChapterCount(of work: SavedWork, in count: Int) -> Int {
+    static func epubChapterCount(of work: SavedWork, in count: Int) -> Int {
         let counted = work.chapterWordCounts.count
         let known = counted > 0 ? counted : work.knownChapterCount
         return known > 0 ? min(known, count) : count
@@ -492,7 +492,8 @@ enum AO3HTMLLibraryStore {
 
     /// A copy from an earlier build: its place knows how many chapters it has.
     nonisolated private static func earlierCopyChapters(_ id: UUID) -> CopyChapters? {
-        guard let count = cachedProgress(id)?.chapterCount, count > 0 else { return nil }
+        // A place can wait for its copy, after a restore say. It holds no chapters.
+        guard hasCopy(forWorkID: id), let count = cachedProgress(id)?.chapterCount, count > 0 else { return nil }
         return CopyChapters(count: count, postedThen: nil, since: nil)
     }
 

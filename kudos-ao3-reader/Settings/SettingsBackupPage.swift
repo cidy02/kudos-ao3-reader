@@ -39,22 +39,33 @@ final class BackupImportActivity {
     /// Shown by the Backup page, now or when it is next opened.
     var notice: SettingsNotice?
 
+    private static let unfinishedKey = "backup.importUnfinished"
+
     #if os(iOS)
     @ObservationIgnored private var assertion = UIBackgroundTaskIdentifier.invalid
     #endif
 
+    /// Whether the app was closed during an import. Said once, at the next launch.
+    func takeUnfinished(defaults: UserDefaults = .standard) -> Bool {
+        guard !isRunning, defaults.bool(forKey: Self.unfinishedKey) else { return false }
+        defaults.removeObject(forKey: Self.unfinishedKey)
+        return true
+    }
+
     func begin() {
         isRunning = true
+        UserDefaults.standard.set(true, forKey: Self.unfinishedKey)
         #if os(iOS)
         // Time to go on when the reader locks the phone or leaves the app.
-        assertion = UIApplication.shared.beginBackgroundTask(withName: "Backup import") {
-            BackupImportActivity.shared.endAssertion()
+        assertion = UIApplication.shared.beginBackgroundTask(withName: "Backup import") { [weak self] in
+            self?.endAssertion()
         }
         #endif
     }
 
     func end() {
         isRunning = false
+        UserDefaults.standard.removeObject(forKey: Self.unfinishedKey)
         #if os(iOS)
         endAssertion()
         #endif
@@ -478,9 +489,10 @@ struct SettingsBackupPage: View {
         let writing = Task { @MainActor in
             let old = await earlier?.writing.value
             let new = await writePreReplaceBackup()
-            if case .success = new, case let .success(url)? = old, earlier?.importID == importID {
-                try? FileManager.default.removeItem(at: url)
-            }
+            guard earlier?.importID == importID, case let .success(url)? = old else { return new }
+            // No room for a second one, say: the first still undoes the Replace.
+            guard case .success = new else { return .success(url) }
+            try? FileManager.default.removeItem(at: url)
             return new
         }
         undoCopy = (importID, writing)

@@ -3288,8 +3288,6 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
     /// Phone test build: HTML copies put back from a backup file, and ones that weren't.
     var restoredHTMLCopies: Int = 0
     var failedHTMLCopies: Int = 0
-    /// Which work here each of the backup's works became.
-    var workIDsByArchivedID: [UUID: UUID] = [:]
 
     static func originalRestoreWarning(_ count: Int) -> String? {
         guard count > 0 else { return nil }
@@ -3549,12 +3547,15 @@ enum KudosBackupService {
     /// belonging to the rest of the app — true, and answered by flushing that work first.
     /// After the pre-flush, the only uncommitted changes are restore's own, so rolling back
     /// discards exactly them and nothing else.
+    ///
+    /// `onWorksMatched` tells which work here each of the archive's works became.
     static func restore(
         _ contents: KudosBackupContents,
         into context: ModelContext,
         defaults: UserDefaults = .standard,
         mode: BackupImportMode = .reconcile,
-        fromSync: Bool = false
+        fromSync: Bool = false,
+        onWorksMatched: ([UUID: UUID]) -> Void = { _ in }
     ) throws -> KudosBackupRestoreSummary {
         // Flush anything the caller had pending, so the rollback below can only ever
         // discard changes this restore made.
@@ -3574,7 +3575,7 @@ enum KudosBackupService {
         do {
             let summary = try restoreIsolatedContents(
                 contents, into: context, defaults: defaults, mode: mode, fromSync: fromSync,
-                journal: journal
+                journal: journal, onWorksMatched: onWorksMatched
             )
             journal.discard()
             // Replace can move works to Recently Deleted without changing a row count or a stamp.
@@ -3840,7 +3841,8 @@ enum KudosBackupService {
         defaults: UserDefaults,
         mode: BackupImportMode,
         fromSync: Bool,
-        journal: EPUBDisplacementJournal
+        journal: EPUBDisplacementJournal,
+        onWorksMatched: ([UUID: UUID]) -> Void
     ) throws -> KudosBackupRestoreSummary {
         let existingWorks = try context.fetch(FetchDescriptor<SavedWork>())
         var workIndex = WorkRestoreIndex(existingWorks)
@@ -5240,6 +5242,7 @@ enum KudosBackupService {
         // content, and each only ever adds or replaces with something newer.
         KudosBackupRecoveryCopy.apply(contents.manifest.writingRecovery ?? [])
         KudosBackupDocument.apply(contents.manifest.documents ?? [])
+        onWorksMatched(restoredWorksByArchivedID.mapValues(\.id))
         return KudosBackupRestoreSummary(
             // Count what was actually applied — tombstone-suppressed works are skipped
             // and must not inflate the user-facing "N works restored" confirmation.
@@ -5262,7 +5265,6 @@ enum KudosBackupService {
             reconciledCoverPins: reconciledCoverPins,
             restoredOriginals: originals.restored,
             failedOriginalIDs: originals.failures,
-            workIDsByArchivedID: restoredWorksByArchivedID.mapValues(\.id),
             suppressedAnnotations: suppressedAnnotations,
             removedWorks: removedWorks,
             removedCollections: removedCollections,
