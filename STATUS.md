@@ -147,14 +147,14 @@ log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | c94841b4 | yes | under way: 52401633570. The one before, 52389254269, passed all but two tests that gave a slow Mac too little time; both have more now | three rounds fixed |
-| claude/ci-pipeline-lab2 | e8f42ccd | yes | broken on purpose, under way: 52389326688 | |
+| claude/ci-pipeline | 2b9585a4 | under way | 52405146168, under way. Before it, 52389254269 passed all but two tests that gave a slow Mac too little time; both have more now | round 4: nothing serious |
+| claude/ci-pipeline-lab2 | e8f42ccd | yes | broken on purpose, 52389326688: 111 of the 5,213 tests in the largest group red; the end-to-end tests wait for a Mac | |
 
 **All 5,312 tests have passed on GitHub's Mac**, but for the 9 named exceptions in `Scripts/ci/skips-allowed.txt` (runs
 52365089234 and 52375126755, December 28): unit tests, end-to-end tests with the made-up AO3, both screen tests, and the start
 of the app on an older library. The release builds were green in run 52314626312 and run again at the end.
 
-**Yan wants a review by Astra 6.3 before the yes.** It follows the green run and the deliberate breaks, so it sees the final code.
+**Yan wants a review by Astra 6.3 before the yes.** It can start now, on 2b9585a4, and checks again after the last fixes.
 
 **The app didn't open after an update from `main` if there was a saved search.** The filters added since then had no value in
 the older library, so it couldn't be opened and the app stopped at every launch. On Yan's word it's fixed here, in commits of
@@ -206,3 +206,6 @@ known issue now. A new compiler warning no longer keeps the tests from running.
 
 **Left:** a green full run, the exact test floor, the breaks that need a Mac (unit, integration and screen
 tests, update from an older version, release builds, installable build), then review until a round is clean.
+
+**Round 4** (one fresh agent, on the crash fix and on everything since round 3): nothing serious, five small points, all
+fixed in 2b9585a4.
