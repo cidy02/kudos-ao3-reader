@@ -144,19 +144,21 @@ log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | c6440732, [skip ci] | up to 1802af6a | not yet | three rounds fixed |
-| claude/ci-pipeline-lab2 | 07100155 | under way | run 52329914110 | |
+| claude/ci-pipeline | floor at 5,312 tests, [skip ci] | iPhone app, tests and Mac app: yes | 5,298 of 5,312 passed | three rounds fixed |
+| claude/ci-pipeline-lab2 | ca9e5ee3 | under way | run 52375126755 | |
 
-**First runs with everything** (December 28): the unit tests are down to the update tests below. All 44 end-to-end tests with
-the made-up AO3 pass, one of them as a known issue. The Mac app and the released iPhone app build and pass their checks. Of
-the two tests that tap through the screens one passes; the other stopped because the made-up AO3 had no page for the reader
-who signed in. It has one now.
+**Last full test run** (52365089234, December 28): 5,312 tests exist and all of them ran. 5,298 passed, 9 are the named exceptions
+in `Scripts/ci/skips-allowed.txt`, and 5 failed: three older tests of the reader's opening place ran out of time on a slow Mac, a
+new test measured too coarsely when the reader's place is saved, and one tap in a screen test missed. All five are changed, and
+the next run is under way. The release builds were green in run 52314626312 and run again at the end.
+
+**Yan wants a review by Astra 6.3 before the yes.** It follows the green run and the deliberate breaks, so it sees the final code.
 
 **The app didn't open after an update from `main` if there was a saved search.** The filters added since then had no value in
 the older library, so it couldn't be opened and the app stopped at every launch. On Yan's word it's fixed here, in commits of
 its own: dc192ef6, e9b26138, fe63a570, b444c47a, d207073c, cc134717. Their part in the app also applies to the redesign
-branch by itself. The app now opens the older library with both saved searches, as a debug build and as it's released. The
-new unit tests run next: a library without its journal file couldn't be read at first.
+branch by itself. The app now opens the older library with both saved searches, as a debug build and as it's released, and all
+16 update tests behave as they should on the Mac.
 
 **Also found:** after that update all saved links have one identity. Small; it's marked as a known issue, and a test keeps
 watch on it.
