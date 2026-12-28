@@ -300,13 +300,17 @@ def epub(work):
     spine = "".join(f'<itemref idref="{i}"/>' for i, _, _ in files)
     points = "".join(f'<navPoint id="n{n}" playOrder="{n}"><navLabel><text>{e(t)}</text></navLabel><content src="{i}.xhtml"/></navPoint>'
                      for n, (i, t, _) in enumerate(files, 1))
+    # Every tag of the work, the rating too: that's where the app learns it.
+    tags = [work["rating"], *(t for kind in ("warnings", "categories", "fandoms", "relationships", "characters", "freeforms")
+                              for t in work[kind])]
+    subjects = "".join(f"<dc:subject>{e(t)}</dc:subject>" for t in tags)
     package = f"""<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
 <dc:identifier id="uid">made-up-{work['id']}</dc:identifier><dc:title>{e(work['title'])}</dc:title>
 <dc:creator opf:role="aut">{e(work['author'])}</dc:creator><dc:language>en</dc:language>
 <dc:publisher>Made-up Archive</dc:publisher><dc:description>&lt;p&gt;{e(e(work['summary']))}&lt;/p&gt;</dc:description>
-{"".join(f"<dc:subject>{e(t)}</dc:subject>" for t in work["fandoms"] + work["freeforms"])}</metadata>
+{subjects}</metadata>
 <manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>{manifest}</manifest>
 <spine toc="ncx">{spine}</spine></package>"""
     ncx = f"""<?xml version="1.0" encoding="utf-8"?>
@@ -321,7 +325,8 @@ def epub(work):
         for name, text in [("META-INF/container.xml", container), ("content.opf", package), ("toc.ncx", ncx)] + [
             (f"{i}.xhtml", head.format(e(t), body)) for i, t, body in files
         ]:
-            archive.writestr(name, text, zipfile.ZIP_DEFLATED)
+            # The date is fixed, because AO3 keeps the file it made until the work changes.
+            archive.writestr(zipfile.ZipInfo(name), text, zipfile.ZIP_DEFLATED)
     return out.getvalue()
 
 

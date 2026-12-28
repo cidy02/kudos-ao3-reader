@@ -18,7 +18,8 @@ nonisolated struct LibraryFacts: Equatable {
         var chapter: Int
         var chapterShare: Double
         var lastRead: Date?
-        var file: Data?
+        /// The book's fingerprint, read from the disk.
+        var file: String?
     }
 
     /// Books by AO3's number, which stays the same on every device.
@@ -46,7 +47,7 @@ extension Phone {
                 title: work.title, author: work.author, chapters: work.chapters, rating: work.rating,
                 tags: work.tags.map(\.name).sorted(), isFavorite: work.isFavorite, place: work.readiumLocator,
                 chapter: work.lastSpineIndex, chapterShare: work.lastScrollFraction, lastRead: work.lastReadDate,
-                file: work.hasEPUB ? try Data(contentsOf: work.fileURL) : nil
+                file: work.hasEPUB ? Storage.fileDigest(at: work.fileURL) ?? "no file" : nil
             )
         }
         for queue in try all(ReadingQueue.self) where !queue.isPendingDeletion && !queue.memberships.isEmpty {
