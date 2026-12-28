@@ -47,14 +47,19 @@ struct WorkDetailSheetOriginTests {
         let fixture = try ConcealedWorkSweepFixture(screen: .myCopy)
         defer { fixture.cleanUp() }
         fixture.work.rating = "General Audiences"
-        fixture.defaults.set(true, forKey: "workDetailMyCopyExpanded")
         let page = NavigationStack { WorkDetailView(work: fixture.work) }
-        let host = try SweepWindow(root: fixture.root(hosting: page))
+        // Tall enough for the whole page: nothing to scroll to.
+        let host = try SweepWindow(root: fixture.root(hosting: page), size: CGSize(width: 402, height: 1_800))
         defer { host.close() }
-        _ = try await host.read(until: fixture.work.title, attempts: 30)
+        let header = "My copy, Private to this device"
+        _ = try await host.read(until: header, attempts: 30)
+        if try host.accessibilityValue(labeled: header) != "Expanded" {
+            try #require(await host.activate(header))
+        }
         guard try await host.activate("Storage and History") else {
             let buttons = try await host.read(attempts: 4).buttons.keys.sorted()
-            Issue.record("Storage and History can't be pressed. In reach: \(buttons)")
+            let state = try host.accessibilityValue(labeled: header) ?? "not found"
+            Issue.record("Storage and History can't be pressed. My copy: \(state). In reach: \(buttons)")
             return
         }
         try await host.waitForSheetDepth(1)
