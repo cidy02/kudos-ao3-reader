@@ -23,6 +23,9 @@ Mac, by hand (`Scripts/verify.sh`), or not at all:
 | that an installable build comes from a commit that passed | Installable build |
 
 Still only by hand: how it looks and feels on an iPhone, Face ID, the real Keychain, Read Aloud's sound, and AO3 itself.
+Tests run only in an iPhone simulator, so the five that are compiled only for the Mac don't run here:
+`ReaderControllerM8Tests` (the Mac reader opens no other files) and `EntitlementReleasePinTests` (the Mac app's
+permissions, which `Scripts/check-macos-release-entitlements.sh` checks here too). A small check fails when there are more.
 CI never contacts AO3, so it can't notice that AO3 changed a page (`Scripts/check-otwarchive-drift.sh` watches AO3's
 public code for that).
 
@@ -57,7 +60,9 @@ cheerful. Failed tests aren't tried again.
 - **A test:** the job's log names it with its reason. The whole record is under the run, "failed-…", for 7 days.
 - **A Mac job "cancelled" with no log:** GitHub had no Mac to give ("not acquired by Runner"), or the job ran out of time.
   Use "Re-run failed jobs", within three days: until then the build is kept.
-- **New compiler warning:** the job Build for iPhone lists it. Fix it. If it has to stay, run `compiler_warnings.py write` on the build log and say why.
+- **Nothing ran at all:** the message of the last commit says `[skip ci]`. GitHub then starts no run, for a pull request
+  either, and "CI passed" never comes. Keep those words out of a squash merge's message.
+- **New compiler warning:** the job Build for iPhone lists it. Fix it. If it has to stay, download `build-log` from the run, run `Scripts/ci/compiler_warnings.py write build.log /Users/runner/work/kudos-ao3-reader/kudos-ao3-reader`, and say why.
 - **Fewer tests than before:** if you removed some on purpose, lower the floor in the same commit and say why.
 - **A dependency's licence:** `Scripts/checks/dependency-licences/licences.txt` says what to do. For a Rust crate it's
   `kudos-mail-core/deny.toml`.

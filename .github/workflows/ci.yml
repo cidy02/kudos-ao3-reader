@@ -209,11 +209,13 @@ jobs:
           compression-level: 0
           overwrite: true
           retention-days: 3 # so long the tests can be run again without a new build
-      - if: failure() || cancelled()
+      # Always: the warnings in it don't make this job fail (see the next one).
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-log
           path: out/build.log
+          overwrite: true # when the job is run again
           retention-days: 7
 
   # Apart from the build, so that one more warning doesn't keep the tests from running.
@@ -273,6 +275,7 @@ jobs:
           path: |
             out/*.xcresult
             out/*.log
+          overwrite: true
           retention-days: 7
 
   integration:
@@ -317,6 +320,7 @@ jobs:
             out/*.xcresult
             out/*.log
             out/fake-ao3-requests.txt
+          overwrite: true
           retention-days: 7
 
   mac-app:
@@ -340,6 +344,7 @@ jobs:
         with:
           name: release-build-logs
           path: out/*.log
+          overwrite: true
           retention-days: 7
 
   android:

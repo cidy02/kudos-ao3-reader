@@ -1,10 +1,14 @@
 #!/bin/bash
 # Sourced by the scripts that build for a simulator or run one, so they all mean the same kind.
 
-# newest_ios <field>: the version or the identifier of the newest iOS that has a simulator here.
+# newest_ios <field>: the version or the identifier of the newest iOS that has a simulator here and that this Xcode
+# knows. GitHub also installs the simulators of an Xcode that isn't released yet.
 newest_ios() {
-  xcrun simctl list runtimes -j | jq -r --arg field "$1" \
-    '[.runtimes[] | select(.isAvailable and (.name | startswith("iOS")))]
+  local sdk
+  sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+  xcrun simctl list runtimes -j | jq -r --arg field "$1" --arg sdk "$sdk" \
+    '[.runtimes[] | select(.isAvailable and (.name | startswith("iOS")))
+        | select((.version | split(".") | map(tonumber)) <= ($sdk | split(".") | map(tonumber)) + [99])]
       | max_by([(.version | split(".") | map(tonumber)), -(.identifier | length)]) | .[$field]'
 }
 

@@ -54,11 +54,17 @@ def main():
             and "** BUILD SUCCEEDED **" not in text:
         print("::error::compiler_warnings.py: the log isn't of a finished build")
         return 1
+    known = collections.Counter(json.loads(baseline.read_text()) if baseline.exists() else {})
+    # Never all of them at once: then the log looks different from what `read` expects, or <root> is another folder than
+    # the one it was built in.
+    if known and not now:
+        print(f"::error::compiler_warnings.py: none of the {sum(known.values())} known warnings is in this log. "
+              f"Was it built in {root}?")
+        return 1
     if command == "write":
         baseline.write_text(json.dumps(dict(sorted(now.items())), indent=0, ensure_ascii=False) + "\n")
         print(f"{sum(now.values())} warnings written to {baseline}")
         return 0
-    known = collections.Counter(json.loads(baseline.read_text()))
     new = now - known
     for key, count in sorted(new.items()):
         where = ", ".join(sorted({f"line {l}" for f, l, _, t in places if f"{f}: {t}" == key}))

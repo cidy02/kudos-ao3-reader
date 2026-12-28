@@ -22,8 +22,10 @@ import re
 import sys
 
 PASSED = "Passed"
-# Neither proves anything about the app, so each needs its reason in skips-allowed.txt.
+# Neither proves anything about the app, so each needs its reason in skips-allowed.txt. The reason of a known issue
+# begins with KNOWN: otherwise its test could be switched off unnoticed.
 EXCUSED = {"Skipped": "skipped", "Expected Failure": "failed as a known issue"}
+KNOWN = "known issue: "
 CRASHED = re.compile(
     r"Restarting after unexpected exit|crashed with signal|Test crashed|"
     r"The test runner (?:crashed|exited|hung|timed out)|Failed to open the store"
@@ -199,7 +201,7 @@ def verify(args):
                 problems.append(f"{key} passes now: take it out of {args.skips}, so it can't be skipped unnoticed")
         elif entry["result"] in EXCUSED:
             excused += 1
-            if key not in allowed:
+            if key not in allowed or allowed[key].startswith(KNOWN) != (entry["result"] == "Expected Failure"):
                 problems.append(f"{EXCUSED[entry['result']]} without being allowed to: {key} ({entry.get('why', '')})")
         else:
             problems.append(f"{entry['result']}: {key}. {entry.get('why', '')}".replace("\n", " "))
