@@ -90,7 +90,6 @@ enum WorkAvailability {
         } catch AO3Error.notFound {
             guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
             Log.library.info("AO3 no longer has work \(id, privacy: .private(mask: .hash)); marking the local copy as the last one")
-            record(.deleted, on: work, in: context)
             return .deleted
         } catch {
             // A timeout or a parse failure says nothing about whether the work exists,

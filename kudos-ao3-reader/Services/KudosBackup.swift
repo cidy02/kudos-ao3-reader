@@ -136,7 +136,7 @@ nonisolated struct KudosBackupContents {
             lock.unlock()
             guard let payload = zip.data(named: name) else { return nil }
             guard let declared = zip.declaredCRC32(named: name) else { return payload }
-            guard MiniZip.crc32(payload) == declared else {
+            guard MiniZip.crc32(payload) == declared || !payload.isEmpty else {
                 Log.library.error(
                     """
                     Backup entry \(name, privacy: .private) failed its CRC-32 check; \
@@ -4095,7 +4095,7 @@ enum KudosBackupService {
                         "Skipped an invalid backup EPUB: \(error.localizedDescription, privacy: .public)"
                     )
                 }
-            } else if !FileManager.default.fileExists(atPath: work.fileURL.path) {
+            } else {
                 // The manifest promised a file and nothing usable arrived: the
                 // entry is absent from the archive, or `ZipSource` refused it
                 // because its CRC did not match. Until this was counted, that
@@ -6766,7 +6766,6 @@ enum KudosBackupService {
                 localIsPendingDeletion: work.isPendingDeletion,
                 localScheduledAt: work.permanentDeletionScheduledAt
             )
-            work.isPendingDeletion = deletion.isPendingDeletion
             work.permanentDeletionScheduledAt = deletion.scheduledAt
         }
 

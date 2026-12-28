@@ -526,7 +526,6 @@ private func applyEPUBMetadata(
         work.wordCount = words
     }
     if !extracted.groups.chapters.isEmpty {
-        assign(extracted.groups.chapters, to: \.chapters, on: work, fillOnly: fillOnly)
     } else if let localChapterCount, localChapterCount > 0, work.chapters.isEmpty {
         work.chapters = "\(localChapterCount)/\(localChapterCount)"
     }

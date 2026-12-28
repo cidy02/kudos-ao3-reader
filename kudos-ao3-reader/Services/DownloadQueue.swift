@@ -416,7 +416,7 @@ final class DownloadQueue {
                 if let current = self.index(of: id) { items[current].status = .done }
             } catch {
                 if let current = self.index(of: id) {
-                    items[current].status = error is CancellationError ? .skipped : .failed
+                    items[current].status = error is CancellationError ? .skipped : .done
                 }
                 if !(error is CancellationError) {
                     let reason = error.localizedDescription

@@ -627,7 +627,6 @@ struct ReadiumReaderView: View {
                 speechSeekWasPlaying = false
                 // Flush the exact final position so resume lands precisely, even if the
                 // last scroll's debounce window hadn't elapsed before we left.
-                flushProgress(shelfStamp: true)
                 let canFreeEPUB = ReaderSpeechSessionPolicy.canFreeEPUB(
                     workID: work.id,
                     sessionActive: speech.isSessionActive,
