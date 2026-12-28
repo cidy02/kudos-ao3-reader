@@ -753,7 +753,7 @@ struct ReplaceLibraryConfirmationView: View {
     let syncIsConnected: Bool
     let onConfirm: (Bool) -> Void
     let onCancel: () -> Void
-    let makePreReplaceBackup: () -> Result<String, Error>
+    let makePreReplaceBackup: () async -> Result<String, any Error>
 
     @State private var acknowledgedRemoval = false
     /// The pending "enable the red button" wait, held so a re-tick starts its
@@ -831,6 +831,15 @@ struct ReplaceLibraryConfirmationView: View {
     /// file — the same reason `AboutSettingsSection` was split out.
     @ViewBuilder
     private var safetyBackupStatus: some View {
+        if backupFileName == nil, backupError == nil {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Saving a copy of your current library…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondaryInk)
+            }
+            .accessibilityElement(children: .combine)
+        }
         if let backupFileName, backupSucceeded {
             Text("A copy of your current library was saved as \(backupFileName).")
                 .font(.footnote)
@@ -918,11 +927,13 @@ struct ReplaceLibraryConfirmationView: View {
                     .foregroundStyle(canReplace ? AnyShapeStyle(.red) : AnyShapeStyle(.secondaryInk))
                 }
             }
-            .onAppear {
+            .task {
                 // Read BEFORE recording this attempt, or a first failure would
                 // immediately look like a repeat and offer its own override.
                 let hadBeenBlocked = wasBlockedBefore
-                switch makePreReplaceBackup() {
+                let copy = await makePreReplaceBackup()
+                guard !Task.isCancelled else { return }
+                switch copy {
                 case let .success(name):
                     backupFileName = name
                     backupSucceeded = true

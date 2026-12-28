@@ -27,7 +27,7 @@ struct BackupImportSheet: View {
     let onMerge: () -> Void
     let onReplace: (Bool) -> Void
     let onCancel: () -> Void
-    let makePreReplaceBackup: () -> Result<String, Error>
+    let makePreReplaceBackup: () async -> Result<String, any Error>
 
     @Environment(ThemeManager.self) private var themeManager
 
