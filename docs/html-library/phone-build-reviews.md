@@ -1677,7 +1677,7 @@ own, when the author added or removed an earlier chapter, can reopen it one chap
 Reading History can still take a work that another device updated to HTML (it stays in Recently
 Deleted); the "New chapters saved" notice shows when AO3's file has fewer chapters than before.
 
-## Backups with HTML copies, rounds 53 to 57 (2026-12-28)
+## Backups with HTML copies, rounds 53 to 58 (2026-12-28)
 
 One fresh agent a round, each on the whole change (`dd259c850..`), on the reader branch only.
 
@@ -1688,6 +1688,7 @@ One fresh agent a round, each on the whole change (`dd259c850..`), on the reader
 | 55 | 0 | 4 (one an old test) | 3 |
 | 56 | 1 (a test that didn't compile) | 0 | 5 |
 | 57 | 0 | 1 | 4 |
+| 58 | 0 | 2 | 3 |
 
 Fixed, the ordinary ones first:
 
@@ -1697,6 +1698,7 @@ Fixed, the ordinary ones first:
 - A divider shown many times used up a work's allowance of pictures, and later ones were missing.
 - A copy that was only opened here kept its first page instead of the backup's place, and one
   only opened there won over an EPUB that was read here.
+- A place in a chapter that the EPUB here doesn't have was dropped when the EPUB was opened later.
 - A place past the last chapter of the copy that is here went to the start of the work.
 - A work opened while the import ran lost its place.
 - An import that was cut short said nothing. The next launch does.
@@ -1710,7 +1712,9 @@ Fixed, the ordinary ones first:
 Found on the way, older than this change: Settings' own export left out unsaved writing and the mail
 and subscription files, which `DATA_AND_PERSISTENCE_INVARIANTS.md` lists as part of a backup.
 
-Left for later, all P2: a reader open on the work in a second window writes its old place over the
+Left for later, all P2: after a Replace, the message about a damaged copy doesn't say that a good
+one here was kept; in a Merge, two records of one work bring the copy that was read last, not the
+longer one; a reader open on the work in a second window writes its old place over the
 one a Replace put back (as with an EPUB on the base); a place whose copy couldn't be restored isn't
 in the next backup until the work is downloaded again; the sheet doesn't say when the undo copy left
 out a file that couldn't be read (nor does the base).

@@ -497,6 +497,49 @@ struct HTMLBackupTests {
         }
     }
 
+    /// The EPUB here ends at chapter 2 and was opened again after the phone read chapter 3.
+    @Test func aChapterTheEPUBDoesNotHaveKeepsItsPlace() async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_025, in: try makeContext())
+            try save(Self.three, for: theirs)
+            AO3HTMLLibraryStore.setProgress(place(3, 0.5, of: 3), forWorkID: theirs.id)
+            let archive = try backUp([theirs], defaults: defaults)
+
+            let context = try makeContext()
+            let mine = work(930_000_025, uuid: theirs.id, in: context)
+            mine.hasEPUB = true
+            mine.knownChapterCount = 2
+            mine.lastSpineIndex = 2
+            mine.lastReadDate = Self.readAt.addingTimeInterval(3_600)
+            try Data("an EPUB".utf8).write(to: mine.fileURL)
+            try context.save()
+            defer {
+                AO3HTMLLibraryStore.removeCopy(forWorkID: mine.id)
+                try? FileManager.default.removeItem(at: mine.fileURL)
+            }
+            _ = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
+            )
+            #expect(mine.opensHTMLCopy)
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == place(3, 0.5, of: 3))
+        }
+    }
+
+    @Test func whatCountsAsReadHere() {
+        #expect(!AO3HTMLLibraryStore.isRead(nil))
+        #expect(!AO3HTMLLibraryStore.isRead(Place(chapter: 0, fraction: 0, readAt: Self.readAt)))
+        // What the Mac's reader saves as soon as a copy is open.
+        #expect(!AO3HTMLLibraryStore.isRead(place(1, 0, of: 2)))
+        var seeded = place(2, 0.5, of: 2)
+        seeded.seededFrom = "0123456789abcdef"
+        #expect(!AO3HTMLLibraryStore.isRead(seeded))
+        #expect(AO3HTMLLibraryStore.isRead(place(1, 0.1, of: 2)))
+        #expect(AO3HTMLLibraryStore.isRead(place(2, 0, of: 2)))
+        #expect(AO3HTMLLibraryStore.isRead(
+            Place(chapter: 0, fraction: 0, readAt: Self.readAt, clearedAt: Self.readAt)
+        ))
+    }
+
     /// The phone's copy was only opened, after the EPUB here was read to its second chapter.
     @Test func openingACopyIsNotReadingIt() async throws {
         try await withDefaults { defaults in
@@ -521,6 +564,7 @@ struct HTMLBackupTests {
             )
             #expect(AO3HTMLLibraryStore.hasReadableHTML(for: mine))
             #expect(!mine.opensHTMLCopy)
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == nil)
         }
     }
 
