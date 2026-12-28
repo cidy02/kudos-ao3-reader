@@ -2188,7 +2188,20 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         } else {
             html = try await getHTML(url)
         }
-        return try Self.parseWorkMetadata(from: html, workID: workID, currentUsername: currentUsername)
+        do {
+            return try Self.parseWorkMetadata(from: html, workID: workID, currentUsername: currentUsername)
+        } catch AO3Error.parse where request == nil && Self.isSignInPage(html) {
+            // A work for registered users: AO3 answered, and its page didn't change.
+            throw AO3Error.authenticationRequired
+        }
+    }
+
+    /// AO3's sign-in page, where a work for registered users sends an anonymous visitor (the
+    /// anonymous GET drops the final URL). The page's own form, not the small one in the
+    /// header of every signed-out page.
+    static func isSignInPage(_ html: String) -> Bool {
+        guard let form = try? SwiftSoup.parse(html).select("#main form#new_user").first() else { return false }
+        return (try? form.select("#user_login, input[name='user[login]']").first()) != nil
     }
 
     /// Parses a work page's canonical tag groups + stats from its HTML. Split out

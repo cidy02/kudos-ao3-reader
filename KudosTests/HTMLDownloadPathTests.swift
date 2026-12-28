@@ -475,6 +475,37 @@ struct HTMLDownloadPathTests {
         // The EPUB and its highlights stay beside it.
         #expect(work.hasEPUB)
         #expect(FileManager.default.fileExists(atPath: work.fileURL.path))
+
+        // Opening the EPUB instead offers no Update: the copy beside it has the chapter.
+        AO3HTMLLibraryStore.setOpensHTML(false, forWorkID: work.id)
+        #expect(!work.opensHTMLCopy)
+        #expect(!work.hasUpdate)
+        #expect(work.newChapterCount == 0)
+        // Another device has the record and its own EPUB, not this copy. Its Update stays.
+        AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+        #expect(work.hasUpdate)
+        #expect(work.newChapterCount == 1)
+    }
+
+    /// The iPhone freed its EPUB and downloads the work again, as HTML. The iPad still has
+    /// the EPUB, and the count that syncs is the EPUB's.
+    @Test func anHTMLDownloadLeavesAnotherDevicesEPUBBehind() async throws {
+        let id = 910_000_034
+        let context = try makeContext()
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        work.epubDigest = "an invented digest"
+        work.chapters = "2/2"
+        work.knownChapterCount = 1
+        let ao3 = try FakeAO3(id: id)
+        ao3.copy = Data(try FakeAO3.fixture("ao3_download_multi_chapter").utf8)
+        try await WorkReaderPreparation.restoreReadableEPUB(
+            for: work, in: context, signedIn: false, forReading: false, requests: ao3.requests
+        )
+        #expect(!work.hasUpdate)
+        #expect(work.knownChapterCount == 1)
+        AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+        #expect(work.hasUpdate)
     }
 
     @Test func updateOnAnHTMLCopyFetchesTheChaptersItLacks() async throws {

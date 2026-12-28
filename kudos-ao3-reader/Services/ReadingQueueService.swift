@@ -1124,7 +1124,7 @@ enum ReadingQueueService {
                 if work.metadataSyncStatus == .failed { work.metadataSyncStatus = .incomplete }
                 try context.save()
                 return .downloadUnavailable
-            case .inconclusive, .unchecked:
+            case .inconclusive, .unchecked, .signInOnly:
                 try context.save()
                 return .failed
             }
@@ -1539,6 +1539,7 @@ enum ReadingQueueService {
               // Added by the user while the first download ran: theirs to keep.
               work.tags.isEmpty,
               !work.hasGivenKudos,
+              !work.hasRecordedStatus,
               work.lastReadDate == nil,
               work.readiumLocator.isEmpty,
               work.lastSpineIndex == 0,

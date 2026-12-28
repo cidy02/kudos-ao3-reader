@@ -1765,6 +1765,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             return
         }
         readerInitialHTMLChapter = nil
+        // As for Download: a record made for this tap goes again when no copy comes.
+        var recordUndo = remote.map {
+            DownloadRecordUndo(existing: ReadingQueueService.existingWork(for: $0, in: context))
+        }
         withLocalWork { work in
             if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
                 if opensLinkedChapter {
@@ -1785,6 +1789,12 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             }
             // Freed history entry: re-download into the existing record, keeping its id
             // (so progress/tags stay attached), then open.
+            recordUndo?.begin(work, in: context)
+            let started = recordUndo
+            @MainActor func takeBackRecord() {
+                started?.undo(work, in: context)
+                if work.modelContext == nil, storedLocalWork === work { localWork = nil }
+            }
             Task {
                 working = true
                 loadError = nil
@@ -1805,12 +1815,15 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 } catch is CancellationError {
                     // Left or hidden while it downloaded: nothing to report.
                     working = false
+                    takeBackRecord()
                 } catch let error as AO3Error {
                     loadError = error.errorDescription
                     working = false
+                    takeBackRecord()
                 } catch {
                     loadError = UserFacingError.message(for: error)
                     working = false
+                    takeBackRecord()
                 }
             }
         }

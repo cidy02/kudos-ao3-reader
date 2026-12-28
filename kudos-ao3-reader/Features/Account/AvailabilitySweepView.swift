@@ -179,6 +179,9 @@ struct AvailabilitySweepView: View {
                 } else if summary.checked > 0 {
                     Label("Everything checked is still on AO3", systemImage: "checkmark.circle")
                         .font(.subheadline)
+                } else if summary.signInOnly > 0, summary.unanswered == 0 {
+                    Label("Only works for registered users", systemImage: "lock")
+                        .font(.subheadline)
                 } else if summary.unanswered > 0 {
                     Label("AO3 didn't answer", systemImage: "exclamationmark.triangle")
                         .font(.subheadline)
@@ -199,6 +202,10 @@ struct AvailabilitySweepView: View {
         var parts = ["Checked \(summary.checked.formatted())."]
         if summary.skippedRecent > 0 {
             parts.append("Skipped \(summary.skippedRecent.formatted()) checked in the last week.")
+        }
+        if summary.signInOnly > 0 {
+            parts.append("\(summary.signInOnly.formatted()) \(summary.signInOnly == 1 ? "is" : "are") for registered "
+                + "users, and this check doesn't sign in.")
         }
         if summary.stoppedByNoAnswer {
             parts.append("AO3 stopped answering, or this device is offline.")

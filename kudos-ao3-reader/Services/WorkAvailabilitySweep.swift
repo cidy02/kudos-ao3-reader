@@ -52,6 +52,9 @@ enum WorkAvailabilitySweep {
         var checked = 0
         /// Asked about, with no answer: a timeout, no connection. Still to check.
         var unanswered = 0
+        /// AO3 answered with its sign-in page: works for registered users, which this check,
+        /// always anonymous, can't see.
+        var signInOnly = 0
         /// AO3 (or the connection) stopped answering, so the run ended early.
         var stoppedByNoAnswer = false
         var stillAvailable = 0
@@ -74,9 +77,17 @@ enum WorkAvailabilitySweep {
                 guard let last = work.lastAvailabilityCheck else { return true }
                 return now.timeIntervalSince(last) >= recheckInterval
             }
-            // nil (never checked) sorts first: those are the works we know least about.
-            .sorted { ($0.lastAvailabilityCheck ?? .distantPast) < ($1.lastAvailabilityCheck ?? .distantPast) }
+            // nil (never checked) sorts first: those are the works we know least about. Works
+            // AO3 just showed only its sign-in page for go last, or they would be asked about
+            // first in every run and the rest never reached.
+            .sorted { first, second in
+                let firstWaits = signInOnlyThisLaunch.contains(first.id)
+                guard firstWaits == signInOnlyThisLaunch.contains(second.id) else { return !firstWaits }
+                return (first.lastAvailabilityCheck ?? .distantPast) < (second.lastAvailabilityCheck ?? .distantPast)
+            }
     }
+
+    private static var signInOnlyThisLaunch: Set<UUID> = []
 
     /// Every work with an AO3 identity. The rest cannot be checked at all — there is no
     /// native path to fanfiction.net or Wattpad — and are counted, not contacted.
@@ -96,10 +107,10 @@ enum WorkAvailabilitySweep {
         spacing: Duration = requestSpacing,
         now: Date = Date(),
         progress: (_ completed: Int, _ total: Int) -> Void = { _, _ in },
-        verify: (SavedWork) async -> Void = { work in
+        verify: (SavedWork) async -> WorkAvailability.Verdict = { work in
             // A work deleted for good during the run has no context: nothing to check.
-            guard let context = work.modelContext else { return }
-            await WorkAvailability.verify(work, in: context, signedIn: false)
+            guard let context = work.modelContext else { return .unchecked }
+            return await WorkAvailability.verify(work, in: context, signedIn: false)
         },
         // Under a hold every check fails before it is sent.
         isHeld: () async -> Bool = { await AO3Client.shared.isHeldForAnyReason }
@@ -137,7 +148,7 @@ enum WorkAvailabilitySweep {
             // Deleted for good while the run waited (a sync merge, a purge): skip it.
             guard work.modelContext != nil else { continue }
             let stampBefore = work.lastAvailabilityCheck
-            await verify(work)
+            let verdict = await verify(work)
             guard work.modelContext != nil else { continue }
             progress(index + 1, batch.count)
             // Read the stamp rather than trusting the call: a check that got no answer
@@ -156,6 +167,13 @@ enum WorkAvailabilitySweep {
                 summary.cancelled = true
                 summary.remaining += batch.count - index
                 break
+            }
+            if verdict == .signInOnly {
+                // AO3 answered, so this isn't a sign that it stopped.
+                unansweredInARow = 0
+                summary.signInOnly += 1
+                signInOnlyThisLaunch.insert(work.id)
+                continue
             }
             unansweredInARow += 1
             summary.unanswered += 1

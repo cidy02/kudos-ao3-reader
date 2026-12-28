@@ -681,16 +681,33 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// baseline). Drives Home → Recently Updated.
     var hasUpdate: Bool {
         if let copy = openHTMLCopyChapters { return copy.missing(posted: postedChapterCount) > 0 }
-        return knownChapterCount > 0 && postedChapterCount > knownChapterCount
+        guard knownChapterCount > 0, postedChapterCount > knownChapterCount else { return false }
+        // The EPUB opens, and an HTML copy beside it may have those chapters already.
+        return AO3HTMLLibraryStore.copyChapters(forWorkID: id).map { $0.missing(posted: postedChapterCount) > 0 } ?? true
     }
 
     /// How many: posted chapters past the baseline, or past the HTML copy that opens here.
     var newChapterCount: Int {
-        openHTMLCopyChapters?.missing(posted: postedChapterCount) ?? max(0, postedChapterCount - knownChapterCount)
+        if let copy = openHTMLCopyChapters { return copy.missing(posted: postedChapterCount) }
+        let past = max(0, postedChapterCount - knownChapterCount)
+        return min(past, AO3HTMLLibraryStore.copyChapters(forWorkID: id)?.missing(posted: postedChapterCount) ?? past)
     }
 
     /// What "new chapters" counts from.
-    var seenChapterCount: Int { openHTMLCopyChapters?.count ?? knownChapterCount }
+    var seenChapterCount: Int {
+        openHTMLCopyChapters?.count
+            ?? max(knownChapterCount, AO3HTMLLibraryStore.copyChapters(forWorkID: id)?.count ?? 0)
+    }
+
+    /// An HTML copy with `count` chapters came to this device. `knownChapterCount` syncs and
+    /// the copy doesn't: raising it would tell another device, whose EPUB still ends earlier,
+    /// that nothing is new there. This device counts from its copy anyway. So it is raised
+    /// only for a work that never had an EPUB, or had no count yet.
+    func noteHTMLChapters(_ count: Int) {
+        let hadEPUB = hasEPUB || !epubDigest.isEmpty || !chapterWordCountsJSON.isEmpty
+        guard knownChapterCount == 0 || !hadEPUB else { return }
+        knownChapterCount = max(knownChapterCount, count)
+    }
 
     /// Phone test build: the chapters of the HTML copy Read opens here, nil when an EPUB
     /// opens or there is no copy.
