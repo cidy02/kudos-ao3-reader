@@ -19,8 +19,8 @@ nonisolated enum OlderSavedSearches {
         var filters: AO3SearchFilters
     }
 
-    struct StoreError: Error {
-        let message: String
+    struct StoreError: LocalizedError {
+        let errorDescription: String?
     }
 
     /// Beside the store, until the searches are back.
@@ -45,7 +45,10 @@ nonisolated enum OlderSavedSearches {
             let searches = try rows(of: "SELECT * FROM ZSAVEDSEARCH ORDER BY Z_PK", in: database).map(search(from:))
             // None left: a launch before this one took them out and was stopped. Its file still has them.
             guard !searches.isEmpty else { return }
-            try JSONEncoder().encode(searches).write(to: file(beside: store), options: .atomic)
+            let kept = file(beside: store)
+            let waiting = try? JSONDecoder().decode([Search].self, from: Data(contentsOf: kept))
+            let all = searches + (waiting ?? []).filter { search in !searches.contains { $0.id == search.id } }
+            try JSONEncoder().encode(all).write(to: kept, options: .atomic)
             _ = try rows(of: "DELETE FROM ZSAVEDSEARCH", in: database)
         }
     }
@@ -60,7 +63,7 @@ nonisolated enum OlderSavedSearches {
     }
 
     private static func error(of database: OpaquePointer?) -> StoreError {
-        StoreError(message: String(cString: sqlite3_errmsg(database)))
+        StoreError(errorDescription: String(cString: sqlite3_errmsg(database)))
     }
 
     /// Runs a statement and returns its rows by column name.
@@ -97,8 +100,9 @@ nonisolated enum OlderSavedSearches {
     }
 
     private static func search(from row: [String: Any]) -> Search {
+        // In builds from between two versions the language has the column ZID, and the search's identity the next one.
         Search(
-            id: (row["ZID"] as? Data).flatMap(identity) ?? UUID(),
+            id: (row["ZID"] as? Data ?? row["ZID1"] as? Data).flatMap(identity) ?? UUID(),
             name: row["ZNAME"] as? String ?? "",
             dateAdded: Date(timeIntervalSinceReferenceDate: row["ZDATEADDED"] as? Double ?? 0),
             filters: filters(from: row)
@@ -113,13 +117,14 @@ nonisolated enum OlderSavedSearches {
     private static let words = [
         "query", "fandom", "characters", "relationships", "additionalTags", "excludedFandoms", "excludedCharacters",
         "excludedRelationships", "excludedAdditionalTags", "rating", "ratingMatch", "crossover", "completion",
-        "wordsFrom", "wordsTo", "updated", "language", "sort"
+        "chapterCount", "wordsFrom", "wordsTo", "updated", "language", "sort"
     ]
     private static let lists = ["warnings", "excludedWarnings", "categories", "excludedCategories"]
 
     private static func filters(from row: [String: Any]) -> AO3SearchFilters {
         var values: [String: Any] = [:]
         for name in words { values[name] = row["Z" + name.uppercased()] as? String }
+        if values["language"] == nil { values["language"] = row["ZID"] as? String }
         for name in lists {
             guard let data = row["Z" + name.uppercased()] as? Data else { continue }
             values[name] = try? JSONSerialization.jsonObject(with: data)
@@ -144,8 +149,10 @@ nonisolated enum OlderSavedSearches {
         guard FileManager.default.fileExists(atPath: kept.path) else { return }
         let searches = try JSONDecoder().decode([Search].self, from: Data(contentsOf: kept))
         let context = ModelContext(container)
-        let present = Set(try context.fetch(FetchDescriptor<SavedSearch>()).map(\.id))
-        for search in searches where !present.contains(search.id) {
+        let present = try context.fetch(FetchDescriptor<SavedSearch>()).map(\.id)
+        let deleted = try context.fetch(FetchDescriptor<SyncTombstone>()).filter { $0.recordType == .savedSearch }
+        let settled = Set(present + deleted.map(\.recordID))
+        for search in searches where !settled.contains(search.id) {
             let saved = SavedSearch(name: search.name, filters: search.filters)
             saved.id = search.id
             saved.dateAdded = search.dateAdded

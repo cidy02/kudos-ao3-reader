@@ -37,14 +37,14 @@ import SwiftUI
         do {
             try OlderSavedSearches.setAside(from: store)
         } catch {
-            Log.library.error("Older saved searches weren't set aside: \(String(describing: error), privacy: .public)")
+            Log.library.error("Older saved searches weren't set aside: \(error.localizedDescription, privacy: .public)")
         }
         let container = try place.map { try ModelContainer(for: schema, configurations: [$0]) }
             ?? ModelContainer(for: schema)
         do {
             try OlderSavedSearches.putBack(into: container, from: store)
         } catch {
-            Log.library.error("Older saved searches weren't put back: \(String(describing: error), privacy: .public)")
+            Log.library.error("Older saved searches weren't put back: \(error.localizedDescription, privacy: .public)")
         }
         return container
     }
