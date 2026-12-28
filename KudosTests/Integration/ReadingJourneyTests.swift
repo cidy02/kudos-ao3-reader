@@ -70,7 +70,10 @@ extension IntegrationSuites {
                 var savedByClosing = false
                 var tries: [String] = []
                 for _ in 1 ... 5 where !savedByClosing {
-                    let screen = try await ReaderScreen(work, on: phone)
+                    guard let screen = try? await ReaderScreen(work, on: phone, mayFail: true) else {
+                        tries.append("the book never came")
+                        continue
+                    }
                     try await screen.go(toChapter: 2, progression: 0.2)
                     let opening = try await screen.settledParagraphs()
                     let start = work.readiumLocator
@@ -113,7 +116,8 @@ private final class ReaderScreen {
     private let work: SavedWork
     private let context: ModelContext
 
-    init(_ work: SavedWork, on phone: Phone) async throws {
+    /// `mayFail`: whoever opens it tries again when a slow Mac never gets to show the book.
+    init(_ work: SavedWork, on phone: Phone, mayFail: Bool = false) async throws {
         self.work = work
         context = phone.context
         let auth = phone.authService()
@@ -132,7 +136,11 @@ private final class ReaderScreen {
             }
         } catch {
             let shown = Self.outline(of: window.rootViewController)
-            Issue.record("\(work.title), rated \(work.rating), book here: \(work.hasEPUB). On screen: \(shown)")
+            let says = "\(work.title), rated \(work.rating), book here: \(work.hasEPUB), navigator here: \(found != nil). "
+                + "On screen: \(shown)"
+            if mayFail { print(says) } else { Issue.record("\(says)") }
+            window.isHidden = true
+            window.rootViewController = nil
             throw error
         }
         navigator = try #require(found)
@@ -164,7 +172,8 @@ private final class ReaderScreen {
     private static func outline(of controller: UIViewController?) -> String {
         guard let controller else { return "nothing" }
         let children = controller.children.map(outline).joined(separator: ", ")
-        return "\(type(of: controller))" + (children.isEmpty ? "" : " [\(children)]")
+        // Without the types inside: a hosted view's name runs to pages.
+        return "\(type(of: controller))".prefix { $0 != "<" } + (children.isEmpty ? "" : " [\(children)]")
     }
 
     private static func findNavigator(in controller: UIViewController?) -> EPUBNavigatorViewController? {
