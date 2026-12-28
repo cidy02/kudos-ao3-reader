@@ -66,8 +66,8 @@ contains the tip, 8999ca50e. Test runs live on `claude/html-phone-build-ci` and 
 
 | Branch | Commit | Compiles | Full tests | Review |
 |---|---|---|---|---|
-| claude/html-phone-build | 31fb8452 | iPhone and Mac did, at round 44 | running; before round 44 5,187 of 5,207 passed | round 47 fixed, round 48 next |
-| claude/html-reader-parity | 81228a29 | iPhone and Mac did, before round 5's fixes | running; before round 5 5,445 of 5,469 passed | round 7 found nothing serious or ordinary; round 47's fixes merged in since |
+| claude/html-phone-build | fb63d1fa | iPhone and Mac did, at round 44 | running; before round 44 5,187 of 5,207 passed | round 48 fixed, round 49 next |
+| claude/html-reader-parity | c98ff802 | iPhone and Mac did, before round 5's fixes | running; before round 5 5,445 of 5,469 passed | round 7 found nothing serious or ordinary; round 48's fixes merged in since |
 
 What failed twice in those runs: two tests of ours, fixed since (one a wrong test, one a shaky one), and two of the base's own
 (`ConcealedWorkSweepTests/ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock` and
@@ -85,14 +85,15 @@ Round 44 (phone build) and round 5 (reader), five fresh agents in all: nothing s
   which was a condition for landing. Nobody has tried it on a Mac yet.
 - A deleted work's pictures were still fetched from other sites.
 
-Rounds 45 to 47 (phone build) and 6 and 7 (reader), six fresh agents: one narrow way to lose notes, one rare crash and about
-seven ordinary problems, all fixed:
+Rounds 45 to 48 (phone build) and 6 and 7 (reader), eight fresh agents: one narrow way to lose notes, five rare crashes with
+one cause and about nine ordinary problems, all fixed:
 
 - Closing Add to Queue or Add to Collection without a choice dropped a work that was read as HTML before a restore, or on
   another device, and its notes with it.
 - Update from inside an EPUB opened from Work Details swapped the book on screen for the new HTML copy, and what was read on
   in that book was missing when the new copy opened.
-- Tapping a card while its download was failing could crash the app.
+- A failed download removed the record it had made while Work Details, the reader page, Add to Queue or Library still used it,
+  which could crash the app. A record now stays as long as a screen shows it.
 - The Mac lost the place in a chapter when the app quit with a copy open.
 - Privacy & Data didn't say that saving a work's pictures contacts the sites that hold them, and the Sync Folder page didn't
   say that notes made in an HTML copy stay on the device.
@@ -103,7 +104,7 @@ more, so it can only come back as HTML.
 
 The smaller ones left for later are listed in `docs/html-library/phone-build-reviews.md`.
 
-Left: clean test runs on both newest commits, the lint baseline, and round 48.
+Left: clean test runs on both newest commits, the lint baseline, and round 49.
 
 ## Job 3: the CI/CD pipeline
 
