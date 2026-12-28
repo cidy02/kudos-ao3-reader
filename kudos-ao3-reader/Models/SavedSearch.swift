@@ -12,7 +12,8 @@ import SwiftData
 /// store still carries two columns for it, one per stored property. So adding a
 /// field here is a schema change, not a serialization change: additive optionals
 /// (`dateFrom`/`dateTo` → nullable `TIMESTAMP`) are a lightweight migration, while
-/// *restructuring* a property is not. `aSavedSearchSurvivesARealSwiftDataRoundTrip`
+/// *restructuring* a property is not, and neither is adding one that isn't optional: the library of a reader with
+/// an older saved search then doesn't open (see `OlderSavedSearches`). `aSavedSearchSurvivesARealSwiftDataRoundTrip`
 /// covers the mechanism actually used; the `Codable` tests next to it cover a path
 /// with no production consumer.
 @Model final class SavedSearch {

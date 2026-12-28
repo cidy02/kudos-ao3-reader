@@ -14,6 +14,15 @@ import SwiftUI
     /// documented requirement — must happen during `init()`, before the scene
     /// attaches, not from inside `body`.
     static let sharedModelContainer: ModelContainer = {
+        do {
+            return try openLibrary()
+        } catch {
+            fatalError("Could not create ModelContainer: \(error)")
+        }
+    }()
+
+    /// Opens the reader's library, or for a test the one at `place`.
+    static func openLibrary(at place: ModelConfiguration? = nil) throws -> ModelContainer {
         let schema = Schema([
             SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
             WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
@@ -22,12 +31,22 @@ import SwiftUI
             ChapterUpdateEvent.self, OwnAO3ActionEvent.self, FollowedTag.self,
             TagAlias.self, SavedSeries.self
         ])
+        let store = (place ?? ModelConfiguration(schema: schema)).url
+        // Neither may keep the library from opening: what goes wrong here is tried again at the next launch.
         do {
-            return try ModelContainer(for: schema)
+            try OlderSavedSearches.setAside(from: store)
         } catch {
-            fatalError("Could not create ModelContainer: \(error)")
+            Log.library.error("Older saved searches weren't set aside: \(String(describing: error), privacy: .public)")
         }
-    }()
+        let container = try place.map { try ModelContainer(for: schema, configurations: [$0]) }
+            ?? ModelContainer(for: schema)
+        do {
+            try OlderSavedSearches.putBack(into: container, from: store)
+        } catch {
+            Log.library.error("Older saved searches weren't put back: \(String(describing: error), privacy: .public)")
+        }
+        return container
+    }
 
     init() {
         #if DEBUG

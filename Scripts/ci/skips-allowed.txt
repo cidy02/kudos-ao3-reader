@@ -12,5 +12,4 @@ KudosTests/MailLiveTests/liveGmailYieldsVerifiedUpdates()  signs in to a real ma
 # Known issues. When one is fixed its test fails until the line here and the `withKnownIssue` there are gone.
 KudosTests/KokoroCastDiscoveryTests/recognisedNamesFindsOrdinaryPeopleNames()  the iOS 27 simulator finds no names in any text (T-615)
 KudosTests/IntegrationSuites/OpenAndDownloadJourneyTests/anAdultWorkInChaptersOpensWithTheSession()  a signed-in reader gets AO3's notice in place of an adult work in chapters
-KudosTests/PersistenceGateSuites/UpgradeFromOlderLibraryTests/savedSearchesKeepTheirFilters(_:)  a library with a saved search from August 11, 2026 doesn't open
 KudosTests/PersistenceGateSuites/UpgradeFromOlderLibraryTests/savedLinksDontShareAnIdentity(_:)  after an update from August 11, 2026 all saved links have one identity
