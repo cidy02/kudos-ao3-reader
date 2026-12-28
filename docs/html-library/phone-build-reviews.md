@@ -1605,10 +1605,12 @@ device then keeps it after the download failed here; when AO3 answers an HTML Up
 nothing says so; Download Whole Series counts mature works that Hide Mature covers (no titles), and
 brings back a work that was deleted for good while it waited.
 
-From round 52, about the download date that tells another device a work may be read as HTML here (a
-copy from an earlier test build gets it at its next Update): a sync can put the old date back when the other device's record is newer (keeping the later of the two would do), and the date
-replaces one that the reader set by hand. In a series run two short waits (the pause after a page
-check, and the load of the series page) can still bring back a work that is deleted during them.
+From round 52, about the download date that tells another device a work may be read as HTML here
+(a copy from an earlier test build gets it at its next Update): a sync can put the old date back
+when the other device's record is newer (keeping the later of the two would do), and the date
+replaces one that the reader set by hand. In a series run two short waits (the pause after a
+page check, and the load of the series page) can still bring back a work that is deleted during
+them.
 
 ## Mac needs
 
