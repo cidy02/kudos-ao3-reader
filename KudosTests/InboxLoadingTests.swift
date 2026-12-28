@@ -401,7 +401,7 @@ struct InboxLoadingTests {
         }
         return try SweepWindow(
             root: AnyView(screen
-                .environment(\.loadingHandoffAnnouncer, hears)
+                .environment(\.loadingHandoffAnnounce, hears)
                 .environment(ThemeManager())
                 .environment(auth)
                 .environment(AppRouter())

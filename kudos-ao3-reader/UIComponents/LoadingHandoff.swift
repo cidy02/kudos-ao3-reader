@@ -82,6 +82,14 @@ final class LoadingHandoffModel {
         resolvedAt = phase.flatMap { LoadingHandoffState.initialResolvedAt(phase: $0, now: opened) }
     }
 
+    /// A model that remembers nothing of the load, for a screen that starts another
+    /// one. The viewport is still the same, and nothing would report it again.
+    func fresh() -> LoadingHandoffModel {
+        let model = LoadingHandoffModel()
+        model.viewportHeight = viewportHeight
+        return model
+    }
+
     // MARK: What to draw
 
     func stage(for phase: LoadingHandoffPhase) -> LoadingHandoffStage {
@@ -152,10 +160,11 @@ final class LoadingHandoffModel {
     // MARK: What the driver reports
 
     /// Also called when the driver appears. An opening phase it already knows is
-    /// not a change.
-    func phaseBecame(_ phase: LoadingHandoffPhase, waitingOnAO3: Bool) {
+    /// not a change. True when results replaced the empty or failed page directly.
+    @discardableResult
+    func phaseBecame(_ phase: LoadingHandoffPhase, waitingOnAO3: Bool) -> Bool {
         let old = knownPhase
-        guard phase != old else { return }
+        guard phase != old else { return false }
         knownPhase = phase
         let instant = Date()
         if phase == .loading {
@@ -171,11 +180,16 @@ final class LoadingHandoffModel {
             if LoadingHandoffFocus.clearsContentFocus(onEntering: phase) {
                 contentFocused = false
             }
-            return
+            return false
         }
-        guard old == .loading || old == nil else { return }
+        // Straight from the empty or failed page to results, as a pull to refresh
+        // that kept that page does: that is an arrival too, skeleton or not.
+        let fromPage = phase == .loaded && (old == .empty || old == .failed)
+        if fromPage { didArrive = false }
+        guard old == .loading || old == nil else { return fromPage }
         noteResolution(phase: phase, at: instant)
         now = instant
+        return fromPage
     }
 
     func noteWaiting(_ waiting: Bool) {
@@ -280,11 +294,6 @@ final class LoadingHandoffModel {
     }
 }
 
-extension EnvironmentValues {
-    /// Hears an arrival in place of VoiceOver, which is off in a test.
-    @Entry var loadingHandoffAnnouncer: ((String) -> Void)?
-}
-
 /// Runs a model's clock and its VoiceOver arrival. The only view that has to be
 /// evaluated on every frame when the rows are inside a `List`.
 struct LoadingHandoffDriver: ViewModifier {
@@ -304,12 +313,16 @@ struct LoadingHandoffDriver: ViewModifier {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.loadingHandoffAnnouncer) private var announcer
+    @Environment(\.loadingHandoffAnnounce) private var announce
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: phase, initial: true) { _, newValue in
-                handoff.phaseBecame(newValue, waitingOnAO3: waitingOnAO3)
+            // Keyed on the model too: a screen can hand over a fresh one mid-load.
+            .onChange(of: clockID, initial: true) { _, _ in
+                // No skeleton settles into results that replace the empty or failed
+                // page, so they arrive here. Only a count of results is said: the
+                // next page's failed footer going away is no arrival.
+                if handoff.phaseBecame(phase, waitingOnAO3: waitingOnAO3), resultCount != nil { arrive() }
             }
             .onChange(of: loadingWaitingMemory, initial: true) { _, waiting in
                 if let waiting { handoff.noteWaiting(waiting) }
@@ -319,13 +332,10 @@ struct LoadingHandoffDriver: ViewModifier {
             }
             .onChange(of: settleToken) { _, token in
                 guard token != nil else { return }
-                let text = handoff.arrive(phase: phase, sectionName: sectionName, resultCount: resultCount)
-                guard let text, announces else { return }
-                if let announcer {
-                    announcer(text)
-                } else if voiceOver {
-                    AccessibilityNotification.Announcement(text).post()
-                }
+                // The phase change first, whichever handler runs first: it lets results
+                // after a failure arrive, and once applied the clock's handler skips it.
+                handoff.phaseBecame(phase, waitingOnAO3: waitingOnAO3)
+                arrive()
             }
             .onChange(of: countToRemember, initial: true) { _, count in
                 if let count, let countKey { SkeletonRowCount.remember(count, key: countKey) }
@@ -338,8 +348,18 @@ struct LoadingHandoffDriver: ViewModifier {
             }
     }
 
+    private func arrive() {
+        let text = handoff.arrive(phase: phase, sectionName: sectionName, resultCount: resultCount)
+        guard let text, announces else { return }
+        if let announce {
+            announce(text)
+        } else if voiceOver {
+            AccessibilityNotification.Announcement(text).post()
+        }
+    }
+
     private var clockID: String {
-        "\(phase)-\(reduceMotion)"
+        "\(phase)-\(reduceMotion)-\(ObjectIdentifier(handoff).hashValue)"
     }
 
     private var visual: LoadingHandoffVisual {
@@ -411,7 +431,6 @@ struct LoadingHandoff<Skeleton: View, Content: View, Failure: View, Empty: View>
     var layout: LoadingHandoffLayout
     var waitingOnAO3: Bool
     var resultCount: Int?
-    /// False where the page's own rows are still to come and announce themselves.
     var announces: Bool
     var countKey: String?
     var rowCount: Int?

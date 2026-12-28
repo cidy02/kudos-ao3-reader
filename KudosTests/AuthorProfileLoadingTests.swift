@@ -357,7 +357,7 @@ struct AuthorProfileLoadingTests {
         let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
         return try SweepWindow(root: AnyView(
             NavigationStack { AuthorProfileView(route: route, initialTab: tab, pageLoader: loader) }
-                .environment(\.loadingHandoffAnnouncer, hears)
+                .environment(\.loadingHandoffAnnounce, hears)
                 .environment(AppRouter())
                 .environment(AO3AuthService())
                 .environment(ThemeManager())
