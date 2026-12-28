@@ -7,9 +7,9 @@ import SwiftData
 /// Where an HTML download lives and how far it has been read (T-677, PHONE TEST
 /// BUILD). No SwiftData schema change: the file is `Works/<work uuid>.html`, beside
 /// the EPUBs, and the reading place is kept in `UserDefaults` by work id, so this
-/// build can be installed over a normal one and back again. Backup, Folder Sync and
-/// the footprint sweep only touch `.epub` names, so they leave these files alone;
-/// the copy and its place stay on this device.
+/// build can be installed over a normal one and back again. Folder Sync and the
+/// footprint sweep only touch `.epub` names, so they leave these files alone. A backup
+/// file carries the copy, its pictures and its place (`KudosBackupHTMLCopies`).
 enum AO3HTMLLibraryStore {
     nonisolated struct Progress: Codable, Equatable, Sendable {
         var chapter: Int
@@ -157,7 +157,7 @@ enum AO3HTMLLibraryStore {
     /// Whether text about HTML copies applies: some are here, or AO3 is sending them.
     @MainActor static var mentionsHTMLCopies: Bool { hasAnyCopy || AO3DownloadPlan.epubLikelyRefused }
 
-    nonisolated private static func setIndexed(_ id: UUID, _ present: Bool) {
+    nonisolated static func setIndexed(_ id: UUID, _ present: Bool) {
         indexLock.lock()
         defer { indexLock.unlock() }
         if indexedCopies == nil { indexedCopies = scanCopies() }
@@ -496,7 +496,7 @@ enum AO3HTMLLibraryStore {
         return CopyChapters(count: count, postedThen: nil, since: nil)
     }
 
-    nonisolated private static func setCopyChapters(_ chapters: CopyChapters?, forWorkID id: UUID) {
+    nonisolated static func setCopyChapters(_ chapters: CopyChapters?, forWorkID id: UUID) {
         if let chapters, let data = try? JSONEncoder().encode(chapters) {
             UserDefaults.standard.set(data, forKey: copyChaptersKey(id))
         } else {

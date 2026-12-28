@@ -205,6 +205,50 @@ nonisolated enum AO3HTMLPictures {
         try data.write(to: folder(besideCopy: copy).appendingPathComponent(name), options: .atomic)
     }
 
+    /// Saves the pictures a copy from a backup file shows and this device doesn't have, before
+    /// the copy itself. `data` is from outside, so only what the app would have saved goes in.
+    static func addRestored(_ names: [String], besideCopy copy: URL, data: (String) -> Data?) {
+        var total = savedBytes(besideCopy: copy)
+        let saved = savedNames(besideCopy: copy)
+        for name in names.prefix(maxPerWork) where isName(name) && !saved.contains(name) {
+            guard let picture = data(name), picture.count <= maxBytes, mediaType(of: picture) != nil,
+                  total + picture.count <= maxBytesPerWork else { continue }
+            folderLock.lock()
+            defer { folderLock.unlock() }
+            let folder = folder(besideCopy: copy)
+            guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
+                  (try? save(picture, as: name, besideCopy: copy)) != nil else { return }
+            total += picture.count
+        }
+    }
+
+    /// Makes the folder fit a copy that came from a backup file: only what it shows stays, and
+    /// `wanted` are the addresses the backup had for pictures that hadn't come yet. One that
+    /// this app wouldn't have written down itself is left out. Returns how many are left to get.
+    static func settleRestored(_ names: [String], wanted incoming: [Picture], besideCopy copy: URL) throws -> Int {
+        folderLock.lock()
+        defer { folderLock.unlock() }
+        let folder = folder(besideCopy: copy)
+        guard FileManager.default.fileExists(atPath: folder.path) || !incoming.isEmpty else { return 0 }
+        let shown = Set(names)
+        let saved = savedNames(besideCopy: copy)
+        for name in saved.subtracting(shown) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+        var known = saved
+        let left = (wanted(besideCopy: copy) + incoming.prefix(maxPerWork)).filter { picture in
+            shown.contains(picture.name) && address(for: picture.url.absoluteString)?.absoluteString == picture.url.absoluteString
+                && name(for: picture.url) == picture.name && known.insert(picture.name).inserted
+        }
+        if !left.isEmpty { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        if left.isEmpty, saved.isDisjoint(with: shown) {
+            try? FileManager.default.removeItem(at: folder)
+        } else {
+            try setWanted(left.map { Picture(name: $0.name, url: $0.url) }, besideCopy: copy)
+        }
+        return left.count
+    }
+
     static func savedBytes(besideCopy copy: URL) -> Int {
         let folder = folder(besideCopy: copy)
         return savedNames(besideCopy: copy).reduce(0) { total, name in

@@ -120,6 +120,16 @@ nonisolated enum AO3HTMLDownloadCommit {
         }
     }
 
+    /// Puts a copy from a backup file in place. The caller has checked it (`KudosBackupHTMLCopies`).
+    static func install(checked data: Data, at destinationURL: URL, attributeSibling: URL?) throws {
+        try installLock.withLock {
+            try installDurableHTMLFile(
+                data, at: destinationURL,
+                attributes: attributeSibling.flatMap(FileAttributes.read) ?? .folderDefault, operations: .live
+            )
+        }
+    }
+
     // MARK: - Atomic durable installation
 
     /// `DESIGN.md` "Storage": until RM-63 picks a protection class, the HTML file carries the same

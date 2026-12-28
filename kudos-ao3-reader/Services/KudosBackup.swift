@@ -459,6 +459,20 @@ nonisolated struct KudosBackupContents {
         return nil
     }
 
+    /// Works whose HTML copy is in this file (`KudosBackupHTMLCopies`). Found by the entry
+    /// names, as originals are. Only a ZIP has them: the older directory form and the sync
+    /// folder never do.
+    nonisolated var htmlCopyIDs: [UUID] {
+        guard let zip else { return [] }
+        return Set(zip.names.compactMap(KudosBackupHTMLCopies.workID(ofCopy:))).sorted { $0.uuidString < $1.uuidString }
+    }
+
+    /// One entry under `HTML/`. A larger one than `maxBytes` isn't unpacked at all.
+    nonisolated func htmlEntry(named name: String, maxBytes: Int) -> Data? {
+        guard let size = zip?.uncompressedSize(named: name), size <= maxBytes else { return nil }
+        return zipSource?.data(named: name)
+    }
+
     nonisolated func fontData(for fileName: String) -> Data? {
         guard Self.isSafeFileName(fileName) else { return nil }
         if let data = fontFiles[fileName] { return data }
@@ -531,7 +545,7 @@ nonisolated struct KudosBackupContents {
         return formatter
     }()
 
-    private nonisolated static func makeEncoder() -> JSONEncoder {
+    nonisolated static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
@@ -564,7 +578,7 @@ nonisolated struct KudosBackupContents {
         min(date, now.addingTimeInterval(maxFutureTimestampSkew))
     }
 
-    private nonisolated static func makeDecoder() -> JSONDecoder {
+    nonisolated static func makeDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
@@ -3263,6 +3277,12 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
 
     var failedOriginals: Int { failedOriginalIDs.count }
 
+    /// Phone test build: HTML copies put back from a backup file, and ones that weren't.
+    var restoredHTMLCopies: Int = 0
+    var failedHTMLCopies: Int = 0
+    /// Which work here each of the backup's works became.
+    var workIDsByArchivedID: [UUID: UUID] = [:]
+
     static func originalRestoreWarning(_ count: Int) -> String? {
         guard count > 0 else { return nil }
         let subject = count == 1 ? "original" : "originals"
@@ -3293,6 +3313,9 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
         if restoredOriginals > 0 {
             parts.append(line(restoredOriginals, "imported original", "imported originals"))
         }
+        if restoredHTMLCopies > 0 {
+            parts.append(line(restoredHTMLCopies, "HTML download", "HTML downloads"))
+        }
         if revivedQueues > 0 {
             parts.append(line(revivedQueues, "restored Reading Queue", "restored Reading Queues"))
         }
@@ -3319,6 +3342,10 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
     var conflictMessage: String {
         var parts: [String] = []
         if let warning = Self.originalRestoreWarning(failedOriginals) { parts.append(warning) }
+        if failedHTMLCopies > 0 {
+            parts.append("\(failedHTMLCopies.formatted()) HTML download\(failedHTMLCopies == 1 ? "" : "s") "
+                + "couldn't be restored. You can download \(failedHTMLCopies == 1 ? "it" : "them") from AO3 again.")
+        }
         if skippedInvalidEPUBs > 0 {
             parts.append("Skipped \(skippedInvalidEPUBs) invalid EPUB file"
                 + "\(skippedInvalidEPUBs == 1 ? "" : "s") to protect your existing copy.")
@@ -5226,6 +5253,7 @@ enum KudosBackupService {
             reconciledCoverPins: reconciledCoverPins,
             restoredOriginals: originals.restored,
             failedOriginalIDs: originals.failures,
+            workIDsByArchivedID: restoredWorksByArchivedID.mapValues(\.id),
             suppressedAnnotations: suppressedAnnotations,
             removedWorks: removedWorks,
             removedCollections: removedCollections,

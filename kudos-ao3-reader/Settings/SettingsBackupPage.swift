@@ -204,12 +204,6 @@ struct SettingsBackupPage: View {
                 + "You may need to download or import the missing files again after restoring "
                 + "this backup.")
         }
-        // Phone test build: HTML copies and their places aren't in the backup.
-        if AO3HTMLLibraryGate.isEnabled, AO3HTMLLibraryStore.hasAnyCopy {
-            parts.append(
-                "This backup doesn't include HTML downloads or their reading places. They stay on this device only."
-            )
-        }
         return parts.joined(separator: "\n\n")
     }
 
@@ -389,7 +383,7 @@ struct SettingsBackupPage: View {
                     expectedIdentity: pending.identity,
                     manifest: pending.manifest
                 )
-                let summary = try KudosBackupService.restore(
+                let summary = try await KudosBackupService.restoreFile(
                     backup, into: context, mode: mode
                 )
                 if mode != .replaceLibrary {
@@ -432,7 +426,7 @@ struct SettingsBackupPage: View {
         var lastError: Error?
         for attempt in 0 ..< PreReplaceBackupNaming.attemptLimit {
             do {
-                let contents = try KudosBackupService.makeContents(
+                let plan = try KudosBackupService.makeExportPlan(
                     works: works,
                     bookmarks: bookmarks,
                     fonts: customFonts,
@@ -460,14 +454,14 @@ struct SettingsBackupPage: View {
                 // protect the only undo a Replace has would have taken the app down
                 // instead of writing a copy.
                 //
-                // An atomic write to a scratch name cannot leave a partial file, and
-                // `moveItem` refuses an existing destination, so even two attempts
-                // inside the same second cannot clobber each other.
+                // `writeArchive` streams to a scratch name, as Export does, and removes what it
+                // has written when it fails. `moveItem` refuses an existing destination, so even
+                // two attempts inside the same second cannot clobber each other.
                 let staged = FileManager.default.temporaryDirectory
                     .appendingPathComponent(
                         "\(UUID().uuidString).\(PreReplaceBackupNaming.fileExtension)"
                     )
-                try contents.zipData().write(to: staged, options: .atomic)
+                try KudosBackupService.writeArchive(plan, to: staged)
                 do {
                     try FileManager.default.moveItem(at: staged, to: url)
                 } catch {
@@ -599,7 +593,7 @@ struct BackupSettingsSection: View {
         } header: {
             Text("Backup file")
         } footer: {
-            Text(Self.footerText + SyncFolderDisplayCopy.htmlCopiesBackupNote)
+            Text(Self.footerText)
         }
     }
 }

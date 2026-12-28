@@ -107,7 +107,7 @@ Read waits up to eight seconds for the pictures before it opens a copy it just s
 
 **The setting.** Settings, Downloads, "Save pictures" under "HTML copies", on by default (`savesHTMLPictures`, carried by backups like its neighbours). Its text says that other sites are contacted and what they see. Off: nothing is asked for, new copies hold descriptions only, and pictures already saved stay. The Mac's HTML reader shows descriptions only, so the Mac asks for none.
 
-**Not covered.** A highlight made across a description isn't drawn once the picture is there, or in the EPUB: the page's text changed under it. A public name that resolves to an address on the reader's own network is not detected. Pictures are not in Settings backups or Folder Sync, as the copy itself isn't yet (T-681).
+**Not covered.** A highlight made across a description isn't drawn once the picture is there, or in the EPUB: the page's text changed under it. A public name that resolves to an address on the reader's own network is not detected. Pictures are in Settings backups with their copy, and not in Folder Sync.
 
 ## Reader
 
@@ -230,6 +230,14 @@ After that download, `ReadingQueueService.preserve` still calls `syncMetadata` (
 The global 429 hold does not exist for these callers. `maintenanceHoldUntil` (`AO3Client.swift:226`, `:318`) is maintenance. `queueSourceHoldKey` (`:765-766`) is queue-source counts. A 429 today is a per-call delay (`:522`, `:628-632`). `retryAfter` returns nil when the header is missing or not a number or an HTTP-date (`:573-578`). The write path throws the same error and does not install a hold (`:1419-1421`). T-674a adds a process-wide `rateLimitHoldUntil`, installed before the slot is released on every path that sees a 429, including `check` and the write path. A positive `Retry-After` in seconds, or a future HTTP-date, sets the deadline. A missing, empty, non-positive, or unparsable value sets 120 seconds, the floor Rank Top 100 already uses (`AO3_NETWORKING_POLICY.md:32`). Overlapping 429s keep the later deadline. `pace` (`AO3Client.swift:246`) already refuses a start while `throwIfHeldForMaintenance` (`:251`) is set, before the slot claim. The rate-limit deadline is checked in that same place, and again after a wait. Save, the queue and Preservation all go through that `pace`. Tests, controllable clock: `Retry-After: 120` blocks a queue start two seconds later; a 429 with no header does the same for 120 seconds; a second 429 with a longer deadline is not shortened by the first caller finishing. Deleting the check in `pace` fails them.
 
 ## Backups and Folder Sync
+
+Built 2026-12-28, without the schema fields and without a version 9: the copy, its pictures and what the device keeps beside it travel under `HTML/` in a version 8 backup file (`KudosBackupHTMLCopies`, `docs/KUDOSBACKUP_FORMAT.md`). Android reads every name under `Works/` as an EPUB and skips a prefix it doesn't know, and so does an older build of this app, so both restore the rest. A restore (`KudosBackupService.restoreFile`) merges the library first and then puts each copy in place:
+
+- Merge leaves a copy that is here, and its place, alone. A missing copy comes in, and Read goes on opening an EPUB that was here before.
+- Replace takes the backup's place and its choice of copy. A copy that is here gives way only to one with more chapters, because AO3 may not have a chapter any more.
+- The file may not be this app's. Its text goes in only when every tag is one the sanitiser writes, what is around the text is written again, a picture has to be one, and an address for a missing picture has to be one the app would ask. A copy that fails is counted in the restore's message and costs nothing else.
+
+The rest of this section is the plan for the build with schema fields.
 
 `.kudosbackup` goes from version 8 to 9 (`KudosBackup.swift:600-601`) when T-681 lands. Version 9 adds `Works/<uuid>.html`, `HTMLOriginals/<uuid>.html` and its sidecar, the new work fields except `htmlPending`, `htmlDigest`, the HTML annotation fields, including `htmlRangeLocation` and `htmlRangeLength`, and `importRatingUnverified` on `KudosBackupReadingSession`. That session key is omitted when false. Each format's position is written only when that format has a progress operation (Reader). An untouched format's keys are omitted. `supportedVersions` keeps 1...8 and adds 9. A version-8 backup still restores. An older iOS build refuses version 9 with `KudosBackupError.unsupportedVersion` (`KudosBackup.swift:183`, `:380`, `:486`, message at `:3374-3375`). `KudosTests/ReadingLogBackupTests.swift:423` and `:541-545` currently require current version 8 and reject 9. T-681 updates those writer-version expectations and keeps a real v8 decode.
 
