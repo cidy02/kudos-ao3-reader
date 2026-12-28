@@ -315,8 +315,9 @@ struct HTMLBackupTests {
         }
     }
 
-    /// Downloaded again on a new phone before the backup was imported.
-    @Test func mergeGivesACopyThatWasNeverReadItsPlace() async throws {
+    /// Downloaded again on a new phone, and perhaps opened, before the backup was imported.
+    @Test(arguments: [true, false])
+    func mergeGivesACopyThatWasNeverReadItsPlace(wasOpened: Bool) async throws {
         try await withDefaults { defaults in
             let theirs = work(930_000_012, in: try makeContext())
             try save(Self.two, for: theirs)
@@ -328,6 +329,7 @@ struct HTMLBackupTests {
             try context.save()
             defer { AO3HTMLLibraryStore.removeCopy(forWorkID: mine.id) }
             try save(Self.three, for: mine)
+            if wasOpened { AO3HTMLLibraryStore.noteOpened(forWorkID: mine.id, chapterCount: 3) }
             let here = try file(of: mine)
             let summary = try await KudosBackupService.restoreFile(
                 KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
@@ -422,7 +424,8 @@ struct HTMLBackupTests {
     }
 
     /// "To restore everything, import the saved copy and choose Replace."
-    @Test func aSecondReplaceUndoesTheFirst() async throws {
+    @Test(arguments: [true, false])
+    func aSecondReplaceUndoesTheFirst(hasEPUB: Bool) async throws {
         try await withDefaults { defaults in
             let theirs = work(930_000_017, in: try makeContext())
             try save(Self.two, for: theirs)
@@ -431,8 +434,8 @@ struct HTMLBackupTests {
 
             let context = try makeContext()
             let mine = work(930_000_017, uuid: theirs.id, in: context)
-            mine.hasEPUB = true
-            try epub().write(to: mine.fileURL)
+            mine.hasEPUB = hasEPUB
+            if hasEPUB { try epub().write(to: mine.fileURL) }
             try context.save()
             defer {
                 AO3HTMLLibraryStore.removeCopy(forWorkID: mine.id)
@@ -446,7 +449,8 @@ struct HTMLBackupTests {
             _ = try await KudosBackupService.restoreFile(
                 KudosBackupContents(zipData: undo), into: context, defaults: defaults, mode: .replaceLibrary
             )
-            #expect(!mine.opensHTMLCopy)
+            // The only copy there is opens, from the start.
+            #expect(mine.opensHTMLCopy == !hasEPUB)
             #expect(AO3HTMLLibraryStore.hasReadableHTML(for: mine))
             // Never read here, so it isn't in Reading Now either.
             #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == nil)
@@ -490,6 +494,58 @@ struct HTMLBackupTests {
             #expect(mine.opensHTMLCopy == opensHTML)
             #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id)
                 == (isAtBackupsPlace ? place(2, 0.5, of: chapters) : nil))
+        }
+    }
+
+    /// The phone's copy was only opened, after the EPUB here was read to its second chapter.
+    @Test func openingACopyIsNotReadingIt() async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_023, in: try makeContext())
+            try save(Self.two, for: theirs)
+            AO3HTMLLibraryStore.noteOpened(forWorkID: theirs.id, chapterCount: 2, at: Self.readAt)
+            let archive = try backUp([theirs], defaults: defaults)
+
+            let context = try makeContext()
+            let mine = work(930_000_023, uuid: theirs.id, in: context)
+            mine.hasEPUB = true
+            mine.lastSpineIndex = 2
+            mine.lastReadDate = Self.readAt.addingTimeInterval(-3_600)
+            try Data("an EPUB".utf8).write(to: mine.fileURL)
+            try context.save()
+            defer {
+                AO3HTMLLibraryStore.removeCopy(forWorkID: mine.id)
+                try? FileManager.default.removeItem(at: mine.fileURL)
+            }
+            _ = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
+            )
+            #expect(AO3HTMLLibraryStore.hasReadableHTML(for: mine))
+            #expect(!mine.opensHTMLCopy)
+        }
+    }
+
+    /// Two records of one AO3 work in the backup are one work here: the place read last, and
+    /// the copy it is in.
+    @Test(arguments: [BackupImportMode.merge, .replaceLibrary])
+    func twoRecordsOfOneWorkKeepTheLatestPlace(mode: BackupImportMode) async throws {
+        try await withDefaults { defaults in
+            let source = try makeContext()
+            let ids = [UUID(), UUID()].sorted { $0.uuidString < $1.uuidString }
+            let unread = work(930_000_024, uuid: ids[0], in: source)
+            let read = work(930_000_024, uuid: ids[1], in: source)
+            try save(Self.two, for: unread)
+            try save(Self.three, for: read)
+            AO3HTMLLibraryStore.setProgress(place(3, 0.5, of: 3), forWorkID: read.id)
+            let archive = try backUp([unread, read], defaults: defaults)
+
+            let context = try makeContext()
+            defer { ids.forEach { AO3HTMLLibraryStore.removeCopy(forWorkID: $0) } }
+            _ = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: mode
+            )
+            let mine = try onlyWork(in: context)
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == place(3, 0.5, of: 3))
+            #expect(AO3HTMLLibraryStore.copyChapters(forWorkID: mine.id)?.count == 3)
         }
     }
 
@@ -836,6 +892,8 @@ struct HTMLBackupTests {
             #expect(try file(of: mine) == copy)
             #expect(AO3HTMLLibraryStore.copyChapters(forWorkID: mine.id)?.count == 2)
             #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == nil)
+            #expect(summary.failedHTMLPlaces == 1)
+            #expect(summary.conflictMessage == "Your place in 1 HTML download couldn't be read from the backup.")
             #expect(mine.opensHTMLCopy)
         }
     }

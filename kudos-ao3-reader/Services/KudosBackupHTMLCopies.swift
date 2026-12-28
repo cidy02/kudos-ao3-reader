@@ -29,6 +29,9 @@ nonisolated enum KudosBackupHTMLCopies {
     static let maxStateBytes = 1024 * 1024
     private static let directory = "HTML/"
     private static let copySuffix = ".html"
+    /// In every backup file from a build that puts copies in, so that a Replace knows a work
+    /// without one had none.
+    static let markerName = "\(directory)about.json"
 
     static func copyName(_ id: UUID) -> String { "\(directory)\(id.uuidString)\(copySuffix)" }
     static func stateName(_ id: UUID) -> String { "\(directory)\(id.uuidString).json" }
@@ -226,38 +229,46 @@ extension KudosBackupService {
         }.map(\.id))
         var workIDs: [UUID: UUID] = [:]
         var summary = try restore(contents, into: context, defaults: defaults, mode: mode) { workIDs = $0 }
-        if replaces { keepCopiesTheBackupLacks(copies, workIDs: workIDs, in: context) }
+        if replaces {
+            keepCopiesTheBackupLacks(copies, workIDs: workIDs, clearsPlaces: contents.carriesHTMLCopies, in: context)
+        }
+        let ordered = latestReadFirst(copies, workIDs: workIDs, in: contents)
 
         // Places and choices first, before anything waits. A work that is opened or downloaded
         // while the files go in then goes on from its place, and so does the next import when
         // the app is closed halfway.
         var stateIsIn = Set<UUID>()
-        for archivedID in copies {
+        for archivedID in ordered {
             guard let id = workIDs[archivedID], let work = libraryWork(id, in: context),
-                  !AO3HTMLLibraryStore.hasReadableHTML(for: work) else { continue }
-            stateIsIn.insert(id)
-            guard let state = KudosBackupHTMLCopies.state(of: archivedID, in: contents) else { continue }
+                  !AO3HTMLLibraryStore.hasReadableHTML(for: work), stateIsIn.insert(id).inserted else { continue }
+            guard let state = KudosBackupHTMLCopies.state(of: archivedID, in: contents) else {
+                summary.failedHTMLPlaces += 1
+                continue
+            }
             AO3HTMLLibraryStore.take(
                 state, for: work, replaces: replaces, wasHere: hereIDs.contains(id), opensEPUB: opensEPUB.contains(id)
             )
         }
 
         let picturesByWork = copies.isEmpty ? [:] : contents.htmlPictureNames
-        for archivedID in copies {
+        for archivedID in ordered {
             let pictures = picturesByWork[archivedID] ?? []
             guard let id = workIDs[archivedID], let work = libraryWork(id, in: context),
                   // Merge has nothing to add to a whole copy that was read here.
                   replaces || !AO3HTMLLibraryStore.hasReadableHTML(for: work)
-                  || AO3HTMLLibraryStore.progress(forWorkID: id)?.readAt == nil
+                  || !AO3HTMLLibraryStore.isRead(AO3HTMLLibraryStore.progress(forWorkID: id))
                   || !pictures.isSubset(of: AO3HTMLPictures.savedNames(besideCopy: AO3HTMLLibraryStore.htmlURL(for: work)))
             else { continue }
+            // A second record of the same work only brings a longer copy.
+            let isFirst = stateIsIn.insert(id).inserted
             do {
                 let incoming = KudosBackupHTMLCopies.Incoming(
                     archivedID: archivedID, contents: contents, pictures: pictures, replaces: replaces,
-                    stateIsIn: stateIsIn.contains(id), wasHere: hereIDs.contains(id)
+                    stateIsIn: !isFirst, wasHere: hereIDs.contains(id)
                 )
                 let placed = try await AO3HTMLLibraryStore.restoreCopy(incoming, for: work)
                 if placed.isInstalled { summary.restoredHTMLCopies += 1 }
+                if isFirst, placed.state == nil { summary.failedHTMLPlaces += 1 }
                 summary.failedHTMLPictures += placed.picturesFailed
             } catch is CancellationError {
                 // Deleted while its copy was being written.
@@ -274,10 +285,11 @@ extension KudosBackupService {
 
     /// After a Replace, a work whose copy here isn't in the backup (one made before the copy
     /// came, or by an older build) is read as it was then: from its EPUB, at the backup's
-    /// place. The copy stays, in the copy menu, without a place of its own. One that is the
-    /// only copy still opens, where it was.
+    /// place. The copy stays, in the copy menu, without a place of its own. `clearsPlaces`: the
+    /// backup says the work had no copy, so one that is the only copy goes on from the backup's
+    /// place too. Otherwise that one stays where it was.
     private static func keepCopiesTheBackupLacks(
-        _ copies: [UUID], workIDs: [UUID: UUID], in context: ModelContext
+        _ copies: [UUID], workIDs: [UUID: UUID], clearsPlaces: Bool, in context: ModelContext
     ) {
         guard AO3HTMLLibraryGate.isEnabled else { return }
         for id in Set(workIDs.values).subtracting(copies.compactMap { workIDs[$0] })
@@ -285,12 +297,23 @@ extension KudosBackupService {
             AO3HTMLLibraryStore.setOpensHTML(false, forWorkID: id)
             guard let work = libraryWork(id, in: context) else { continue }
             // The shelves count a place in either copy.
-            if !work.opensHTMLCopy { AO3HTMLLibraryStore.setProgress(nil, forWorkID: id) }
+            if clearsPlaces || !work.opensHTMLCopy { AO3HTMLLibraryStore.setProgress(nil, forWorkID: id) }
             // `restore` put the backup's date back.
             WorkReaderPreparation.noteHTMLDownload(of: work)
         }
         AO3HTMLLibraryActivity.shared.noteChange()
         context.saveBestEffort(reason: "Saving after a Replace with HTML copies failed")
+    }
+
+    /// Two records can be one work here: the one read last comes first, and its place counts.
+    private static func latestReadFirst(
+        _ copies: [UUID], workIDs: [UUID: UUID], in contents: KudosBackupContents
+    ) -> [UUID] {
+        guard Set(copies.compactMap { workIDs[$0] }).count < copies.count else { return copies }
+        let readAt = Dictionary(uniqueKeysWithValues: copies.map {
+            ($0, KudosBackupHTMLCopies.state(of: $0, in: contents)?.progress?.readAt ?? .distantPast)
+        })
+        return copies.sorted { readAt[$0] ?? .distantPast > readAt[$1] ?? .distantPast }
     }
 
     private static func libraryWork(_ id: UUID, in context: ModelContext) -> SavedWork? {
@@ -323,13 +346,19 @@ extension AO3HTMLLibraryStore {
             // An unread copy opens where the EPUB is (`placeToOpen`).
             if opensHTML, hasEPUBPlace(work), !goesOn { place = nil }
         }
-        if replaces || (here?.readAt == nil && place != nil) { setProgress(place, forWorkID: work.id) }
+        if replaces || (!isRead(here) && place != nil) { setProgress(place, forWorkID: work.id) }
         setOpensHTML(opensHTML, forWorkID: work.id)
     }
 
     /// Whether a place in an HTML copy is newer than the one in the work's EPUB.
     private static func isReadLater(_ place: Progress?, than work: SavedWork) -> Bool {
-        place?.readAt ?? .distantPast > work.lastReadDate ?? .distantPast
+        place?.isInStory == true && place?.readAt ?? .distantPast > work.lastReadDate ?? .distantPast
+    }
+
+    /// Whether this device has a place of its own in the copy. Opening it isn't one, and
+    /// clearing it is.
+    static func isRead(_ place: Progress?) -> Bool {
+        place.map { $0.readAt != nil && ($0.isInStory || $0.clearedAt != nil) } ?? false
     }
 
     /// One copy from a backup file, for a work that is in the library, and what goes with it.
@@ -399,7 +428,7 @@ extension AO3HTMLLibraryStore {
         guard let state = placed.state else { return here }
         let place = state.checkedProgress
         if !incoming.replaces {
-            guard let place, here?.readAt == nil else { return here }
+            guard let place, place.isInStory, !isRead(here) else { return here }
             // The EPUB was read later than the backup's copy: an unread copy opens there.
             if here?.isPlace == true || hasEPUBPlace(work), !isReadLater(place, than: work) { return here }
         }
@@ -409,6 +438,9 @@ extension AO3HTMLLibraryStore {
 }
 
 nonisolated extension AO3HTMLLibraryStore.Progress {
+    /// Inside the story, not only opened. The first test builds kept a page and no chapter.
+    var isInStory: Bool { displayChapter != nil || (chapterCount == nil && chapter > 0) }
+
     /// A place from a backup file, for a copy with `count` chapters. Its numbers may be
     /// anything: what can't be a place in this copy leaves only when it was read.
     func checked(chapterCount count: Int) -> Self {

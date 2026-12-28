@@ -23,6 +23,8 @@ nonisolated struct KudosBackupExportPlan: Sendable {
     let manifestData: Data
     let assets: [Asset]
     var missingOriginalTitles: [String] = []
+    /// Made by a build that puts HTML copies in, also when this library has none.
+    var carriesHTMLCopies = false
 }
 
 nonisolated struct KudosBackupArchiveExportResult: Sendable {
@@ -227,7 +229,8 @@ extension KudosBackupService {
         return KudosBackupExportPlan(
             manifestData: try KudosBackupContents(manifest: manifest).manifestData(),
             assets: assets,
-            missingOriginalTitles: missingOriginalTitles
+            missingOriginalTitles: missingOriginalTitles,
+            carriesHTMLCopies: AO3HTMLLibraryGate.isEnabled
         )
     }
 
@@ -314,6 +317,9 @@ extension KudosBackupService {
                 } else if let fileURL = asset.fileURL {
                     try writer.append(name: asset.entryName, contentsOf: fileURL)
                 }
+            }
+            if plan.carriesHTMLCopies {
+                try writer.append(name: KudosBackupHTMLCopies.markerName, data: Data("{}".utf8))
             }
             try writer.finish()
             try handle.close()
