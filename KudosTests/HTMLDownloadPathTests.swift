@@ -399,15 +399,19 @@ struct HTMLDownloadPathTests {
         defer {
             cleanUp(context, id: 910_000_038)
             cleanUp(context, id: 910_000_039)
+            cleanUp(context, id: 910_000_040)
         }
         let left = record(910_000_038, in: context), saved = record(910_000_039, in: context)
+        let deleted = record(910_000_040, in: context)
         var undo = DownloadRecordUndo(existing: nil)
-        undo.begin(left, in: context)
-        undo.begin(saved, in: context)
+        for work in [left, saved, deleted] { undo.begin(work, in: context) }
         saved.isSaved = true
+        // The reader's own delete: it waits in Recently Deleted.
+        PreservedWorkService.softDelete(deleted, in: context)
         try context.save()
         DownloadRecordUndo.dropLeftovers(in: context, isFirst: true)
-        #expect(try works(in: context).map(\.id) == [saved.id])
+        #expect(Set(try works(in: context).map(\.id)) == [saved.id, deleted.id])
+        #expect(deleted.isPendingDeletion)
     }
 
     @Test func aNewRecordGoesUnlessTheReaderUsedIt() throws {
@@ -584,6 +588,13 @@ struct HTMLDownloadPathTests {
         #expect(AO3HTMLLibraryStore.placeToOpen(for: work)?.chapterNumber == 2)
         #expect(work.usesHTMLPlace)
         #expect(AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterNumber == 2)
+
+        // Clear Reading Positions on another device leaves the date and takes the place.
+        let place = work.readiumLocator
+        work.readiumLocator = ""
+        #expect(AO3HTMLLibraryStore.placeToOpen(for: work) == nil)
+        work.readiumLocator = place
+        #expect(AO3HTMLLibraryStore.placeToOpen(for: work)?.chapterNumber == 2)
 
         // Read in the copy since: that place is the copy's own.
         AO3HTMLLibraryStore.setProgress(

@@ -1300,6 +1300,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 ? "Finished."
                 : "Finished. Its copy was removed to save space, and Kudos gets it again when "
                     + "you read it."
+        case .freedHistory where work.neverHadCopy:
+            return "Not downloaded. Kudos gets a copy when you read or download it."
         case .freedHistory:
             // Freed without being finished — don't call it "Finished."
             return "In your reading history. Its copy was removed to save space, and Kudos gets "
@@ -1452,11 +1454,16 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             }
             return
         }
+        // Back to Recently Deleted, as the first try did, when no copy comes.
+        var recordUndo = DownloadRecordUndo(existing: work)
         if work.isPendingDeletion { PreservedWorkService.restore(work, in: context) }
         guard let action = WorkDownload.action(for: work) else { return }
+        recordUndo.begin(work, in: context)
+        let started = recordUndo
         Task {
             guard work.modelContext != nil, !work.isPendingDeletion else { return }
-            await performDownload(action, on: work)
+            guard !(await performDownload(action, on: work)) else { return }
+            started.undo(work, in: context)
         }
     }
 

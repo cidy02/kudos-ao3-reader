@@ -701,8 +701,9 @@ private extension DownloadQueue {
     /// menu path, since the EPUB link alone answers /404.
     func downloadNewWorkFromMenu(_ item: Item, source: URL, in context: ModelContext) async throws {
         let id = item.id
-        let recordUndo = DownloadRecordUndo(existing: nil)
+        var recordUndo = DownloadRecordUndo(existing: nil)
         let saved = Self.newRecord(for: item, source: source, in: context)
+        recordUndo.begin(saved, in: context)
         // Its page may show a newer rating than the listing: the accessory asks the record.
         let listed = AO3WorkSummary.subscription(id: id, title: "", authors: [])
         currentPrivacyTarget = .work(CanonicalWork(local: saved, remote: item.summary ?? listed))

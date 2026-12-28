@@ -1532,7 +1532,9 @@ enum ReadingQueueService {
     static func discardUnattachedMetadataIfNeeded(_ work: SavedWork, in context: ModelContext) {
         // Gone already (another view dropped it): reading a deleted model is a crash. While
         // its copy is downloading, that download decides what happens to the record.
-        guard work.modelContext != nil, !WorkReaderPreparation.isFetchingCopy(forWorkID: work.id) else { return }
+        // One the reader deleted waits in Recently Deleted like any other.
+        guard work.modelContext != nil, !work.isPendingDeletion,
+              !WorkReaderPreparation.isFetchingCopy(forWorkID: work.id) else { return }
         guard !work.isSaved,
               !work.isFavorite,
               !work.isFinished,

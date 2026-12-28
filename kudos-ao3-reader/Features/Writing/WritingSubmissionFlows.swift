@@ -154,12 +154,14 @@ enum OrphanSubmissionFlow {
             stub.ao3WorkID = workID
             stub.hasEPUB = false
             context.insert(stub)
+            var recordUndo = DownloadRecordUndo(existing: nil)
+            recordUndo.begin(stub, in: context)
             do {
                 try await WorkReaderPreparation.restoreReadableEPUB(
                     for: stub, in: context, signedIn: signedIn, forReading: false
                 )
             } catch {
-                ReadingQueueService.discardUnattachedMetadataIfNeeded(stub, in: context)
+                recordUndo.undo(stub, in: context)
                 throw error
             }
             WorkLifecycle.setSaved(stub, true, in: context)
