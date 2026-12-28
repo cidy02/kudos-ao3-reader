@@ -90,6 +90,9 @@ private struct LocalWorkReaderDestination: View {
     @Environment(\.modelContext) private var context
     @State private var phase: Phase = .opening
     @State private var didPrepare = false
+    @State private var shown: Copy?
+
+    private enum Copy { case epub, html }
 
     private enum Phase: Equatable {
         case opening
@@ -97,18 +100,35 @@ private struct LocalWorkReaderDestination: View {
         case failed(String)
     }
 
+    /// The copy to read. An Update that ends meanwhile can change which one opens, and the
+    /// one on screen stays until the reader leaves it.
+    private var copy: Copy? {
+        let hasHTML = AO3HTMLLibraryStore.hasReadableHTML(for: work)
+        if shown == .html, hasHTML { return .html }
+        if shown == .epub, work.hasEPUB, FileManager.default.fileExists(atPath: work.fileURL.path) { return .epub }
+        if WorkReaderPreparation.hasReadableEPUB(for: work) { return .epub }
+        return hasHTML ? .html : nil
+    }
+
     var body: some View {
         // A copy that arrived elsewhere (from Work Details, after this open failed) takes
         // over the failure page; HTML copies live outside the model, so ask for them.
         _ = AO3HTMLLibraryActivity.shared.revision
         return Group {
-            if WorkReaderPreparation.hasReadableEPUB(for: work) {
+            switch copy {
+            case .epub:
                 BookReaderView(work: work, startsReadAloud: startsReadAloud, remote: remote)
-                    .onAppear { onOpen(work) }
-            } else if AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+                    .onAppear {
+                        shown = .epub
+                        onOpen(work)
+                    }
+            case .html:
                 HTMLReaderView(work: work, remote: remote, requestedReadAloud: startsReadAloud)
-                    .onAppear { onOpen(work) }
-            } else {
+                    .onAppear {
+                        shown = .html
+                        onOpen(work)
+                    }
+            case nil:
                 restorationView.workPrivacyBoundary(.work(CanonicalWork(local: work, remote: remote)))
             }
         }
@@ -451,7 +471,9 @@ enum WorkReaderPreparation {
             case let .html(data, updatedAt):
                 let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
                 let hadEPUBFile = work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)
-                let chapterCount = try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
+                let chapterCount = try await AO3HTMLLibraryStore.install(
+                    data, updatedAt: updatedAt, for: work, seedingFromChapters: epubChapterCount(of: work)
+                )
                 // Deleted or hidden while the file was written: take a new copy back out.
                 // A copy that was already there (Update) stays with a work in Recently
                 // Deleted, as any copy does, so Restore brings it back.
@@ -632,6 +654,16 @@ enum WorkReaderPreparation {
         return false
     }
 
+    /// How many chapters the EPUB held, also after its file was freed: its place is counted
+    /// against those, not against the ones the new copy has. Counted in the file where it has
+    /// been, since the work's own count moves on when AO3's does.
+    @MainActor
+    private static func epubChapterCount(of work: SavedWork) -> Int? {
+        let counted = work.chapterWordCounts.count
+        if counted > 0 { return counted }
+        return work.knownChapterCount > 0 ? work.knownChapterCount : nil
+    }
+
     /// Phone test build: an EPUB work's Update that AO3 answered with HTML. The copy
     /// is installed beside the EPUB, its first place carried over from the EPUB's.
     /// The first such copy becomes the one Read opens (owner, Dec 25); after that the
@@ -644,10 +676,8 @@ enum WorkReaderPreparation {
         let workUUID = work.id
         let previous = work.seenChapterCount
         let hadCopy = AO3HTMLLibraryStore.hasCopy(forWorkID: workUUID)
-        // The EPUB's place, counted against the EPUB's own chapters.
-        let epubChapters = work.knownChapterCount > 0 ? work.knownChapterCount : nil
         let chapterCount = try await AO3HTMLLibraryStore.install(
-            data, updatedAt: updatedAt, for: work, seedingFromChapters: epubChapters
+            data, updatedAt: updatedAt, for: work, seedingFromChapters: epubChapterCount(of: work)
         )
         guard work.modelContext != nil, !work.isPendingDeletion else {
             if !hadCopy || work.modelContext == nil { AO3HTMLLibraryStore.removeCopy(forWorkID: workUUID) }
