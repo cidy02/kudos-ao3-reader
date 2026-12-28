@@ -58,6 +58,8 @@ cheerful. Failed tests aren't tried again.
 ## When something is red
 
 - **A test:** the job's log names it with its reason. The whole record is under the run, "failed-…", for 7 days.
+- **A test that "timed out waiting", and only here:** GitHub's Macs can be many times slower than yours. A wait should end as soon
+  as it has what it waits for and give up after 30 seconds, not 2 or 3. Never fix it by trying the test again.
 - **A Mac job "cancelled" with no log:** GitHub had no Mac to give within 15 minutes ("not acquired by Runner"), or the job ran out of time.
   Use "Re-run failed jobs", within three days: until then the build is kept.
 - **Nothing ran at all:** the message of the last commit says `[skip ci]`. GitHub then starts no run, for a pull request
