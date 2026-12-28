@@ -34,7 +34,8 @@ public code for that).
 | Checks | Linux | the CI's own scripts, small checks, invariants, SwiftLint, scripts and workflows, secrets |
 | Dependencies | Linux | licences and known vulnerabilities. A new vulnerability warns on a branch and stops a build from being handed out. The lists don't know the libraries that MuPDF brings along, only MuPDF. |
 | Mail core, Editor core | Linux | their own tests |
-| Build for iPhone | Mac | one build, used by every test job. A compiler warning that isn't in `Scripts/ci/compiler-warnings.json` fails it. |
+| Build for iPhone | Mac | one build, used by every test job |
+| Compiler warnings | Linux | fails when that build gave a warning that isn't in `Scripts/ci/compiler-warnings.json`. The tests run all the same. |
 | Tests | Mac | shares from `Scripts/ci/shares.txt`; a suite nobody named runs in `rest` |
 | Integration tests | Mac | the unchanged app against a made-up AO3 (`Scripts/ci/fake-ao3`), one evening tapped through on screen, and a start on an older library |
 | Release builds | Mac | the Mac app with what it may do, and the iPhone app without debugging, started on an older library. Only on `main`, on the redesign branch and for pull requests into them: there are only a few hosted Macs |
@@ -56,7 +57,7 @@ cheerful. Failed tests aren't tried again.
 - **A test:** the job's log names it with its reason. The whole record is under the run, "failed-…", for 7 days.
 - **A Mac job "cancelled" with no log:** GitHub had no Mac to give ("not acquired by Runner"), or the job ran out of time.
   Use "Re-run failed jobs", within three days: until then the build is kept.
-- **New compiler warning:** fix it. If it has to stay, run `compiler_warnings.py write` on the build log and say why.
+- **New compiler warning:** the job Build for iPhone lists it. Fix it. If it has to stay, run `compiler_warnings.py write` on the build log and say why.
 - **Fewer tests than before:** if you removed some on purpose, lower the floor in the same commit and say why.
 - **A dependency's licence:** `Scripts/checks/dependency-licences/licences.txt` says what to do. For a Rust crate it's
   `kudos-mail-core/deny.toml`.

@@ -3,7 +3,8 @@
 #
 #   Scripts/ci/build-tests.sh <output directory>
 #
-# Leaves products.tar.zst and build.log there. Fails on a compile error or a new compiler warning.
+# Leaves products.tar.zst and build.log there. Fails on a compile error. A new compiler warning is said here and fails
+# the job "Compiler warnings": the tests of a change with one more warning still run.
 set -euo pipefail
 
 OUT="$1"
@@ -39,7 +40,9 @@ if [ "$status" -ne 0 ]; then
 fi
 git diff --exit-code -- AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
-python3 Scripts/ci/compiler_warnings.py check "$OUT/build.log" "$ROOT"
+warnings=new
+if python3 Scripts/ci/compiler_warnings.py check "$OUT/build.log" "$ROOT"; then warnings=none; fi
+echo "warnings=$warnings" >> "${GITHUB_OUTPUT:-/dev/null}"
 
 products="$DERIVED/Build/Products"
 ls "$products"/*.xctestrun > /dev/null

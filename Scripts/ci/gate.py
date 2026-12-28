@@ -16,7 +16,7 @@ import sys
 
 ALWAYS = ["plan", "checks", "dependencies", "mail-core", "editor-core"]
 # By the plan's word for them.
-PLANNED = {"mac": ["build", "test", "integration"], "release": ["mac-app"], "android": ["android"]}
+PLANNED = {"mac": ["build", "warnings", "test", "integration"], "release": ["mac-app"], "android": ["android"]}
 
 
 def judge(needs):
