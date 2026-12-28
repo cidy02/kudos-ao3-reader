@@ -58,27 +58,27 @@ contains the tip, 8999ca50e. Test runs live on `claude/html-phone-build-ci` and 
 
 | Branch | Commit | Compiles | Full tests | Review |
 |---|---|---|---|---|
-| claude/html-phone-build | b1cd02f4 | waiting for a Mac | waiting for a Mac | round 43 fixed, round 44 under way |
-| claude/html-reader-parity | 28d16e89 | waiting for a Mac | waiting for a Mac | phone build merged in, round 5 under way |
+| claude/html-phone-build | b596e35f | iPhone and Mac did, one round earlier | running, one round earlier | round 44 fixed, round 45 next |
+| claude/html-reader-parity | df5b9619 | iPhone and Mac did, one round earlier | 5,445 of 5,469 passed, one round earlier | round 5 fixed, round 6 next |
 
-Run 52076022488 never got a Mac for the branch itself, so it tested nothing new. The 18 tests that failed in it are the
-older base's own.
+In the reader's run 16 tests were skipped and 2 failed twice: a wrong test of ours, fixed since, and one of the base's own
+(`ConcealedWorkSweepTests/ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`).
 
-Round 42 (520f3016): one serious and about nine ordinary problems, all fixed. Its test run (52122420182) stopped at one compile
-error, fixed in 77378c18, so its tests haven't run yet.
+Round 43 (b1cd02f4): one narrow serious and about seven ordinary problems, all fixed, with about 20 new tests.
 
-Round 43 (b1cd02f4): one narrow serious and about seven ordinary problems, all fixed, with about 20 new tests:
+Round 44 (phone build) and round 5 (reader), five fresh agents in all: nothing serious, seven ordinary problems, all fixed:
 
-- "New chapters" now counts from the copy on this device. The old count syncs, so an Update on one device hid the badge on others.
-- Hidden works: a rating AO3 raised only now counts at once in lists, subscription rows and the Following count.
-- Failed loads: the background check no longer marks works as checked after a network or AO3 error.
-- A chapter link to a chapter the copy doesn't have no longer blocks Read.
-- A full disk stops a bulk download instead of asking AO3 for every work.
+- An Update that came as HTML on one device hid the new chapters, and Update, on another that still reads the EPUB.
+- "Still on AO3?" stopped after three works for registered users in a row.
+- A work whose EPUB was freed came back at the end of its newest chapter, past the unread ones.
+- One old-style scene break inside a paragraph made a whole work unreadable.
+- On a Mac the HTML reader dropped all formatting and opened the next chapter part-way down. It also keeps the place now,
+  which was a condition for landing. Nobody has tried it on a Mac yet.
+- A deleted work's pictures were still fetched from other sites.
 
-The merge into the reader branch had seven conflicts. Its own end-of-copy card now goes by the copy's count too, and the project
-check for network sessions passes again.
+The smaller ones left for later are listed in `docs/html-library/phone-build-reviews.md`.
 
-Left: clean test runs on both, the lint baseline, and review rounds until nothing serious turns up.
+Left: clean test runs on both newest commits, the lint baseline, and one more round each to see that nothing serious is left.
 
 ## Job 3: the CI/CD pipeline
 
