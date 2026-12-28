@@ -241,11 +241,12 @@ struct SkeletonHandoffRowsTests {
         let second = Task { try await screen.scoped { try await client.getHTML(url) } }
         try await Task.sleep(for: .milliseconds(100))
         first.cancel()
-        _ = await first.result
+        // It returns only when the shared fetch does, which the second one keeps waiting.
         try await Task.sleep(for: .milliseconds(100))
         #expect(hub.isWaiting(screen.id))
 
         open.finish()
+        _ = await first.result
         _ = await second.result
         #expect(!hub.isWaiting(screen.id))
     }

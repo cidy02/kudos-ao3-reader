@@ -304,8 +304,10 @@ struct SearchLoadingTests {
             }
         }
         defer { host.close() }
+        let firstOrigin = screen.bulkSelection.origin
         router.searchAO3(.fandom, "Qxsecond fandom")
         try await becomes { screen.phase == .loaded && screen.results.first?.title == "Second level" }
+        try #require(screen.bulkSelection.origin != firstOrigin)
         screen.loadPage(2)
         await screen.loadTask?.value
         try #require(screen.lastAppendError != nil)
@@ -318,6 +320,8 @@ struct SearchLoadingTests {
         #expect(screen.requestedPage == nil)
         #expect(screen.nextPageError == nil)
         #expect(screen.refreshFailedTitle == nil)
+        // Works put in a queue from here are filed under this search, not the one left.
+        #expect(screen.bulkSelection.origin == firstOrigin)
     }
 
     /// A tag tapped on a library match before the typed search was sent. Back shows the
