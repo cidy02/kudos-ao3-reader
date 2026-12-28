@@ -66,11 +66,12 @@ contains the tip, 8999ca50e. Test runs live on `claude/html-phone-build-ci` and 
 
 | Branch | Commit | Compiles | Full tests | Review |
 |---|---|---|---|---|
-| claude/html-phone-build | b596e35f | iPhone and Mac did, one round earlier | running, one round earlier | round 44 fixed, round 45 next |
-| claude/html-reader-parity | df5b9619 | iPhone and Mac did, one round earlier | 5,445 of 5,469 passed, one round earlier | round 5 fixed, round 6 next |
+| claude/html-phone-build | 0281fab5 | iPhone and Mac did, two commits earlier | running; before round 44 5,187 of 5,207 passed | round 46 fixed, round 47 next |
+| claude/html-reader-parity | 882c79fd | iPhone and Mac did, before round 5's fixes | running; before round 5 5,445 of 5,469 passed | round 7 found nothing serious or ordinary |
 
-In the reader's run 16 tests were skipped and 2 failed twice: a wrong test of ours, fixed since, and one of the base's own
-(`ConcealedWorkSweepTests/ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`).
+What failed twice in those runs: two tests of ours, fixed since (one a wrong test, one a shaky one), and two of the base's own
+(`ConcealedWorkSweepTests/ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock` and
+`ReaderChromeAutoHideTests/theRealNavigatorReportsOnlyTheUserTurnsItLands`). The rest were skipped.
 
 Round 43 (b1cd02f4): one narrow serious and about seven ordinary problems, all fixed, with about 20 new tests.
 
@@ -84,9 +85,23 @@ Round 44 (phone build) and round 5 (reader), five fresh agents in all: nothing s
   which was a condition for landing. Nobody has tried it on a Mac yet.
 - A deleted work's pictures were still fetched from other sites.
 
+Rounds 45 and 46 (phone build) and 6 and 7 (reader), five fresh agents: one narrow way to lose notes and about six ordinary
+problems, all fixed:
+
+- Closing Add to Queue or Add to Collection without a choice dropped a work that was read as HTML before a restore, or on
+  another device, and its notes with it.
+- Update from inside an EPUB opened from Work Details swapped the book on screen for the new HTML copy.
+- The Mac lost the place in a chapter when the app quit with a copy open.
+- Privacy & Data didn't say that saving a work's pictures contacts the sites that hold them, and the Sync Folder page didn't
+  say that notes made in an HTML copy stay on the device.
+- Refresh told someone who never signed in that their session had expired.
+
+For the owner: a finished work that nothing keeps still loses its EPUB after 60 days, as on the base. AO3 sends no EPUBs any
+more, so it can only come back as HTML.
+
 The smaller ones left for later are listed in `docs/html-library/phone-build-reviews.md`.
 
-Left: clean test runs on both newest commits, the lint baseline, and one more round each to see that nothing serious is left.
+Left: clean test runs on both newest commits, the lint baseline, and round 47.
 
 ## Job 3: the CI/CD pipeline
 
