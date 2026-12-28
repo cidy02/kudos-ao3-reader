@@ -697,6 +697,38 @@ struct PDFWorkConverterTests {
         // Vision returns a list bullet, a footnote mark or a speck as a line of its own.
         #expect(ocrPage(sceneEnd, mark, sceneStart) == [sceneEnd + " " + mark, sceneStart])
         #expect(ocrPage(sceneEnd, "", shortLine, mark, sceneStart) == [sceneEnd, shortLine, mark, sceneStart])
+        #expect(ocrPage(sceneEnd, "x x x", mark, sceneStart) == [sceneEnd, "* * *", "* * *", sceneStart])
+        // The page's number is above its first line, and goes.
+        #expect(ocrPage("12", mark, sceneStart, sceneEnd) == ["* * *", sceneStart + " " + sceneEnd])
+    }
+
+    /// A widely spaced break, read one mark at a time.
+    @Test(arguments: [["*", "*", "*"], ["§", "§"], ["~", "*", "~"], ["❖", "❖", "❖", "❖"]])
+    func aBreakReadOneMarkAtATimeIsOneBreak(_ marks: [String]) {
+        let page = [sceneEnd] + marks + [sceneStart]
+        #expect(PDFParagraphRepair.repair([PDFWorkConverter.ocrParagraphs(page)]).map { $0.map(\.text) }
+            == [[sceneEnd, "* * *", sceneStart]])
+    }
+
+    /// Two eyes and a mouth, not a break.
+    @Test(arguments: ["-_-", "=_=", "*_*", "~__~"])
+    func aFaceStaysWhereItWasTyped(_ face: String) {
+        #expect(!PDFParagraphRepair.isSeparator(face))
+        #expect(ocrPage(sceneEnd, face, sceneStart) == [sceneEnd + " " + face, sceneStart])
+    }
+
+    /// A rule typed across every page above its number is part of the footer. Scanned or not, the
+    /// pages get no break each.
+    @Test func aRuleOnEveryPageIsNotABreakOnEveryPage() {
+        let rule = String(repeating: "_", count: 72)
+        let pages = (1 ... 4).map { [sceneEnd, "He went out \($0) times.", rule, "\($0)"] }
+        let expected = (1 ... 4).map { [sceneEnd + " He went out \($0) times."] }
+        #expect(PDFParagraphRepair.repair(pages.map(PDFWorkConverter.ocrParagraphs)).map { $0.map(\.text) } == expected)
+        let typed = pages.map { [$0[0] + " " + $0[1], $0[2], $0[3]] }
+        #expect(PDFParagraphRepair.repair(typed) == expected)
+        // The same rule once, between two scenes, is one.
+        #expect(PDFParagraphRepair.repair([[sceneEnd, rule, sceneStart], [sceneEnd]]).flatMap { $0 }
+            .filter { $0 == "* * *" }.count == 1)
     }
 
     @Test func aLoneOrnamentBreakIsNotGluedOntoThePageNumberBelowIt() {
@@ -733,6 +765,10 @@ struct PDFWorkConverterTests {
         let cutOff = "The first scene ends with the door closing behind her--"
         #expect(ocrPage(cutOff, "and then the lights went out in the hall below them") == [
             cutOff + " and then the lights went out in the hall below them"
+        ])
+        let pause = "The first scene ends with the door closing behind her -"
+        #expect(ocrPage(pause, "and then the lights went out in the hall below them") == [
+            pause + " and then the lights went out in the hall below them"
         ])
         #expect(ocrPage("The first scene ends with the door closing be-", "hind her while the lights go out in the hall") == [
             "The first scene ends with the door closing behind her while the lights go out in the hall"

@@ -271,7 +271,7 @@ nonisolated enum PDFParagraphRepair {
             for (index, block) in page.enumerated() {
                 if index == edges.first || index == edges.last {
                     let trimmed = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty, !isSeparator(trimmed), repeated.contains(trimmed) {
+                    if !trimmed.isEmpty, !isSparedAtEdge(trimmed), repeated.contains(trimmed) {
                         if isExplicitChapterHeading(trimmed), keptHeading.insert(trimmed).inserted {
                             kept.append(block)
                         }
@@ -336,7 +336,7 @@ nonisolated enum PDFParagraphRepair {
     /// Whether `text` is a scene-break divider (`* * *`, `~~~`, `o0o`, `❦`, `-x-x-x-`, `Line Break`, …).
     static func isSeparator(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains("\n") else { return false }
+        guard !trimmed.isEmpty, !trimmed.contains("\n"), !isFace(trimmed) else { return false }
         if isSymbolSeparator(trimmed) { return true }
         guard trimmed.count <= maxSeparatorLength else { return false }
         let collapsed = trimmed.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -403,7 +403,8 @@ nonisolated enum PDFParagraphRepair {
         return (first, last)
     }
 
-    private static func isBarePageNumber(_ trimmed: String) -> Bool {
+    /// Internal for `PDFWorkConverter.ocrParagraphs`: a lone mark right under a page number stands at the page's top.
+    static func isBarePageNumber(_ trimmed: String) -> Bool {
         guard trimmed.count <= 24, !trimmed.contains("\n") else { return false }
         if trimmed.range(of: #"^[\-–—\s]*\d{1,4}[.\-–—\s]*$"#, options: .regularExpression) != nil {
             return true
@@ -414,15 +415,28 @@ nonisolated enum PDFParagraphRepair {
         ) != nil
     }
 
+    /// Whether a line at a page's edge is a scene break however often it repeats. A long typed rule isn't: on page
+    /// after page it is part of the header or footer.
+    private static func isSparedAtEdge(_ trimmed: String) -> Bool {
+        trimmed.count <= maxSeparatorLength && isSeparator(trimmed)
+    }
+
     /// A repeated edge line is a header or footer. A sentence that happens to end
     /// the page is a refrain. Chapter headings are counted so the first copy can
     /// be kept and the running copies dropped.
     private static func isRepeatedEdgeCandidate(_ trimmed: String) -> Bool {
-        if trimmed.isEmpty || isSeparator(trimmed) { return false }
+        if trimmed.isEmpty || isSparedAtEdge(trimmed) { return false }
         if endsWithTerminalPunctuation(trimmed), !isExplicitChapterHeading(trimmed) {
             return false
         }
         return true
+    }
+
+    /// `-_-`, `=_=`, `*__*`: two eyes and a mouth, never a break.
+    private static func isFace(_ trimmed: String) -> Bool {
+        guard (3 ... 4).contains(trimmed.count), let eye = trimmed.first, eye != "_", trimmed.last == eye
+        else { return false }
+        return trimmed.dropFirst().dropLast().allSatisfy { $0 == "_" }
     }
 
     private static func isSymbolSeparator(_ trimmed: String) -> Bool {

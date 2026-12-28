@@ -633,7 +633,7 @@ nonisolated extension PDFWorkConverter {
     ///
     /// Internal for tests: Vision reads a break differently on each OS version.
     static func ocrParagraphs(_ lines: [String]) -> [PDFStyledBlock] {
-        let trimmed = lines.map { $0.trimmingCharacters(in: .whitespaces) }
+        let trimmed = joiningSpreadOrnaments(lines.map { $0.trimmingCharacters(in: .whitespaces) })
         let widths = trimmed.filter { !$0.isEmpty }.map(\.count).sorted()
         guard !widths.isEmpty else { return [] }
 
@@ -659,9 +659,11 @@ nonisolated extension PDFWorkConverter {
                 flush()
                 continue
             }
-            if isSceneBreakLine(line, after: current, lastBlock: result.last) {
+            if isSceneBreakLine(line, after: current, on: result) {
                 flush()
-                result.append(PDFStyledBlock(text: PDFParagraphRepair.normalizedSeparator, isSceneBreak: true))
+                // As it was read: `PDFParagraphRepair` drops a long rule that is part of every page's header, then
+                // writes each break its own way.
+                result.append(PDFStyledBlock(text: line, isSceneBreak: true))
                 continue
             }
             // A heading always stands alone. Without this, "Chapter 2" followed
@@ -671,9 +673,9 @@ nonisolated extension PDFWorkConverter {
             if isHeading { flush() }
             if current.isEmpty {
                 current = line
-            } else if current.hasSuffix("-"), !current.hasSuffix("--") {
-                // A trailing hyphen means a word was split across lines: rejoin it with
-                // neither the hyphen nor a space. Two hyphens are a typed dash.
+            } else if current.hasSuffix("-"), current.dropLast().last?.isLetter == true {
+                // A hyphen right after a letter means a word was split across lines: rejoin it
+                // with neither the hyphen nor a space. "--", " -" and "1990-" are typed that way.
                 current = String(current.dropLast()) + line
             } else {
                 current += " " + line
@@ -684,23 +686,40 @@ nonisolated extension PDFWorkConverter {
         return result
     }
 
+    /// A widely spaced `*   *   *` can be read as three lines of one mark each. Two or more in a row are that one break.
+    private static func joiningSpreadOrnaments(_ lines: [String]) -> [String] {
+        var joined: [String] = []
+        var lastIsLoneMark = false
+        for line in lines {
+            let isLoneMark = line.count == 1 && line.allSatisfy(clearOrnaments.contains)
+            if isLoneMark, lastIsLoneMark {
+                joined[joined.count - 1] += " " + line
+            } else {
+                joined.append(line)
+            }
+            lastIsLoneMark = isLoneMark
+        }
+        return joined
+    }
+
     /// Whether an OCR'd line is a scene break, given the paragraph still open before it (`current`, empty when the
     /// last one has ended) and the last finished block of the page.
     ///
     /// - Symbols that can be nothing else are always a break: see `isUnmistakableBreak`.
     /// - An ornament with letters (`xXx`, `o0o`, "x x x", "Line Break") is one unless it falls inside a sentence.
     /// - One lone ornament (`*`, `#`, `§`) is one only after a paragraph that ended short on a full stop, after another
-    ///   break, or at the top of the page. After a full-width line it may be a footnote mark, and after "Things to
-    ///   pack:" a list bullet.
-    private static func isSceneBreakLine(_ line: String, after current: String, lastBlock: PDFStyledBlock?) -> Bool {
+    ///   break, or at the top of the page, also under its number. After a full-width line it may be a footnote mark,
+    ///   and after "Things to pack:" a list bullet.
+    private static func isSceneBreakLine(_ line: String, after current: String, on page: [PDFStyledBlock]) -> Bool {
         guard PDFParagraphRepair.isSeparator(line) else { return false }
         if isUnmistakableBreak(line) { return true }
         if isLetterOrnament(line) {
             return current.isEmpty || PDFParagraphRepair.endsWithTerminalPunctuation(current)
         }
         guard current.isEmpty, line.count == 1, line.allSatisfy(clearOrnaments.contains) else { return false }
-        guard let lastBlock else { return true }
+        guard let lastBlock = page.last else { return true }
         return lastBlock.isSceneBreak == true || PDFParagraphRepair.endsWithTerminalPunctuation(lastBlock.text)
+            || (page.count == 1 && PDFParagraphRepair.isBarePageNumber(lastBlock.text))
     }
 
     /// Whether a line `isSeparator` accepts can only be a scene break: symbols only, no letter or digit, and
