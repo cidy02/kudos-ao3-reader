@@ -24,7 +24,8 @@ It may land as `true` only when all of these hold:
    bookmarks and Read Aloud. Done on iPhone and iPad (`claude/html-reader-parity`: an HTML
    copy opens in the EPUB reader); on the Mac the copy menu stays the way to the EPUB.
 5. **macOS keeps the reading place** in the HTML reader and applies Text Size, or
-   the gate is off on macOS.
+   the gate is off on macOS. Built on `claude/html-reader-parity` (round 5), with the
+   author's formatting; nobody has tried it on a Mac yet.
 6. **The Mac builds the branch and every test passes**, including the tests marked
    unrun in this branch.
 7. **Outside review is clean** (Codex, Gemini), after the fresh-context rounds.

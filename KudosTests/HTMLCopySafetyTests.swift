@@ -87,9 +87,9 @@ struct HTMLCopySafetyTests {
         #expect(Set(cleared.map(\.id)) == [older.id, opened.id])
     }
 
-    /// The sync merge itself, not only the rule it asks: a restored backup that still says
-    /// "deleted from AO3" doesn't undo a later check, and a later one that says so counts.
-    @Test func aRestoredBackupKeepsTheNewerAnswerAboutAO3() throws {
+    /// The sync merge itself, not only the rule it asks: another device's record that still
+    /// says "deleted from AO3" doesn't undo a later check, and a later one that says so counts.
+    @Test func theSyncMergeKeepsTheNewerAnswerAboutAO3() throws {
         let checked = Date().addingTimeInterval(-3_600)
         for (backupIsNewer, expected) in [(false, false), (true, true)] {
             let source = try makeContext()
@@ -112,7 +112,7 @@ struct HTMLCopySafetyTests {
             mine.lastAvailabilityCheck = checked
             context.insert(mine)
             try context.save()
-            _ = try KudosBackupService.restore(contents, into: context, defaults: defaults, mode: .merge)
+            _ = try KudosBackupService.restore(contents, into: context, defaults: defaults, mode: .reconcile)
             let merged = try #require(try context.fetch(FetchDescriptor<SavedWork>()).first)
             #expect(merged.ao3Unavailable == expected)
         }

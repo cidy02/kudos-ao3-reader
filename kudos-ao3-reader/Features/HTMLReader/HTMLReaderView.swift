@@ -327,6 +327,13 @@ struct HTMLReaderView: View {
         let atEnd = movingPastEnd || (place.endArmed && isOnLastPart(sections) && fraction >= 0.98)
         guard atEnd else { return }
         place.reachedEnd = true
+        // Update brought a longer copy while this one was open: the end on screen is the old one's.
+        let shown = sections.count(where: \.isChapter)
+        if let saved = AO3HTMLLibraryStore.copyChapters(forWorkID: work.id)?.count, saved > shown {
+            toastCenter?.showNotice("Your copy was updated while you read. Open the work again for the new "
+                + (saved - shown == 1 ? "chapter." : "chapters."))
+            return
+        }
         // AO3 has chapters this copy lacks: its end isn't the end of the work.
         let missing = work.opensHTMLCopy ? work.newChapterCount : 0
         if missing > 0 {
@@ -418,7 +425,9 @@ struct HTMLReaderView: View {
         guard let sections, !holdsSavedPlace else { return }
         // A deleted work keeps no place.
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
-        let chapterCount = sections.count(where: \.isChapter)
+        // The saved copy's count: Update can have replaced the one on screen.
+        let chapterCount = AO3HTMLLibraryStore.copyChapters(forWorkID: work.id)?.count
+            ?? sections.count(where: \.isChapter)
         let inRange = sections.indices.contains(index)
         let chaptersSoFar = inRange ? sections[...index].count(where: \.isChapter) : 0
         let chapterNumber = inRange && sections[index].isChapter ? chaptersSoFar : nil
