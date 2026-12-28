@@ -259,7 +259,7 @@ extension KudosBackupService {
                   || !AO3HTMLLibraryStore.isRead(AO3HTMLLibraryStore.progress(forWorkID: id))
                   || !pictures.isSubset(of: AO3HTMLPictures.savedNames(besideCopy: AO3HTMLLibraryStore.htmlURL(for: work)))
             else { continue }
-            // A second record of the same work only brings a longer copy.
+            // In a Replace, a second record of the same work only brings a longer copy.
             let isFirst = stateIsIn.insert(id).inserted
             do {
                 let incoming = KudosBackupHTMLCopies.Incoming(
@@ -343,22 +343,31 @@ extension AO3HTMLLibraryStore {
             } else if opensEPUB {
                 opensHTML = opensHTML && goesOn
             }
-            // An unread copy opens where the EPUB is (`placeToOpen`).
-            if opensHTML, hasEPUBPlace(work), !goesOn { place = nil }
+            // An unread copy opens where the EPUB is (`placeToOpen`), and a copy that was only
+            // opened there has no place to bring.
+            if hasEPUBPlace(work), !goesOn, opensHTML || place?.isInStory != true { place = nil }
         }
         if replaces || (!isRead(here) && place != nil) { setProgress(place, forWorkID: work.id) }
         setOpensHTML(opensHTML, forWorkID: work.id)
     }
 
-    /// Whether a place in an HTML copy is newer than the one in the work's EPUB.
+    /// Whether a place in an HTML copy goes past the one in the work's EPUB: read later, or in
+    /// a chapter the EPUB doesn't have. Opening the EPUB moves its date, so the date alone
+    /// would lose that chapter.
     private static func isReadLater(_ place: Progress?, than work: SavedWork) -> Bool {
-        place?.isInStory == true && place?.readAt ?? .distantPast > work.lastReadDate ?? .distantPast
+        guard let place, place.isInStory else { return false }
+        if let chapter = place.displayChapter, chapter > epubChapterCount(of: work, in: chapter) { return true }
+        return place.readAt ?? .distantPast > work.lastReadDate ?? .distantPast
     }
 
-    /// Whether this device has a place of its own in the copy. Opening it isn't one, and
-    /// clearing it is.
+    /// Whether this device has a place of its own in the copy. Clearing it is one. Opening the
+    /// copy isn't: it is then at the start (the Mac's reader saves that as chapter 1), or still
+    /// where the EPUB was.
     static func isRead(_ place: Progress?) -> Bool {
-        place.map { $0.readAt != nil && ($0.isInStory || $0.clearedAt != nil) } ?? false
+        guard let place, place.readAt != nil else { return false }
+        if place.clearedAt != nil { return true }
+        let isAtStart = place.chapterNumber == 1 && place.fraction <= 0
+        return place.isInStory && !isAtStart && place.seededFrom == nil
     }
 
     /// One copy from a backup file, for a work that is in the library, and what goes with it.
