@@ -2504,7 +2504,8 @@ final class SweepWindow {
 
     func readRevealedReaderChapter(_ chapter: String) async throws -> SweepSurface {
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(10)
+        // Up to a minute on a slow Mac such as GitHub's, which has just started its first web page.
+        let deadline = clock.now + .seconds(60)
         // Readium opens the EPUB before WebKit renders its first page. Probe the
         // attached page while it loads and leave OCR for the full snapshot.
         while clock.now < deadline {
