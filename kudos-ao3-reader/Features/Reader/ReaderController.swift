@@ -257,6 +257,7 @@ extension ReaderController: WKNavigationDelegate {
         // latest one restores, nor lift the skeleton before that one is laid out.
         guard navigation.map({ !replacedLoads.contains($0) }) ?? true else { return }
         hasPage = true
+        isPageMissing = false
         // Set before the first layout: that one already reports its page, and at the chapter's
         // start it would be saved over the place the restore is about to open.
         if mode == .paged, let place = landOnLast ? 1 : pendingRestoreFraction {
@@ -312,7 +313,9 @@ extension ReaderController: WKNavigationDelegate {
     }
 
     private func noteFailure(of navigation: WKNavigation?, _ error: Error) {
-        guard !isReplacedLoad(navigation, error) else { return }
+        // A replaced load can fail for a reason of its own, and late: the chapter is another by now.
+        guard !isReplacedLoad(navigation, error), navigation.map({ !replacedLoads.contains($0) }) ?? true
+        else { return }
         hasLaidOutPage = true
         isPageMissing = !hasPage
     }

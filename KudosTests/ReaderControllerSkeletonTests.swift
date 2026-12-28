@@ -281,7 +281,12 @@ struct ReaderControllerSkeletonTests {
         controller.prevPage()
         #expect(turns == ["next", "previous"])
 
+        let missing = try #require(controller.loadNavigation)
         controller.load(first, readAccess: root, landOnLast: false)
+        #expect(!controller.isPageMissing)
+        // The missing chapter's failure, told late, isn't about this one.
+        let failed = NSError(domain: NSURLErrorDomain, code: NSURLErrorFileDoesNotExist)
+        controller.webView(controller.webView, didFailProvisionalNavigation: missing, withError: failed)
         #expect(!controller.isPageMissing)
     }
 
