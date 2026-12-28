@@ -723,8 +723,11 @@ struct HTMLDownloadPathTests {
         HomeView.markUpdateSeen(work, in: context)
         #expect(work.hasUpdate)
 
+        // The copy came with an earlier build, which left the EPUB's old date.
+        work.downloadedAt = LocalDataClearDialogs.firstHTMLDownloads.addingTimeInterval(-90 * 86_400)
         ao3.copy = Data(try FakeAO3.fixture("ao3_download_multi_chapter").utf8)
         try await WorkReaderPreparation.updateHTMLCopy(for: work, in: context, requests: ao3.requests)
+        #expect(LocalDataClearDialogs.mayHaveCopyElsewhere(work))
         #expect(ao3.downloads == 2)
         #expect(!work.hasUpdate)
         let place = try #require(AO3HTMLLibraryStore.progress(forWorkID: work.id))
