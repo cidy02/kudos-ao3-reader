@@ -70,6 +70,9 @@ final class ReaderController: NSObject {
     /// False from `load()` until its page is there. Until then the web view may still hold the
     /// previous chapter, whose layout would answer for this one.
     @ObservationIgnored private var hasPage = false
+    /// The chapter couldn't be loaded (its file is missing from the EPUB): there is no page to
+    /// turn, so a turn leaves the chapter.
+    @ObservationIgnored private(set) var isPageMissing = false
     /// The latest load's safety timeout; a new load and teardown cancel it.
     @ObservationIgnored private var layoutTimeoutTask: Task<Void, Never>?
     /// The chapter whose web process died last, and when. If it dies again this soon the chapter
@@ -125,6 +128,7 @@ final class ReaderController: NSObject {
         page = 1
         pageTotal = 1
         isPageDead = false
+        isPageMissing = false
         hasPage = false
         forgetLoad()
         loadNavigation = webView.loadFileURL(url, allowingReadAccessTo: readAccess)
@@ -170,7 +174,11 @@ final class ReaderController: NSObject {
     /// is there: the chapter being left must not answer for it, or the book turns past a chapter
     /// nobody has seen, or finishes the work.
     private func step(_ direction: Int, answer: @escaping @MainActor @Sendable (String, ReaderController) -> Void) {
-        guard !reloadsDeadPage(), hasPage else { return }
+        guard !reloadsDeadPage() else { return }
+        guard hasPage else {
+            if isPageMissing { answer(direction > 0 ? "end" : "start", self) }
+            return
+        }
         let asked = generation
         webView.evaluateJavaScript("window.readerStep(\(direction))") { [weak self] result, _ in
             guard let self, asked == generation, let result = result as? String else { return }
@@ -296,11 +304,17 @@ extension ReaderController: WKNavigationDelegate {
     /// `load()` cancelled is no failure: that next load lifts it. The latest load's own cancel
     /// (WebKit reports a refused policy as 102 too) is, since no other load will come.
     func webView(_: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if !isReplacedLoad(navigation, error) { hasLaidOutPage = true }
+        noteFailure(of: navigation, error)
     }
 
     func webView(_: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if !isReplacedLoad(navigation, error) { hasLaidOutPage = true }
+        noteFailure(of: navigation, error)
+    }
+
+    private func noteFailure(of navigation: WKNavigation?, _ error: Error) {
+        guard !isReplacedLoad(navigation, error) else { return }
+        hasLaidOutPage = true
+        isPageMissing = !hasPage
     }
 
     /// With no latest load (teardown forgot it), any cancel, even one with a nil navigation, is

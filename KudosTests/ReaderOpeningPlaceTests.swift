@@ -211,6 +211,20 @@ struct ReaderOpeningPlaceTests {
         #expect(await book.reloadLocator(from: live, hidingTrailingEndNotes: true) == live)
     }
 
+    /// Readium goes to a page too early for words in a right-to-left book's pages, so there the
+    /// reload keeps to its share of the chapter.
+    @Test func aRightToLeftBooksPageIsReopenedAtItsShare() async throws {
+        let epub = Self.epubWithLongNote
+        let publication = try await ReadiumPublicationLoader.openEPUB(at: epub)
+        let locator = Locator(
+            href: publication.readingOrder[1].url(), mediaType: .xhtml, locations: .init(progression: 0.5)
+        )
+        let (book, window) = try await open(epub, scroll: false, hides: false, at: locator, rightToLeft: true)
+        defer { window.isHidden = true }
+        try #require(book.navigator?.presentation.readingProgression == .rtl)
+        let live = try #require(book.locatorForSameFileReload(of: epub))
+        #expect(await book.reloadLocator(from: live, hidingTrailingEndNotes: true) == live)
+    }
 
     /// The last chapter has no card, so its note stays on the page whatever the setting is. Going to the
     /// chapter's end there is going to the end of the work, which finishes it.
@@ -257,15 +271,18 @@ struct ReaderOpeningPlaceTests {
 
     /// Opens at `locator` in a phone-sized window and waits for the landing to be reported.
     private func open(
-        _ epub: URL, in book: ReadiumBook = ReadiumBook(), scroll: Bool, hides: Bool, at locator: Locator
+        _ epub: URL, in book: ReadiumBook = ReadiumBook(), scroll: Bool, hides: Bool, at locator: Locator,
+        rightToLeft: Bool = false
     ) async throws -> (ReadiumBook, UIWindow) {
+        var preferences = ReadiumReaderStyleMapper.preferences(
+            style: ReaderTextStyle(), theme: .light, fontFamily: nil,
+            readingMode: scroll ? .scroll : .paged, twoPageSpread: false
+        )
+        if rightToLeft { preferences.readingProgression = .rtl }
         await book.open(
             fileURL: epub, initialLocator: locator,
             config: EPUBNavigatorViewController.Configuration(
-                preferences: ReadiumReaderStyleMapper.preferences(
-                    style: ReaderTextStyle(), theme: .light, fontFamily: nil,
-                    readingMode: scroll ? .scroll : .paged, twoPageSpread: false
-                ),
+                preferences: preferences,
                 readiumCSSRSProperties: ReadiumReaderStyleMapper.readingSystemProperties
             ),
             hideTrailingEndNotes: hides

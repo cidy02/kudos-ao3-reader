@@ -679,7 +679,11 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// in, which can begin a page earlier: each reload would go back one.
     func reloadLocator(from live: Locator, hidingTrailingEndNotes hides: Bool) async -> Locator {
         // Read Aloud is on its way to another place: that one wins, as it does for a flush.
+        // In a right-to-left book's pages Readium goes to the page before the words: the share has
+        // to do there.
+        let pages = navigator?.presentation
         guard hides != hidesTrailingEndNotes, pendingSpeechLocator == nil,
+              pages?.readingProgression != .rtl || pages?.scroll == true,
               let page = await wholePageText(within: .seconds(2)),
               // The chapter's top is a place of its own, above its first line.
               page.offset > 0,
@@ -732,7 +736,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             currentLocator: currentLocator,
             navigator: navigator,
             publication: publication,
-            endCard: endCard
+            endCard: endCard,
+            hidesTrailingEndNotes: hidesTrailingEndNotes
         )
         if openingFileURL != fileURL {
             openingFileURL = fileURL
@@ -863,6 +868,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         var navigator: EPUBNavigatorViewController?
         var publication: Publication?
         var endCard: ReaderEndState
+        var hidesTrailingEndNotes: Bool
     }
 
     /// True when this open must stop. A newer open owns the book and is left
@@ -881,6 +887,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         navigator = snapshot.navigator
         publication = snapshot.publication
         endCard = snapshot.endCard
+        hidesTrailingEndNotes = snapshot.hidesTrailingEndNotes
         return true
     }
 

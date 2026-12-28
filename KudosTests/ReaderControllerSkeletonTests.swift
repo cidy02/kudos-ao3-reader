@@ -257,6 +257,28 @@ struct ReaderControllerSkeletonTests {
         #expect(ends == 2)
     }
 
+    /// A chapter whose file is missing from the EPUB has no page to turn. Next and Previous leave it.
+    @Test func aChapterThatCannotLoadLetsTheReaderOn() async throws {
+        let controller = ReaderController()
+        controller.layoutTimeout = .seconds(120)
+        controller.configure(css: "", mode: .paged, columns: 1)
+        let (first, _, root) = try chapters()
+        var turns: [String] = []
+        controller.onReachedEnd = { turns.append("next") }
+        controller.onReachedStart = { turns.append("previous") }
+        controller.load(root.appendingPathComponent("gone.xhtml"), readAccess: root, landOnLast: false)
+        controller.nextPage()
+        #expect(turns.isEmpty, "It may still load")
+        for _ in 0 ..< 200 where !controller.isPageMissing { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(controller.isPageMissing)
+        controller.nextPage()
+        controller.prevPage()
+        #expect(turns == ["next", "previous"])
+
+        controller.load(first, readAccess: root, landOnLast: false)
+        #expect(!controller.isPageMissing)
+    }
+
     /// In pages, the first layout already reports a place. It must be the one restored, not the
     /// chapter's start, which would be saved over it.
     @Test func aPagedChapterNeverReportsItsStartBeforeTheRestoredPlace() async throws {

@@ -569,7 +569,7 @@ struct ReaderView: View {
             if currentIndex < chapterCount - 1 {
                 landNextChapterOnLastPage = false
                 currentIndex += 1
-            } else {
+            } else if !controller.isPageMissing {
                 reachEnd()
                 autoFinishIfComplete() // paged: past the last page of the last chapter
             }

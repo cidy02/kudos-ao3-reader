@@ -126,8 +126,11 @@ struct KudosHeartTests {
         let auth = await signedInAuth()
         let write = HeldWrite()
         let model = model(write, KudosLedger())
-        model.giveKudos(workID: 42, auth: auth, failureShowsInPlace: { false })
+        // The end card is up at the tap and gone when AO3 answers: only then does it matter.
+        var showsReason = true
+        model.giveKudos(workID: 42, auth: auth, failureShowsInPlace: { showsReason })
         await write.waitUntilSent()
+        showsReason = false
         write.answer(.failure(AO3WriteError.rejected("AO3 is busy.")))
         await model.waitForCurrentTask()
         let reason = model.kudosPhase(workID: 42, auth: auth, saved: false).failureMessage
