@@ -46,7 +46,8 @@ for library in "${libraries[@]}"; do
   unzip -q -o "$FIXTURES/$library.zip" -d "$support"
   mv "$support/defaults.plist" "$data/Library/Preferences/$BUNDLE.plist"
 
-  pid="$(xcrun simctl launch "$udid" "$BUNDLE" | awk '{print $NF}')"
+  said="$WORK/$library.log"
+  pid="$(xcrun simctl launch --stdout="$said" --stderr="$said" "$udid" "$BUNDLE" | awk '{print $NF}')"
   alive() { kill -0 "$pid" 2> /dev/null; }
   # The launch work ends with a cover for every work, in a column that the older store doesn't have.
   ready=no
@@ -61,9 +62,12 @@ for library in "${libraries[@]}"; do
     alive && state=open || state=closed
     echo "::error::After an update from $library the app is $state, with $(count '') of $works works," \
       "$(count 'WHERE ZHASEPUB = 1') of $books books, $(count 'WHERE ZCOVERRECIPEJSON IS NOT NULL') brought up to date"
-    xcrun simctl spawn "$udid" log show --last 3m --style compact \
-      --predicate 'process == "Kudos" AND (messageType == error OR messageType == fault)' | tail -40 || true
-    find "$HOME/Library/Logs/DiagnosticReports" -name 'Kudos*.ips' -mmin -5 -exec head -c 6000 {} \; || true
+    # What the app said last, a fatal error's own words included, and where it stopped.
+    tail -c 6000 "$said" || true
+    find "$HOME/Library/Logs/DiagnosticReports" -name 'Kudos*.ips' -mmin -5 -print0 | while IFS= read -r -d '' report; do
+      tail -n +2 "$report" | jq -r '.termination.indicator,
+        (.threads[] | select(.triggered) | .frames[:12][] | "  \(.symbol // "?") \(.sourceFile // ""):\(.sourceLine // "")")' || true
+    done
     exit 1
   fi
   echo "An update from $library opens with all $works works and $books books"
