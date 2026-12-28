@@ -101,6 +101,36 @@ struct MergeMissingEPUBRecoveryTests {
         #expect(summary.changeMessage.contains("recovered EPUB file"))
     }
 
+    /// Phone test build: the work is read from an HTML copy. The EPUB a backup or Folder Sync brings shows
+    /// in the copy menu; it doesn't take over the reader and its place. Without an HTML copy
+    /// nothing changes.
+    @Test(arguments: [BackupImportMode.merge, .reconcile, .replaceLibrary], [true, false])
+    func anEPUBFromABackupDoesNotTakeOverFromTheHTMLCopy(mode: BackupImportMode, hasHTML: Bool) async throws {
+        let id = UUID()
+        let contents = try backup(containing: try validEPUB(title: "Recovered"), for: id)
+        let target = try context(schema())
+        let local = SavedWork(id: id, title: "Local Title", author: "Local Author")
+        local.hasEPUB = false
+        target.insert(local)
+        try target.save()
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: id) }
+        if hasHTML {
+            let page = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("Fixtures/ao3_download_multi_chapter.html")
+            try await AO3HTMLLibraryStore.install(Data(contentsOf: page), updatedAt: 1, for: local)
+            AO3HTMLLibraryStore.setOpensHTML(false, forWorkID: id)
+        }
+
+        _ = try KudosBackupService.restore(contents, into: target, defaults: try testDefaults(), mode: mode)
+
+        let work = try #require(try target.fetch(FetchDescriptor<SavedWork>()).first { $0.id == id })
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
+        #expect(work.hasEPUB)
+        #expect(FileManager.default.fileExists(atPath: work.fileURL.path))
+        #expect(AO3HTMLLibraryStore.opensHTML(forWorkID: id) == hasHTML)
+        #expect(work.opensHTMLCopy == hasHTML)
+    }
+
     /// The guard. Merge must still refuse to touch a file that is present —
     /// filling a gap must not have become a general replacement path.
     @Test func mergeLeavesAnExistingLocalEPUBAlone() throws {

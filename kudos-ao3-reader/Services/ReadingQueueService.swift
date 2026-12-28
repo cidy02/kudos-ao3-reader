@@ -1232,6 +1232,8 @@ enum ReadingQueueService {
         // Live AO3 (no stubs): the run stops when AO3 pushes back (a 429 hold, 403,
         // 5xx, maintenance, offline) instead of trying every work that is left.
         let isLive = preserveWork == nil && downloadEPUB == nil
+        let pendingDeletion = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.isPendingDeletion })
+        let deletedBefore = Set(((try? context.fetch(pendingDeletion)) ?? []).map(\.id))
         progress?(result)
 
         for summary in summaries {
@@ -1249,8 +1251,14 @@ enum ReadingQueueService {
             if let existing = existingWork(for: summary, in: context) {
                 // Revive before any branch below can `continue` — a series preserve
                 // that touches a Recently Deleted record must never leave it
-                // scheduled for permanent deletion.
+                // scheduled for permanent deletion. One deleted while the works before it
+                // were added stays deleted: that is the reader's later word.
                 if existing.isPendingDeletion {
+                    guard deletedBefore.contains(existing.id) else {
+                        result.skipped += 1
+                        progress?(result)
+                        continue
+                    }
                     PreservedWorkService.restore(existing, in: context)
                 }
                 // T-684: a flag may have been set by a download 404 alone (AO3 switched
@@ -1335,7 +1343,9 @@ enum ReadingQueueService {
                     saved = preserved.0
                     outcome = preserved.1
                 }
-                if saved.ao3Unavailable {
+                if saved.modelContext == nil {
+                    result.skipped += 1
+                } else if saved.ao3Unavailable {
                     result.unavailable += 1
                 } else if outcome == .downloadUnavailable {
                     result.downloadUnavailable += 1
@@ -1347,9 +1357,13 @@ enum ReadingQueueService {
                     result.failed += 1
                 }
             } catch is CancellationError {
-                result.cancelled += max(1, result.total - result.completed)
-                progress?(result)
-                break
+                guard !Task.isCancelled else {
+                    result.cancelled += max(1, result.total - result.completed)
+                    progress?(result)
+                    break
+                }
+                // This work was deleted while its copy was asked for. The rest go on.
+                result.skipped += 1
             } catch AO3Error.notFound {
                 result.unavailable += 1
             } catch {
