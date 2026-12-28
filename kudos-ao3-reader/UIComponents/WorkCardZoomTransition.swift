@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Wiring for the system zoom transition: a work card expands into the screen it

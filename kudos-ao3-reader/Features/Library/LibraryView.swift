@@ -1390,7 +1390,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     /// Sequential, so it never bursts requests; each step is guarded and skips works that
     /// are already complete, have no EPUB, or no AO3 source.
     private func backfillFilterMetadata() async {
-        for work in works where !work.isQueueOnlyWork {
+        // A record can go while the ones before it load: a download that got no copy drops it.
+        for work in works where work.modelContext != nil && !work.isQueueOnlyWork {
             // A cancelled `.task` must stop here, not spin through every remaining
             // work stamping attempts it never made (T-255).
             if Task.isCancelled { break }
