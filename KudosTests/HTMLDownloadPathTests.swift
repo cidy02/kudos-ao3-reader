@@ -399,15 +399,19 @@ struct HTMLDownloadPathTests {
         defer {
             cleanUp(context, id: 910_000_038)
             cleanUp(context, id: 910_000_039)
+            cleanUp(context, id: 910_000_040)
         }
         let left = record(910_000_038, in: context), saved = record(910_000_039, in: context)
+        let deleted = record(910_000_040, in: context)
         var undo = DownloadRecordUndo(existing: nil)
-        undo.begin(left, in: context)
-        undo.begin(saved, in: context)
+        for work in [left, saved, deleted] { undo.begin(work, in: context) }
         saved.isSaved = true
+        // The reader's own delete: it waits in Recently Deleted.
+        PreservedWorkService.softDelete(deleted, in: context)
         try context.save()
         DownloadRecordUndo.dropLeftovers(in: context, isFirst: true)
-        #expect(try works(in: context).map(\.id) == [saved.id])
+        #expect(Set(try works(in: context).map(\.id)) == [saved.id, deleted.id])
+        #expect(deleted.isPendingDeletion)
     }
 
     @Test func aNewRecordGoesUnlessTheReaderUsedIt() throws {
