@@ -38,6 +38,30 @@ extension IntegrationSuites {
             }
         }
 
+        /// AO3 answers a work in chapters with the address of its first chapter, and remembers in a cookie that the
+        /// reader agreed to adult content.
+        @Test func anAdultWorkInChaptersOpensToo() async throws {
+            try await journey { phone in
+                let work = try await phone.client.workMetadata(workID: Work.adultInChapters)
+                #expect(work.title == "Two Nights in the Cellar")
+                #expect(work.rating == "Explicit")
+                #expect(work.chapters == "2/2")
+            }
+        }
+
+        /// The same for a reader who signed in and hasn't told AO3 to always show such works.
+        @Test func anAdultWorkInChaptersOpensWithTheSession() async throws {
+            try await journey { phone in
+                let auth = try await phone.signedIn()
+                let request = try #require(auth.authenticatedRequest())
+                let work = try await phone.client.workMetadata(workID: Work.adultInChapters, request: request)
+                withKnownIssue("The app takes only the session along to the chapter, so AO3 asks again there.") {
+                    #expect(work.title == "Two Nights in the Cellar")
+                    #expect(work.rating == "Explicit")
+                }
+            }
+        }
+
         /// A work for signed-in readers stays shut for a guest and opens with the session.
         @Test func aMembersWorkOpensWithTheSession() async throws {
             try await journey { phone in
@@ -83,6 +107,17 @@ extension IntegrationSuites {
                 // A work that is already here is not fetched again.
                 #expect(try await phone.download(Work.short) == [.skipped])
                 #expect(try await FakeAO3.requests("GET", "/downloads/\(Work.short)/work.epub").count == 1)
+            }
+        }
+
+        /// Hide Mature goes by the rating, so a download has to bring it along.
+        @Test func anAdultDownloadIsKnownToBeAdult() async throws {
+            try await journey { phone in
+                #expect(try await phone.download(Work.adult) == [.done])
+                try phone.relaunch()
+                let work = try phone.work(Work.adult)
+                #expect(work.rating == "Explicit")
+                #expect(work.isAdult)
             }
         }
 
@@ -217,7 +252,9 @@ extension IntegrationSuites {
                     for try await id in group { answered.append(id) }
                     #expect(answered.sorted() == ids)
                 }
-                let times = try await FakeAO3.requests("GET").map(\.at).sorted()
+                // AO3 sends the app on to a first chapter by itself, so those don't count.
+                let times = try await FakeAO3.requests("GET").filter { !$0.path.contains("/chapters/") }
+                    .map(\.at).sorted()
                 try #require(times.count == ids.count + 1)
                 // Four gaps of 0.6 seconds.
                 #expect(times[5] - times[1] > 2)

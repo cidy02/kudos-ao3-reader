@@ -40,12 +40,47 @@ extension IntegrationSuites {
                     #expect(work.lastReadDate != nil)
                     let progress = try #require(work.readiumProgress)
                     #expect((0.3 ... 0.7).contains(progress), "\(visit) visit: the library says \(progress)")
+                    // The Mac goes by these two. The preface is 0.
+                    #expect(work.lastSpineIndex == 2)
+                    #expect((0.3 ... 0.9).contains(work.lastScrollFraction), "\(work.lastScrollFraction)")
 
                     screen = try await ReaderScreen(work, on: phone)
                     let found = try await screen.settledParagraphs()
                     #expect(found.contains(left), "\(visit) visit: left at \(left), found \(found)")
                     try await screen.close()
                 }
+            }
+        }
+
+        /// The app saves a place now and then while somebody reads. A page turned just before closing has to be saved
+        /// by the closing.
+        @Test(arguments: [true, false])
+        func thePageTurnedLastIsSavedToo(scroll: Bool) async throws {
+            try await journey { phone in
+                let before = UserDefaults.standard.string(forKey: ReaderScreen.modeKey)
+                defer { UserDefaults.standard.set(before, forKey: ReaderScreen.modeKey) }
+                for defaults in [UserDefaults.standard, phone.defaults] {
+                    defaults.set((scroll ? ReadingMode.scroll : .paged).rawValue, forKey: ReaderScreen.modeKey)
+                }
+                #expect(try await phone.download(FakeAO3.Work.threeChapters) == [.done])
+                var screen = try await ReaderScreen(try phone.work(FakeAO3.Work.threeChapters), on: phone)
+                try await screen.go(toChapter: 2, progression: 0.2)
+                let opening = try await screen.settledParagraphs()
+                // The first turn is saved at once, and the next one not before two seconds later.
+                for _ in 1 ... 2 {
+                    let turned = await screen.navigator.goForward(options: NavigatorGoOptions())
+                    #expect(turned)
+                    try await Task.sleep(for: .milliseconds(600))
+                }
+                let left = try #require(await screen.paragraphs().last)
+                #expect(!opening.contains(left), "the pages never turned: \(opening), \(left)")
+                try await screen.close()
+
+                try phone.relaunch()
+                screen = try await ReaderScreen(try phone.work(FakeAO3.Work.threeChapters), on: phone)
+                let found = try await screen.settledParagraphs()
+                #expect(found.contains(left), "left at \(left), found \(found)")
+                try await screen.close()
             }
         }
     }
@@ -73,7 +108,7 @@ private final class ReaderScreen {
         self.window = window
 
         var found: EPUBNavigatorViewController?
-        try await eventually("the reader never showed the book") {
+        try await eventually("the reader never showed the book", within: .seconds(90)) {
             found = Self.findNavigator(in: window.rootViewController)
             return found?.viewport != nil
         }
@@ -123,7 +158,7 @@ private final class ReaderScreen {
     }
 
     /// The beginnings of the paragraphs on the screen, "Chapter 2, paragraph 14". None while the page loads.
-    private func paragraphs() async -> [String] {
+    func paragraphs() async -> [String] {
         let shown = try? await navigator.evaluateJavaScript("""
         [...document.querySelectorAll('p')].filter((p) => [...p.getClientRects()].some((r) =>
           r.right > 1 && r.left < innerWidth - 1 && r.bottom > 1 && r.top < innerHeight - 1

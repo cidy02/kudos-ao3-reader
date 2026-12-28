@@ -72,6 +72,9 @@ WORKS = [
     _work(910006, "Letters Held for Review", "bramblewick", moderated=True),
     _work(910008, "Uncharted Shoal", "tideglass", rating="Not Rated",
           fandoms=["Tideglass Charts (Invented Series)"], characters=["Ines Marrow"]),
+    _work(910009, "Two Nights in the Cellar", "undertow", rating="Explicit", adult=True, total=2,
+          fandoms=["Undertow Letters (Invented Series)"], characters=["Ada Fenn"],
+          chapters=[chapter(1, "The First", 8), chapter(2, "The Second", 8)]),
 ]
 
 
