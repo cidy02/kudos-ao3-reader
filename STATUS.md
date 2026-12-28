@@ -147,7 +147,7 @@ log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | 6bbe2f8b | yes | its own first full run is under way: 52389254269 | three rounds fixed |
+| claude/ci-pipeline | c94841b4 | yes | under way: 52401633570. The one before, 52389254269, passed all but two tests that gave a slow Mac too little time; both have more now | three rounds fixed |
 | claude/ci-pipeline-lab2 | e8f42ccd | yes | broken on purpose, under way: 52389326688 | |
 
 **All 5,312 tests have passed on GitHub's Mac**, but for the 9 named exceptions in `Scripts/ci/skips-allowed.txt` (runs
