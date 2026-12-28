@@ -275,7 +275,7 @@ struct CommentsView: View {
                 router.commentAccessoryTab = active ? accessoryTab : nil
             }
             #endif
-            .refreshable { await model.load(auth: auth, forceRefresh: true) }
+            .refreshable { await loadAgain(proxy: proxy) }
             .task(id: readableWork?.id) { await loadReaderSectionsIfNeeded() }
             .task {
                 model.syncAuthenticationContext(auth: auth)
@@ -377,7 +377,7 @@ struct CommentsView: View {
                 ToolbarItem(placement: .primaryAction) {
                     WorkListMoreMenu {
                         Button {
-                            Task { await model.load(auth: auth, forceRefresh: true) }
+                            Task { await loadAgain(proxy: proxy) }
                         } label: {
                             Label("Refresh", systemImage: "arrow.clockwise")
                         }
@@ -652,6 +652,13 @@ struct CommentsView: View {
         try? await Task.sleep(for: .milliseconds(80))
         guard !Task.isCancelled else { return }
         scrollToComment(commentID, proxy: proxy)
+    }
+
+    /// Try Again, pull to refresh and Refresh. The Inbox comment the screen opens on may still
+    /// be on its way: then it is what's read again, and shown.
+    private func loadAgain(proxy: ScrollViewProxy) async {
+        await model.retryInitialLoad(auth: auth)
+        await applyInitialFocusIfNeeded(proxy: proxy)
     }
 
     private func askToDelete(_ comment: AO3Comment, from origin: CommentDeleteOrigin) {
@@ -1054,10 +1061,7 @@ struct CommentsView: View {
                     Text(failureMessage)
                 } actions: {
                     Button("Try Again") {
-                        Task {
-                            await model.retryInitialLoad(auth: auth)
-                            await applyInitialFocusIfNeeded(proxy: scrollProxy)
-                        }
+                        Task { await loadAgain(proxy: scrollProxy) }
                     }
                     .buttonStyle(.kudosPrimary)
                 }

@@ -329,6 +329,7 @@ final class CommentsModel {
     func takeOverOpeningLoad() {
         openingContext = nil
         pendingInitialCommentID = nil
+        pendingInitialFocusesChapter = false
         pendingInitialReplyCommentID = nil
         pendingInitialComposes = false
     }
@@ -549,8 +550,8 @@ final class CommentsModel {
         }
     }
 
-    /// Retry the screen's original intent. A focused Inbox failure must not turn
-    /// the Try Again button into an ordinary work-comments load.
+    /// Reads the page again. Until the Inbox comment the screen opens on is there, that is its
+    /// thread and not the work's own comments.
     func retryInitialLoad(auth: AO3AuthService) async {
         guard belongsToCurrentSession(auth: auth) else { return }
         if pendingInitialCommentID != nil {
