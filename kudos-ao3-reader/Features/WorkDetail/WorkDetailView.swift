@@ -246,7 +246,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     private var remoteZoom: (key: WorkZoomKey, namespace: Namespace.ID?) {
         switch source {
         case let .remote(summary): (summary.zoomKey, zoomNamespace)
-        case let .saved(work): (work.zoomKey, nil)
+        case let .saved(work): (work.pushedZoomKey, nil)
         }
     }
 
@@ -1949,7 +1949,12 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     )
                     copyChoiceRevision &+= 1
                     linkedChapterIsMissing = false
-                    if cameAsHTML, !wasHTML, AO3HTMLLibraryStore.opensHTML(forWorkID: workID) {
+                    if cameAsHTML, openedFromReader {
+                        // The EPUB under this sheet stays the open book.
+                        toastCenter?.showNotice(
+                            "New chapters saved. AO3 sent them as HTML. Close the book and tap Read to open them."
+                        )
+                    } else if cameAsHTML, !wasHTML, AO3HTMLLibraryStore.opensHTML(forWorkID: workID) {
                         toastCenter?.showNotice(
                             "New chapters saved. AO3 sent them as HTML, so Read opens the HTML copy now. "
                                 + "The EPUB copy under Opens keeps your highlights but not the new chapters."

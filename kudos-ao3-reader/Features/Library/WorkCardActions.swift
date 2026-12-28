@@ -30,7 +30,7 @@ struct LocalWorkDestinationView: View {
     /// source, since a remote card only ever knows the AO3 id.
     private var zoomKey: WorkZoomKey {
         switch destination {
-        case let .reader(work, _), let .readerReadAloud(work), let .detail(work, _): work.zoomKey
+        case let .reader(work, _), let .readerReadAloud(work), let .detail(work, _): work.pushedZoomKey
         }
     }
 
@@ -133,7 +133,9 @@ private struct LocalWorkReaderDestination: View {
         // over the failure page; HTML copies live outside the model, so ask for them.
         _ = AO3HTMLLibraryActivity.shared.revision
         return Group {
-            switch WorkReaderPreparation.copyToRead(for: work, shown: shown) {
+            // Dropped while this page waited behind the download that made it, which got no
+            // copy. Nothing may read it now: reading a deleted model is a crash.
+            switch work.modelContext == nil ? nil : WorkReaderPreparation.copyToRead(for: work, shown: shown) {
             case .epub:
                 BookReaderView(work: work, startsReadAloud: startsReadAloud, remote: remote)
                     .onAppear {
@@ -146,6 +148,8 @@ private struct LocalWorkReaderDestination: View {
                         shown = .html
                         onOpen(work)
                     }
+            case nil where work.modelContext == nil:
+                droppedView
             case nil:
                 restorationView.workPrivacyBoundary(.work(CanonicalWork(local: work, remote: remote)))
             }
@@ -154,7 +158,16 @@ private struct LocalWorkReaderDestination: View {
     }
 
     private var privacy = WorkPresentationPrivacy()
-    private var canPrepare: Bool { privacy.allows(.work(CanonicalWork(local: work, remote: remote))) }
+    private var canPrepare: Bool {
+        work.modelContext != nil && privacy.allows(.work(CanonicalWork(local: work, remote: remote)))
+    }
+
+    private var droppedView: some View {
+        ContentUnavailableView(
+            "Couldn't Open Reader", systemImage: "exclamationmark.triangle",
+            description: Text("The download didn't finish, so the work isn't in your library. Go back and try again.")
+        )
+    }
 
     @ViewBuilder
     private var restorationView: some View {
@@ -241,9 +254,9 @@ struct RemoteWorkReaderDestination: View {
 
     var body: some View {
         Group {
-            if let resolved {
+            if let resolved, resolved.modelContext != nil {
                 LocalWorkDestinationView(destination: .reader(resolved, remote: summary))
-            } else if let failure {
+            } else if let failure = failure ?? (resolved == nil ? nil : Self.droppedMessage) {
                 ContentUnavailableView {
                     Label("Couldn't Open Work", systemImage: "exclamationmark.triangle")
                 } description: {
@@ -270,8 +283,12 @@ struct RemoteWorkReaderDestination: View {
         .workPrivacyBoundary(privacyTarget)
     }
 
+    /// The record went while this page waited behind the download that made it.
+    private static let droppedMessage = "The download didn't finish. Try opening the work again."
+
     private var privacyTarget: WorkPrivacyTarget {
-        let local = resolved ?? existingWork(forSource: summary.workURL, in: context)
+        let shown = resolved?.modelContext == nil ? nil : resolved
+        let local = shown ?? existingWork(forSource: summary.workURL, in: context)
         return .work(CanonicalWork(local: local?.isPendingDeletion == true ? nil : local, remote: summary))
     }
 
@@ -692,7 +709,7 @@ enum WorkReaderPreparation {
     /// against those, not against the ones the new copy has. Counted in the file where it has
     /// been, since the work's own count moves on when AO3's does.
     @MainActor
-    private static func epubChapterCount(of work: SavedWork) -> Int? {
+    static func epubChapterCount(of work: SavedWork) -> Int? {
         let counted = work.chapterWordCounts.count
         if counted > 0 { return counted }
         return work.knownChapterCount > 0 ? work.knownChapterCount : nil

@@ -40,6 +40,8 @@ private struct WorkCardTransitionNamespaceKey: EnvironmentKey {
 enum WorkZoomKey: Hashable {
     case ao3(Int)
     case local(UUID)
+
+    static let noCard = UUID()
 }
 
 extension SavedWork {
@@ -47,6 +49,10 @@ extension SavedWork {
     var zoomKey: WorkZoomKey {
         ao3WorkID.map(WorkZoomKey.ao3) ?? .local(id)
     }
+
+    /// `zoomKey` for a pushed screen, which can outlive its record: a download that got no
+    /// copy drops the one it made, and reading a deleted model is a crash.
+    var pushedZoomKey: WorkZoomKey { modelContext == nil ? .local(WorkZoomKey.noCard) : zoomKey }
 }
 
 extension AO3WorkSummary {

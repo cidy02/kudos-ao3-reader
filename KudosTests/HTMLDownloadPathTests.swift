@@ -510,6 +510,37 @@ struct HTMLDownloadPathTests {
         #expect((work.readingProgress ?? 0) < 0.9)
     }
 
+    /// Update from inside an EPUB leaves that book open. What was read on in it is where the
+    /// HTML copy opens, until the copy itself is read.
+    @Test func anUnreadCopyOpensWhereTheEPUBWasReadTo() async throws {
+        let context = try makeContext()
+        let id = 910_000_036
+        defer { cleanUp(context, id: id) }
+        let work = record(id, in: context)
+        work.knownChapterCount = 2
+        func readEPUB(chapter: Int, at date: Date) {
+            work.readiumLocator = #"{"href":"c.xhtml","type":"application/xhtml+xml","title":"Chapter "#
+                + #"\#(chapter)","locations":{"progression":0.5,"totalProgression":0.5}}"#
+            work.lastReadDate = date
+        }
+        readEPUB(chapter: 1, at: Date().addingTimeInterval(-600))
+        try await AO3HTMLLibraryStore.install(
+            Data(try FakeAO3.fixture("ao3_download_multi_chapter").utf8),
+            updatedAt: 1, for: work, seedingFromChapters: 2
+        )
+        #expect(AO3HTMLLibraryStore.placeToOpen(for: work)?.chapterNumber == 1)
+
+        readEPUB(chapter: 2, at: Date().addingTimeInterval(600))
+        #expect(AO3HTMLLibraryStore.placeToOpen(for: work)?.chapterNumber == 2)
+        #expect(AO3HTMLLibraryStore.progress(forWorkID: work.id)?.chapterNumber == 2)
+
+        // Read in the copy since: that place is the copy's own.
+        AO3HTMLLibraryStore.setProgress(
+            .init(chapter: 1, fraction: 0.2, readAt: Date(), chapterNumber: 1, chapterCount: 2), forWorkID: work.id
+        )
+        #expect(AO3HTMLLibraryStore.placeToOpen(for: work)?.chapterNumber == 1)
+    }
+
     /// The iPhone freed its EPUB and downloads the work again, as HTML. The iPad still has
     /// the EPUB, and the count that syncs is the EPUB's.
     @Test func anHTMLDownloadLeavesAnotherDevicesEPUBBehind() async throws {

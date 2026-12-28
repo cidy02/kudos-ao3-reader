@@ -627,7 +627,7 @@ struct HTMLReaderView: View {
             let linked = startChapter.flatMap {
                 Self.sectionIndex(for: .init(chapter: 0, fraction: 0, readAt: nil, chapterNumber: $0), in: loaded)
             }
-            let saved = linked != nil ? nil : AO3HTMLLibraryStore.progress(forWorkID: workUUID).flatMap { place in
+            let saved = linked != nil ? nil : AO3HTMLLibraryStore.placeToOpen(for: work).flatMap { place in
                 // The top of About This Work is a place too (it counts no chapters before it).
                 place.chapter > 0 || place.fraction > 0 || place.chaptersBefore != nil ? place : nil
             }
