@@ -284,6 +284,23 @@ struct HTMLCopySafetyTests {
         work.chapters = "3/4"
         #expect(work.hasUpdate)
         #expect(ReaderChapterEndFacts.isCopyBehind(work: work, copy: .html, storyChapters: 2))
+        #expect(ReaderChapterEndFacts.hasMoreInHTMLCopy(work: work, copy: .html, storyChapters: 2))
+    }
+
+    /// The end of an open EPUB isn't the end of the work while the HTML copy beside it has
+    /// more. An EPUB from elsewhere that lists one chapter for twelve still finishes it.
+    @Test func anEPUBWhoseChaptersAreAllSeenFinishesTheWork() async throws {
+        let context = try makeContext()
+        let work = try await htmlWork(920_000_041, in: context)
+        defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
+        work.chapters = "2/2"
+        work.knownChapterCount = 1
+        #expect(ReaderChapterEndFacts.hasMoreInHTMLCopy(work: work, copy: .epub, storyChapters: 1))
+        work.knownChapterCount = 2
+        #expect(!ReaderChapterEndFacts.hasMoreInHTMLCopy(work: work, copy: .epub, storyChapters: 1))
+        AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+        work.knownChapterCount = 1
+        #expect(!ReaderChapterEndFacts.hasMoreInHTMLCopy(work: work, copy: .epub, storyChapters: 1))
     }
 
     @Test func aLongerChapterListKeepsThePlannedTotal() {

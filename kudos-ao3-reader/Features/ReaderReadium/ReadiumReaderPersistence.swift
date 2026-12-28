@@ -228,6 +228,7 @@ enum ReadiumReaderPersistence {
                   locator: locatorString,
                   sections: sections,
                   replacing: AO3HTMLLibraryStore.progress(forWorkID: work.id),
+                  copyHolds: AO3HTMLLibraryStore.copyChapters(forWorkID: work.id)?.count,
                   at: date
               )
         else { return false }
@@ -325,12 +326,9 @@ enum ReadiumReaderPersistence {
             )
             FolderSyncService.markDirty()
         }
-        // Update can bring an HTML copy with more chapters while this book is open. Its end
-        // is not the end of the work then.
-        let hasMoreToRead = AO3HTMLLibraryStore.hasCopy(forWorkID: work.id)
-            && ReaderChapterEndFacts.isCopyBehind(
-                work: work, copy: copy, storyChapters: sections.storyChapterCount
-            )
+        let hasMoreToRead = ReaderChapterEndFacts.hasMoreInHTMLCopy(
+            work: work, copy: copy, storyChapters: sections.storyChapterCount
+        )
         if !(work.isComplete && hasMoreToRead) {
             ReaderEndOfWorkFacts.applyPublicationEnd(to: work, at: now, copy: copy)
         }

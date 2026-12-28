@@ -374,15 +374,47 @@ struct AO3HTMLDownloadSanitizerTests {
         "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol",
         "p", "pre", "summary", "table", "ul"
     ])
-    func blocksCannotReconstructFormattingAcrossParagraphs(_ name: String) throws {
+    func aBlockInsideFormattingStaysWhereItIs(_ name: String) throws {
         let block: String = switch name {
         case "hr": "<hr>inside"
         case "table": "<table><tbody><tr><td>inside</td></tr></tbody></table>"
         default: "<\(name)>inside</\(name)>"
         }
-        // The block itself must be valid so its own grammar cannot mask a missing guard.
+        // The block itself must be valid so its own grammar cannot mask a missing rule.
         #expect(try fragment(block) == block)
-        expectInvalidMarkupInChapter("<p><b title='long'>before\(block)</b></p>")
+        // A parser would end the paragraph at the block and take the bold apart, which can
+        // move text out of a chapter. As a `<div>` the paragraph holds both.
+        let written = try fragment("<p align='center'><b title='long'>before\(block)</b>after</p><p>next</p>")
+        #expect(written == "<div align='center'><b title='long'>before\(block)</b>after</div><p>next</p>")
+        let body = try #require(SwiftSoup.parseBodyFragment(written).body())
+        #expect(body.children().array().map { $0.tagName() } == ["div", "p"])
+        #expect(try body.select("div > b > \(name)").count == 1)
+        #expect(try body.select("div > b").count == 1)
+        #expect(try body.text().contains("after"))
+    }
+
+    /// `<p><em><center>***</center></em></p>`: a scene break as older editors wrote it. The
+    /// whole work used to be refused for one.
+    @Test func anOldSceneBreakDoesntCostTheWork() throws {
+        let raw = wrapDownload(chaptersInnerHTML: """
+        <h2 class="toc-heading">T</h2><div class="userstuff"><p>One</p><p><em><center>***</center></em></p>\
+        <p>Two <span>words<p>inside</p></span></p><p>Three</p></div>
+        """)
+        let clean = try AO3HTMLDownloadSanitizer.sanitize(raw)
+        #expect(clean.contains("<p>One</p><div><em><center>***</center></em></div>"))
+        #expect(clean.contains("<div>Two <span>words<p>inside</p></span></div><p>Three</p>"))
+        let chapters = try AO3HTMLDownloadParser.chapters(in: clean)
+        #expect(chapters.count == 1)
+        #expect(chapters.first?.proseText.contains("Three") == true)
+        // What was saved opens again.
+        #expect(try AO3HTMLDownloadSanitizer.sanitize(Data(clean.utf8)) == clean)
+    }
+
+    /// The same inside what is thrown away: every start still gets its own end.
+    @Test func aDroppedPlayerLeavesTheRestWhole() throws {
+        let player = "<audio><p><b><div>x</div></b></p></audio>"
+        #expect(try fragment("<p>a</p><p>b\(player)c</p><p>d</p>")
+            == "<p>a</p><div>b<audio></audio>c</div><p>d</p>")
     }
 
     @Test func paragraphClosersCoverSwiftSoupInBodyRules() throws {

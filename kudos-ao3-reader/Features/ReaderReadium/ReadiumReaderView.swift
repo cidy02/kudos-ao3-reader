@@ -1337,7 +1337,7 @@ struct ReadiumReaderView: View {
             // Without the editor, which would cover this.
             toastCenter?.showNotice(needsPlacing(annotation) && soughtMarks[annotation.id] == nil
                 ? "Kudos is still finding your marks in this copy. Try again in a moment."
-                : "That place isn't in this copy of the work.")
+                : "Kudos couldn't find that place in this copy of the work.")
             return
         }
         book.go(to: locator)
@@ -1797,7 +1797,9 @@ struct ReadiumReaderView: View {
     /// The end of this book is the end of the work. Where Update brought an HTML copy with
     /// more chapters than the open book, even a complete work ends as "End of this copy".
     private var endsWork: Bool {
-        work.isComplete && !(copyBehindAO3 && AO3HTMLLibraryStore.hasCopy(forWorkID: work.id))
+        work.isComplete && !ReaderChapterEndFacts.hasMoreInHTMLCopy(
+            work: work, copy: copy, storyChapters: book.sections.filter { $0.kind == .chapter }.count
+        )
     }
 
     /// AO3 has posted more chapters than the open book holds.

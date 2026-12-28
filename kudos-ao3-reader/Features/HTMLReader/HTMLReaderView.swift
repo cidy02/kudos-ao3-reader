@@ -3,10 +3,10 @@ import SwiftData
 import SwiftUI
 
 /// The Mac's reader for a saved HTML download; iPhone and iPad open one in the reader
-/// EPUBs use (`BookReaderView`). (T-678, PHONE TEST BUILD.) Plain text from
-/// `HTMLReaderDocument` blocks: no web view, no script, no network. One chapter at a
-/// time, with Contents, previous and next, and text size. The reading place, to the
-/// part of a chapter, is kept on this Mac (`AO3HTMLLibraryStore`).
+/// EPUBs use (`BookReaderView`). (T-678, PHONE TEST BUILD.) `HTMLReaderDocument` blocks
+/// drawn as text (`HTMLReaderBlocksView`): no web view, no script, no network. One chapter
+/// at a time, with Contents, previous and next, and text size. The reading place is kept on
+/// this Mac (`AO3HTMLLibraryStore`).
 struct HTMLReaderView: View {
     let work: SavedWork
     var remote: AO3WorkSummary?
@@ -26,6 +26,8 @@ struct HTMLReaderView: View {
     @State private var index = 0
     /// The part of a long section on screen. `fraction` is the place in this part.
     @State private var part = 0
+    /// Contents on the chapter on screen goes to its top, which takes a new scroll view.
+    @State private var jumps = 0
     @State private var showingContents = false
     /// The scroll place. A plain reference, not observed state: a scroll changes it
     /// many times a second and must not redraw the toolbar and its Contents menu.
@@ -98,12 +100,13 @@ struct HTMLReaderView: View {
 
     @ViewBuilder private var content: some View {
         if let sections, sections.indices.contains(index) {
-            ScrollView {
-                Text(sections[index].blocks[blockRange(in: sections)]
-                    .map { $0.prefix + $0.runs.map(\.text).joined() }.joined(separator: "\n\n"))
-                    .font(.system(size: fontSizePt * fontScale))
-                    .padding()
-            }
+            HTMLReaderBlocksView(
+                blocks: sections[index].blocks[blockRange(in: sections)],
+                size: fontSizePt * fontScale,
+                start: fraction,
+                onScroll: scrolled(to:)
+            )
+            .id("\(index)|\(part)|\(jumps)")
         } else if let loadError {
             ContentUnavailableView {
                 Label("Couldn't Open Reader", systemImage: "exclamationmark.triangle")
@@ -122,6 +125,13 @@ struct HTMLReaderView: View {
         } else {
             ReaderOpeningSkeleton(accessibilityLabel: "Opening")
         }
+    }
+
+    private func scrolled(to value: Double) {
+        if holdsSavedPlace, abs(value - heldFrom) > 0.02 { holdsSavedPlace = false }
+        fraction = value
+        place.canScroll = true
+        noteReading()
     }
 
     private var partCount: Int {
@@ -248,6 +258,8 @@ struct HTMLReaderView: View {
         index = position
         part = 0
         fraction = 0
+        place.canScroll = false
+        jumps += 1
         saveProgress()
         noteReading(force: true)
     }
@@ -257,8 +269,8 @@ struct HTMLReaderView: View {
             showPart(part + 1, at: 0)
         } else {
             // Next from the last chapter's end (into the Afterword) is reaching the end.
-            // Armed: not a reread. How far down the page is isn't known here.
-            if let sections, isOnLastPart(sections), place.endArmed {
+            // Armed: not a reread. A chapter that fits the window has no end to scroll to.
+            if let sections, isOnLastPart(sections), place.endArmed, fraction >= 0.9 || !place.canScroll {
                 noteEndIfReached(sections, movingPastEnd: true)
             }
             go(to: index + 1)
@@ -345,6 +357,7 @@ struct HTMLReaderView: View {
         holdsSavedPlace = false
         part = newPart
         fraction = place
+        self.place.canScroll = false
         saveProgress()
         noteReading(force: true)
     }
@@ -587,5 +600,7 @@ final class HTMLReadingPlace {
     /// The reader was on the last part short of its end in this sitting, so reaching
     /// the end now counts.
     var endArmed = false
+    /// The text on screen is longer than the window, so `fraction` says how far it was read.
+    var canScroll = false
 }
 #endif

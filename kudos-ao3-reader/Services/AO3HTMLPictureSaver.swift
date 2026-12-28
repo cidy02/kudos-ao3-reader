@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import SwiftData
 
 /// Gets the pictures of saved HTML copies, once each, one at a time, in the order the
 /// works show them (`docs/html-library/DESIGN.md`, "Pictures"). The text is saved and can
@@ -37,6 +38,7 @@ actor AO3HTMLPictureSaver {
     private let defaults: UserDefaults
     private let isOn: @Sendable () -> Bool
     private let copy: @Sendable (UUID) -> URL
+    private let isInLibrary: @Sendable (UUID) async -> Bool
     private var queue: [UUID] = []
     private var run: Task<Void, Never>?
     /// Asked to go on while a run was under way: the app came back, say, and the request it
@@ -50,6 +52,7 @@ actor AO3HTMLPictureSaver {
         defaults: UserDefaults = .standard,
         isOn: @escaping @Sendable () -> Bool = { AO3HTMLPictures.isOn },
         copy: @escaping @Sendable (UUID) -> URL = { AO3HTMLLibraryStore.htmlURL(forWorkID: $0) },
+        isInLibrary: @escaping @Sendable (UUID) async -> Bool = { await AO3HTMLPictureSaver.isInLibrary($0) },
         fetch: @escaping Fetch = { try await AO3Client.shared.picture(at: $0) }
     ) {
         self.pause = pause
@@ -57,7 +60,17 @@ actor AO3HTMLPictureSaver {
         self.defaults = defaults
         self.isOn = isOn
         self.copy = copy
+        self.isInLibrary = isInLibrary
         self.fetch = fetch
+    }
+
+    /// False for a work in Recently Deleted, or gone for good.
+    @MainActor
+    private static func isInLibrary(_ id: UUID) -> Bool {
+        var descriptor = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        let work = try? MyApp.sharedModelContainer.mainContext.fetch(descriptor).first
+        return work.map { !$0.isPendingDeletion } ?? false
     }
 
     // MARK: Asking
@@ -159,6 +172,13 @@ actor AO3HTMLPictureSaver {
         guard isOn() else {
             goesOn = false
             return true
+        }
+        // Deleted: nobody is asked for a picture nobody will see. What is left stays written
+        // down, so a work brought back from Recently Deleted gets the rest.
+        guard await isInLibrary(id) else {
+            queue.removeAll { $0 == id }
+            releaseAll(of: id)
+            return false
         }
         // Read again for every picture: the copy can be updated or removed meanwhile.
         let wanted = AO3HTMLPictures.wanted(besideCopy: copy)

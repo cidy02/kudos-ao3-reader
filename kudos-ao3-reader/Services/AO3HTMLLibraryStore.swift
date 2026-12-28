@@ -293,8 +293,12 @@ enum AO3HTMLLibraryStore {
         if case .numbered = meaning {
             return place(inChapter: ReaderChapterTitles(chapterTitles).number(for: title), fraction)
         }
-        // No chapter to go by, only how far through the book.
-        guard let overall else { return nil }
+        // No chapter to go by, only how far through the book. An old place on a Mac has only
+        // its page: the title page comes first, so page 3 is chapter 3 or a little after it.
+        guard let overall else {
+            guard work.lastSpineIndex > 0 else { return nil }
+            return place(inChapter: min(work.lastSpineIndex, hadChapters), 0)
+        }
         if hadChapters == 1 { return place(inChapter: 1, overall) }
         // By their lengths: one long chapter is much of the book.
         let number = ChapterBarGeometry.readingChapter(

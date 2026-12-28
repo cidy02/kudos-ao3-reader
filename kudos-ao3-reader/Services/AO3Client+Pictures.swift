@@ -7,7 +7,7 @@ extension AO3Client {
     /// One GET, not repeated here. `url` must come from `AO3HTMLPictures.address`; a redirect
     /// is held to the same rule. AO3's own images go the same way, except that a "slow down"
     /// or a maintenance page from AO3 holds everything, as it does for a page.
-    func picture(at url: URL) async throws -> AO3HTMLPictureSaver.Answer {
+    func picture(at url: URL, session: URLSession = AO3Client.pictureSession) async throws -> AO3HTMLPictureSaver.Answer {
         guard AO3HTMLPictures.address(for: url.absoluteString) == url else { return .refused }
         do {
             try await pace()
@@ -19,7 +19,7 @@ extension AO3Client {
         let hops = AO3HTMLPictureHopGuard()
         defer { for _ in 0 ..< hops.hops { countFollowedRedirect() } }
         do {
-            let reply = try await Self.readPicture(from: url, hops: hops)
+            let reply = try await Self.readPicture(from: url, session: session, hops: hops)
             if AO3RequestDefaults.isTrustedURL(url), hops.hops == 0, reply.status != 200,
                let response = HTTPURLResponse(
                    url: url, statusCode: reply.status, httpVersion: nil,
@@ -54,9 +54,9 @@ extension AO3Client {
     /// don't wait while a large picture arrives.
     @concurrent
     private nonisolated static func readPicture(
-        from url: URL, hops: AO3HTMLPictureHopGuard
+        from url: URL, session: URLSession, hops: AO3HTMLPictureHopGuard
     ) async throws -> PictureReply {
-        let (bytes, response) = try await pictureSession.bytes(from: url, delegate: hops)
+        let (bytes, response) = try await session.bytes(from: url, delegate: hops)
         guard let http = response as? HTTPURLResponse else { return PictureReply(answer: .refused, status: 0) }
         let limit = AO3HTMLPictures.maxBytes
         guard http.statusCode == 200, http.expectedContentLength <= limit else {

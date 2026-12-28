@@ -489,9 +489,40 @@ nonisolated enum HTMLReaderDocument {
         }
     }
 
-    /// Past this depth a subtree is read for its text only. The sanitiser already
-    /// refuses deeper markup; this keeps recursion bounded regardless.
+    /// Past this depth a subtree is read without its styles, in a loop. The sanitiser lets
+    /// deeper markup through (scene breaks that were never closed), and a call for every
+    /// level of it would run out of stack.
     private static let maxRenderDepth = 96
+
+    /// A subtree's text in its paragraphs, without styles.
+    private static func appendPlainly(_ root: Element, style: Style, builder: Builder) {
+        enum Step { case visit(Node), endOfBlock }
+        var steps: [Step] = [.visit(root)]
+        while let step = steps.popLast() {
+            guard case let .visit(node) = step else {
+                builder.flush()
+                continue
+            }
+            if let text = node as? TextNode {
+                builder.append(text.getWholeText(), style: style)
+                continue
+            }
+            guard let element = node as? Element else { continue }
+            let tag = element.tagName().lowercased()
+            if tag == "br" {
+                builder.append("\u{2028}", style: Style(preformatted: true))
+            } else if tag == "hr" {
+                builder.flush()
+                builder.blocks.append(Block(kind: .rule, indent: builder.indent, prefix: "", runs: []))
+            } else {
+                if alignedTags.contains(tag) {
+                    builder.flush()
+                    steps.append(.endOfBlock)
+                }
+                steps += element.getChildNodes().reversed().map(Step.visit)
+            }
+        }
+    }
 
     private static let blockTags: Set<String> = [
         "p", "div", "address", "center", "figure", "figcaption", "details", "summary",
@@ -514,7 +545,7 @@ nonisolated enum HTMLReaderDocument {
         }
         guard let element = node as? Element else { return }
         if depth > maxRenderDepth {
-            builder.append((try? element.text()) ?? "", style: style)
+            appendPlainly(element, style: style, builder: builder)
             return
         }
         let tag = element.tagName().lowercased()
@@ -620,6 +651,10 @@ nonisolated enum HTMLReaderDocument {
             let words = tag == "img" ? try? element.attr("alt") : try? element.text()
             let alt = collapseWhitespace(words ?? "").trimmingCharacters(in: .whitespaces)
             builder.append(alt.isEmpty ? "[Image not included]" : "[Image not included: " + alt + "]", style: image)
+        case "span" where element.hasClass(AO3HTMLDownloadSanitizer.missingMediaClass):
+            var media = style
+            media.italic = true
+            builder.append("[Audio or video, on the work's page on AO3]", style: media)
         default:
             style = inlineStyle(for: tag, inside: style)
             if blockTags.contains(tag) {
