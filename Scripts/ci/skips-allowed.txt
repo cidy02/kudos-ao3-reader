@@ -1,5 +1,6 @@
-# Tests that may be skipped on GitHub's hosted Mac, or fail as a known issue: <name>, two spaces, the reason. Any other
-# skipped test fails the run, and so does one from this list that passes.
+# Tests that may be skipped on GitHub's hosted Mac: <name>, two spaces, the reason. A reason that begins with
+# "known issue: " is for a test that may fail inside `withKnownIssue`, and that may not be skipped. Any other skipped
+# test fails the run, and so does one from this list that passes.
 
 # Measurements, run by hand with a file or folder to work on.
 KudosTests/PersistenceGateSuites/LibraryScaleBenchmarkTests/measureLibraryScale()  a measurement; needs KUDOS_SCALE_BENCH
@@ -10,6 +11,6 @@ KudosTests/SubscriptionSnapshotTests/renderSubscriptionScreens()  draws pictures
 KudosTests/MailLiveTests/liveGmailYieldsVerifiedUpdates()  signs in to a real mail account, which CI must not
 
 # Known issues. When one is fixed its test fails until the line here and the `withKnownIssue` there are gone.
-KudosTests/KokoroCastDiscoveryTests/recognisedNamesFindsOrdinaryPeopleNames()  the iOS 27 simulator finds no names in any text (T-615)
-KudosTests/IntegrationSuites/OpenAndDownloadJourneyTests/anAdultWorkInChaptersOpensWithTheSession()  a signed-in reader gets AO3's notice in place of an adult work in chapters
-KudosTests/PersistenceGateSuites/UpgradeFromOlderLibraryTests/savedLinksDontShareAnIdentity(_:)  after an update from August 11, 2026 all saved links have one identity
+KudosTests/KokoroCastDiscoveryTests/recognisedNamesFindsOrdinaryPeopleNames()  known issue: the iOS 27 simulator finds no names in any text (T-615)
+KudosTests/IntegrationSuites/OpenAndDownloadJourneyTests/anAdultWorkInChaptersOpensWithTheSession()  known issue: a signed-in reader gets AO3's notice in place of an adult work in chapters
+KudosTests/PersistenceGateSuites/UpgradeFromOlderLibraryTests/savedLinksDontShareAnIdentity(_:)  known issue: after an update from August 11, 2026 all saved links have one identity

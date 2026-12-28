@@ -53,8 +53,8 @@ def is_release(event):
 def green_ancestor(release):
     """The newest earlier commit whose run did, and passed, everything this one would have to do again."""
     repository = os.environ["GITHUB_REPOSITORY"]
-    needed = {PASSED_JOB, RELEASED_JOB} if release else {PASSED_JOB}
-    # Completed and not only successful ones: a run whose installable build was refused has still passed.
+    needed = {PASSED_JOB, RELEASED_JOB, DELIVERY_JOB} if release else {PASSED_JOB}
+    # Completed and not only successful ones: on a branch, a run whose installable build was refused has still passed.
     runs = json.loads(sh(
         "gh", "api", f"repos/{repository}/actions/workflows/ci.yml/runs?status=completed&event=push&per_page=100"
     ))["workflow_runs"]
@@ -63,9 +63,6 @@ def green_ancestor(release):
         if run["head_sha"] not in ancestors:
             continue
         jobs = json.loads(sh("gh", "api", f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]
-        # One that was stopped while it made the installable build leaves that to the next.
-        if release and any(job["name"] == DELIVERY_JOB and job["conclusion"] == "cancelled" for job in jobs):
-            continue
         if needed <= {job["name"] for job in jobs if job["conclusion"] == "success"}:
             return run["head_sha"]
     return None

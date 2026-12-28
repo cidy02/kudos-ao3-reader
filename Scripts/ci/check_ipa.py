@@ -72,6 +72,7 @@ def look(path, commit, build, project):
         stamp = info.get("KudosBuildCommit") or ""
         if len(stamp) < 7 or not commit.startswith(stamp):
             problems.append(f"says it was built from {stamp!r}, not {commit}")
+        built = {}
         try:
             built = dict(programs(ipa))
             if APP + str(info.get("CFBundleExecutable")) not in built:
@@ -86,6 +87,10 @@ def look(path, commit, build, project):
                 for key in ("CFBundleVersion", "CFBundleShortVersionString"):
                     if part.get(key) != info.get(key):
                         problems.append(f"{name.removeprefix(APP)}: {key} is {part.get(key)!r}, not the app's")
+                if not str(part.get("CFBundleIdentifier")).startswith("com.cidy02.Kudos."):
+                    problems.append(f"{name.removeprefix(APP)}: {part.get('CFBundleIdentifier')!r} isn't part of the app")
+                if name.removesuffix("Info.plist") + str(part.get("CFBundleExecutable")) not in built:
+                    problems.append(f"{name.removeprefix(APP)}: its program is missing")
         for name in names:
             if re.search(r"embedded\.mobileprovision$|/_CodeSignature/|\.xctest/|/XCTest|/Testing\.framework/|\.debug\.dylib$", name):
                 problems.append(f"{name} doesn't belong in a build that is handed out unsigned")

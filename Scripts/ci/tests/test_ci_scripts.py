@@ -154,8 +154,13 @@ class Verifying(Folder):
     def test_a_known_issue_needs_a_reason_too(self):
         self.reports["1"]["tests"]["KudosTests/S/c()"]["result"] = "Expected Failure"
         self.refuses("failed as a known issue without being allowed to: KudosTests/S/c()")
-        self.skips = "KudosTests/S/c()  the simulator can't do it\n"
+        self.skips = "KudosTests/S/c()  known issue: the simulator can't do it\n"
         self.assertEqual(self.verify()[0], 0)
+        self.reports["1"]["tests"]["KudosTests/S/c()"]["result"] = "Skipped"
+        self.refuses("skipped without being allowed to: KudosTests/S/c()")
+        self.reports["1"]["tests"]["KudosTests/S/c()"]["result"] = "Expected Failure"
+        self.skips = "KudosTests/S/c()  needs a file that only the owner has\n"
+        self.refuses("failed as a known issue without being allowed to: KudosTests/S/c()")
 
     def test_a_skip_that_is_no_longer_needed(self):
         self.skips = "KudosTests/S/c()  was slow\n"
@@ -278,7 +283,7 @@ class Planning(Folder):
             if "/workflows/" in command[2]:
                 return json.dumps({"workflow_runs": [{"id": i, "head_sha": sha} for i, (sha, _) in enumerate(green)]})
             jobs = green[int(command[2].split("/runs/")[1].split("/")[0])][1]
-            return json.dumps({"jobs": [{"name": n.removesuffix("!"), "conclusion": "cancelled" if n.endswith("!") else
+            return json.dumps({"jobs": [{"name": n.removesuffix("!"), "conclusion": "failure" if n.endswith("!") else
                                          "success"} for n in jobs]})
         out = self.folder.parent / f"{self.folder.name}.out"
         self.addCleanup(lambda: out.unlink(missing_ok=True))
@@ -289,7 +294,8 @@ class Planning(Folder):
             run(plan.main)
         return dict(line.split("=") for line in out.read_text().split())
 
-    PASSED, WITH_MAC_APP = ["CI passed"], ["CI passed", "Release builds"]
+    PASSED = ["CI passed"]
+    HANDED_OUT = ["CI passed", "Release builds", "Installable build"]
     REDESIGN = "refs/heads/claude/kudos-iphone-redesign-74f213"
 
     def test_prose_after_a_broken_push_still_builds(self):
@@ -324,7 +330,7 @@ class Planning(Folder):
         released = self.commit("App.swift")
         self.git("checkout", "-qb", "work")
         work = self.commit("App2.swift")
-        green = [(work, self.PASSED), (released, self.WITH_MAC_APP)]
+        green = [(work, self.PASSED), (released, self.HANDED_OUT)]
         for merge in (["--ff-only"], ["--no-ff", "-m", "merge"]):
             self.git("checkout", "-qB", "main", released)
             self.git("merge", "-q", *merge, "work")
@@ -333,10 +339,12 @@ class Planning(Folder):
         self.assertEqual(self.plan(green)["mac"], "false")
         built = self.git("rev-parse", "HEAD")
         self.commit("TASKS.md")
-        self.assertEqual(self.plan([(built, self.WITH_MAC_APP), *green], ref=self.REDESIGN)["release"], "false")
-        stopped = [(built, [*self.WITH_MAC_APP, "Installable build!"])]
-        self.assertEqual(self.plan(stopped, ref=self.REDESIGN), {"mac": "true", "android": "true", "release": "true"})
-        self.assertEqual(self.plan(stopped)["mac"], "false")
+        self.assertEqual(self.plan([(built, self.HANDED_OUT), *green], ref=self.REDESIGN)["release"], "false")
+        # Its installable build failed or never came, so the next push makes one, even if that push only changes prose.
+        for jobs in ([*self.HANDED_OUT[:2], "Installable build!"], self.HANDED_OUT[:2]):
+            self.assertEqual(self.plan([(built, jobs)], ref=self.REDESIGN),
+                             {"mac": "true", "android": "true", "release": "true"})
+            self.assertEqual(self.plan([(built, jobs)])["mac"], "false")
 
     def test_a_pull_request_answers_for_the_branch_it_goes_into(self):
         good = self.commit("App.swift")
@@ -365,6 +373,8 @@ class Warnings(Folder):
         self.assertEqual(self.check(line.format(3) + line.format(9) + done, known), 1)
         self.assertEqual(self.check("/elsewhere/B.swift:1:1: warning: x\n" + done, {}), 0)
         self.assertEqual(self.check("", {}), 1)
+        # Lines that nobody recognises any more aren't all fixed at once.
+        self.assertEqual(self.check("/elsewhere/A.swift:3:1: warning: 'f' was deprecated\n" + done, known), 1)
 
     def test_inside_a_macro(self):
         inside = ("macro expansion #expect:1:22: warning: 'f' was deprecated\n"
@@ -394,7 +404,9 @@ class TheFinishedApp(Folder):
         return struct.pack("<IiiIIIII", 0xFEEDFACF, processor, 0, 2, 1, 24, 0, 0) + struct.pack(
             "<IIIIII", check_ipa.BUILD_VERSION, 24, made_for, 0, 0, 0)
 
-    def look(self, info=None, built_for=(check_ipa.ARM64, check_ipa.IPHONE), extra=(), without=None):
+    WIDGETS = {"CFBundleIdentifier": "com.cidy02.Kudos.KudosWidgets", "CFBundleExecutable": "KudosWidgets"}
+
+    def look(self, info=None, built_for=(check_ipa.ARM64, check_ipa.IPHONE), extra=(), without=None, widgets=None):
         plist = {"CFBundleIdentifier": "com.cidy02.Kudos", "CFBundleVersion": "4481", "CFBundleExecutable": "Kudos",
                  "CFBundleShortVersionString": "1.0", "MinimumOSVersion": "26.5", "KudosBuildCommit": COMMIT[:9]}
         plist.update(info or {})
@@ -403,6 +415,10 @@ class TheFinishedApp(Folder):
             ipa.writestr("Payload/Kudos.app/Info.plist", plistlib.dumps(plist))
             ipa.writestr("Payload/Kudos.app/Kudos", self.program(*built_for))
             versions = {key: plist[key] for key in ("CFBundleVersion", "CFBundleShortVersionString")}
+            versions.update(widgets or self.WIDGETS)
+            program = "Payload/Kudos.app/PlugIns/KudosWidgets.appex/KudosWidgets"
+            if program not in extra:
+                ipa.writestr(program, self.program(check_ipa.ARM64, check_ipa.IPHONE))
             for part in check_ipa.WHOLE:
                 name = "Payload/Kudos.app/" + part
                 if name not in extra and part != without:
@@ -417,6 +433,8 @@ class TheFinishedApp(Folder):
     def test_a_part_that_got_lost(self):
         for part in check_ipa.WHOLE:
             self.assertEqual(self.look(without=part), [f"{part} is missing"])
+        for widgets in ({"CFBundleExecutable": "Other"}, {"CFBundleIdentifier": "com.example"}):
+            self.assertEqual(len(self.look(widgets={**self.WIDGETS, **widgets})), 1, widgets)
 
     def test_what_must_not_go_out(self):
         for info in ({"KudosBuildCommit": "d" * 9}, {"KudosBuildCommit": ""}, {"CFBundleVersion": "1"},
@@ -431,7 +449,7 @@ class TheFinishedApp(Folder):
     def test_the_parts_of_the_app(self):
         widgets = "Payload/Kudos.app/PlugIns/KudosWidgets.appex/"
         phone, simulator = (self.program(check_ipa.ARM64, made_for) for made_for in (check_ipa.IPHONE, 7))
-        versions = {"CFBundleVersion": "4481", "CFBundleShortVersionString": "1.0"}
+        versions = {"CFBundleVersion": "4481", "CFBundleShortVersionString": "1.0", **self.WIDGETS}
         good = {widgets + "KudosWidgets": phone, widgets + "Info.plist": plistlib.dumps(versions)}
         self.assertEqual(self.look(extra=good), [])
         self.assertEqual(len(self.look(extra={**good, widgets + "KudosWidgets": simulator})), 1)

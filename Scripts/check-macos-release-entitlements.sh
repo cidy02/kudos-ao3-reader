@@ -127,6 +127,10 @@ else
             fail "$ENT_REL adds a hardened-runtime exception — that defeats ENABLE_HARDENED_RUNTIME."
         grep -q 'com.apple.security.files.bookmarks.app-scope' "$ENT_FILE" || \
             fail "$ENT_REL is missing com.apple.security.files.bookmarks.app-scope (folder sync persists a security-scoped bookmark)."
+        grep -q 'com.apple.security.network.client' "$ENT_FILE" || \
+            fail "$ENT_REL is missing com.apple.security.network.client (a sandboxed app reaches no server without it)."
+        grep -q 'com.apple.security.files.user-selected.read-only' "$ENT_FILE" && \
+            fail "$ENT_REL declares com.apple.security.files.user-selected.read-only (folder sync writes there)."
         grep -q 'com.apple.security.files.user-selected.read-write' "$ENT_FILE" || \
             fail "$ENT_REL is missing com.apple.security.files.user-selected.read-write (folder sync writes the Library Sync Folder)."
     fi
@@ -159,6 +163,9 @@ if [ -n "$APP" ]; then
 
         printf '%s\n' "$ENTITLEMENTS" | grep -q 'com.apple.security.files.bookmarks.app-scope' || \
             fail "Release product is missing com.apple.security.files.bookmarks.app-scope."
+
+        printf '%s\n' "$ENTITLEMENTS" | grep -q 'com.apple.security.network.client' || \
+            fail "Release product is missing com.apple.security.network.client."
 
         printf '%s\n' "$ENTITLEMENTS" | grep -q 'com.apple.security.files.user-selected.read-write' || \
             fail "Release product is missing com.apple.security.files.user-selected.read-write."
