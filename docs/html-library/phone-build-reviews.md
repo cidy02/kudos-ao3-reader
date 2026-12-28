@@ -1530,13 +1530,13 @@ from AO3 is forgotten at relaunch when no record is left to keep it; a copy that
 than AO3's count shows no news when the count returns to exactly that number; a linked chapter
 that fits on one screen doesn't count as read; Read's taking back of its record has no test.
 
-## Rounds 45 to 51 (2026-12-28)
+## Rounds 45 to 52 (2026-12-28)
 
-Eight fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
+Nine fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
 commits and the download itself, and in round 48 one on records that vanish while something waits
 and one on this build's own reader, then one on round 48's fixes, and one on
 round 49's fixes and downloads of many works, and one on round 50's fixes and backups, Folder Sync
-and deletes. GitHub's Mac built both apps at 3e33cfaca.
+and deletes, and a last look at round 51's fixes. GitHub's Mac built both apps at 3e33cfaca.
 
 | Round | P0 | P1 | P2 |
 | --- | --- | --- | --- |
@@ -1547,6 +1547,7 @@ and deletes. GitHub's Mac built both apps at 3e33cfaca.
 | 49, round 48's fixes | 0 | 1 (from round 48's fix) | 7 |
 | 50, round 49's fixes and downloads of many works | 0 | 1 (the base's) | 5 |
 | 51, round 50's fixes, backups, sync and deletes | 0 | 0 | 4 |
+| 52, round 51's fixes | 0 | 0 | 4 |
 
 Round 45's fixes also take in what the reader branch's round 6 found in shared code.
 
@@ -1601,8 +1602,14 @@ only come back as HTML.
 Left for later, all P2: a device without a copy goes on showing "+N new" after another device took
 the update as HTML; Folder Sync can upload a record that a running download made, and another
 device then keeps it after the download failed here; when AO3 answers an HTML Update with an EPUB,
-nothing says so; Download Whole Series counts mature works that Hide Mature covers (no titles), and brings back a work that was deleted for
-good while it waited.
+nothing says so; Download Whole Series counts mature works that Hide Mature covers (no titles), and
+brings back a work that was deleted for good while it waited.
+
+From round 52, about the download date that tells another device a work may be read as HTML here: a
+work that got its HTML copy from an earlier test build keeps its old date; a sync can put the old date
+back when the other device's record is newer (keeping the later of the two would do); and the date
+replaces one that the reader set by hand. In a series run two short waits (the pause after a page
+check, and the load of the series page) can still bring back a work that is deleted during them.
 
 ## Mac needs
 
