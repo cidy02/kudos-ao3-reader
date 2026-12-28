@@ -1889,7 +1889,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             let chapters = try await AO3RequestCoordinator.shared.withSlot {
                 try await AO3Client.shared.chapterIndex(workID: workID, request: request)
             }
-            guard auth.sessionGeneration == generation, !Task.isCancelled else { throw CancellationError() }
+            guard auth.sessionGeneration == generation, !Task.isCancelled, work.modelContext != nil else {
+                throw CancellationError()
+            }
             guard let position = chapters.first(where: { $0.id == linkedChapterID })?.position,
                   position <= (AO3HTMLLibraryStore.copyChapters(forWorkID: work.id)?.count ?? Int.max) else {
                 noteLinkedChapterMissing(in: work, postedChapters: chapters.count)
