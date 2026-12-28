@@ -5,15 +5,16 @@ Nothing here is merged anywhere; landing waits for the owner's yes.
 
 ## Job 1: the four screen branches
 
-Base for all four: `claude/kudos-iphone-redesign-74f213` at 8999ca50e. Test runs live on the throwaway branch
-`claude/job1-ci` (no app code, never merge it). Updated 28 December, 10:25 UTC.
+**Done: all four are ready to land, with the owner's yes.** Base for all four: `claude/kudos-iphone-redesign-74f213` at
+8999ca50e. Test runs live on the throwaway branch `claude/job1-ci` (no app code, never merge it). Updated 28 December,
+11:50 UTC.
 
 | Branch | Commit | Compiles | Full tests | Review |
 |---|---|---|---|---|
-| claude/ui-lists | 3d49c844 | eabf52f9: yes, iPhone; this one: running, iPhone and Mac | eabf52f9: 5,335 run, 1 failed (its button couldn't be pressed by a test or VoiceOver's own action), fixed in this commit, running | rounds 1 to 4 fixed |
-| claude/ui-reader | fb3c4a7e | yes, iPhone and Mac | 5,298 run, 1 timing failure, passed when run again; 21 Mac reader tests pass | rounds 1 to 4 fixed |
-| claude/ui-shell | 6174c45c | yes, iPhone and Mac | 5,369 run, 3 timing failures, all passed when run again | rounds 1 to 4 fixed |
-| claude/ios-target-latest | 296c2920 | yes, iPhone for 27.3 and 27.2; Mac: running | 5,270 run, none failed | rounds 1 to 3 fixed, round 3 found nothing here |
+| claude/ui-lists | 91a945e6 | yes, iPhone and Mac | 5,335 run on eabf52f9, 1 failed; it is fixed since and passes on this commit | clean |
+| claude/ui-reader | fb3c4a7e | yes, iPhone and Mac | 5,298 run, 1 timing failure, passed when run again; 21 Mac reader tests pass | clean |
+| claude/ui-shell | 6174c45c | yes, iPhone and Mac | 5,369 run, 3 timing failures, all passed when run again | clean |
+| claude/ios-target-latest | 296c2920 | yes, iPhone (27.3 and 27.2) and Mac | 5,270 run, none failed | clean |
 
 The base itself fails 4 of its 5,250 tests on the hosted Mac: `ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`
 always, the others now and then (`concealedAndRelocked`, `queuesInHideMode`, `aLineReadInScrollModeIsBelowTheTop`).
@@ -49,17 +50,24 @@ the comment away; a new test could never finish; on the Mac, a chapter whose fil
 **Round 4 (reviewed round 3's fixes).** Nothing serious. Two medium problems with refreshing an Inbox comment (a loading
 screen that stayed, and a list thrown away after picking another order), both fixed with a test each.
 
-**Left**
-- The last run of claude/ui-lists. Lint passes on all four.
+**Round 5 (reviewed round 4's fixes and the last changes).** Nothing serious or medium.
+
+**Before landing**
+- claude/ui-reader, claude/ui-lists and claude/ui-shell all contain rd-feel1 (b33bcc1f, merged for the UI test build). The
+  owner wants to try rd-feel1 before anything of it lands. claude/ios-target-latest doesn't contain it.
+- Order: ui-reader, ui-lists, ui-shell. Checked two by two: only `.swiftlint-baseline.json` conflicts. The three together
+  haven't been compiled as one; do that right after landing. TASKS.md has no rows for these branches yet.
+
+**Left alone**
 - Timing failures seen on a slow Mac only, in tests these branches don't change: the share sheet in
   `concealedAndRelocked`, `aLineReadInScrollModeIsBelowTheTop`, `openWiresProductionDirectionalInputPath…`.
 - In the base: in a right-to-left book in pages, a jump to words (Find, Read Aloud) opens one page early. The cause is in
   the Readium fork, which is outside these branches.
-- In the base, not fixed here: a signed-in search or browse page that lands after sign-out still shows; a PDF converted
-  again by a newer app version isn't sent to the other devices, each converts its own.
+- In the base: a signed-in search or browse page that lands after sign-out still shows; a PDF converted again by a newer
+  app version isn't sent to the other devices, each converts its own.
+- Small: VoiceOver says a tab "loaded" when leaving an empty list tab on an author page; "Write a Comment" and the
+  chapter buttons open plain comments if the first load is refreshed or fails.
 - For the owner: Search's tag and collection counts, and Inbox rows, include works that are covered elsewhere.
-- Landing order later: ui-reader, ui-lists, ui-shell; only `.swiftlint-baseline.json` should conflict. Nothing lands
-  without the owner's yes. TASKS.md has no rows for these branches yet.
 
 ## Job 2: the HTML versions
 
