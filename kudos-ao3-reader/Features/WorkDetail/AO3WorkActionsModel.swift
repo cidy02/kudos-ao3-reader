@@ -226,13 +226,14 @@ final class AO3WorkActionsModel {
     /// has confirmed, whether or not the screen is still there.
     ///
     /// `savedCount` is the library's count, for a kudos given before any screen showed one.
-    /// Pass `failureShowsInPlace: false` from a menu or fan: it closes on the tap or has no room
-    /// for the reason, so a failure is said in the host's alert instead of nowhere.
+    /// `failureShowsInPlace` is asked when a kudos fails: whether something on screen then says why.
+    /// A menu or fan closes on the tap or has no room for the reason, and an end card can be gone
+    /// by then: the failure is said in the host's alert instead of nowhere.
     func giveKudos(
         workID: Int,
         auth: AO3AuthService,
         savedCount: Int? = nil,
-        failureShowsInPlace: Bool = true,
+        failureShowsInPlace: @escaping @MainActor () -> Bool = { true },
         onSuccess: (() -> Void)? = nil
     ) {
         guard !isWorking else { return }
@@ -291,7 +292,7 @@ final class AO3WorkActionsModel {
     private func run(
         auth: AO3AuthService,
         kudosWorkID: Int? = nil,
-        failureShowsInPlace: Bool = false,
+        failureShowsInPlace: @escaping @MainActor () -> Bool = { false },
         _ action: @escaping () async throws -> String
     ) {
         guard !isWorking else { return }
@@ -335,7 +336,7 @@ final class AO3WorkActionsModel {
                 let message = Self.message(for: error)
                 if let kudosWorkID {
                     kudosLedger.fail(workID: kudosWorkID, session: session, message: message)
-                    if failureShowsInPlace {
+                    if failureShowsInPlace() {
                         AccessibilityNotification.Announcement("Kudos not sent. " + message).post()
                     } else {
                         banner = "Kudos not sent. " + message

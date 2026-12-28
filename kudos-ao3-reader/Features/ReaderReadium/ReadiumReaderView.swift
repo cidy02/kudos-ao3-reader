@@ -2239,12 +2239,6 @@ struct ReadiumReaderView: View {
             router.openAO3Link(url)
         }
         let hidesTrailingEndNote = chapterCards && allowsEndCard
-        var initialLocator = resume.locator
-        if let liveLocator, initialLocator == liveLocator {
-            initialLocator = await book.reloadLocator(
-                from: liveLocator, hidingTrailingEndNotes: hidesTrailingEndNote
-            )
-        }
         let fallbackSpineIndex = resume.fallbackSpineIndex
         let config = EPUBNavigatorViewController.Configuration(
             preferences: preferences,
@@ -2259,7 +2253,7 @@ struct ReadiumReaderView: View {
         // from the preferences captured above. Re-submit if they moved.
         let tokenAtOpen = preferencesToken
         await book.open(
-            fileURL: work.fileURL, initialLocator: initialLocator,
+            fileURL: work.fileURL, initialLocator: resume.locator,
             fallbackSpineIndex: fallbackSpineIndex, config: config,
             hideTrailingEndNotes: hidesTrailingEndNote
         )
@@ -2823,11 +2817,11 @@ extension ReadiumReaderView {
 
     private func giveKudos(workID: Int) {
         guard privacy.allows(privacyTarget), !work.hasGivenKudos else { return }
-        let work = work, modelContext = modelContext
+        let work = work, modelContext = modelContext, book = book
         ao3Actions.giveKudos(
             workID: workID, auth: auth, savedCount: work.kudos > 0 ? work.kudos : nil,
-            // The end card says why; the fan and the Duo's menu can't.
-            failureShowsInPlace: book.endCard.presented != nil
+            // The end card says why, while it is up; the fan and the Duo's menu can't.
+            failureShowsInPlace: { book.endCard.presented != nil }
         ) {
             // "Kudos left." and "already left kudos here" both land here: AO3 has it, so save it.
             guard work.modelContext != nil else { return }

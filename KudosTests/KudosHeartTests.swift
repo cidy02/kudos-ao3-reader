@@ -126,7 +126,7 @@ struct KudosHeartTests {
         let auth = await signedInAuth()
         let write = HeldWrite()
         let model = model(write, KudosLedger())
-        model.giveKudos(workID: 42, auth: auth, failureShowsInPlace: false)
+        model.giveKudos(workID: 42, auth: auth, failureShowsInPlace: { false })
         await write.waitUntilSent()
         write.answer(.failure(AO3WriteError.rejected("AO3 is busy.")))
         await model.waitForCurrentTask()

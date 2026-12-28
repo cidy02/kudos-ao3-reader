@@ -159,20 +159,27 @@ final class ReaderController: NSObject {
     }
 
     func nextPage() {
-        guard !reloadsDeadPage() else { return }
-        webView.evaluateJavaScript("window.readerStep(1)") { [weak self] result, _ in
-            if (result as? String) == "end" { self?.onReachedEnd?() }
-        }
+        step(1) { if $0 == "end" { $1.onReachedEnd?() } }
     }
 
     func prevPage() {
-        guard !reloadsDeadPage() else { return }
-        webView.evaluateJavaScript("window.readerStep(-1)") { [weak self] result, _ in
-            if (result as? String) == "start" { self?.onReachedStart?() }
+        step(-1) { if $0 == "start" { $1.onReachedStart?() } }
+    }
+
+    /// Turns a page and passes on the answer. A held arrow key asks again before the next chapter
+    /// is there: the chapter being left must not answer for it, or the book turns past a chapter
+    /// nobody has seen, or finishes the work.
+    private func step(_ direction: Int, answer: @escaping @MainActor @Sendable (String, ReaderController) -> Void) {
+        guard !reloadsDeadPage(), hasPage else { return }
+        let asked = generation
+        webView.evaluateJavaScript("window.readerStep(\(direction))") { [weak self] result, _ in
+            guard let self, asked == generation, let result = result as? String else { return }
+            answer(result, self)
         }
     }
 
-    private func reloadsDeadPage() -> Bool {
+    /// Loads a chapter whose page died again. False when the page is fine.
+    func reloadsDeadPage() -> Bool {
         guard isPageDead, let onWebContentProcessTerminated else { return false }
         onWebContentProcessTerminated(landOnLast)
         return true

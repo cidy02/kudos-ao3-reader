@@ -669,21 +669,31 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         return locatorForProgressFlush
     }
 
+    /// Whether the chapters were opened without the trailing notes the end card shows.
+    @ObservationIgnored private(set) var hidesTrailingEndNotes = false
+
     /// Where a reload of the same file opens. `live` is a share of the chapter's width, and
-    /// the reload can change that width: the end-card setting hides or shows the chapter's
-    /// trailing note. The share alone then opens on another page, and that page is saved. The
-    /// words don't move, so the reload opens at the first ones on this page. Not at the
-    /// paragraph they are in, which can begin a page earlier: each reload would go back one.
+    /// the end-card setting changes that width: it hides or shows the chapter's trailing note.
+    /// The share alone then opens on another page, and that page is saved. The words don't
+    /// move, so the reload opens at the first ones on this page. Not at the paragraph they are
+    /// in, which can begin a page earlier: each reload would go back one.
     func reloadLocator(from live: Locator, hidingTrailingEndNotes hides: Bool) async -> Locator {
         // Read Aloud is on its way to another place: that one wins, as it does for a flush.
-        guard pendingSpeechLocator == nil, let page = await pageText(belowTopBar: false),
+        guard hides != hidesTrailingEndNotes, pendingSpeechLocator == nil,
+              let page = await wholePageText(within: .seconds(2)),
+              // The chapter's top is a place of its own, above its first line.
+              page.offset > 0,
               ReaderSectionBuilder.hrefKey(page.href) == ReaderSectionBuilder.hrefKey(live.href.string)
         else { return live }
         if hides, let publication, ReadiumPublicationLoader.hidesTrailingEndNote(at: live.href, in: publication),
            let chapter = try? await publication.get(live.href)?.read().asString().get(),
            ReaderChapterEndFacts.trailingEndNoteHolds(textAt: page.offset, chapterXHTML: chapter) {
             // Reading the note that is about to go: the end of the chapter's own text.
-            return live.copy(locations: { $0 = Locator.Locations(progression: 1) })
+            return live.copy(locations: {
+                $0 = Locator.Locations(
+                    progression: 1, totalProgression: $0.totalProgression, position: $0.position
+                )
+            })
         }
         return live.copy(
             locations: {
@@ -706,6 +716,12 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
               config: EPUBNavigatorViewController.Configuration,
               hideTrailingEndNotes: Bool = false) async {
         if Task.isCancelled { return }
+        var initialLocator = initialLocator
+        // Read while the page is still there: everything below takes it down.
+        if let live = locatorForSameFileReload(of: fileURL), initialLocator == live {
+            initialLocator = await reloadLocator(from: live, hidingTrailingEndNotes: hideTrailingEndNotes)
+            if Task.isCancelled { return }
+        }
         openGeneration &+= 1
         let snapshot = OpenSnapshot(
             generation: openGeneration,
@@ -733,6 +749,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         navigator = nil
         lastSubmittedPreferences = nil
         endCard = ReaderEndState()
+        hidesTrailingEndNotes = hideTrailingEndNotes
         hasPresentedFirstPage = false
         firstPagePresentationGeneration += 1
         let presentationGeneration = firstPagePresentationGeneration
@@ -2144,11 +2161,39 @@ extension ReadiumBook {
     })();
     """
 
-    /// The text on the page: for Read Aloud what shows below the top bar, which scrolling
-    /// text goes under, and for a reload what the page itself begins with.
-    func pageText(belowTopBar: Bool = true) async -> ReaderPageText? {
-        let top = isPagedReadingMode || !belowTopBar ? 0
-            : pageBoxChromeSafeTop - pageBoxCutoutTop + Self.topBarReserve(for: hostRegions)
+    /// The text on the page for Read Aloud: what shows below the top bar, which scrolling text
+    /// goes under.
+    func pageText() async -> ReaderPageText? {
+        await visibleText(from: isPagedReadingMode ? 0
+            : pageBoxChromeSafeTop - pageBoxCutoutTop + Self.topBarReserve(for: hostRegions))
+    }
+
+    /// All the text on the page, from its very top. Nil when the page doesn't answer in time:
+    /// a script waits for its chapter to load, for as long as that takes.
+    func wholePageText(within limit: Duration) async -> ReaderPageText? {
+        await withCheckedContinuation { continuation in
+            let first = FirstPageText(continuation)
+            Task { await first.answer(visibleText(from: 0)) }
+            Task {
+                try? await Task.sleep(for: limit)
+                first.answer(nil)
+            }
+        }
+    }
+
+    /// Hands on the first answer it gets and drops the rest.
+    private final class FirstPageText {
+        private var waiting: CheckedContinuation<ReaderPageText?, Never>?
+
+        init(_ waiting: CheckedContinuation<ReaderPageText?, Never>) { self.waiting = waiting }
+
+        func answer(_ text: ReaderPageText?) {
+            waiting?.resume(returning: text)
+            waiting = nil
+        }
+    }
+
+    private func visibleText(from top: CGFloat) async -> ReaderPageText? {
         guard let navigator, case let .success(value) = await navigator.evaluateJavaScript("""
         (function () {
           const range = document.createRange();

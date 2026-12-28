@@ -426,6 +426,7 @@ struct ReaderView: View {
                 if let ao3ID {
                     workActions.giveKudos(
                         workID: ao3ID, auth: auth, savedCount: work.kudos > 0 ? work.kudos : nil,
+                        failureShowsInPlace: { isAtEnd },
                         onSuccess: markKudosGiven
                     )
                 }
@@ -480,7 +481,7 @@ struct ReaderView: View {
     // Both ignore turns while the skeleton covers the page: an unlaid page could open the next
     // chapter and save its position at 0 over the real one.
     private func goPrevious() {
-        guard !showsOpeningSkeleton else { return }
+        guard !showsOpeningSkeleton, !controller.reloadsDeadPage() else { return }
         isAtEnd = false
         if readingMode == .paged {
             controller.prevPage()
@@ -491,7 +492,7 @@ struct ReaderView: View {
     }
 
     private func goNext() {
-        guard !showsOpeningSkeleton else { return }
+        guard !showsOpeningSkeleton, !controller.reloadsDeadPage() else { return }
         if readingMode == .paged {
             controller.nextPage()
         } else if currentIndex < chapterCount - 1 {
@@ -541,8 +542,9 @@ struct ReaderView: View {
         landNextChapterOnLastPage = false
         if index == currentIndex {
             // Same chapter: an explicit re-pick means "back to the start", so
-            // drop its remembered position before reloading.
-            progressBridge.forget(spine: index)
+            // drop its remembered position before reloading. On a page that died
+            // it means "try again", at that position.
+            if !controller.isPageDead { progressBridge.forget(spine: index) }
             loadCurrentChapter()
         } else {
             currentIndex = index // triggers load via onChange
@@ -560,7 +562,10 @@ struct ReaderView: View {
     // MARK: Loading
 
     private func wireController() {
+        // The index moves before its chapter loads. Until then the page still answers for the
+        // chapter before, and a second answer would skip one.
         controller.onReachedEnd = {
+            guard isShowingChapter(currentIndex) else { return }
             if currentIndex < chapterCount - 1 {
                 landNextChapterOnLastPage = false
                 currentIndex += 1
@@ -570,13 +575,14 @@ struct ReaderView: View {
             }
         }
         controller.onReachedStart = {
+            guard isShowingChapter(currentIndex) else { return }
             if currentIndex > 0 {
                 landNextChapterOnLastPage = true
                 currentIndex -= 1
             }
         }
         controller.onReachedScrollBottom = {
-            if currentIndex == chapterCount - 1 {
+            if currentIndex == chapterCount - 1, isShowingChapter(currentIndex) {
                 reachEnd()
                 autoFinishIfComplete() // scrolled: bottom of the last chapter
             }

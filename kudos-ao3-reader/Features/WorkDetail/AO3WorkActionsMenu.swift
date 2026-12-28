@@ -88,10 +88,11 @@ struct AO3WorkActionsTopRow: View {
         MenuTopRow {
             let kudos = actions.kudosPhase(workID: workID, auth: auth, saved: hasGivenKudos)
             Button {
+                let showsKudosFailure = showsKudosFailure
                 actions.giveKudos(
                     workID: workID,
                     auth: auth,
-                    failureShowsInPlace: showsKudosFailure,
+                    failureShowsInPlace: { showsKudosFailure },
                     onSuccess: onKudosSuccess
                 )
             } label: {

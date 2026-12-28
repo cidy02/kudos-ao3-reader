@@ -226,6 +226,59 @@ struct ReaderControllerSkeletonTests {
         #expect((offset ?? 0) > 1_000)
     }
 
+    /// An arrow key held at a chapter's end asks again while the next chapter is on its way. The
+    /// chapter being left must not answer for it: that turned past a chapter nobody had seen.
+    @Test func aChapterEndsOnceHoweverOftenItIsAsked() async throws {
+        let controller = ReaderController()
+        controller.layoutTimeout = .seconds(120)
+        controller.webView.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        controller.configure(css: "", mode: .paged, columns: 1)
+        let (first, second, root) = try chapters()
+        controller.load(first, readAccess: root, landOnLast: false)
+        for _ in 0 ..< 200 where !controller.hasLaidOutPage {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        var ends = 0
+        controller.onReachedEnd = {
+            ends += 1
+            guard ends == 1 else { return }
+            controller.hasLaidOutPage = false
+            controller.load(second, readAccess: root, landOnLast: false)
+            controller.nextPage()
+        }
+        for _ in 0 ..< 3 { controller.nextPage() }
+        for _ in 0 ..< 200 where ends == 0 || !controller.hasLaidOutPage {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(ends == 1)
+        // The new chapter answers for itself.
+        controller.nextPage()
+        for _ in 0 ..< 100 where ends == 1 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(ends == 2)
+    }
+
+    /// In pages, the first layout already reports a place. It must be the one restored, not the
+    /// chapter's start, which would be saved over it.
+    @Test func aPagedChapterNeverReportsItsStartBeforeTheRestoredPlace() async throws {
+        let controller = ReaderController()
+        controller.layoutTimeout = .seconds(120)
+        controller.webView.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        controller.configure(css: "", mode: .paged, columns: 1)
+        let (_, _, root) = try chapters()
+        let long = root.appendingPathComponent("long.xhtml")
+        try ("<html><body>" + String(repeating: "<p>The rain kept on.</p>", count: 400) + "</body></html>")
+            .write(to: long, atomically: true, encoding: .utf8)
+        var places: [Double] = []
+        controller.onProgressFraction = { places.append($0) }
+        controller.load(long, readAccess: root, landOnLast: false, restoreFraction: 0.5)
+        for _ in 0 ..< 200 where !controller.hasLaidOutPage || places.isEmpty {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!places.isEmpty)
+        #expect(places.allSatisfy { abs($0 - 0.5) < 0.1 }, "\(places)")
+    }
+
     /// After teardown there is no load to recover; the reappearing reader's own load starts fresh.
     @Test func aDeadContentProcessAfterTeardownChangesNothing() throws {
         let controller = ReaderController()
