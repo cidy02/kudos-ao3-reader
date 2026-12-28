@@ -1532,9 +1532,10 @@ that fits on one screen doesn't count as read; Read's taking back of its record 
 
 ## Rounds 45 to 50 (2026-12-28)
 
-Six fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
+Seven fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
 commits and the download itself, and in round 48 one on records that vanish while something waits
-and one on this build's own reader, then one on round 48's fixes. GitHub's Mac built both apps at 3e33cfaca.
+and one on this build's own reader, then one on round 48's fixes, and one on
+round 49's fixes and downloads of many works. GitHub's Mac built both apps at 3e33cfaca.
 
 | Round | P0 | P1 | P2 |
 | --- | --- | --- | --- |
@@ -1543,6 +1544,7 @@ and one on this build's own reader, then one on round 48's fixes. GitHub's Mac b
 | 47, newest commits and downloads | 1 (a likely crash, rare) | 1 | 2 |
 | 48, vanishing records and the reader | 4 (likely crashes, rare; one is partly the base's) | 2 | 5 |
 | 49, round 48's fixes | 0 | 1 (from round 48's fix) | 7 |
+| 50 | 0 | 1 | 5 |
 
 Round 45's fixes also take in what the reader branch's round 6 found in shared code.
 
