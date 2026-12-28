@@ -250,7 +250,8 @@ private final class OlderLibrary {
 
         var books: [String: Data] = [:]
         for name in zip.names where name.hasPrefix("Works/") {
-            books[(name as NSString).lastPathComponent] = try #require(zip.data(named: name))
+            let book = try #require(zip.data(named: name))
+            books[(name as NSString).lastPathComponent] = book
         }
         self.books = books
         for (name, data) in books {

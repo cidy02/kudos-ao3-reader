@@ -118,7 +118,8 @@ private final class ReaderScreen {
             href: book.readingOrder[chapter].url(), mediaType: .xhtml,
             locations: Locator.Locations(progression: progression)
         )
-        #expect(await navigator.go(to: place))
+        let went = await navigator.go(to: place)
+        #expect(went)
     }
 
     /// The beginnings of the paragraphs on the screen, "Chapter 2, paragraph 14". None while the page loads.
