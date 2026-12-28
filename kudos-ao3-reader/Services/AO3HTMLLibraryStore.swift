@@ -248,6 +248,12 @@ enum AO3HTMLLibraryStore {
     /// that book open.
     static func placeToOpen(for work: SavedWork) -> Progress? {
         let stored = cachedProgress(work.id)
+        if work.modelContext != nil, let stored, stored.readAt == nil, stored.epubReadAt != nil,
+           work.readiumLocator.isEmpty, work.lastSpineIndex == 0, work.lastScrollFraction == 0 {
+            // The EPUB's place was cleared since, on another device say: there is none to bring.
+            setProgress(nil, forWorkID: work.id)
+            return nil
+        }
         guard work.modelContext != nil, let read = work.lastReadDate,
               stored == nil || hasOlderPlace(forWorkID: work.id, thanEPUBReadAt: read),
               let copy = copyChapters(forWorkID: work.id),

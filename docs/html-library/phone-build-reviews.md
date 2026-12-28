@@ -1530,11 +1530,11 @@ from AO3 is forgotten at relaunch when no record is left to keep it; a copy that
 than AO3's count shows no news when the count returns to exactly that number; a linked chapter
 that fits on one screen doesn't count as read; Read's taking back of its record has no test.
 
-## Rounds 45 to 48 (2026-12-28)
+## Rounds 45 to 49 (2026-12-28)
 
-Five fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
+Six fresh reviewers: one on the newest commits, one on the whole branch, one on the newest
 commits and the download itself, and in round 48 one on records that vanish while something waits
-and one on this build's own reader. GitHub's Mac built both apps at 3e33cfaca.
+and one on this build's own reader, then one on round 48's fixes. GitHub's Mac built both apps at 3e33cfaca.
 
 | Round | P0 | P1 | P2 |
 | --- | --- | --- | --- |
@@ -1542,6 +1542,7 @@ and one on this build's own reader. GitHub's Mac built both apps at 3e33cfaca.
 | 46, whole branch | 0 | 2 (one is the base's) | 3 |
 | 47, newest commits and downloads | 1 (a likely crash, rare) | 1 | 2 |
 | 48, vanishing records and the reader | 4 (likely crashes, rare; one is partly the base's) | 2 | 5 |
+| 49, round 48's fixes | 0 | 1 (from round 48's fix) | 7 |
 
 Round 45's fixes also take in what the reader branch's round 6 found in shared code.
 
@@ -1563,6 +1564,10 @@ Fixed:
   Keep works offline's loops look at a record only while it exists.
 - An app closed in the middle of a download left the record it had made for good. The next launch
   drops it (`DownloadRecordUndo.dropLeftovers`).
+- That drop also took a work the reader had deleted meanwhile, which belongs in Recently Deleted
+  for its 90 days. A work there is left alone.
+- My Copy called a work whose download failed "removed to save space". It says that the work isn't
+  downloaded. A second failed try sends a work back to Recently Deleted, as the first does.
 - After Update from inside an EPUB the notice said that Read opens the new chapters, also when the
   reader had chosen the EPUB under Opens.
 - Update from inside an EPUB carried the place over once, so what was read on in that book was
