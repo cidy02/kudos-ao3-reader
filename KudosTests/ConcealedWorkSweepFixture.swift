@@ -43,7 +43,7 @@ final class ConcealedWorkSweepFixture {
     let queue = ReadingQueue(name: ConcealedWorkSweepFixture.queueName)
     let container: ModelContainer
     let directory: URL
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     private let defaultsName: String
     private let hasLocal: Bool
     private let isLinked: Bool

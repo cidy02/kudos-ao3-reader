@@ -65,15 +65,15 @@ enum SearchLoading {
     enum LevelAnswer {
         /// AO3 answered: its results, or none, are kept and shown again.
         case landed
-        /// Only typed. The tag was on a library match.
+        /// Only typed, or typed over a search AO3 never answered. The tag was on a library match.
         case unsent
         /// Sent, but still loading, failed or stopped.
         case unanswered
     }
 
-    static func levelAnswer(phase: SearchView.Phase, hasLoaded: Bool) -> LevelAnswer {
+    static func levelAnswer(phase: SearchView.Phase, hasLoaded: Bool, edited: Bool) -> LevelAnswer {
         if hasLoaded { return .landed }
-        return phase == .idle ? .unsent : .unanswered
+        return phase == .idle || edited ? .unsent : .unanswered
     }
 
     /// The title of the notice above kept results. Nil when the page that failed

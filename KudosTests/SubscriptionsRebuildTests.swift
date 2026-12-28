@@ -731,6 +731,13 @@ struct SubscriptionsRebuildTests {
         #expect(!covered.contains("This unsubscribes you"))
         #expect(!covered.contains(finished.title))
         #expect(!covered.buttons.keys.contains { $0.localizedCaseInsensitiveContains("Unfollow") })
+
+        // Shown again, the work is simply there: nothing asks about it.
+        fixture.gate.reveal(finished)
+        try await Task.sleep(for: .milliseconds(400))
+        let shown = try await host.read(until: finished.title, attempts: 30)
+        #expect(shown.contains(finished.title))
+        #expect(!shown.contains("This unsubscribes you"))
     }
 
     /// T-635 (1 & 3): Home's fallback for an unroutable update pushes `SubscriptionsRoute`

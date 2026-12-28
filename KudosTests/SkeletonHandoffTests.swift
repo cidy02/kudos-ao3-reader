@@ -504,7 +504,6 @@ struct SkeletonHandoffTests {
         let otherKey = key + "|other-session"
         let now = Date()
         let lateID = AO3PacingWaitHub.shared.allocate()
-        defer { AO3PacingWaitHub.shared.unwatch(key, token: lateID) }
         let client = AO3Client(
             session: URLSession(configuration: .ephemeral),
             nextAllowedRequestAt: now.addingTimeInterval(2),
@@ -512,24 +511,24 @@ struct SkeletonHandoffTests {
                 #expect(AO3PacingWaitHub.shared.isWaiting(joiner.id))
                 #expect(AO3PacingWaitHub.shared.isWaiting(primary.id))
                 let stranger = AO3PacingWaitToken()
-                AO3PacingWaitHub.shared.watch(otherKey, token: stranger.id)
+                let elsewhere = AO3PacingWaitHub.shared.watch(otherKey, token: stranger.id)
                 #expect(!AO3PacingWaitHub.shared.isWaiting(stranger.id))
-                AO3PacingWaitHub.shared.unwatch(otherKey, token: stranger.id)
+                AO3PacingWaitHub.shared.unwatch(elsewhere)
                 // A screen that attaches during the sleep lights, and goes dark
                 // again when it leaves, while the sleep itself continues.
-                AO3PacingWaitHub.shared.watch(key, token: lateID)
+                let late = AO3PacingWaitHub.shared.watch(key, token: lateID)
                 #expect(AO3PacingWaitHub.shared.isWaiting(lateID))
-                AO3PacingWaitHub.shared.unwatch(key, token: lateID)
+                AO3PacingWaitHub.shared.unwatch(late)
                 #expect(!AO3PacingWaitHub.shared.isWaiting(lateID))
                 #expect(AO3PacingWaitHub.shared.isWaiting(primary.id))
             },
             clock: { now }
         )
         // `fetchDataWithURL` registers the screen that starts the fetch as well.
-        AO3PacingWaitHub.shared.watch(key, token: primary.id)
-        defer { AO3PacingWaitHub.shared.unwatch(key, token: primary.id) }
-        AO3PacingWaitHub.shared.watch(key, token: joiner.id)
-        defer { AO3PacingWaitHub.shared.unwatch(key, token: joiner.id) }
+        let starting = AO3PacingWaitHub.shared.watch(key, token: primary.id)
+        defer { AO3PacingWaitHub.shared.unwatch(starting) }
+        let joining = AO3PacingWaitHub.shared.watch(key, token: joiner.id)
+        defer { AO3PacingWaitHub.shared.unwatch(joining) }
         try await AO3PacingFetchKey.$current.withValue(key) {
             try await primary.scoped {
                 try await client.pace()

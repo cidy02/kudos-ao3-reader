@@ -202,6 +202,8 @@ struct FollowingListView: View {
                 }
             }
         }
+        // Closed for good: a later reveal must not ask by itself.
+        .onChange(of: asking == nil) { _, closed in if closed { confirmingUnfollow = false } }
         .confirmationDialog(
             "Unfollow \(asking?.title ?? "this work")?",
             isPresented: Binding(

@@ -182,6 +182,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         /// What Back has to show here: a tag can be tapped on a library match before
         /// this level's own search was sent, or before AO3 answered it.
         let answer: SearchLoading.LevelAnswer
+        /// The saved search AO3 had yet to answer here: sent again, it still counts as opened.
+        let savedSearch: (id: UUID, filters: AO3SearchFilters)?
     }
 
     // Multi-select / bulk actions over AO3 search results — the same shared
@@ -1245,12 +1247,14 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             switch previous.answer {
             case .landed:
                 phase = .loaded
+                refreshBulkSelectionOrigin(for: previous.filters)
             case .unsent:
                 // Typed, never sent: its library matches and "Search AO3" again.
                 requestedFilters = nil
                 phase = .idle
             case .unanswered:
-                runSearch()
+                pendingSavedSearchOpen = previous.savedSearch
+                runSearch(recordingOpenOf: pendingSavedSearchID)
             }
         } else if phase == .idle {
             router.exitSearch()
@@ -1368,7 +1372,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 results: results,
                 totalPages: totalPages,
                 summary: resultSummary,
-                answer: SearchLoading.levelAnswer(phase: phase, hasLoaded: loadedFilters != nil)
+                answer: SearchLoading.levelAnswer(
+                    phase: phase, hasLoaded: loadedFilters != nil, edited: filters != requestedFilters
+                ),
+                savedSearch: pendingSavedSearchOpen
             ))
         }
         filters = new

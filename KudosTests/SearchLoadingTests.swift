@@ -346,6 +346,67 @@ struct SearchLoadingTests {
         #expect(requests == 2)
     }
 
+    /// More typed over a search AO3 never answered, then the same tap. Back shows what was
+    /// typed, not sent; the later level's request is stopped.
+    @Test func goingBackToTextTypedOverAFailedSearchSendsNothing() async throws {
+        let gate = SearchPageGate()
+        let router = AppRouter()
+        var requests = 0
+        let (host, screen) = try await searched(router: router) { page in
+            requests += 1
+            if requests == 2 { throw AO3Error.notFound }
+            if requests == 3 { try await gate.wait() }
+            return Self.page(page, of: 1, title: "Tag result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        screen.filters = AO3SearchFilters(query: "Qxfailed")
+        screen.runSearch()
+        await screen.loadTask?.value
+        try #require(requests == 2 && screen.loadedFilters == nil)
+        screen.filters = AO3SearchFilters(query: "Qxfailed and more")
+        try await Task.sleep(for: .milliseconds(400))
+        router.searchAO3(.fandom, "Qxtapped fandom")
+        try await becomes { requests == 3 }
+        let laterLevel = try #require(screen.loadTask)
+
+        screen.goBack()
+        #expect(laterLevel.isCancelled)
+        #expect(screen.phase == .idle)
+        #expect(screen.filters.query == "Qxfailed and more")
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(requests == 3)
+    }
+
+    /// A saved search AO3 had not answered, run again by Back, still counts as opened.
+    @Test func goingBackToAnUnansweredSavedSearchRecordsItsOpen() async throws {
+        let gate = SearchPageGate()
+        let router = AppRouter()
+        let saved = SavedSearch(name: "Kept", filters: AO3SearchFilters(query: "Qxkept"))
+        var requests = 0
+        let (host, screen) = try await searched(router: router, saved: saved) { page in
+            requests += 1
+            if requests == 2 || requests == 3 { try await gate.wait() }
+            return Self.page(page, of: 1, title: requests == 4 ? "Kept result" : "Other result")
+        }
+        defer {
+            gate.open()
+            host.close()
+        }
+        router.pendingQueueSearch = QueueSearchRoute(searchID: saved.id, queueID: UUID(), page: nil)
+        try await becomes { requests == 2 }
+        router.searchAO3(.fandom, "Qxtapped fandom")
+        try await becomes { requests == 3 }
+        try #require(saved.lastOpenedAt == nil)
+
+        screen.goBack()
+        try await becomes { requests == 4 && screen.phase == .loaded }
+        #expect(screen.results.first?.title == "Kept result")
+        #expect(saved.lastOpenedAt != nil)
+    }
+
     /// The same tap while the first search is still out: Back sends that search again,
     /// and the later level's request is stopped.
     @Test func goingBackToAnUnansweredSearchRunsIt() async throws {

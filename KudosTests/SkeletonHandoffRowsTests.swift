@@ -218,6 +218,38 @@ struct SkeletonHandoffRowsTests {
         #expect(!hub.isWaiting(stayer.id))
     }
 
+    /// Try Again, or a refresh, asks for the page the same screen was already waiting for: the
+    /// load it replaces leaves without taking the new one's line with it.
+    @Test func aLoadReplacedByTheSamePageKeepsItsScreensLine() async throws {
+        struct Stop: Error {}
+        let hub = AO3PacingWaitHub.shared
+        let screen = AO3PacingWaitToken()
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let now = Date()
+        let client = AO3Client(
+            session: URLSession(configuration: .ephemeral),
+            nextAllowedRequestAt: now.addingTimeInterval(2),
+            paceSleep: { _ in
+                for await _ in gate {}
+                throw Stop()
+            },
+            clock: { now }
+        )
+        let url = try #require(URL(string: "https://archiveofourown.org/works/9616782?lane=\(UUID().uuidString)"))
+        let first = Task { try await screen.scoped { try await client.getHTML(url) } }
+        try await becomes { hub.isWaiting(screen.id) }
+        let second = Task { try await screen.scoped { try await client.getHTML(url) } }
+        try await Task.sleep(for: .milliseconds(100))
+        first.cancel()
+        _ = await first.result
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(hub.isWaiting(screen.id))
+
+        open.finish()
+        _ = await second.result
+        #expect(!hub.isWaiting(screen.id))
+    }
+
     private func becomes(_ condition: () -> Bool) async throws {
         for _ in 0..<100 where !condition() {
             try await Task.sleep(for: .milliseconds(10))

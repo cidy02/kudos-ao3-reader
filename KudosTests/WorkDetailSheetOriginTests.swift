@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 @testable import Kudos
 
@@ -39,21 +40,26 @@ struct WorkDetailSheetOriginTests {
     }
 
     #if os(iOS)
-    /// My copy covers the page, which can't present a second sheet over it: its own rows did
-    /// nothing. Each opens its sheet over My copy.
+    /// My copy, opened from the work's own page, covers it, and the page can't present a second
+    /// sheet over it: My copy's rows did nothing. Each opens its sheet over My copy.
     @Test(arguments: [("Add to queue", "New Queue…"), ("Add to collection", "New Collection")])
     func aRowInMyCopyOpensItsSheetOverIt(row: String, field: String) async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: .myCopy)
         defer { fixture.cleanUp() }
         fixture.work.rating = "General Audiences"
-        let host = try SweepWindow(root: fixture.root(hosting: WorkDetailView(myCopyFor: fixture.work)))
+        fixture.defaults.set(true, forKey: "workDetailMyCopyExpanded")
+        let page = NavigationStack { WorkDetailView(work: fixture.work) }
+        let host = try SweepWindow(root: fixture.root(hosting: page))
         defer { host.close() }
-        let myCopy = try await host.read(until: "Private to this device", attempts: 30)
-        try #require(myCopy.sheetDepth == 0 && !myCopy.contains(field))
+        _ = try await host.read(until: fixture.work.title, attempts: 30)
+        try #require(await host.activate("Storage and History"))
+        try await host.waitForSheetDepth(1)
+        let myCopy = try await host.read(until: row, attempts: 30, minimumSheetDepth: 1)
+        try #require(myCopy.sheetDepth == 1 && !myCopy.contains(field))
 
         try #require(await host.activate(row))
-        let opened = try await host.read(until: field, attempts: 30, minimumSheetDepth: 1)
-        #expect(opened.sheetDepth == 1)
+        let opened = try await host.read(until: field, attempts: 30, minimumSheetDepth: 2)
+        #expect(opened.sheetDepth == 2)
         #expect(opened.contains(field))
     }
     #endif

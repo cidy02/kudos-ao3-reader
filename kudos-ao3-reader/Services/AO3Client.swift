@@ -463,11 +463,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         // below, so its token is not the one `pace()` reads off the task. The
         // watch is how that screen's "Waiting on AO3…" line still lights.
         let paceKey = url.absoluteString
-        let pacingToken = AO3PacingWaitScope.tokenID
-        if let pacingToken { AO3PacingWaitHub.shared.watch(paceKey, token: pacingToken) }
-        defer { if let pacingToken { AO3PacingWaitHub.shared.unwatch(paceKey, token: pacingToken) } }
+        let watch = AO3PacingWaitHub.shared.watch(paceKey, token: AO3PacingWaitScope.tokenID)
+        defer { AO3PacingWaitHub.shared.unwatch(watch) }
         return try await coalescer.shared(url, onCancelled: {
-            if let pacingToken { AO3PacingWaitHub.shared.unwatch(paceKey, token: pacingToken) }
+            AO3PacingWaitHub.shared.unwatch(watch)
         }) { [self] in
             try await AO3PacingFetchKey.$current.withValue(paceKey) {
                 try await performFetch(from: url, feature: feature)
@@ -1283,11 +1282,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         let fetchRequest = request
         // Same join as `fetchDataWithURL`. The key matches `authCoalescer`, so an
         // anonymous fetch of this URL cannot light a signed-in screen.
-        let pacingToken = AO3PacingWaitScope.tokenID
-        if let pacingToken { AO3PacingWaitHub.shared.watch(key, token: pacingToken) }
-        defer { if let pacingToken { AO3PacingWaitHub.shared.unwatch(key, token: pacingToken) } }
+        let watch = AO3PacingWaitHub.shared.watch(key, token: AO3PacingWaitScope.tokenID)
+        defer { AO3PacingWaitHub.shared.unwatch(watch) }
         let (data, responseURL) = try await authCoalescer.shared(key, onCancelled: {
-            if let pacingToken { AO3PacingWaitHub.shared.unwatch(key, token: pacingToken) }
+            AO3PacingWaitHub.shared.unwatch(watch)
         }) { [self] in
             try await AO3PacingFetchKey.$current.withValue(key) {
                 try await performAuthenticatedFetch(
