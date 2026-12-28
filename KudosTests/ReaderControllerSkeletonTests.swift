@@ -17,9 +17,16 @@ struct ReaderControllerSkeletonTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let first = root.appendingPathComponent("one.xhtml"), second = root.appendingPathComponent("two.xhtml")
-        try "<html><body>One</body></html>".write(to: first, atomically: true, encoding: .utf8)
-        try "<html><body>Two</body></html>".write(to: second, atomically: true, encoding: .utf8)
+        try write("<p>One</p>", to: first)
+        try write("<p>Two</p>", to: second)
         return (first, second, root)
+    }
+
+    /// As in an EPUB: without the namespace or a head, the layout script has nothing to work on.
+    private func write(_ body: String, to url: URL) throws {
+        try """
+        <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter</title></head><body>\(body)</body></html>
+        """.write(to: url, atomically: true, encoding: .utf8)
     }
 
     @Test func aLoadReplacedByTheNextKeepsTheSkeleton() throws {
@@ -211,8 +218,7 @@ struct ReaderControllerSkeletonTests {
         controller.layoutTimeout = .seconds(120)
         let (first, _, root) = try chapters()
         let tall = root.appendingPathComponent("tall.xhtml")
-        try ("<html><body>" + String(repeating: "<p>The rain kept on.</p>", count: 400) + "</body></html>")
-            .write(to: tall, atomically: true, encoding: .utf8)
+        try write(String(repeating: "<p>The rain kept on.</p>", count: 400), to: tall)
         controller.webView.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
         controller.load(first, readAccess: root, landOnLast: false)
         let replaced = try #require(controller.loadNavigation)
@@ -288,8 +294,7 @@ struct ReaderControllerSkeletonTests {
         controller.configure(css: "", mode: .paged, columns: 1)
         let (_, _, root) = try chapters()
         let long = root.appendingPathComponent("long.xhtml")
-        try ("<html><body>" + String(repeating: "<p>The rain kept on.</p>", count: 400) + "</body></html>")
-            .write(to: long, atomically: true, encoding: .utf8)
+        try write(String(repeating: "<p>The rain kept on.</p>", count: 400), to: long)
         var places: [Double] = []
         controller.onProgressFraction = { places.append($0) }
         controller.load(long, readAccess: root, landOnLast: false, restoreFraction: 0.5)

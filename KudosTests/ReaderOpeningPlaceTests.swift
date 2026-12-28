@@ -271,9 +271,10 @@ struct ReaderOpeningPlaceTests {
 
     /// Opens at `locator` in a phone-sized window and waits for the landing to be reported.
     private func open(
-        _ epub: URL, in book: ReadiumBook = ReadiumBook(), scroll: Bool, hides: Bool, at locator: Locator,
+        _ epub: URL, in openBook: ReadiumBook? = nil, scroll: Bool, hides: Bool, at locator: Locator,
         rightToLeft: Bool = false
     ) async throws -> (ReadiumBook, UIWindow) {
+        let book = openBook ?? ReadiumBook()
         var preferences = ReadiumReaderStyleMapper.preferences(
             style: ReaderTextStyle(), theme: .light, fontFamily: nil,
             readingMode: scroll ? .scroll : .paged, twoPageSpread: false
