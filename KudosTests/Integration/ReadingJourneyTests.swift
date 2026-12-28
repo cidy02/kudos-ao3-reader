@@ -78,8 +78,14 @@ extension IntegrationSuites {
                     let opening = try await screen.settledParagraphs()
                     let start = work.readiumLocator
                     try await screen.turnPage()
-                    try await eventually("the first turn was never saved") { work.readiumLocator != start }
-                    let firstSave = ContinuousClock.now
+                    // The last look that still found the old place: the save came after it, however slow the Mac is.
+                    var firstSave = ContinuousClock.now
+                    try await eventually("the first turn was never saved") {
+                        let look = ContinuousClock.now
+                        if work.readiumLocator != start { return true }
+                        firstSave = look
+                        return false
+                    }
                     let before = work.readiumLocator
                     try await screen.turnPage()
                     left = try #require(await screen.paragraphs().last)
@@ -111,6 +117,8 @@ extension IntegrationSuites {
 private final class ReaderScreen {
     static let modeKey = "readerMode"
 
+    struct NeverShown: Error {}
+
     let navigator: EPUBNavigatorViewController
     private let window: UIWindow
     private let work: SavedWork
@@ -128,20 +136,21 @@ private final class ReaderScreen {
         window.makeKeyAndVisible()
         self.window = window
 
+        // Not with `eventually`: a wait that fails there has failed the test, whoever catches the error.
         var found: EPUBNavigatorViewController?
-        do {
-            try await eventually("the reader never showed the book", within: .seconds(90)) {
-                found = Self.findNavigator(in: window.rootViewController)
-                return found?.viewport != nil
-            }
-        } catch {
+        let end = ContinuousClock.now + .seconds(90)
+        while found?.viewport == nil, ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(50))
+            found = Self.findNavigator(in: window.rootViewController)
+        }
+        if found?.viewport == nil {
             let shown = Self.outline(of: window.rootViewController)
             let says = "\(work.title), rated \(work.rating), book here: \(work.hasEPUB), navigator here: \(found != nil). "
                 + "On screen: \(shown)"
-            if mayFail { print(says) } else { Issue.record("\(says)") }
+            if mayFail { print(says) } else { Issue.record("the reader never showed the book: \(says)") }
             window.isHidden = true
             window.rootViewController = nil
-            throw error
+            throw NeverShown()
         }
         navigator = try #require(found)
     }

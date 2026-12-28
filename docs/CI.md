@@ -24,7 +24,7 @@ Mac, by hand (`Scripts/verify.sh`), or not at all:
 
 Still only by hand: how it looks and feels on an iPhone, Face ID, the real Keychain, Read Aloud's sound, and AO3 itself.
 Tests run only in an iPhone simulator, so the five that are compiled only for the Mac don't run here:
-`ReaderControllerM8Tests` (the Mac reader opens no other files) and `EntitlementReleasePinTests` (the Mac app's
+`ReaderControllerM8Tests` (1, the Mac reader opens no other files) and `EntitlementReleasePinTests` (4, the Mac app's
 permissions, which `Scripts/check-macos-release-entitlements.sh` checks here too). A small check fails when there are more.
 CI never contacts AO3, so it can't notice that AO3 changed a page (`Scripts/check-otwarchive-drift.sh` watches AO3's
 public code for that).

@@ -56,8 +56,8 @@ def main():
         return 1
     known = collections.Counter(json.loads(baseline.read_text()) if baseline.exists() else {})
     # Never all of them at once: then the log looks different from what `read` expects, or <root> is another folder than
-    # the one it was built in.
-    if known and not now:
+    # the one it was built in. Whoever fixed the last of them writes the empty list; a wrong one shows here at the next build.
+    if known and not now and command != "write":
         print(f"::error::compiler_warnings.py: none of the {sum(known.values())} known warnings is in this log. "
               f"Was it built in {root}?")
         return 1

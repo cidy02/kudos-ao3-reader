@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests that CI builds nothing of, because they stand inside `#if os(macOS)` or the like: CI runs tests only in an
 iPhone simulator, and one that isn't compiled there isn't in its list of tests either, so nobody would miss it. Each such
-suite has to be named in docs/CI.md, among what is still done by hand."""
+suite has to be named in docs/CI.md with the number of these tests, among what is still done by hand: `SomeTests` (2)."""
 
 import pathlib
 import re
@@ -27,10 +27,10 @@ def compiled(condition):
     return bool(eval(text))  # only 0, 1, brackets, and, or, not
 
 
+TEST = re.compile(r"(?:@\w+(?:\([^)]*\))?\s+)*(?:@Test\b|(?:\w+\s+)*func\s+test\w*\s*\()")
 found = 0
 for file in sorted((root / "KudosTests").rglob("*.swift")):
-    if re.search(rf"\b{re.escape(file.stem)}\b", document):
-        continue
+    unseen = []
     branches = []  # for each #if around this line: does this branch hold, and did one before it?
     for number, line in enumerate(file.read_text().splitlines(), 1):
         word, _, rest = line.strip().partition(" ")
@@ -41,8 +41,13 @@ for file in sorted((root / "KudosTests").rglob("*.swift")):
             branches[-1] = [not before and (word == "#else" or compiled(rest)), before]
         elif word == "#endif":
             branches.pop()
-        elif re.match(r"@Test\b", line.strip()) and not all(holds for holds, _ in branches):
-            found = 1
-            print(f"{file.relative_to(root)}:{number}: CI never runs this test, because it isn't built for an iPhone. "
-                  f"Move it out of the #if, or name {file.stem} in docs/CI.md among what is still done by hand.")
+        elif TEST.match(line.strip()) and not all(holds for holds, _ in branches):
+            unseen.append(number)
+    named = re.search(rf"`{re.escape(file.stem)}` \((\d+)\b", document)
+    if len(unseen) != (int(named[1]) if named else 0):
+        found = 1
+        for number in unseen or [1]:
+            print(f"{file.relative_to(root)}:{number}: CI never runs {len(unseen)} tests of this file, because they aren't "
+                  f"built for an iPhone, and docs/CI.md says {named[1] if named else 0}. Move them out of the #if, or put "
+                  f"`{file.stem}` ({len(unseen)}) there, among what is still done by hand.")
 sys.exit(found)

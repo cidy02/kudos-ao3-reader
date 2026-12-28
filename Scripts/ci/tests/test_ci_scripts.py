@@ -356,10 +356,10 @@ class Planning(Folder):
 
 
 class Warnings(Folder):
-    def check(self, log, baseline):
+    def check(self, log, baseline, command="check"):
         self.write("KudosTests/A.swift", "")
         log = log.replace("ROOT", str(self.folder.resolve()))
-        with mock.patch.object(sys, "argv", ["x", "check", self.write("build.log", log), str(self.folder),
+        with mock.patch.object(sys, "argv", ["x", command, self.write("build.log", log), str(self.folder),
                                              "--baseline", self.write("known.json", baseline)]):
             return run(compiler_warnings.main)[0]
 
@@ -375,6 +375,11 @@ class Warnings(Folder):
         self.assertEqual(self.check("", {}), 1)
         # Lines that nobody recognises any more aren't all fixed at once.
         self.assertEqual(self.check("/elsewhere/A.swift:3:1: warning: 'f' was deprecated\n" + done, known), 1)
+
+    def test_the_last_warnings_can_be_fixed(self):
+        done = "** TEST BUILD SUCCEEDED **\n"
+        self.assertEqual(self.check(done, {"KudosTests/A.swift: 'f' was deprecated": 1}, "write"), 0)
+        self.assertEqual(json.loads((self.folder / "known.json").read_text()), {})
 
     def test_inside_a_macro(self):
         inside = ("macro expansion #expect:1:22: warning: 'f' was deprecated\n"

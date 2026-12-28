@@ -1,1 +1,1 @@
-By hand: `ReaderTests`, on a Mac.
+By hand: `ReaderTests` (1), on a Mac.
