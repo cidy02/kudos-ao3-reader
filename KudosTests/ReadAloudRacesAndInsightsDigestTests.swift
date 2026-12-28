@@ -211,6 +211,19 @@ struct ReadAloudRacesAndInsightsDigestTests {
         #expect(tracker.currentDigest(works: liveWorks, context: context, now: now) != afterDeleted)
     }
 
+    /// "Stopped at N%" counts every stopped work, however recently it was read.
+    @Test func clearingAStoppedWorksPlaceChangesTheSignature() {
+        let work = SavedWork(title: "W", author: "A")
+        work.recordStopped(reason: "", tag: "", note: "")
+        work.lastReadDate = Date()
+        work.lastSpineIndex = 0
+        work.legacyReaderProgress = 0.4
+        #expect(!ReadingLogService.isAbandoned(work: work, now: Date()))
+        let before = InsightsReloadDigest.workSignature(work)
+        work.legacyReaderProgress = nil
+        #expect(InsightsReloadDigest.workSignature(work) != before)
+    }
+
     @Test func sameDayDateAddedCorrectionChangesSignatureAndDigest() throws {
         let context = try makeContext()
         var calendar = Calendar(identifier: .gregorian)

@@ -136,6 +136,30 @@ struct AuthorProfileLoadingTests {
         #expect(model.popularPhase == .loaded)
     }
 
+    /// Subscribe, tapped while the author's works are still on their way, reads the header
+    /// again. That takes the place of the works' own read, which has to end all the same.
+    @Test func readingTheHeaderAgainFinishesTheListItInterrupted() async throws {
+        let dashboard = try fixture("ao3_author_dashboard")
+        let works = try fixture("ao3_author_works")
+        var holdsWorks = true
+        let route = try #require(AO3AuthorRoute(username: "Avery_Archive"))
+        let model = AO3AuthorProfileModel(route: route, overviewMode: false) { url, _, _ in
+            guard url.path.hasSuffix("/works") else { return .init(html: dashboard, isStale: false) }
+            while holdsWorks { try await Task.sleep(for: .milliseconds(10)) }
+            return .init(html: works, isStale: false)
+        }
+        let auth = AO3AuthService()
+        model.activate(auth: auth)
+        try await wait { model.contentPhase == .loading }
+        // Comes back with the header: the button's spinner doesn't last as long as the list.
+        await model.reloadHeaderTracked(auth: auth)
+        #expect(model.headerPhase == .loaded)
+        #expect(model.contentPhase == .loading)
+        holdsWorks = false
+        await model.waitForActiveLoad()
+        #expect(model.contentPhase == .loaded)
+    }
+
     /// A work opened from a page still loading stops the load. Coming back goes on with it,
     /// and a page that had loaded asks AO3 for nothing.
     @Test(arguments: [true, false])

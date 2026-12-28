@@ -322,6 +322,7 @@ struct CommentsView: View {
                 // loadInitial sets scope/chapter itself and does the one load; skip
                 // the redundant reload its programmatic changes would otherwise trigger.
                 guard !model.isApplyingInitialContext else { return }
+                model.takeOverOpeningLoad()
                 contextLoadTask?.cancel()
                 contextLoadTask = Task {
                     model.resetForContextChange()
@@ -350,6 +351,7 @@ struct CommentsView: View {
             }
             .onChange(of: model.selectedChapter) { _, _ in
                 guard !model.isApplyingInitialContext else { return }
+                model.takeOverOpeningLoad()
                 contextLoadTask?.cancel()
                 model.resetForContextChange()
                 contextLoadTask = Task { await model.load(auth: auth) }

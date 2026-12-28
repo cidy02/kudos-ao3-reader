@@ -38,6 +38,45 @@ struct LocalDataClearingTests {
         return work
     }
 
+    // MARK: History
+
+    /// Clearing history deletes on every synced device, so it takes only works that are here
+    /// because they were read.
+    @Test func onlyReadWorksThatNothingElseHoldsAreHistory() throws {
+        let context = try context()
+        func freed(_ title: String) -> SavedWork {
+            let work = finishedWork(title: title, in: context)
+            work.hasEPUB = false
+            return work
+        }
+        _ = freed("Finished")
+        let halfRead = freed("Half read")
+        halfRead.isFinished = false
+        halfRead.lastReadDate = Date(timeIntervalSince1970: 5_000)
+        let neverOpened = freed("Never opened")
+        neverOpened.isFinished = false
+        freed("On its way from the Mac").remoteEPUBPending = true
+        freed("Saved").isSaved = true
+        freed("On disk").hasEPUB = true
+        let deletedQueue = ReadingQueue(name: "Deleted")
+        // Neither keeps downloads, so neither makes its works protected.
+        let queue = ReadingQueue(name: "Later"), collection = WorkCollection(name: "Rainy")
+        queue.keepsWorksOffline = false
+        deletedQueue.keepsWorksOffline = false
+        for row in [queue, deletedQueue] { context.insert(row) }
+        context.insert(collection)
+        let queued = freed("Queued"), collected = freed("Collected"), unqueued = freed("From a deleted queue")
+        ReadingQueueService.add(queued, to: queue, in: context)
+        ReadingQueueService.add(unqueued, to: deletedQueue, in: context)
+        deletedQueue.isPendingDeletion = true
+        collected.collections.append(collection)
+        try context.save()
+        #expect(!queued.isProtected && !collected.isProtected)
+
+        let history = LocalDataClearDialogs.freedHistory(from: try context.fetch(FetchDescriptor<SavedWork>()))
+        #expect(Set(history.map(\.title)) == ["Finished", "Half read", "From a deleted queue"])
+    }
+
     // MARK: Downloads
 
     @Test func onlyFinishedUnprotectedWorksAreFreeable() throws {

@@ -164,6 +164,23 @@ struct ReadingLogTests {
         #expect(!session.didFinish)
     }
 
+    /// The legacy count reads chapter 1 of 2 as half the work, also when nobody has read a page.
+    @Test func aVisitThatNeverLeftTheFirstPageEndsAtTheStart() throws {
+        ReadingLogService.resetOpenSessionsForTests()
+        let context = try context()
+        let work = SavedWork(title: "Unread", author: "A")
+        work.chapters = "2/2"
+        context.insert(work)
+        try context.save()
+        #expect(work.readingProgress == 0.5)
+
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        ReadingLogService.startSession(for: work, now: t0)
+        ReadingLogService.endSession(for: work, now: t0.addingTimeInterval(60))
+        let session = try #require(try context.fetch(FetchDescriptor<ReadingSession>()).first)
+        #expect(session.endingProgress == 0)
+    }
+
     @Test func currentTotalDurationDoesNotCountAPausedSessionTwice() throws {
         // `pauseSession` persists the open row and keeps the session open, so the
         // sum must not add that row plus `accumulatedSeconds`. Revert the

@@ -118,12 +118,13 @@ nonisolated enum InsightsReloadDigest {
         let isPartitionCaughtUp = !work.isComplete
             && !work.isFinished
             && work.hasStartedReading
-            && (work.readingProgress ?? 0) >= 0.98
+            && (work.startedReadingProgress ?? 0) >= 0.98
         hasher.mix(isPartitionCaughtUp)
 
         let isAbandoned = ReadingLogService.isAbandoned(work: work, now: now)
         hasher.mix(isAbandoned)
-        if isAbandoned {
+        // "Stopped at N%" is the median over every stopped work.
+        if isAbandoned || work.insightsReadingStatus == .stopped {
             hasher.mix(work.startedReadingProgress.map { Int(($0 * 100).rounded()) } ?? -1)
             hasher.mix(work.lastSpineIndex)
             hasher.mix(work.postedChapterCount)

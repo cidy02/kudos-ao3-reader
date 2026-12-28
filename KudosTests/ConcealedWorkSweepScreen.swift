@@ -29,7 +29,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
 
     static let queueScreens: [Self] = [
         .queue, .queueSortNew, .libraryQueueCard, .libraryQueueLedger, .queueOrganizer, .addToQueue,
-        .addToQueueList, .editQueue, .queueSources
+        .addToQueueList, .editQueue, .queueSources, .queueStorage
     ]
 
     static let independentlyDrivenScreens: [Self] = [

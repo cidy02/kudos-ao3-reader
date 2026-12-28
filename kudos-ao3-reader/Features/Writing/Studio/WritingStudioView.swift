@@ -222,6 +222,7 @@ struct WritingStudioView: View {
                 localReload += 1
             }
             .richEditorPrewarm(backgroundColor: theme.appTheme.backgroundColor)
+            .onAppear { profileModel?.resumeInterruptedLoad(auth: auth) }
             .onDisappear { profileModel?.cancel() }
         }
     }

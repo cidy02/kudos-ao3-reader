@@ -19,12 +19,19 @@ struct LocalDataClearDialogs: ViewModifier {
     @Environment(\.modelContext) private var context
     @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
 
-    /// Works whose file was already freed — the local reading history the
-    /// "Clear Reading History" action moves to Recently Deleted. Gated on
-    /// `isProtected`: saved, favourited, imported and AO3-404'd works are not
-    /// history and the dialog promises they stay.
+    /// Works that are here only because they were read: the local reading history the
+    /// "Clear Reading History" action moves to Recently Deleted, on every synced device.
+    /// The dialog promises that everything else stays:
+    /// - saved, favourited, imported and AO3-404'd works (`isProtected`);
+    /// - works in a queue or collection, whether or not it keeps downloads;
+    /// - works never opened (added from a list, so there was never a file to free);
+    /// - works whose file hasn't arrived from another device yet.
     static func freedHistory(from works: [SavedWork]) -> [SavedWork] {
-        works.filter { !$0.hasEPUB && !$0.isProtected }
+        works.filter { work in
+            !work.hasEPUB && !work.remoteEPUBPending && !work.isProtected
+                && (work.hasStartedReading || work.isFinished)
+                && work.activeQueueMemberships.isEmpty && work.activeCollections.isEmpty
+        }
     }
 
     private var freedHistory: [SavedWork] { Self.freedHistory(from: works) }
@@ -50,8 +57,9 @@ struct LocalDataClearDialogs: ViewModifier {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Moves works that only remain in your reading history to Recently Deleted for "
-                    + "\(PreservedWorkService.recoveryWindowText). Your saved and downloaded works "
-                    + "stay where they are, and you can download these works from AO3 again.")
+                    + "\(PreservedWorkService.recoveryWindowText), on the other devices you sync Kudos "
+                    + "with too. Works you saved, downloaded, or put in a queue or collection stay "
+                    + "where they are, and you can download these works from AO3 again.")
             }
             .confirmationDialog(
                 "Free Up Space?",

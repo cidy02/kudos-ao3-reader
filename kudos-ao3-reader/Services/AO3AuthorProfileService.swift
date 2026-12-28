@@ -843,9 +843,17 @@ final class AO3AuthorProfileModel {
     /// Reloads the header through the same tracked `activeTask` every other load
     /// uses — a bare `await loadHeader(...)` here would run un-cancellable (survives
     /// `cancel()`/`onDisappear`) and could race a scope/tab change's own in-flight
-    /// fetch of the same page instead of superseding it.
-    private func reloadHeaderTracked(auth: AO3AuthService) async {
-        await launch { await self.loadHeader(auth: auth, bypassCache: true) }.value
+    /// fetch of the same page instead of superseding it. Superseding stops a list still on
+    /// its way: it is finished afterwards, and the caller waits for the header only.
+    /// Internal for tests.
+    func reloadHeaderTracked(auth: AO3AuthService) async {
+        await withCheckedContinuation { (headerLoaded: CheckedContinuation<Void, Never>) in
+            launch {
+                await self.loadHeader(auth: auth, bypassCache: true)
+                headerLoaded.resume()
+                await self.finishInterruptedLoads(auth: auth)
+            }
+        }
     }
 
     private func loadHeader(

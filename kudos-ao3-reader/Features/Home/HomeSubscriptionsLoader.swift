@@ -33,6 +33,8 @@ final class HomeSubscriptionsLoader {
     /// The last session whose own answer, list or error, is in the state above.
     @ObservationIgnored private var answeredSession: Int?
     @ObservationIgnored private var answeredAt: ContinuousClock.Instant?
+    /// The reader's own subscribes and unsubscribes when that answer was asked for.
+    @ObservationIgnored private var answeredWrites = 0
     /// Whose rows are on screen.
     @ObservationIgnored private var shownAccount: String?
     /// Requests still out, by the session that sent them.
@@ -59,9 +61,11 @@ final class HomeSubscriptionsLoader {
     /// refresh always asks.
     static let freshness: Duration = .seconds(15 * 60)
 
-    /// Coming back to Home: asks only when this session has no good answer from just now.
+    /// Coming back to Home: asks only when this session has no good answer from just now, or
+    /// the reader has subscribed or unsubscribed since.
     func loadIfNeeded(from source: Source, freshness: Duration = HomeSubscriptionsLoader.freshness) async {
         if let session = source.session(), session == answeredSession, refreshFailure == nil,
+           answeredWrites == AO3SubscriptionWrites.revision,
            let answeredAt, answeredAt.duration(to: .now) < freshness { return }
         await load(from: source)
     }
@@ -105,6 +109,7 @@ final class HomeSubscriptionsLoader {
         }
         _ = dropAnotherAccountsRows(source)
         let result: Result<[AO3WorkSummary], any Error>
+        let writes = AO3SubscriptionWrites.revision
         running[session, default: 0] += 1
         do {
             result = .success(try await source.fetch())
@@ -130,6 +135,7 @@ final class HomeSubscriptionsLoader {
         }
         answeredSession = session
         answeredAt = .now
+        answeredWrites = writes
         switch result {
         case .success(let loaded):
             works = loaded

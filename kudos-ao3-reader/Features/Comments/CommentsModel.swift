@@ -150,10 +150,16 @@ final class CommentsModel {
     private var pendingInitialReplyCommentID: Int?
     /// Consumed by `CommentsView` after the focused thread has materialized.
     private(set) var initialFocusCommentID: Int?
-    /// True only while `loadInitial` is programmatically setting scope/chapter, so
-    /// the view's scope/selectedChapter `onChange` handlers skip the redundant loads
-    /// they'd otherwise stack on the single load `loadInitial` already performs.
-    private(set) var isApplyingInitialContext = false
+    /// The scope and chapter `loadInitial` works for, while it runs.
+    @ObservationIgnored private var openingContext: (scope: Scope, chapter: AO3ChapterRef?)?
+    /// True while `loadInitial` runs and the scope and chapter are its own, so the view's
+    /// scope/selectedChapter `onChange` handlers skip the redundant loads they'd otherwise
+    /// stack on the single load `loadInitial` already performs. Anything else picked
+    /// meanwhile is the reader's, and `takeOverOpeningLoad` lets it win.
+    var isApplyingInitialContext: Bool {
+        guard let openingContext else { return false }
+        return openingContext.scope == scope && openingContext.chapter == selectedChapter
+    }
     /// Local rendering order — AO3 itself has no comment sort; newest-first
     /// starts from the last page and reverses within each page. Changing this
     /// always re-fetches the correct target page (the view's `onChange` resets
@@ -283,7 +289,7 @@ final class CommentsModel {
         pendingInitialFocusesChapter = false
         pendingInitialComposes = false
         pendingInitialReplyCommentID = nil
-        isApplyingInitialContext = false
+        openingContext = nil
         composerContext = nil
         composerParent = nil
         composerEditTarget = nil
@@ -317,6 +323,21 @@ final class CommentsModel {
     }
 
     // MARK: Loading
+
+    /// The reader picked a scope or chapter before the first load ended: that one stops
+    /// where it is, and neither it nor Try Again goes back to what the screen opened on.
+    func takeOverOpeningLoad() {
+        openingContext = nil
+        pendingInitialCommentID = nil
+        pendingInitialReplyCommentID = nil
+        pendingInitialComposes = false
+    }
+
+    private func openOn(_ newScope: Scope, chapter: AO3ChapterRef?) {
+        openingContext = (newScope, chapter)
+        scope = newScope
+        selectedChapter = chapter
+    }
 
     /// Clears the shown page when the scope/chapter changes, so the list shows
     /// the skeleton for the new context instead of the previous scope's comments.
@@ -369,13 +390,13 @@ final class CommentsModel {
             return
         }
         pendingInitialChapterPosition = nil
-        isApplyingInitialContext = true
+        openingContext = (scope, selectedChapter)
         defer {
-            if isCurrent(expected, auth) { isApplyingInitialContext = false }
+            if isCurrent(expected, auth) { openingContext = nil }
         }
 
         await loadChaptersIfNeeded(auth: auth, expected: expected)
-        guard isCurrent(expected, auth) else { return }
+        guard isCurrent(expected, auth), isApplyingInitialContext else { return }
         guard let ref = chapterRef(forStoryPosition: target) else {
             // Index failed or the work has no chapter list (e.g. single-chapter):
             // work-level All comments show the same thread anyway.
@@ -383,8 +404,7 @@ final class CommentsModel {
             consumeInitialComposeIfNeeded(auth: auth, expected: expected)
             return
         }
-        scope = .byChapter
-        selectedChapter = ref
+        openOn(.byChapter, chapter: ref)
         await load(auth: auth, expected: expected)
         consumeInitialComposeIfNeeded(auth: auth, expected: expected)
     }
@@ -394,16 +414,13 @@ final class CommentsModel {
     /// chapter index is unavailable or empty (e.g. a single-chapter work).
     private func loadInitialChapterScope(auth: AO3AuthService, expected: AuthContext) async {
         pendingInitialFocusesChapter = false
-        isApplyingInitialContext = true
+        openingContext = (scope, selectedChapter)
         defer {
-            if isCurrent(expected, auth) { isApplyingInitialContext = false }
+            if isCurrent(expected, auth) { openingContext = nil }
         }
         await loadChaptersIfNeeded(auth: auth, expected: expected)
-        guard isCurrent(expected, auth) else { return }
-        if let first = chapters.first {
-            scope = .byChapter
-            selectedChapter = first
-        }
+        guard isCurrent(expected, auth), isApplyingInitialContext else { return }
+        if let first = chapters.first { openOn(.byChapter, chapter: first) }
         await load(auth: auth, expected: expected)
     }
 
@@ -428,9 +445,9 @@ final class CommentsModel {
         let load = beginLoad()
         let requestedChapterPosition = pendingInitialChapterPosition
         pendingInitialChapterPosition = nil
-        isApplyingInitialContext = true
+        openingContext = (scope, selectedChapter)
         defer {
-            if isCurrent(expected, auth) { isApplyingInitialContext = false }
+            if isCurrent(expected, auth) { openingContext = nil }
         }
 
         phase = .loading
@@ -464,9 +481,9 @@ final class CommentsModel {
                     guard isCurrent(expected, auth) else { return }
                     chapter = chapterRef(forStoryPosition: requestedChapterPosition)
                 }
+                guard load == latestLoad, isApplyingInitialContext else { return }
                 guard let chapter else { throw AO3Error.parse }
-                scope = .byChapter
-                selectedChapter = chapter
+                openOn(.byChapter, chapter: chapter)
 
                 // The Chapter control promises the chapter's comments, not a
                 // mislabeled isolated-thread screen. Fetch its real first page,

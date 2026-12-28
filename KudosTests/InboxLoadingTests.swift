@@ -356,11 +356,12 @@ struct InboxLoadingTests {
     /// AO3 ended the session with the Inbox open: it says so and offers the way back in,
     /// instead of loading for good.
     @Test func aSessionThatEndsIsNotLoadedForever() async throws {
+        let cookies = MockAO3CookieManager()
         let auth = AO3AuthService(
             vault: MemoryAO3SessionVault(),
             validator: InboxTestSessionValidator(),
             loginPerformer: DynamicInboxTestLoginPerformer(),
-            cookieManager: MockAO3CookieManager(),
+            cookieManager: cookies,
             removalTracker: MemoryAO3SessionRemovalTracker()
         )
         await auth.login(username: "alice", password: "password")
@@ -381,6 +382,7 @@ struct InboxLoadingTests {
         #expect(!ended.contains("Loading Inbox"))
 
         isExpired = false
+        cookies.installDelay = .milliseconds(400)
         await auth.login(username: "alice", password: "password")
         #expect(try await host.read(until: "5 comments", attempts: 24).contains("5 comments"))
     }

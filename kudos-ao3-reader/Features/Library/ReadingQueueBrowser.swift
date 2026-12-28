@@ -697,7 +697,7 @@ struct ReadingQueueBrowserView: View {
             .onChange(of: selectedQueue?.id) { old, _ in
                 sourcePages = [:]
                 startSourceCheck()
-                if old != nil { closeQueueQuestions() }
+                if let old { leaveQueue(old) }
             }
             .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
                 selection.formIntersection(ids)
@@ -2150,9 +2150,16 @@ extension ReadingQueueBrowserView {
         }
     }
 
-    /// The sheets and questions below are about the queue that was on screen. Another one
-    /// may be there now only because that one was deleted.
-    private func closeQueueQuestions() {
+    /// The sheets, questions and picked works are about the queue that was on screen. Another
+    /// one may be there now only because that one was deleted, here or on another device.
+    private func leaveQueue(_ old: UUID) {
+        exitSelectMode()
+        setReordering(false)
+        // `select` has done this, unless nobody chose the queue that is here now.
+        if !orderedQueues.contains(where: { $0.id == old }) {
+            filters = LibraryFilters()
+            quickFilter = .all
+        }
         deleteQuestion = nil
         pendingRemoval = nil
         editAsk.isPresented = false

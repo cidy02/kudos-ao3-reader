@@ -189,6 +189,13 @@ struct ReadingQueueStorageView: View {
         !LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
     }
 
+    /// The menu can still be up when the work is covered again. Asking then would put the
+    /// question off until the next reveal.
+    private func askToRemove(_ work: SavedWork) {
+        guard !isConcealed(work) else { return }
+        pendingQueueRemoval = work
+    }
+
     /// A work covered again while the question is up takes the question with it.
     private var confirmableRemoval: Binding<SavedWork?> {
         Binding(
@@ -269,7 +276,7 @@ struct ReadingQueueStorageView: View {
         preservedWorkRow(work)
             .swipeActions(edge: .trailing) {
                 Button(role: .destructive) {
-                    pendingQueueRemoval = work
+                    askToRemove(work)
                 } label: {
                     Label("Remove from Queues", systemImage: "minus.circle")
                 }
@@ -293,7 +300,7 @@ struct ReadingQueueStorageView: View {
                     }
                 }
                 Button(role: .destructive) {
-                    pendingQueueRemoval = work
+                    askToRemove(work)
                 } label: {
                     Label("Remove from Reading Queues", systemImage: "minus.circle")
                 }

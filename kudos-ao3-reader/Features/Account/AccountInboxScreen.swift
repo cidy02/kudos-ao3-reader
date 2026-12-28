@@ -189,7 +189,10 @@ struct AccountInboxScreen: View {
         .task(id: metadataTaskID) { await onEnrichVisible() }
         .sheet(isPresented: $showingLogin) { AO3LoginView() }
         // Signed in again from here: the hub under this screen does not ask for it.
+        // The new session starts before AO3 is ready for requests under it, so the sign-in
+        // itself counts too.
         .onChange(of: auth.sessionGeneration) { _, _ in model.activate(auth: auth) }
+        .onChange(of: auth.isLoggedIn) { _, _ in model.activate(auth: auth) }
     }
 
     /// AO3 can end the session with this screen open.

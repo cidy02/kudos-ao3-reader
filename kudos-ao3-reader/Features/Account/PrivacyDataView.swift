@@ -58,6 +58,8 @@ struct PrivacyDataView: View {
     /// never downloaded has no EPUB, so it matched, and clearing history
     /// soft-deleted the very records the dialog said it would leave alone.
     ///
+    /// The rule is `LocalDataClearDialogs.freedHistory`. It leaves out queued, collected
+    /// and never-opened works too, which `isProtected` alone does not.
     /// `isProtected` also covers non-AO3 imports and works AO3 has 404'd — both
     /// of which the dialog's other promise, that the works "can be re-downloaded
     /// from AO3 anytime", is simply untrue for.
@@ -314,8 +316,8 @@ struct PrivacyDataView: View {
     }
 
     private var clearFootnote: some View {
-        footnote("Each option asks before it clears anything and tells you what will change on "
-            + "this device. Your AO3 reading history is separate; clear it from History or turn "
+        footnote("Each option asks before it clears anything and tells you what will change. "
+            + "Your AO3 reading history is separate; clear it from History or turn "
             + "it off in AO3 Preferences.")
     }
 

@@ -213,6 +213,10 @@ struct HomeSubscriptionsTests {
         try await comeBack(answer: .success([ao3.work]))
         ao3.session = 2
         try await comeBack(answer: .success([ao3.work]))
+        // Subscribed or unsubscribed on a work's page meanwhile: the list on Home is old.
+        AO3SubscriptionWrites.note()
+        try await comeBack(answer: .success([ao3.work]))
+        try await comeBack(answer: nil)
     }
 }
 
