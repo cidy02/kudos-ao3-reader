@@ -136,19 +136,21 @@ log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | e478cdbd, [skip ci] | iPhone app, tests and Mac app: yes | not yet | two rounds fixed, round 3 to come |
-| claude/ci-pipeline-lab2 | 21e706ec | under way | run 52284866177 | |
+| claude/ci-pipeline | b444c47a, [skip ci] | iPhone app, tests and Mac app: yes, up to 1802af6a | not yet | round 3 has begun |
+| claude/ci-pipeline-lab2 | same, without the last commit | yes | run 52314626312 | |
 
-**First full test run** (52273388492, December 28): 5,256 unit tests ran, 3 failed. The 44 others, which tap through the app
-or use the made-up AO3, got no Mac. Of the three:
+**First runs with everything** (December 28): about 5,200 unit tests ran, and four failed over two runs. Of the 46 tests that
+tap through the app or use the made-up AO3, 44 ran for the first time and six failed, all through mistakes in the tests or in
+the made-up AO3. Fixed. The Mac app and the released iPhone app build and pass their checks.
 
-- Two lost against GitHub's slow Mac (the share sheet, and the page with the ratings on its way out). They wait properly now.
-- One shows a small app bug: after an update from the version on `main` all saved links have one identity.
+**The app didn't open after an update from `main` if there was a saved search.** The filters added since then had no value in
+the older library, so it couldn't be opened and the app stopped at every launch. On Yan's word it's fixed here, in commits of
+its own (dc192ef6, e9b26138, fe63a570, b444c47a), so it can land without the pipeline. The saved searches are taken out before
+the library opens and put back after. A fresh reviewer found nothing serious in it; four small points are fixed. The tests for
+it are running.
 
-**The app doesn't open after an update from `main` if there is a saved search.** The filters added since then have no value in
-the older library, so it can't be opened and the app stops at every launch. Nothing is deleted. Without a saved search the
-update works. Both bugs are marked as known issues, and a test keeps watch on each. The first one waits for Yan's word on
-who fixes it.
+**Also found:** after that update all saved links have one identity. Small; it's marked as a known issue, and a test keeps
+watch on it.
 
 **Round 1** (three fresh agents), fixed:
 
