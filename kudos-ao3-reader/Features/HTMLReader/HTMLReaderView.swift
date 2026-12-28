@@ -140,10 +140,11 @@ struct HTMLReaderView: View {
         }
     }
 
-    private func scrolled(to value: Double) {
+    private func scrolled(to value: Double?) {
+        place.fits = value == nil
+        guard let value else { return }
         if holdsSavedPlace, abs(value - heldFrom) > 0.02 { holdsSavedPlace = false }
         fraction = value
-        place.canScroll = true
         noteReading()
     }
 
@@ -271,7 +272,7 @@ struct HTMLReaderView: View {
         index = position
         part = 0
         fraction = 0
-        place.canScroll = false
+        place.fits = false
         jumps += 1
         saveProgress()
         noteReading(force: true)
@@ -282,8 +283,8 @@ struct HTMLReaderView: View {
             showPart(part + 1, at: 0)
         } else {
             // Next from the last chapter's end (into the Afterword) is reaching the end.
-            // Armed: not a reread. A chapter that fits the window has no end to scroll to.
-            if let sections, isOnLastPart(sections), place.endArmed, fraction >= 0.9 || !place.canScroll {
+            // Armed: not a reread. All of it in the window, there is no end to scroll to.
+            if let sections, isOnLastPart(sections), place.fits || (place.endArmed && fraction >= 0.9) {
                 noteEndIfReached(sections, movingPastEnd: true)
             }
             go(to: index + 1)
@@ -379,7 +380,7 @@ struct HTMLReaderView: View {
         holdsSavedPlace = false
         part = newPart
         fraction = place
-        self.place.canScroll = false
+        self.place.fits = false
         saveProgress()
         noteReading(force: true)
     }
@@ -598,8 +599,6 @@ struct HTMLReaderView: View {
             heldFrom = fraction
             sectionParts = loadedParts
             sections = loaded
-            // A chapter that fits the window never scrolls, so nothing else arms its end.
-            if linked == nil { armEndIfShort(loaded) }
             if opensContents { showingContents = true }
             saveProgress()
             returnToHistory()
@@ -626,7 +625,7 @@ final class HTMLReadingPlace {
     /// The reader was on the last part short of its end in this sitting, so reaching
     /// the end now counts.
     var endArmed = false
-    /// The text on screen is longer than the window, so `fraction` says how far it was read.
-    var canScroll = false
+    /// All of the text is in the window: there is nothing to scroll, so Next is its end.
+    var fits = false
 }
 #endif

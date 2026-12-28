@@ -1561,6 +1561,68 @@ short prologue counts as more than it is until the work is finished; a bookmark 
 pages of a long EPUB chapter can't be placed in the HTML copy; an Update whose pictures moved
 to another site keeps room for the old ones and can leave some out.
 
+## Rounds 45 and 46 (2026-12-28)
+
+Two fresh reviewers in all: one on the newest commits, one on the whole branch. GitHub's Mac
+built both apps at 3e33cfaca.
+
+| Round | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| 45, newest commits | 0 | 0 | 2 |
+| 46, whole branch | 0 | 2 (one is the base's) | 3 |
+
+Round 45's fixes also take in what the reader branch's round 6 found in shared code.
+
+Fixed:
+
+- Closing Add to Queue or Add to Collection without a choice dropped a work that was read as
+  HTML before a restore, or on another device, and left its marks without a work. A record that
+  ever had a copy (`downloadedAt`) stays.
+- Update from inside an EPUB opened from Work Details or a card's menu swapped the book for the
+  new HTML copy. One view (`OpenedCopyReader`) now keeps the copy that was opened.
+- Refresh told someone who never signed in that their session had expired.
+- During a pause that AO3 asked for, opening Library made works wait a day for their tags.
+- A second notice that came while Undo was on offer replaced the first.
+- Insights didn't notice a read in an HTML copy after a day had passed.
+- The Sync Folder and Backup pages didn't say that works part-way through in HTML leave Reading
+  Now and History on another device.
+
+For the owner to decide (the base does this too): a finished work that nothing keeps still loses
+its EPUB 60 days later (`WorkLifecycle.sweepHeldCopies`). AO3 sends no EPUBs any more, so it can
+only come back as HTML.
+
+Left for later, all P2: a device without a copy goes on showing "+N new" after another device took
+the update as HTML; an app closed in the middle of Read from a search leaves an empty record.
+
+## The reader branch, rounds 6 and 7 (2026-12-28)
+
+Three fresh reviewers: the newest changes, a week of ordinary use end to end, and in round 7 the
+newest changes again with places, marks, privacy and the branch's tests.
+
+| Round | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| 6 | 1 (narrow, in shared code: round 45's first) | 4 | 9 |
+| 7 | 0 | 0 | 4 |
+
+Fixed:
+
+- The Mac lost the place in a chapter when the app quit with a copy open. It also saves the
+  place every few seconds now, keeps it when the text size changes, and knows when all of a
+  chapter is in the window, so that Next at the end of a short work finishes it.
+- Privacy & Data didn't say that saving a work's pictures contacts the sites that hold them, and
+  counted those pictures as downloads.
+- The Sync Folder page didn't say that highlights, notes and bookmarks made in an HTML copy
+  stay on this device.
+- Read opened a new copy before its first pictures were there.
+
+Nothing tests the Mac's reader: the tests run on an iPhone simulator. Try it by hand before
+landing: scroll, quit, reopen; change the text size; finish a long and a very short work.
+
+Left for later, all P2: Update from inside an open HTML book whose chapters have no names of their
+own, when the author added or removed an earlier chapter, can reopen it one chapter off; Clear
+Reading History can still take a work that another device updated to HTML (it stays in Recently
+Deleted); the "New chapters saved" notice shows when AO3's file has fewer chapters than before.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).

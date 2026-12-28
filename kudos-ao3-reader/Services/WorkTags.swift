@@ -107,9 +107,21 @@ enum WorkTags {
             return .unchecked
         } catch AO3Error.authenticationRequired {
             return .signInOnly
+        } catch let error as AO3Error where asksForAPause(error) && work.modelContext != nil {
+            // AO3 asked for a pause: nothing was learned about this work, and during a long
+            // hold every work in the library would wait out the cooldown for nothing.
+            work.lastTagRefreshAttemptAt = previousAttempt
+            return .inconclusive
         } catch {
             // Other network or parse failure: keep the EPUB-derived tags and retry next time.
             return .inconclusive
+        }
+    }
+
+    private static func asksForAPause(_ error: AO3Error) -> Bool {
+        switch error {
+        case .rateLimited, .maintenance: true
+        default: false
         }
     }
 

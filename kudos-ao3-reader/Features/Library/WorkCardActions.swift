@@ -90,6 +90,8 @@ private struct LocalWorkReaderDestination: View {
     @Environment(\.modelContext) private var context
     @State private var phase: Phase = .opening
     @State private var didPrepare = false
+    /// Counts cancelled opens, so the page tries again if it is still wanted.
+    @State private var retries = 0
 
     private enum Phase: Equatable {
         case opening
@@ -111,7 +113,7 @@ private struct LocalWorkReaderDestination: View {
                 restorationView.workPrivacyBoundary(.work(CanonicalWork(local: work, remote: remote)))
             }
         }
-        .task(id: canPrepare) { if canPrepare { await prepareForReading() } }
+        .task(id: "\(canPrepare)|\(retries)") { if canPrepare { await prepareForReading() } }
     }
 
     private var privacy = WorkPresentationPrivacy()
@@ -163,6 +165,9 @@ private struct LocalWorkReaderDestination: View {
             phase = .opening
         } catch is CancellationError {
             didPrepare = false
+            // Hidden and shown again while the download ran: the second try saw this one
+            // still at work and left it to it.
+            if Task.isCancelled { retries += 1 }
             // The view's own task ending is silent. A download that stopped by itself
             // (a sign-out, say) says so, or the page would wait forever.
             phase = Task.isCancelled
