@@ -34,6 +34,13 @@ nonisolated enum KudosBackupHTMLCopies {
         return id.flatMap { copyName($0) == entryName ? $0 : nil }
     }
 
+    static func picture(_ entryName: String) -> (workID: UUID, name: String)? {
+        guard entryName.hasPrefix(directory), let slash = entryName.lastIndex(of: "/"),
+              let id = UUID(uuidString: String(entryName.dropFirst(directory.count).prefix(36))) else { return nil }
+        let name = String(entryName[entryName.index(after: slash)...])
+        return AO3HTMLPictures.isName(name) && pictureName(name, of: id) == entryName ? (id, name) : nil
+    }
+
     // MARK: Export
 
     /// Every HTML copy here with its state and its pictures, a work's together.
@@ -69,6 +76,22 @@ nonisolated enum KudosBackupHTMLCopies {
 
     // MARK: Restore
 
+    /// One copy in a backup file, and how it comes in.
+    struct Incoming: Sendable {
+        let archivedID: UUID
+        let contents: KudosBackupContents
+        /// The pictures the file has for it.
+        let pictures: Set<String>
+        /// Replace: the backup's place and choice win over the ones here. Otherwise they only
+        /// fill in what this device doesn't have, and an EPUB that was here goes on opening.
+        let replaces: Bool
+        var opensEPUB = false
+        /// The work's record is this device's own, not the backup's.
+        var wasHere = false
+
+        func entry(_ name: String, maxBytes: Int) -> Data? { contents.htmlEntry(named: name, maxBytes: maxBytes) }
+    }
+
     /// One copy after its files were dealt with.
     struct Placed: Sendable {
         let state: State?
@@ -82,37 +105,41 @@ nonisolated enum KudosBackupHTMLCopies {
 
     /// Puts one copy and its pictures beside the works. Call it off the main actor.
     /// A copy that is here already gives way only to one with more chapters, because AO3 may
-    /// not have the old ones any more, and with `keepsAnyCopy` (Merge) not at all.
-    static func place(
-        _ archivedID: UUID, from contents: KudosBackupContents, at destination: URL,
-        attributeSibling epub: URL?, keepsAnyCopy: Bool
-    ) -> Placed {
-        let state = contents.htmlEntry(named: stateName(archivedID), maxBytes: maxStateBytes)
+    /// not have the old ones any more, and in a Merge not at all.
+    static func place(_ incoming: Incoming, at destination: URL, attributeSibling epub: URL?) -> Placed {
+        let state = incoming.entry(stateName(incoming.archivedID), maxBytes: maxStateBytes)
             .flatMap { try? KudosBackupContents.makeDecoder().decode(State.self, from: $0) }
         func titlesHere() -> [String]? {
             guard AO3HTMLLibraryStore.isUsableCopyFile(at: destination),
                   let data = try? Data(contentsOf: destination) else { return nil }
             return (try? AO3HTMLDownloadParser.chapterIndex(in: data))?.map(\.title)
         }
-        if keepsAnyCopy, AO3HTMLLibraryStore.isUsableCopyFile(at: destination) {
+        /// The copy that is here stays, with the pictures it lacks and the backup has: an
+        /// earlier import can have run out of space for them.
+        func staying() -> Placed {
+            if !incoming.pictures.isSubset(of: AO3HTMLPictures.savedNames(besideCopy: destination)),
+               let book = try? AO3HTMLBook(contentsOf: destination) {
+                let shown = book.pages.indices.flatMap { book.pictureNames(at: $0) }
+                addPictures(shown, from: incoming, besideCopy: destination)
+                _ = try? AO3HTMLPictures.settleRestored(shown, wanted: [], besideCopy: destination)
+            }
             return Placed(state: state, chapterTitles: titlesHere())
         }
+        if !incoming.replaces, AO3HTMLLibraryStore.isUsableCopyFile(at: destination) { return staying() }
         do {
-            let new = try checkedCopy(archivedID, from: contents)
+            let new = try checkedCopy(incoming)
             func isWanted() -> Bool {
                 guard AO3HTMLLibraryStore.isUsableCopyFile(at: destination) else { return true }
-                return !keepsAnyCopy && titlesHere()?.count ?? 0 < new.chapterTitles.count
+                return incoming.replaces && titlesHere()?.count ?? 0 < new.chapterTitles.count
             }
-            guard isWanted() else { return Placed(state: state, chapterTitles: titlesHere()) }
+            guard isWanted() else { return staying() }
             let isReplacing = AO3HTMLLibraryStore.isUsableCopyFile(at: destination)
-            AO3HTMLPictures.addRestored(new.pictures, besideCopy: destination) { name in
-                contents.htmlEntry(named: pictureName(name, of: archivedID), maxBytes: AO3HTMLPictures.maxBytes)
-            }
+            addPictures(new.pictures, from: incoming, besideCopy: destination)
             do {
                 // Asked again: an Update can have finished while the pictures were unpacked.
                 guard try AO3HTMLDownloadCommit.install(
                     checked: new.file, at: destination, attributeSibling: epub, isWanted: isWanted
-                ) else { return Placed(state: state, chapterTitles: titlesHere()) }
+                ) else { return staying() }
             } catch {
                 if !isReplacing { AO3HTMLPictures.remove(besideCopy: destination) }
                 throw error
@@ -127,14 +154,20 @@ nonisolated enum KudosBackupHTMLCopies {
         }
     }
 
+    private static func addPictures(_ names: [String], from incoming: Incoming, besideCopy copy: URL) {
+        AO3HTMLPictures.addRestored(names, besideCopy: copy) { name in
+            incoming.entry(pictureName(name, of: incoming.archivedID), maxBytes: AO3HTMLPictures.maxBytes)
+        }
+    }
+
     /// The file may not be one this app wrote. Its text goes in only when it is what the
     /// sanitiser writes, the check the reader makes too (`AO3HTMLBook`), and everything around
     /// the text is written again.
     private static func checkedCopy(
-        _ archivedID: UUID, from contents: KudosBackupContents
+        _ incoming: Incoming
     ) throws -> (file: Data, chapterTitles: [String], pictures: [String]) {
-        guard let file = contents.htmlEntry(
-            named: copyName(archivedID), maxBytes: AO3HTMLDownloadSanitizer.maxDocumentBytes
+        guard let file = incoming.entry(
+            copyName(incoming.archivedID), maxBytes: AO3HTMLDownloadSanitizer.maxDocumentBytes
         ) else { throw AO3HTMLBook.LoadError.unreadable }
         let book = try AO3HTMLBook(data: file)
         let copy = try AO3HTMLDownloadSanitizer.rebuilt(file)
@@ -160,23 +193,29 @@ extension KudosBackupService {
         let copies = AO3HTMLLibraryGate.isEnabled ? contents.htmlCopyIDs : []
         let replaces = mode == .replaceLibrary
         // Merge leaves a work that is here as it is: its EPUB goes on opening.
-        let wereHere = replaces || copies.isEmpty ? [] : (try? context.fetch(FetchDescriptor<SavedWork>())) ?? []
+        let wereHere: [SavedWork] = replaces || copies.isEmpty
+            ? [] : (try? context.fetch(FetchDescriptor<SavedWork>())) ?? []
         let hereIDs = Set(wereHere.map(\.id))
         let opensEPUB = Set(wereHere.filter {
             $0.hasEPUB && FileManager.default.fileExists(atPath: $0.fileURL.path)
         }.map(\.id))
         var summary = try restore(contents, into: context, defaults: defaults, mode: mode)
+        if replaces { keepCopiesTheBackupLacks(copies, summary: summary, in: context) }
+        let picturesByWork = copies.isEmpty ? [:] : contents.htmlPictureNames
         for archivedID in copies {
+            let pictures = picturesByWork[archivedID] ?? []
             guard let id = summary.workIDsByArchivedID[archivedID], let work = libraryWork(id, in: context),
-                  // Merge has nothing to add to a copy that was read here.
+                  // Merge has nothing to add to a whole copy that was read here.
                   replaces || !AO3HTMLLibraryStore.hasReadableHTML(for: work)
-                  || AO3HTMLLibraryStore.progress(forWorkID: id)?.readAt == nil else { continue }
+                  || AO3HTMLLibraryStore.progress(forWorkID: id)?.readAt == nil
+                  || !pictures.isSubset(of: AO3HTMLPictures.savedNames(besideCopy: AO3HTMLLibraryStore.htmlURL(for: work)))
+            else { continue }
             do {
-                let isInstalled = try await AO3HTMLLibraryStore.restoreCopy(
-                    archivedID, from: contents, for: work,
-                    replaces: replaces, opensEPUB: opensEPUB.contains(id), wasHere: hereIDs.contains(id)
+                let incoming = KudosBackupHTMLCopies.Incoming(
+                    archivedID: archivedID, contents: contents, pictures: pictures, replaces: replaces,
+                    opensEPUB: opensEPUB.contains(id), wasHere: hereIDs.contains(id)
                 )
-                if isInstalled { summary.restoredHTMLCopies += 1 }
+                if try await AO3HTMLLibraryStore.restoreCopy(incoming, for: work) { summary.restoredHTMLCopies += 1 }
             } catch is CancellationError {
                 // Deleted while its copy was being written.
             } catch {
@@ -190,6 +229,24 @@ extension KudosBackupService {
         return summary
     }
 
+    /// After a Replace, a work whose copy here isn't in the backup (one made before the copy
+    /// came, or by an older build) is read as it was then: from its EPUB, at the backup's
+    /// place. The copy stays, in the copy menu, and the only one still opens.
+    private static func keepCopiesTheBackupLacks(
+        _ copies: [UUID], summary: KudosBackupRestoreSummary, in context: ModelContext
+    ) {
+        guard AO3HTMLLibraryGate.isEnabled else { return }
+        let restored = Set(summary.workIDsByArchivedID.values)
+        for id in restored.subtracting(copies.compactMap { summary.workIDsByArchivedID[$0] })
+        where AO3HTMLLibraryStore.hasCopy(forWorkID: id) {
+            AO3HTMLLibraryStore.setOpensHTML(false, forWorkID: id)
+            // `restore` put the backup's date back.
+            if let work = libraryWork(id, in: context) { WorkReaderPreparation.noteHTMLDownload(of: work) }
+        }
+        AO3HTMLLibraryActivity.shared.noteChange()
+        context.saveBestEffort(reason: "Saving after a Replace with HTML copies failed")
+    }
+
     private static func libraryWork(_ id: UUID, in context: ModelContext) -> SavedWork? {
         var descriptor = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
@@ -199,23 +256,15 @@ extension KudosBackupService {
 
 extension AO3HTMLLibraryStore {
     /// One copy from a backup file, for a work that is in the library, and what goes with it.
-    /// `replaces`: the backup's place and choice win over the ones here. Otherwise they only
-    /// fill in what this device doesn't have, and an EPUB that was here goes on opening.
-    /// `wasHere`: the work's record is this device's own, not the backup's.
     /// Returns whether the backup's copy went in; throws when it should have and couldn't.
-    static func restoreCopy(
-        _ archivedID: UUID, from contents: KudosBackupContents, for work: SavedWork,
-        replaces: Bool, opensEPUB: Bool, wasHere: Bool
-    ) async throws -> Bool {
+    static func restoreCopy(_ incoming: KudosBackupHTMLCopies.Incoming, for work: SavedWork) async throws -> Bool {
         // Read the model before the wait: the work can be deleted while the files are written.
         let id = work.id
         let destination = htmlURL(for: work)
         let epub = work.hasEPUB ? work.fileURL : nil
         let hadCopy = hasReadableHTML(for: work)
         let placed = await Task.detached(priority: .userInitiated) {
-            KudosBackupHTMLCopies.place(
-                archivedID, from: contents, at: destination, attributeSibling: epub, keepsAnyCopy: !replaces
-            )
+            KudosBackupHTMLCopies.place(incoming, at: destination, attributeSibling: epub)
         }.value
         guard work.modelContext != nil else {
             removeCopy(forWorkID: id)
@@ -224,7 +273,7 @@ extension AO3HTMLLibraryStore {
         setIndexed(id, FileManager.default.fileExists(atPath: destination.path))
 
         let before = progress(forWorkID: id)
-        let place = restoredPlace(from: placed, over: before, for: work, replaces: replaces)
+        let place = restoredPlace(from: placed, over: before, for: work, replaces: incoming.replaces)
         #if os(iOS)
         // Read Aloud going from this copy, or a reader open on it, would save its own place again.
         if hadCopy, placed.isInstalled || place != before {
@@ -235,7 +284,7 @@ extension AO3HTMLLibraryStore {
         }
         #endif
         if place != before { setProgress(place, forWorkID: id) }
-        if replaces || !opensEPUB && !hadCopy, let state = placed.state {
+        if incoming.replaces || !incoming.opensEPUB && !hadCopy, let state = placed.state {
             setOpensHTML(state.opensHTML, forWorkID: id)
         }
         if placed.isInstalled, let count = placed.chapterTitles?.count {
@@ -248,7 +297,7 @@ extension AO3HTMLLibraryStore {
             WorkReaderPreparation.noteHTMLDownload(of: work)
             // A record that came with the backup keeps the backup's date: marked as changed now,
             // its old flags would win over newer ones on the reader's other devices.
-            if wasHere, work.downloadedAt != downloaded { work.markModified() }
+            if incoming.wasHere, work.downloadedAt != downloaded { work.markModified() }
         }
         AO3HTMLLibraryActivity.shared.noteChange()
         // Fetched the next time the app looks for unfinished ones, not in a burst now.
@@ -263,7 +312,8 @@ extension AO3HTMLLibraryStore {
         from placed: KudosBackupHTMLCopies.Placed, over here: Progress?, for work: SavedWork, replaces: Bool
     ) -> Progress? {
         guard let state = placed.state else { return here }
-        let count = placed.chapterTitles?.count ?? state.chapters?.count ?? state.progress?.chapterCount ?? 0
+        // Checked against the copy it was in; `moved` finds it in one with fewer chapters.
+        let count = state.chapters?.count ?? state.progress?.chapterCount ?? placed.chapterTitles?.count ?? 0
         let incoming = state.progress?.checked(chapterCount: min(max(count, 0), 100_000))
         if !replaces {
             guard let incoming, here?.readAt == nil else { return here }

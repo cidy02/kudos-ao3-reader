@@ -87,6 +87,13 @@ struct HTMLBackupTests {
         )
     }
 
+    private func epub() throws -> Data {
+        try EPUBBuilder.archive(
+            metadata: .init(title: "The Lighthouse Almanac", author: "Riley Harbor"),
+            chapters: [.init(title: "Lamps", bodyXHTML: "<p>One lamp.</p>")]
+        )
+    }
+
     private func file(of work: SavedWork) throws -> Data {
         try Data(contentsOf: AO3HTMLLibraryStore.htmlURL(for: work))
     }
@@ -360,6 +367,125 @@ struct HTMLBackupTests {
         }
     }
 
+    /// The author took a chapter down since; the new phone has the copy without them, unread.
+    @Test func aPlacePastTheLastChapterGoesToTheEndOfWhatIsLeft() async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_015, in: try makeContext())
+            try save(Self.three, for: theirs)
+            AO3HTMLLibraryStore.setCopyChapters(.init(count: 3, postedThen: nil, since: nil), forWorkID: theirs.id)
+            AO3HTMLLibraryStore.setProgress(place(3, 0.5, of: 3), forWorkID: theirs.id)
+            let archive = try backUp([theirs], defaults: defaults)
+
+            let context = try makeContext()
+            let mine = work(930_000_015, uuid: theirs.id, in: context)
+            try context.save()
+            defer { AO3HTMLLibraryStore.removeCopy(forWorkID: mine.id) }
+            try save(Self.two, for: mine)
+            _ = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
+            )
+            let now = try #require(AO3HTMLLibraryStore.progress(forWorkID: mine.id))
+            #expect(now.chapterNumber == 2 && now.fraction == 1 && now.chapterCount == 2)
+            #expect(now.readAt == Self.readAt)
+        }
+    }
+
+    // MARK: Which copy Read opens
+
+    /// A work with both files comes back opening the one it opened.
+    @Test(arguments: [true, false], [BackupImportMode.merge, .replaceLibrary])
+    func aWorkWithBothCopiesOpensTheSameOne(opensHTML: Bool, mode: BackupImportMode) async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_016, in: try makeContext())
+            theirs.hasEPUB = true
+            try epub().write(to: theirs.fileURL)
+            let epubURL = theirs.fileURL
+            defer {
+                AO3HTMLLibraryStore.removeCopy(forWorkID: theirs.id)
+                try? FileManager.default.removeItem(at: epubURL)
+            }
+            try save(Self.two, for: theirs)
+            AO3HTMLLibraryStore.setOpensHTML(opensHTML, forWorkID: theirs.id)
+            #expect(theirs.opensHTMLCopy == opensHTML)
+            let archive = try backUp([theirs], defaults: defaults)
+            try FileManager.default.removeItem(at: epubURL)
+
+            let context = try makeContext()
+            _ = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: mode
+            )
+            let mine = try onlyWork(in: context)
+            #expect(mine.hasEPUB && FileManager.default.fileExists(atPath: mine.fileURL.path))
+            #expect(AO3HTMLLibraryStore.hasReadableHTML(for: mine))
+            #expect(mine.opensHTMLCopy == opensHTML)
+        }
+    }
+
+    /// "To restore everything, import the saved copy and choose Replace."
+    @Test func aSecondReplaceUndoesTheFirst() async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_017, in: try makeContext())
+            try save(Self.two, for: theirs)
+            AO3HTMLLibraryStore.setProgress(place(1, 0.5, of: 2), forWorkID: theirs.id)
+            let other = try backUp([theirs], defaults: defaults)
+
+            let context = try makeContext()
+            let mine = work(930_000_017, uuid: theirs.id, in: context)
+            mine.hasEPUB = true
+            try epub().write(to: mine.fileURL)
+            try context.save()
+            defer {
+                AO3HTMLLibraryStore.removeCopy(forWorkID: mine.id)
+                try? FileManager.default.removeItem(at: mine.fileURL)
+            }
+            let undo = try backUp([mine], defaults: defaults)
+            _ = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: other), into: context, defaults: defaults, mode: .replaceLibrary
+            )
+            #expect(mine.opensHTMLCopy)
+            _ = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: undo), into: context, defaults: defaults, mode: .replaceLibrary
+            )
+            #expect(!mine.opensHTMLCopy)
+            #expect(AO3HTMLLibraryStore.hasReadableHTML(for: mine))
+        }
+    }
+
+    // MARK: Pictures
+
+    /// A divider shown more often than a work may have pictures costs one of them, and a second
+    /// import brings a picture that a full disk kept out.
+    @Test func everyPictureComesBackHoweverOftenOneIsShown() async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_018, in: try makeContext())
+            let id = theirs.id
+            defer { AO3HTMLLibraryStore.removeCopy(forWorkID: id) }
+            let site = "https://pictures.example.com"
+            let divider = String(
+                repeating: "<p>~</p><p><img src=\"\(site)/line.png\" alt=\"\" /></p>", count: AO3HTMLPictures.maxPerWork + 5
+            )
+            try save([("Lamps", divider + "<p><img src=\"\(site)/last.png\" alt=\"\" /></p>")], for: theirs)
+            let url = AO3HTMLLibraryStore.htmlURL(for: theirs)
+            let wanted = AO3HTMLPictures.wanted(besideCopy: url)
+            #expect(wanted.count == 2)
+            for picture in wanted { try AO3HTMLPictures.save(Self.png, as: picture.name, besideCopy: url) }
+            try AO3HTMLPictures.setWanted([], besideCopy: url)
+            AO3HTMLLibraryStore.setProgress(place(1, 0.5, of: 1), forWorkID: id)
+            let archive = try backUp([theirs], defaults: defaults)
+
+            let context = try makeContext()
+            for _ in 1...2 {
+                _ = try await KudosBackupService.restoreFile(
+                    KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
+                )
+                #expect(AO3HTMLPictures.savedNames(besideCopy: url) == Set(wanted.map(\.name)))
+                try FileManager.default.removeItem(
+                    at: AO3HTMLPictures.folder(besideCopy: url).appendingPathComponent(wanted[1].name)
+                )
+            }
+        }
+    }
+
     // MARK: Replace
 
     /// AO3 may not have a chapter any more, so the longer copy stays; the place is the backup's.
@@ -584,7 +710,26 @@ struct HTMLBackupTests {
             #expect(summary.restoredHTMLCopies == 1)
             #expect(try file(of: mine) == copy)
             #expect(AO3HTMLLibraryStore.copyChapters(forWorkID: mine.id)?.count == 2)
+            #expect(AO3HTMLLibraryStore.progress(forWorkID: mine.id) == nil)
             #expect(mine.opensHTMLCopy)
+        }
+    }
+
+    /// One letter changed on the way: the archive's own check finds it.
+    @Test func aCopyWhoseBytesChangedIsNotRestored() async throws {
+        try await withDefaults { defaults in
+            let theirs = work(930_000_019, in: try makeContext())
+            defer { AO3HTMLLibraryStore.removeCopy(forWorkID: theirs.id) }
+            try save(Self.two, for: theirs)
+            var archive = try backUp([theirs], defaults: defaults)
+            let word = try #require(archive.range(of: Data("One lamp.".utf8)))
+            archive.replaceSubrange(word, with: Data("Two lamp.".utf8))
+            let context = try makeContext()
+            let summary = try await KudosBackupService.restoreFile(
+                KudosBackupContents(zipData: archive), into: context, defaults: defaults, mode: .merge
+            )
+            #expect(summary.failedHTMLCopies == 1 && summary.restoredHTMLCopies == 0)
+            #expect(!AO3HTMLLibraryStore.hasReadableHTML(for: try onlyWork(in: context)))
         }
     }
 

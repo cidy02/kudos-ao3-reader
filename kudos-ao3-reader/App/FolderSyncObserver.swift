@@ -50,6 +50,11 @@ struct FolderSyncObserver: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 guard FolderSyncService.snapshot().autoSyncEnabled else { return }
+                // The import would refuse a sync, and Settings would call that an error.
+                if PersistenceOperationGate.active == .backupImport {
+                    if phase == .active, FolderSyncService.snapshot().isDirty { scheduleFolderSyncUp() }
+                    return
+                }
                 switch phase {
                 case .active:
                     let now = Date()

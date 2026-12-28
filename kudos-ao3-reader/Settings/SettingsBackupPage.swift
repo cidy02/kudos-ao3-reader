@@ -95,8 +95,8 @@ struct SettingsBackupPage: View {
     @State private var backupExportURL: URL?
     @State private var isPreparingBackupExport = false
     private let importActivity = BackupImportActivity.shared
-    /// The copy made before a Replace, so that going back to the choice and in again uses it.
-    @State private var undoCopy: (importID: UUID, writing: Task<Result<String, any Error>, Never>)?
+    /// The copy made before a Replace, for the one made when Replace is opened again.
+    @State private var undoCopy: (importID: UUID?, writing: Task<Result<URL, any Error>, Never>)?
     /// Pre-confirm holds the scoped URL + manifest only. Full contents are
     /// read at execute inside `restorePendingBackup` (M4). The identity
     /// snapshot refuses a swapped file between confirm and restore (FIX-5).
@@ -469,19 +469,25 @@ struct SettingsBackupPage: View {
     ///
     /// `PreReplaceBackupNaming` owns the naming so it can be tested without a
     /// SwiftUI view.
-    /// The file is written off the main actor: it holds every EPUB, HTML copy and picture. One
-    /// good copy does for one import, however often Replace is opened.
+    /// The file is written off the main actor: it holds every EPUB, HTML copy and picture. Each
+    /// opening of Replace makes a new one, since the library can have changed, and then takes
+    /// away the one made for the same import before: nothing has been replaced in between.
     private func makePreReplaceBackup() async -> Result<String, any Error> {
+        let earlier = undoCopy
         let importID = pendingImport?.id
-        if let undoCopy, undoCopy.importID == importID, case let .success(name) = await undoCopy.writing.value {
-            return .success(name)
+        let writing = Task { @MainActor in
+            let old = await earlier?.writing.value
+            let new = await writePreReplaceBackup()
+            if case .success = new, case let .success(url)? = old, earlier?.importID == importID {
+                try? FileManager.default.removeItem(at: url)
+            }
+            return new
         }
-        let writing = Task { @MainActor in await writePreReplaceBackup() }
-        undoCopy = importID.map { ($0, writing) }
-        return await writing.value
+        undoCopy = (importID, writing)
+        return await writing.value.map(\.lastPathComponent)
     }
 
-    private func writePreReplaceBackup() async -> Result<String, any Error> {
+    private func writePreReplaceBackup() async -> Result<URL, any Error> {
         var lastError: (any Error)?
         for attempt in 0 ..< PreReplaceBackupNaming.attemptLimit {
             do {
@@ -529,7 +535,7 @@ struct SettingsBackupPage: View {
                     try? FileManager.default.removeItem(at: staged)
                     throw error
                 }
-                return .success(url.lastPathComponent)
+                return .success(url)
             } catch {
                 lastError = error
             }

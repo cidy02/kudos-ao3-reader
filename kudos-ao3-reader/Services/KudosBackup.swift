@@ -467,6 +467,14 @@ nonisolated struct KudosBackupContents {
         return Set(zip.names.compactMap(KudosBackupHTMLCopies.workID(ofCopy:))).sorted { $0.uuidString < $1.uuidString }
     }
 
+    /// The pictures in this file, by the work whose copy shows them.
+    nonisolated var htmlPictureNames: [UUID: Set<String>] {
+        (zip?.names ?? []).reduce(into: [:]) { pictures, entry in
+            guard let (id, name) = KudosBackupHTMLCopies.picture(entry) else { return }
+            pictures[id, default: []].insert(name)
+        }
+    }
+
     /// One entry under `HTML/`. A larger one than `maxBytes` isn't unpacked at all.
     nonisolated func htmlEntry(named name: String, maxBytes: Int) -> Data? {
         guard let size = zip?.uncompressedSize(named: name), size <= maxBytes else { return nil }
