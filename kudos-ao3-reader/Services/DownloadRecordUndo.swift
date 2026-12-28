@@ -26,6 +26,31 @@ struct DownloadRecordUndo {
     /// changes from here on is theirs to keep.
     mutating func begin(_ work: SavedWork, in context: ModelContext) {
         if priorDeletion != nil { baseline = RevivedWorkBaseline.capture(work, in: context) }
+        if isNew { Self.noteNew(work.id) }
+    }
+
+    // MARK: An app closed in the middle
+
+    private static let newRecordsKey = "downloads.newRecords"
+    private static var hasDroppedLeftovers = false
+
+    private static func noteNew(_ id: UUID) {
+        let noted = UserDefaults.standard.stringArray(forKey: newRecordsKey) ?? []
+        UserDefaults.standard.set(Array((noted + [id.uuidString]).suffix(1_000)), forKey: newRecordsKey)
+    }
+
+    /// Records that downloads made before the app was closed, and that got no copy and no
+    /// other use since. Once at launch, before anything new is noted.
+    static func dropLeftovers(in context: ModelContext, isFirst: Bool = !hasDroppedLeftovers) {
+        guard isFirst, AO3HTMLLibraryGate.isEnabled, PersistenceOperationGate.active == nil else { return }
+        hasDroppedLeftovers = true
+        let ids = (UserDefaults.standard.stringArray(forKey: newRecordsKey) ?? []).compactMap(UUID.init)
+        guard !ids.isEmpty else { return }
+        UserDefaults.standard.removeObject(forKey: newRecordsKey)
+        let found = FetchDescriptor<SavedWork>(predicate: #Predicate<SavedWork> { ids.contains($0.id) })
+        for work in (try? context.fetch(found)) ?? [] {
+            ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context)
+        }
     }
 
     /// Call when the download ended without a copy. A new record nothing uses is dropped.
@@ -35,6 +60,8 @@ struct DownloadRecordUndo {
         guard work.modelContext != nil, !work.isPendingDeletion,
               !WorkReaderPreparation.hasReadableCopy(for: work) else { return }
         if let priorDeletion {
+            // The reader opened it meanwhile, and that Read is fetching the copy now.
+            guard !WorkReaderPreparation.isFetchingCopy(forWorkID: work.id) else { return }
             guard let baseline, !baseline.hasChanges(on: work, in: context) else { return }
             PreservedWorkService.softDelete(
                 work,

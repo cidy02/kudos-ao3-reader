@@ -365,6 +365,51 @@ struct HTMLDownloadPathTests {
         #expect(work.deletedAt == nil)
     }
 
+    /// Work Details, a picker or the reader shows the work when its download fails.
+    @Test func aRecordOnAScreenGoesWithTheScreen() async throws {
+        let context = try makeContext()
+        defer { cleanUp(context, id: 910_000_037) }
+        let work = record(910_000_037, in: context)
+        var screen: WorkRecordHold? = WorkRecordHold([work])
+        var sheet: WorkRecordHold? = WorkRecordHold([work])
+        DownloadRecordUndo(existing: nil).undo(work, in: context)
+        #expect(work.modelContext != nil)
+        sheet = nil
+        _ = sheet
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(work.modelContext != nil)
+        screen = nil
+        _ = screen
+        for _ in 0 ..< 100 where work.modelContext != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try works(in: context).isEmpty)
+
+        // One that the reader kept meanwhile stays.
+        let kept = record(910_000_037, in: context)
+        screen = WorkRecordHold([kept])
+        DownloadRecordUndo(existing: nil).undo(kept, in: context)
+        kept.isFavorite = true
+        screen = nil
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(try works(in: context).map(\.id) == [kept.id])
+    }
+
+    /// The app was closed in the middle of a download.
+    @Test func aRecordLeftWithoutItsCopyGoesAtTheNextLaunch() throws {
+        let context = try makeContext()
+        defer {
+            cleanUp(context, id: 910_000_038)
+            cleanUp(context, id: 910_000_039)
+        }
+        let left = record(910_000_038, in: context), saved = record(910_000_039, in: context)
+        var undo = DownloadRecordUndo(existing: nil)
+        undo.begin(left, in: context)
+        undo.begin(saved, in: context)
+        saved.isSaved = true
+        try context.save()
+        DownloadRecordUndo.dropLeftovers(in: context, isFirst: true)
+        #expect(try works(in: context).map(\.id) == [saved.id])
+    }
+
     @Test func aNewRecordGoesUnlessTheReaderUsedIt() throws {
         let id = 910_000_011
         let context = try makeContext()
