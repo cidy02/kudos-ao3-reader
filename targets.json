@@ -1,5 +1,3 @@
 [
- {"kind": "ios", "name": "ui-lists", "ref": "3d49c84410ca0590b4669c6c087c191fd1da8820", "suites": ["WorkDetailSheetOriginTests"]},
- {"kind": "mac", "name": "ios-target-latest", "ref": "296c2920aa6127431edfe882f559ce0e2f83c166"},
- {"kind": "mac", "name": "ui-lists", "ref": "3d49c84410ca0590b4669c6c087c191fd1da8820"}
+ {"kind": "ios", "name": "ui-lists", "ref": "91a945e6096f2574699a7722899de83bd3464712", "suites": ["WorkDetailSheetOriginTests"]}
 ]
