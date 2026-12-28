@@ -1278,6 +1278,31 @@ struct AO3WriteActionsTests {
         #expect(WorkSubscribeStub.recordedMethods() == ["GET", "POST", "GET", "POST", "GET", "POST"])
     }
 
+    /// Pull to refresh over many works: one that can't be read is passed over, and AO3
+    /// refusing stops the rest.
+    @MainActor
+    @Test func refreshingManyWorksStopsWhenAO3Refuses() async throws {
+        let auth = await makeSignedInAuth(username: "alice")
+        let schema = Schema([
+            SavedWork.self, Tag.self, WorkCollection.self, OwnAO3ActionEvent.self, ChapterUpdateEvent.self
+        ])
+        let container = try ModelContainer(
+            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        )
+        let context = container.mainContext
+        let works = (51 ... 54).map { id in
+            SavedWork(title: "Work \(id)", author: "Author", sourceURL: "https://archiveofourown.org/works/\(id)")
+        }
+        for work in works { context.insert(work) }
+        var asked: [Int] = []
+        let summary = await WorkMetadataRefresh.refresh(works, in: context, auth: auth) { id, _, _ in
+            asked.append(id)
+            throw id == 51 ? AO3Error.notFound : AO3Error.forbidden
+        }
+        #expect(asked == [51, 52])
+        #expect(summary.failed == 2)
+    }
+
     @MainActor
     @Test func refreshingMetadataRecordsAnObservedChapterAndKnownKudos() async throws {
         let auth = await makeSignedInAuth(username: "alice")

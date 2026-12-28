@@ -1133,6 +1133,11 @@ enum ReadingQueueService {
                 return .failed
             }
         } catch {
+            guard work.modelContext != nil, !work.isPendingDeletion else {
+                // Deleted meanwhile, but AO3's pushback still stops the run.
+                if throwsPushback, !WorkDownload.bulkDownloadContinues(after: error) { throw error }
+                throw CancellationError()
+            }
             let message = error.localizedDescription
             Log.library.error(
                 "Queue preserve failed for \(work.id.uuidString, privacy: .public): \(message, privacy: .private)"

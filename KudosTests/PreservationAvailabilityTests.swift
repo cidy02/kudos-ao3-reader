@@ -151,6 +151,27 @@ struct PreservationAvailabilityTests {
         #expect(outcome == .failed)
     }
 
+    /// Deleted for good while its copy was asked for: the record can't be read any more.
+    /// AO3's refusal still reaches the run, so it stops.
+    @Test func aWorkDeletedForGoodDuringItsDownloadIsNotReadAgain() async throws {
+        let context = try makeContext()
+        let first = queuedWork(68_411, in: context), second = queuedWork(68_412, in: context)
+        await #expect(throws: CancellationError.self) {
+            _ = try await ReadingQueueService.preserve(first, in: context, downloadEPUB: { _ in
+                context.delete(first)
+                try context.save()
+                throw AO3Error.parse
+            })
+        }
+        await #expect(throws: AO3Error.self) {
+            _ = try await ReadingQueueService.preserve(second, in: context, downloadEPUB: { _ in
+                context.delete(second)
+                try context.save()
+                throw AO3Error.forbidden
+            }, throwsPushback: true)
+        }
+    }
+
     // MARK: - Repairing works already flagged
 
     @Test func aFlaggedWorkWhosePageLoadsIsUnflaggedAndPreservedInTheSeriesRun() async throws {

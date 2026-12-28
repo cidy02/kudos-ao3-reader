@@ -33,7 +33,9 @@ enum WorkMetadataRefresh {
         }
     }
 
-    static func refresh(_ works: [SavedWork], in context: ModelContext, auth: AO3AuthService) async -> Summary {
+    static func refresh(
+        _ works: [SavedWork], in context: ModelContext, auth: AO3AuthService, fetchMetadata: MetadataFetch? = nil
+    ) async -> Summary {
         var seen = Set<UUID>()
         var summary = Summary()
         // Deleted while the ones before it loaded: skipped, unread.
@@ -50,7 +52,7 @@ enum WorkMetadataRefresh {
             // Before the wait: the work can be deleted during it.
             let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) ?? -1
             do {
-                try await refresh(work, in: context, auth: auth)
+                try await refresh(work, in: context, auth: auth, fetchMetadata: fetchMetadata)
                 summary.refreshed += 1
             } catch RefreshError.missingAO3ID {
                 summary.skipped += 1
@@ -65,6 +67,8 @@ enum WorkMetadataRefresh {
                 Log.network.notice(
                     "Metadata refresh failed for work \(id, privacy: .private(mask: .hash)): \(message(for: error), privacy: .public)"
                 )
+                // AO3 refusing, being down or out of reach stops the run, as it does downloads.
+                if !WorkDownload.bulkDownloadContinues(after: error) { break }
             }
         }
         return summary
