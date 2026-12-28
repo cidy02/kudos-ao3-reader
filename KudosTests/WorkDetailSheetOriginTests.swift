@@ -52,7 +52,11 @@ struct WorkDetailSheetOriginTests {
         let host = try SweepWindow(root: fixture.root(hosting: page))
         defer { host.close() }
         _ = try await host.read(until: fixture.work.title, attempts: 30)
-        try #require(await host.activate("Storage and History"))
+        guard try await host.activate("Storage and History") else {
+            let buttons = try await host.read(attempts: 4).buttons.keys.sorted()
+            Issue.record("Storage and History can't be pressed. In reach: \(buttons)")
+            return
+        }
         try await host.waitForSheetDepth(1)
         let myCopy = try await host.read(until: row, attempts: 30, minimumSheetDepth: 1)
         try #require(myCopy.sheetDepth == 1 && !myCopy.contains(field))

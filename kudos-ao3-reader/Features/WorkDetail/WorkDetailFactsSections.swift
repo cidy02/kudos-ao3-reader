@@ -83,6 +83,11 @@ extension WorkDetailView {
 
     // MARK: My copy
 
+    private func openMyCopy() {
+        sheetAskers.ask(.myCopy, from: .storage)
+        showingMyCopy = true
+    }
+
     /// Everything local about this work that fits in a cell, then one cell into
     /// the full My copy sheet for the rest (status toggles, activity dates, origin,
     /// conversion, suggestions). Shown only once there *is* a local copy — a work
@@ -107,10 +112,7 @@ extension WorkDetailView {
                         ForEach(rows) { row in
                             WorkDetailMyCopyCell(row: row) { performMyCopyAction(row.kind) }
                         }
-                        Button {
-                            sheetAskers.ask(.myCopy, from: .storage)
-                            showingMyCopy = true
-                        } label: {
+                        Button(action: openMyCopy) {
                             WorkDetailMyCopyCell(
                                 row: .init(
                                     kind: .file, label: "Storage and History",
@@ -124,6 +126,8 @@ extension WorkDetailView {
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Storage and History")
                         .accessibilityAddTraits(.isButton)
+                        // The element above stands in for the button, whose action it doesn't have.
+                        .accessibilityAction { openMyCopy() }
                         .accessibilityValue(WorkDetailPresentation.myCopySummary(
                             isDownloaded: work.isDownloaded,
                             queueCount: work.activeQueueMemberships.count,
