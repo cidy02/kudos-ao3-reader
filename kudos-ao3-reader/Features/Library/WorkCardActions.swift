@@ -102,7 +102,9 @@ private struct LocalWorkReaderDestination: View {
         // over the failure page; HTML copies live outside the model, so ask for them.
         _ = AO3HTMLLibraryActivity.shared.revision
         return Group {
-            if WorkReaderPreparation.hasReadableCopy(for: work) {
+            // Not while this page's own download runs: the copy is in place before its
+            // first pictures are.
+            if phase != .restoring, WorkReaderPreparation.hasReadableCopy(for: work) {
                 BookReaderView(work: work, startsReadAloud: startsReadAloud, remote: remote)
                     .onAppear { onOpen(work) }
             } else {

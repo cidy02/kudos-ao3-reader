@@ -61,6 +61,8 @@ struct HTMLReaderBlocksView: View {
             let range = geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
                 - geometry.containerSize.height
             guard range > 1 else { return nil }
+            // The last line in view is the end, whatever the insets add below it.
+            if geometry.visibleRect.maxY >= geometry.contentSize.height - 1 { return 1 }
             return min(max((geometry.contentOffset.y + geometry.contentInsets.top) / range, 0), 1)
         } action: { _, value in
             guard let value else { return }

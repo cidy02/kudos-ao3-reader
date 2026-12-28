@@ -90,6 +90,17 @@ struct HTMLReaderView: View {
                 // Shelves catch up with the last place once the reader closes.
                 AO3HTMLLibraryActivity.shared.noteChange()
             }
+            // `onDisappear` doesn't run when the whole app quits with the reader open, as in
+            // the EPUB reader.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                guard let sections else { return }
+                saveProgress()
+                noteEndIfReached(sections)
+                ReadingLogService.endSession(for: work, now: Date())
+                work.modelContext?.saveBestEffort(reason: "Saving on quit failed")
+                // Quitting can beat the sync observer's own notice of this save.
+                FolderSyncService.markDirty()
+            }
             .keepScreenAwakeWhileReading()
             .workPrivacyBoundary(privacyTarget)
             // As the EPUB reader: bars, title, status bar and scroll indicator follow
@@ -106,7 +117,9 @@ struct HTMLReaderView: View {
                 start: fraction,
                 onScroll: scrolled(to:)
             )
-            .id("\(index)|\(part)|\(jumps)")
+            // A new text size opens a new view at the same place: in the old one the text
+            // would move under the reader.
+            .id("\(index)|\(part)|\(jumps)|\(fontSizePt * fontScale)")
         } else if let loadError {
             ContentUnavailableView {
                 Label("Couldn't Open Reader", systemImage: "exclamationmark.triangle")
@@ -296,6 +309,8 @@ struct HTMLReaderView: View {
         let now = Date()
         guard force || now.timeIntervalSince(place.lastActivityNote) >= 5 else { return }
         place.lastActivityNote = now
+        // A crash or a forced quit loses a few seconds, not the chapter.
+        saveProgress()
         let chapterNumber = sections[index].isChapter ? sections[...index].count(where: \.isChapter) : nil
         ReadingLogService.noteActivity(
             for: work, chapter: .init(spineIndex: index, storyChapter: chapterNumber), now: now
@@ -583,6 +598,8 @@ struct HTMLReaderView: View {
             heldFrom = fraction
             sectionParts = loadedParts
             sections = loaded
+            // A chapter that fits the window never scrolls, so nothing else arms its end.
+            if linked == nil { armEndIfShort(loaded) }
             if opensContents { showingContents = true }
             saveProgress()
             returnToHistory()

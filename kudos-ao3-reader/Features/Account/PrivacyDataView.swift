@@ -143,6 +143,18 @@ struct PrivacyDataView: View {
 
     // MARK: The promise
 
+    /// HTML copies bring their pictures from the sites that hold them (`AO3HTMLPictureSaver`).
+    /// The Mac shows none, so it asks for none.
+    private static var pictureSites: String {
+        #if os(iOS)
+        guard AO3HTMLLibraryGate.isEnabled else { return "" }
+        return "When it saves a work's pictures, it also connects to the sites that hold them; Save pictures, "
+            + "under Downloads in Settings, turns that off. "
+        #else
+        return ""
+        #endif
+    }
+
     private var promisePanel: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("No ads or tracking, and no separate Kudos account")
@@ -153,8 +165,8 @@ struct PrivacyDataView: View {
             // Read Aloud section below says a Voice Pack host can see your IP
             // address. The old copy named that exception and this keeps it. A
             // privacy page that overclaims is worse than one that says less.
-            Text("Kudos connects to AO3. After you approve a Voice Pack download, it also "
-                + "connects to the service providing the pack. Your library, reading positions, "
+            Text("Kudos connects to AO3. \(Self.pictureSites)After you approve a Voice Pack download, it "
+                + "also connects to the service providing the pack. Your library, reading positions, "
                 + "tags, collections, and AO3 sign-in stay on this device.")
                 .font(.system(size: promiseBodySize))
                 .foregroundStyle(.secondaryInk)
@@ -423,10 +435,15 @@ struct PrivacyDataView: View {
         await measure()
     }
 
+    private static func picturesFolder(of work: SavedWork) -> URL {
+        AO3HTMLPictures.folder(besideCopy: AO3HTMLLibraryStore.htmlURL(for: work))
+    }
+
     private func measure() async {
         let readingCopies = works.filter { $0.hasLocalCopy && !$0.isDownloaded }.flatMap { work in
             (work.hasEPUB ? [work.fileURL] : [])
-                + (AO3HTMLLibraryStore.hasCopy(forWorkID: work.id) ? [AO3HTMLLibraryStore.htmlURL(for: work)] : [])
+                + (AO3HTMLLibraryStore.hasCopy(forWorkID: work.id)
+                    ? [AO3HTMLLibraryStore.htmlURL(for: work), Self.picturesFolder(of: work)] : [])
         }
         footprint = await LocalDataFootprintScanner.measure(readingCopies: readingCopies)
         hasMeasured = true
