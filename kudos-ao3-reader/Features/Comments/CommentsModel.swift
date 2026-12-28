@@ -42,6 +42,9 @@ final class CommentsModel {
     typealias ChapterLoader = @MainActor (
         _ workID: Int, _ request: URLRequest?
     ) async throws -> [AO3ChapterRef]
+    typealias ThreadLoader = @MainActor (
+        _ commentID: Int, _ request: URLRequest?
+    ) async throws -> AO3CommentsPage
     typealias CommentSubmitter = @MainActor (
         _ context: AO3CommentContext, _ editTarget: AO3Comment?, _ body: String,
         _ expectedGeneration: Int, _ auth: AO3AuthService,
@@ -150,8 +153,10 @@ final class CommentsModel {
     private var pendingInitialReplyCommentID: Int?
     /// Consumed by `CommentsView` after the focused thread has materialized.
     private(set) var initialFocusCommentID: Int?
-    /// The scope and chapter `loadInitial` works for, while it runs.
-    @ObservationIgnored private var openingContext: (scope: Scope, chapter: AO3ChapterRef?)?
+    /// The scope and chapter `loadInitial` works for, while it runs. Numbered: an opening that a
+    /// refresh replaced must not end the one that took its place.
+    @ObservationIgnored private var openingContext: (id: Int, scope: Scope, chapter: AO3ChapterRef?)?
+    @ObservationIgnored private var latestOpening = 0
     /// True while `loadInitial` runs and the scope and chapter are its own, so the view's
     /// scope/selectedChapter `onChange` handlers skip the redundant loads they'd otherwise
     /// stack on the single load `loadInitial` already performs. Anything else picked
@@ -194,6 +199,7 @@ final class CommentsModel {
     private var authContext = AuthContext(identity: "", cacheScope: "", generation: -1)
     private let pageLoader: PageLoader
     private let chapterLoader: ChapterLoader
+    private let threadLoader: ThreadLoader
     private let commentSubmitter: CommentSubmitter
     private let commentVerifier: CommentVerifier
 
@@ -213,6 +219,9 @@ final class CommentsModel {
         },
         chapterLoader: @escaping ChapterLoader = { workID, request in
             try await AO3Client.shared.chapterIndex(workID: workID, request: request)
+        },
+        threadLoader: @escaping ThreadLoader = { commentID, request in
+            try await AO3Client.shared.commentThreadPage(commentID: commentID, request: request)
         },
         commentSubmitter: @escaping CommentSubmitter = CommentsModel.submitComment,
         commentVerifier: @escaping CommentVerifier = { context, body, submittedAt, hidden, expectedGeneration, auth in
@@ -239,6 +248,7 @@ final class CommentsModel {
         self.pendingInitialReplyCommentID = initialReplyCommentID
         self.pageLoader = pageLoader
         self.chapterLoader = chapterLoader
+        self.threadLoader = threadLoader
         self.commentSubmitter = commentSubmitter
         self.commentVerifier = commentVerifier
         self.submissionGuard = submissionGuard ?? CommentSubmissionGuard(store: .shared)
@@ -328,14 +338,31 @@ final class CommentsModel {
     /// where it is, and neither it nor Try Again goes back to what the screen opened on.
     func takeOverOpeningLoad() {
         openingContext = nil
-        pendingInitialCommentID = nil
-        pendingInitialFocusesChapter = false
-        pendingInitialReplyCommentID = nil
+        endFocusedOpening()
         pendingInitialComposes = false
     }
 
+    /// The Inbox comment is on screen, or something the reader chose over it is: refreshing
+    /// reads what is there.
+    private func endFocusedOpening() {
+        pendingInitialCommentID = nil
+        pendingInitialReplyCommentID = nil
+        pendingInitialFocusesChapter = false
+        pendingInitialChapterPosition = nil
+    }
+
+    private func beginOpening() -> Int {
+        latestOpening += 1
+        openingContext = (latestOpening, scope, selectedChapter)
+        return latestOpening
+    }
+
+    private func endOpening(_ id: Int) {
+        if openingContext?.id == id { openingContext = nil }
+    }
+
     private func openOn(_ newScope: Scope, chapter: AO3ChapterRef?) {
-        openingContext = (newScope, chapter)
+        openingContext = (latestOpening, newScope, chapter)
         scope = newScope
         selectedChapter = chapter
     }
@@ -378,7 +405,7 @@ final class CommentsModel {
         if let commentID = pendingInitialCommentID {
             await loadFocusedThread(commentID: commentID, auth: auth)
             guard isCurrent(expected, auth) else { return }
-            if phase == .loaded { pendingInitialCommentID = nil }
+            if phase == .loaded { endFocusedOpening() }
             return
         }
         guard let target = pendingInitialChapterPosition else {
@@ -391,10 +418,8 @@ final class CommentsModel {
             return
         }
         pendingInitialChapterPosition = nil
-        openingContext = (scope, selectedChapter)
-        defer {
-            if isCurrent(expected, auth) { openingContext = nil }
-        }
+        let opening = beginOpening()
+        defer { endOpening(opening) }
 
         await loadChaptersIfNeeded(auth: auth, expected: expected)
         guard isCurrent(expected, auth), isApplyingInitialContext else { return }
@@ -415,10 +440,8 @@ final class CommentsModel {
     /// chapter index is unavailable or empty (e.g. a single-chapter work).
     private func loadInitialChapterScope(auth: AO3AuthService, expected: AuthContext) async {
         pendingInitialFocusesChapter = false
-        openingContext = (scope, selectedChapter)
-        defer {
-            if isCurrent(expected, auth) { openingContext = nil }
-        }
+        let opening = beginOpening()
+        defer { endOpening(opening) }
         await loadChaptersIfNeeded(auth: auth, expected: expected)
         guard isCurrent(expected, auth), isApplyingInitialContext else { return }
         if let first = chapters.first { openOn(.byChapter, chapter: first) }
@@ -444,12 +467,8 @@ final class CommentsModel {
         let expected = AuthContext.current(auth)
         guard isCurrent(expected, auth) else { return }
         let load = beginLoad()
-        let requestedChapterPosition = pendingInitialChapterPosition
-        pendingInitialChapterPosition = nil
-        openingContext = (scope, selectedChapter)
-        defer {
-            if isCurrent(expected, auth) { openingContext = nil }
-        }
+        let opening = beginOpening()
+        defer { endOpening(opening) }
 
         phase = .loading
         do {
@@ -477,10 +496,10 @@ final class CommentsModel {
             var chapterPageWasKept = false
             if pendingInitialFocusesChapter {
                 var chapter = Self.chapterRef(in: focusedPage)
-                if chapter == nil, let requestedChapterPosition {
+                if chapter == nil, let position = pendingInitialChapterPosition {
                     await loadChaptersIfNeeded(auth: auth, expected: expected)
                     guard isCurrent(expected, auth) else { return }
-                    chapter = chapterRef(forStoryPosition: requestedChapterPosition)
+                    chapter = chapterRef(forStoryPosition: position)
                 }
                 guard load == latestLoad, isApplyingInitialContext else { return }
                 guard let chapter else { throw AO3Error.parse }
@@ -568,7 +587,7 @@ final class CommentsModel {
         let url = AO3Client.commentThreadURL(commentID: commentID)
         let request = try authenticatedRequest(for: url, auth: auth)
         let page = try await pacingWait.scoped {
-            try await AO3Client.shared.commentThreadPage(commentID: commentID, request: request)
+            try await threadLoader(commentID, request)
         }
         guard isCurrent(expected, auth) else { throw CancellationError() }
         return page
@@ -740,6 +759,8 @@ final class CommentsModel {
         failedPage = nil
         absorbWorkAuthors(from: fetched)
         page = fetched
+        // An order picked over an Inbox comment that didn't load brings these: they stay.
+        endFocusedOpening()
         rebuildDisplayThreads()
         currentPageNumber = fetched.currentPage
         phase = .loaded
