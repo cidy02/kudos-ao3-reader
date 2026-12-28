@@ -1677,7 +1677,7 @@ own, when the author added or removed an earlier chapter, can reopen it one chap
 Reading History can still take a work that another device updated to HTML (it stays in Recently
 Deleted); the "New chapters saved" notice shows when AO3's file has fewer chapters than before.
 
-## Backups with HTML copies, rounds 53 to 58 (2026-12-28)
+## Backups with HTML copies, rounds 53 to 59 (2026-12-28)
 
 One fresh agent a round, each on the whole change (`dd259c850..`), on the reader branch only.
 
@@ -1689,6 +1689,7 @@ One fresh agent a round, each on the whole change (`dd259c850..`), on the reader
 | 56 | 1 (a test that didn't compile) | 0 | 5 |
 | 57 | 0 | 1 | 4 |
 | 58 | 0 | 2 | 3 |
+| 59 | 0 | 0 | 6 |
 
 Fixed, the ordinary ones first:
 
@@ -1712,7 +1713,17 @@ Fixed, the ordinary ones first:
 Found on the way, older than this change: Settings' own export left out unsaved writing and the mail
 and subscription files, which `DATA_AND_PERSISTENCE_INVARIANTS.md` lists as part of a backup.
 
-Left for later, all P2: after a Replace, the message about a damaged copy doesn't say that a good
+Round 59 is clean. Its six, all P2 and left for later:
+
+- A Merge opens the backup's place in a chapter the EPUB here lacks, also when that EPUB is being
+  read again from an early chapter. The EPUB's own place stays.
+- A reader who went back to the very top of chapter 1 counts as not having read the copy.
+- A Replace leaves a place that still waits for its copy alone, as the next backup does.
+- An Update that finishes while a Merge fills in missing pictures can lose one of its new pictures.
+- The message about a damaged copy advises to check for free space.
+- Coming back to the app during an import skips that sync; the next one brings other devices' changes.
+
+Left for later from the rounds before, all P2: after a Replace, the message about a damaged copy doesn't say that a good
 one here was kept; in a Merge, two records of one work bring the copy that was read last, not the
 longer one; a reader open on the work in a second window writes its old place over the
 one a Replace put back (as with an EPUB on the base); a place whose copy couldn't be restored isn't
@@ -1734,3 +1745,9 @@ the base's own code fails too.
   including the unrun ones listed in each round (or `Scripts/verify.sh <udid>` for
   the whole gate). Both need `Vendor/MuPDF.xcframework`.
 - Install on the phone from Xcode with a local signing team (not committed).
+
+Tests at b8e286422 (run 52366132952): both apps build; 5,517 of 5,535 passed and 15 were skipped,
+and every test in `HTMLBackupTests` passed. Three failed twice. `ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`
+and `concealedAndRelocked` fail on the base too. `theRealNavigatorReportsOnlyTheUserTurnsItLands`
+drives the EPUB reader, which the backup work doesn't change; it passed in this branch's earlier
+runs and failed twice on another branch's run on Dec 27.
