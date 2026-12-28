@@ -68,8 +68,8 @@ contains the tip, 8999ca50e. Test runs live on `claude/html-phone-build-ci` and 
 
 | Branch | Commit | Compiles | Full tests | Review |
 |---|---|---|---|---|
-| claude/html-phone-build | 4a58a5a4 | iPhone and Mac did, at round 44 | running; before round 44 5,187 of 5,207 passed | round 49 fixed, round 50 next |
-| claude/html-reader-parity | 913ef77e | iPhone and Mac did, before round 5's fixes | running; before round 5 5,445 of 5,469 passed | round 7 found nothing serious or ordinary; round 49's fixes merged in since |
+| claude/html-phone-build | 5855fca2 | iPhone and Mac did, at round 48 | running; at round 48 5,200 of 5,219 passed, and the only one that failed twice is the base's own | round 51 clean: nothing serious or ordinary; its four small finds are fixed |
+| claude/html-reader-parity | 8b11458e | iPhone did, at round 48; Mac at round 6 | running; at round 48 5,475 of 5,495 passed, 2 failed twice (the base's own, and a test of ours that expected the old behaviour, fixed) | round 51 clean, as above |
 
 What failed twice in those runs: two tests of ours, fixed since (one a wrong test, one a shaky one), and two of the base's own
 (`ConcealedWorkSweepTests/ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock` and
@@ -101,12 +101,18 @@ one cause and about ten ordinary problems, all fixed:
   say that notes made in an HTML copy stay on the device.
 - Refresh told someone who never signed in that their session had expired.
 
+Round 50, one fresh agent on both: one ordinary problem that is older than these branches, fixed: a work deleted while it
+waited to download came back, on every device. Pull to refresh also went on through every work after AO3 refused; it stops now.
+
+Round 51, one fresh agent on both (backups, Sync Folder, deletes, clearing data): nothing serious or ordinary. Four small
+finds fixed, with tests for Delete Permanently, for an EPUB that arrives from a backup, and for a series run.
+
 For the owner: a finished work that nothing keeps still loses its EPUB after 60 days, as on the base. AO3 sends no EPUBs any
 more, so it can only come back as HTML.
 
 The smaller ones left for later are listed in `docs/html-library/phone-build-reviews.md`.
 
-Left: clean test runs on both newest commits, the lint baseline, and round 50.
+Left: clean test runs on both newest commits, a last look at round 51's fixes, the lint baseline, and the owner's yes to land.
 
 ## Job 3: the CI/CD pipeline
 
