@@ -1493,6 +1493,43 @@ Left for later, all P2: on a Mac the HTML reader keeps no place inside a chapter
 parts; in Blur, AO3 History and Marked for Later show "Chapter 4 of 10" under a covered row;
 another device that syncs a sitting in new HTML chapters counts no words for it.
 
+## Round 44 (2026-12-28)
+
+One fresh reviewer on this build's own reader and its newest changes, and two on the library
+and the reading places as the reader branch has them (the code is the same there).
+
+| Focus | P0 | P1 | P2 |
+| --- | --- | --- | --- |
+| This build's HTML reader, and everything since round 42 | 0 | 1 | 5 |
+| The library around the copies | 0 | 2 | 6 |
+| Reading places (shared part) | 0 | (one of the two above) | 0 |
+
+Fixed:
+
+- An Update or download that came as HTML raised `knownChapterCount`, which syncs. Another
+  device, whose EPUB still ended earlier, lost its "new chapters" and its Update for good. The
+  count now moves only for a work that never had an EPUB; this device counts from its copy.
+- "Still on AO3?" took AO3's sign-in page for no answer: three works for registered users in a
+  row ended every run, and they came first in the next one.
+- A work whose EPUB was freed came back as HTML at the end of its newest chapter, past the
+  unread ones, when the EPUB had been read to its end.
+- An Update that ended while the work was open could swap one reader for the other, or finish
+  the work at the end of the old text.
+- Read on a work that gets no copy left its new record in the library. A reading status set
+  while a download ran was dropped with the record when it failed. A download's notice took
+  the place of an Undo that was still on offer. A chapter link into an EPUB could read a work
+  deleted meanwhile.
+
+The first Mac run of rounds 41 to 43 also showed that the test of the "deleted from AO3" merge
+used the restore mode that never merges. It now uses Folder Sync's.
+
+Left for later, all P2: a bulk Download from search makes every record before its first
+request, so an app killed in between leaves records without a copy; Clear Reading History can
+still move a work to Recently Deleted that another device updated to HTML; a rating learned
+from AO3 is forgotten at relaunch when no record is left to keep it; a copy that came shorter
+than AO3's count shows no news when the count returns to exactly that number; a linked chapter
+that fits on one screen doesn't count as read; Read's taking back of its record has no test.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
