@@ -49,6 +49,8 @@ for library in "${libraries[@]}"; do
   # A reader's saved searches once kept the whole library from opening (OlderSavedSearches.swift).
   searched="$(searches)"
   [ "$searched" -gt 0 ] || { echo "::error::$library holds no saved searches"; exit 1; }
+  # Counting left an empty journal beside the store. Without one it's harder to open, so the app gets it without.
+  rm -f "$store-wal" "$store-shm"
 
   said="$WORK/$library.log"
   pid="$(xcrun simctl launch --stdout="$said" --stderr="$said" "$udid" "$BUNDLE" | awk '{print $NF}')"
