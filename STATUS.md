@@ -147,7 +147,7 @@ log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | 3971516b | 2b9585a4: yes | 52405146168 on 2b9585a4: 5,213 tests in the largest group green, the other two wait for Macs. 3971516b adds two tests that haven't run yet | round 4: nothing serious |
+| claude/ci-pipeline | 3971516b | 2b9585a4: yes | 52405146168 on 2b9585a4: everything green but the last group of 53 tests, for which GitHub had no Mac in five tries (all 53 passed in earlier runs). 3971516b changes two tests that haven't run yet | round 4: nothing serious |
 | claude/ci-pipeline-lab2 | e8f42ccd | yes | broken on purpose, 52389326688: 149 tests red, among them 36 of the 44 end-to-end tests and both screen tests | |
 
 **All 5,312 tests of that time have passed on GitHub's Mac**, but for the 9 named exceptions in `Scripts/ci/skips-allowed.txt` (runs
