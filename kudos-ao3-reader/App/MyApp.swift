@@ -72,11 +72,7 @@ import SwiftUI
 
     var body: some Scene {
         WindowGroup {
-            if let container = LibraryAtLaunch.shared.container {
-                ContentView().modelContainer(container)
-            } else {
-                LibraryCantOpenView(library: .shared)
-            }
+            LibraryGate(library: .shared) { ContentView() }
         }
     }
 }

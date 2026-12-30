@@ -24,7 +24,7 @@ enum FolderSyncBackgroundTask {
     static func register(container library: @escaping () -> ModelContainer?) {
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: identifier,
-            using: nil
+            using: .main // where the library is
         ) { task in
             guard let refreshTask = task as? BGAppRefreshTask, let container = library() else {
                 task.setTaskCompleted(success: false)
