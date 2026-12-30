@@ -133,6 +133,32 @@ final class HomeDrawerTouchTests: XCTestCase {
         XCTAssertTrue(shelfCard.isHittable, "The edge no longer closes a collection")
     }
 
+    /// The second book on Home becomes the first one once it is read: its page closes into the Resume card.
+    func testABookOpensOutOfItsCoverAndFromItsMenu() {
+        let app = openedApp()
+        let cover = card(app, "Unanswered Is Not Unread")
+        if !cover.waitForExistence(timeout: 20) { tree(app) }
+        for _ in 0..<6 where !cover.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(cover.isHittable, "The second book has no cover on Home")
+        shoot("17-home-covers", app)
+        cover.press(forDuration: 1.2)
+        let details = app.buttons["Work Details"].firstMatch
+        XCTAssertTrue(details.waitForExistence(timeout: 10), "No menu on the cover")
+        sleep(1)
+        shoot("18-cover-menu", app)
+        details.tap()
+        sleep(2)
+        shoot("19-work-details", app)
+        XCTAssertFalse(app.buttons["Open Sidebar"].exists && app.buttons["Open Sidebar"].isHittable, "No page opened")
+        drag(app, from: (0, 0.5), to: (0.9, 0.5))
+        XCTAssertTrue(app.buttons["Open Sidebar"].waitForExistence(timeout: 10), "The edge no longer closes it")
+        assertClosed(app)
+        cover.tap()
+        sleep(4)
+        shoot("20-reader", app)
+        XCTAssertFalse(app.buttons["Open Sidebar"].exists && app.buttons["Open Sidebar"].isHittable, "No book opened")
+    }
+
     // MARK: Other settings
 
     func testRightToLeft() {

@@ -2,7 +2,7 @@
   {
     "kind": "ios",
     "name": "motion",
-    "ref": "85a6bb69c059184cc11d2f1dae657b452a28b91c",
+    "ref": "c64b1b3e324b9babf6661999e9e95d6cd4eb939d",
     "suites": [
       "HomeDrawerModelTests",
       "HomeDrawerStageTests",
@@ -19,7 +19,7 @@
   {
     "kind": "touch",
     "name": "motion",
-    "ref": "85a6bb69c059184cc11d2f1dae657b452a28b91c",
+    "ref": "c64b1b3e324b9babf6661999e9e95d6cd4eb939d",
     "record": true,
     "lint": false
   }
