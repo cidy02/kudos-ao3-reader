@@ -4,6 +4,9 @@
 #
 #   Scripts/check-macos-release-entitlements.sh              # pbxproj + entitlements file
 #   Scripts/check-macos-release-entitlements.sh /path/Kudos.app
+#   Scripts/check-macos-release-entitlements.sh --ad-hoc /path/Kudos.app
+#                                               # CI has no Apple account: a signature for this Mac alone is all it
+#                                               # can make, so that one thing isn't held against the app
 #
 # The pbxproj + entitlements-file half is what CI can run (GitHub runners
 # cannot build this SDK). INJECT_BASE=NO means Kudos.entitlements IS the
@@ -28,6 +31,9 @@
 # script cannot do on your behalf — see that script's own comments. Do not invent
 # one; do not force CODE_SIGN_IDENTITY to "-" to make Release green.
 set -eu
+
+AD_HOC=no
+if [ "${1:-}" = --ad-hoc ]; then AD_HOC=yes; shift; fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PBXPROJ="$ROOT/AO3_App_OpenSource.xcodeproj/project.pbxproj"
@@ -173,8 +179,9 @@ if [ -n "$APP" ]; then
         printf '%s\n' "$DETAILS" | grep -Eq 'flags=.*runtime' || \
             fail "Release product is missing the hardened-runtime flag (codesign flags should include runtime)."
 
-        printf '%s\n' "$DETAILS" | grep -Eq 'Signature=adhoc|flags=.*adhoc' && \
-            fail "Release product is still ad-hoc signed."
+        if printf '%s\n' "$DETAILS" | grep -Eq 'Signature=adhoc|flags=.*adhoc'; then
+            [ "$AD_HOC" = yes ] || fail "Release product is still ad-hoc signed."
+        fi
     fi
 fi
 

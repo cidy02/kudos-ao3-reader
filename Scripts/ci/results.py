@@ -10,7 +10,7 @@ can still end with a cheerful line (2,190 of 4,320 tests once ran in a "finished
 
 A run passes only if all of this holds:
   - every job that should have run tests delivered a file, for this commit;
-  - every test that exists ran, exactly as many exist as Scripts/ci/tests-floor.txt says at least;
+  - the build holds exactly the tests that Scripts/ci/tests.txt names, and every one of them ran;
   - every one passed; one that was skipped, or failed as a "known issue", is in Scripts/ci/skips-allowed.txt;
   - the test process never crashed, and xcodebuild itself ended well.
 """
@@ -20,6 +20,8 @@ import json
 import pathlib
 import re
 import sys
+
+import test_list
 
 PASSED = "Passed"
 # Neither proves anything about the app, so each needs its reason in skips-allowed.txt. The reason of a known issue
@@ -139,14 +141,6 @@ def allowed_skips(path):
     return allowed
 
 
-def floor(path):
-    lines = [l.strip() for l in pathlib.Path(path).read_text().splitlines()]
-    numbers = [l for l in lines if l and not l.startswith("#")]
-    if len(numbers) != 1 or not numbers[0].isdigit() or int(numbers[0]) == 0:
-        raise SystemExit(f"{path}: needs exactly one number, the least number of tests that must exist")
-    return int(numbers[0])
-
-
 def verify(args):
     problems = []
     reports = {}
@@ -182,12 +176,17 @@ def verify(args):
             ran[key] = (job, entry)
 
     allowed = allowed_skips(args.skips)
-    minimum = floor(args.floor)
-    if len(listed) < minimum:
-        problems.append(
-            f"only {len(listed)} tests exist, and there were {minimum}. If you removed tests on purpose, "
-            f"lower {args.floor} in the same commit and say why."
-        )
+    named = test_list.read(args.list)
+    built = {key for key, why in named.items() if not why}
+    differences = [f"{key} is in {args.list}, and the build doesn't have it. Is it behind an #if that doesn't hold?"
+                   for key in sorted(built - listed)]
+    differences += [f"{key} is built now, although {args.list} gives a reason why it isn't"
+                    for key in sorted((listed & named.keys()) - built)]
+    differences += [f"{key} isn't in {args.list}: run Scripts/ci/test_list.py write"
+                    for key in sorted(listed - named.keys())]
+    problems.extend(differences[:60])
+    if len(differences) > 60:
+        problems.append(f"... and {len(differences) - 60} more differences between the list and the build")
     missing = sorted(listed - set(ran))
     problems.extend(f"never ran: {key}" for key in missing[:60])
     if len(missing) > 60:
@@ -209,10 +208,8 @@ def verify(args):
         problems.append(f"{args.skips} names a test that doesn't exist: {key}")
 
     passed = sum(1 for _, e in ran.values() if e["result"] == PASSED)
-    print(f"{len(listed)} tests exist (at least {minimum} must), {len(ran)} ran: {passed} passed, "
+    print(f"{len(listed)} tests exist ({len(built)} should), {len(ran)} ran: {passed} passed, "
           f"{excused} skipped or known to fail")
-    if len(listed) > minimum + 25:
-        print(f"::notice::{len(listed)} tests exist now. Raise {args.floor} so none of them can go missing.")
     slowest = sorted(ran.items(), key=lambda item: -item[1][1]["seconds"])[:15]
     print("Slowest: " + ", ".join(f"{k.split('/', 1)[1]} {e['seconds']:.0f} s" for k, (_, e) in slowest))
     for problem in problems:
@@ -242,7 +239,7 @@ def main():
     every.add_argument("--jobs", nargs="+", required=True)
     every.add_argument("--commit", required=True)
     every.add_argument("--skips", default="Scripts/ci/skips-allowed.txt")
-    every.add_argument("--floor", default="Scripts/ci/tests-floor.txt")
+    every.add_argument("--list", default=test_list.LIST)
     every.add_argument("--summary")
     args = parser.parse_args()
     return collect(args) if args.command == "collect" else verify(args)

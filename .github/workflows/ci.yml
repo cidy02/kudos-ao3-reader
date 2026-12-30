@@ -70,6 +70,9 @@ jobs:
         run: |
           python3 -m unittest discover -s Scripts/ci/tests
           cd Scripts/ci/fake-ao3 && python3 -m unittest test_fake_ao3
+      - name: The list of tests
+        if: success() || failure()
+        run: python3 Scripts/ci/test_list.py check
       - name: Repeat mistakes (Scripts/checks)
         if: success() || failure()
         run: |

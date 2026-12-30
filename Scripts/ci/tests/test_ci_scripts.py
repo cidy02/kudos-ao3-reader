@@ -26,6 +26,7 @@ import compiler_warnings  # noqa: E402
 import gate  # noqa: E402
 import plan  # noqa: E402
 import results  # noqa: E402
+import test_list  # noqa: E402
 
 COMMIT = "c" * 40
 
@@ -110,7 +111,7 @@ class Verifying(Folder):
             "rest": self.report("rest", ["KudosTests/S/a()", "KudosTests/S/b()"], listed=sorted(self.TESTS)),
             "1": self.report("1", ["KudosTests/S/c()"]),
         }
-        self.floor, self.skips = "3", ""
+        self.list, self.skips = "\n".join(self.TESTS), ""
 
     def report(self, job, names, **more):
         return {"job": job, "commit": COMMIT, "xcodebuild": 0, "crashes": [],
@@ -121,7 +122,7 @@ class Verifying(Folder):
             self.write(f"reports/{job}/results-{job}.json", report)
         return run(results.verify, results.argparse.Namespace(
             reports=str(self.folder / "reports"), jobs=["rest", "1"], commit=COMMIT, summary=None,
-            floor=self.write("floor.txt", self.floor), skips=self.write("skips.txt", self.skips)))
+            list=self.write("tests.txt", self.list), skips=self.write("skips.txt", self.skips)))
 
     def refuses(self, words):
         answer, said = self.verify()
@@ -131,7 +132,7 @@ class Verifying(Folder):
     def test_everything_ran(self):
         answer, said = self.verify()
         self.assertEqual(answer, 0, said)
-        self.assertIn("3 tests exist (at least 3 must), 3 ran: 3 passed", said)
+        self.assertIn("3 tests exist (3 should), 3 ran: 3 passed", said)
 
     def test_a_share_is_missing(self):
         del self.reports["1"]
@@ -141,9 +142,20 @@ class Verifying(Folder):
         del self.reports["rest"]["tests"]["KudosTests/S/b()"]
         self.refuses("never ran: KudosTests/S/b()")
 
-    def test_tests_disappeared(self):
-        self.floor = "4"
-        self.refuses("only 3 tests exist, and there were 4")
+    def test_a_test_disappeared(self):
+        self.list += "\nKudosTests/S/d()"
+        self.refuses("KudosTests/S/d() is in")
+
+    def test_one_disappeared_and_another_came(self):
+        self.list = self.list.replace("S/b()", "S/d()")
+        self.refuses("KudosTests/S/d() is in")
+        self.refuses("KudosTests/S/b() isn't in")
+
+    def test_a_test_that_ci_does_not_build(self):
+        self.list += "\nKudosTests/S/d()  only for the Mac"
+        self.assertEqual(self.verify()[0], 0)
+        self.list = self.list.replace("S/c()", "S/c()  only for the Mac")
+        self.refuses("KudosTests/S/c() is built now")
 
     def test_a_skip_nobody_allowed(self):
         self.reports["1"]["tests"]["KudosTests/S/c()"]["result"] = "Skipped"
@@ -193,11 +205,67 @@ class Verifying(Folder):
         del self.reports["rest"]["listed"]
         self.refuses("no job listed the tests that exist")
 
-    def test_the_floor_is_one_number(self):
-        for text in ("", "0", "3\n4", "many"):
-            self.floor = text
+    def test_a_list_that_says_nothing(self):
+        for text in ("", "# only this", "KudosTests/S/a()\nKudosTests/S/a()"):
+            self.list = text
             with self.assertRaises(SystemExit):
                 self.verify()
+
+
+class TheListOfTests(Folder):
+    SOURCE = """
+import Testing
+extension Together { @Suite("A { name") struct Some {
+    /* @Test func inAComment() {} /* and } */ */
+    @Test func plain() { let brace = "}\\("{" + "x")"; func inside(_ a: Int) {} }
+    @Test(arguments: [1, 2].map { $0 * 2 }) @MainActor
+    func values(_ one: Int, by scale: (Int, Int) -> Int = { $0 * $1 }) async throws {}
+    func helper() { #expect(text.contains(/["{]/)) }
+#if WHO_KNOWS
+    @MainActor @Test(.disabled("}")) func behind() {}
+#endif
+} }
+@Test func `on its own`() {}
+final class Older: XCTestCase { func testOne() { let raw = #""}"#; _ = raw }; func helper() {} }
+struct NotOlder { func testNothing() {} }
+"""
+    NAMES = ["Older/testOne()", "Together/Some/behind()", "Together/Some/plain()", "Together/Some/values(_:by:)",
+             "on its own()"]
+
+    def setUp(self):
+        super().setUp()
+        self.write("KudosTests/Some.swift", self.SOURCE)
+        self.write("KudosUITests/Screen.swift", "class Screen: XCTestCase { func testEvening() throws {} }")
+        self.write("Scripts/ci/x", "")
+        self.names = [f"KudosTests/{name}" for name in self.NAMES] + ["KudosUITests/Screen/testEvening()"]
+
+    def ask(self, command):
+        return run(test_list.main, [command], self.folder)
+
+    def test_every_test_is_found(self):
+        self.assertEqual(sorted(test_list.in_source(self.folder)), self.names)
+
+    def test_write_then_check(self):
+        self.assertEqual(self.ask("write")[0], 0)
+        self.assertEqual(self.ask("check"), (0, "6 tests, all in Scripts/ci/tests.txt\n"))
+        path = self.folder / "Scripts/ci/tests.txt"
+        path.write_text(path.read_text().replace("behind()", "behind()  nobody knows"))
+        self.assertEqual(self.ask("write")[0], 0)
+        self.assertIn("behind()  nobody knows\n", path.read_text())
+
+    def test_one_goes_and_another_comes(self):
+        self.ask("write")
+        self.write("KudosTests/Some.swift", self.SOURCE.replace("plain", "other"))
+        answer, said = self.ask("check")
+        self.assertEqual(answer, 1)
+        self.assertIn("KudosTests/Some.swift:5: KudosTests/Together/Some/other() isn't in", said)
+        self.assertIn("names a test that is gone: KudosTests/Together/Some/plain()", said)
+
+    def test_a_file_that_makes_no_sense(self):
+        for text in ("struct A {", "}", '"abc', "/* never ends"):
+            self.write("KudosTests/Some.swift", text)
+            with self.assertRaises(SystemExit):
+                self.ask("check")
 
 
 class Judging(unittest.TestCase):
@@ -441,6 +509,15 @@ class TheFinishedApp(Folder):
         for widgets in ({"CFBundleExecutable": "Other"}, {"CFBundleIdentifier": "com.example"}):
             self.assertEqual(len(self.look(widgets={**self.WIDGETS, **widgets})), 1, widgets)
 
+    def test_the_widgets_pictures_are_not_the_apps(self):
+        elsewhere = "Payload/Kudos.app/PlugIns/KudosWidgets.appex/"
+        for part in check_ipa.WHOLE:
+            self.assertEqual(self.look(extra=[elsewhere + part], without=part), [f"{part} is missing"])
+
+    def test_an_empty_part(self):
+        for part in ("Assets.car", "editor.js", "ThirdPartyNotices.txt"):
+            self.assertEqual(self.look(extra={"Payload/Kudos.app/" + part: ""}), [f"{part} is empty"])
+
     def test_what_must_not_go_out(self):
         for info in ({"KudosBuildCommit": "d" * 9}, {"KudosBuildCommit": ""}, {"CFBundleVersion": "1"},
                      {"MinimumOSVersion": "27.0"}, {"CFBundleShortVersionString": "9.0"},
@@ -462,6 +539,59 @@ class TheFinishedApp(Folder):
         old = plistlib.dumps({**versions, "CFBundleVersion": "1"})
         self.assertEqual(len(self.look(extra={**good, widgets + "Info.plist": old})), 1)
         self.assertEqual(len(self.look(extra={"Payload/Kudos.app/Kudos.debug.dylib": phone})), 1)
+
+
+class TheMacApp(Folder):
+    """build-mac-app.sh with a pretended Xcode and `codesign`, and the project's real settings."""
+    MAY = """[Key] com.apple.security.app-sandbox
+[Key] com.apple.security.files.bookmarks.app-scope
+[Key] com.apple.security.network.client
+[Key] com.apple.security.files.user-selected.read-write"""
+
+    def build(self, may=MAY, signature="CodeDirectory v=20500 flags=0x10002(adhoc,runtime)\nSignature=adhoc", at_the_end="exit 0"):
+        tools = self.folder / "tools"
+        self.write("tools/xcodebuild", f'#!/bin/bash\nmkdir -p "{self.folder}/derived/Build/Products/Release/Kudos.app"\n')
+        self.write("may.txt", may)
+        self.write("signature.txt", signature)
+        self.write("tools/codesign", f"""#!/bin/bash
+if [ "$2" = --entitlements ]; then cat "{self.folder}/may.txt"; else cat "{self.folder}/signature.txt"; fi
+{at_the_end}
+""")
+        for tool in tools.iterdir():
+            tool.chmod(0o755)
+        done = subprocess.run(
+            [HERE.parent / "build-mac-app.sh", self.folder / "out"], capture_output=True, text=True, check=False,
+            env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "RUNNER_TEMP": str(self.folder)})
+        return done.returncode, done.stdout + done.stderr
+
+    def test_a_good_app(self):
+        answer, said = self.build()
+        self.assertEqual(answer, 0, said)
+        self.assertEqual(self.build(signature="flags=0x10000(runtime)\nAuthority=Developer ID Application")[0], 0)
+
+    def test_an_app_that_may_do_the_wrong_things(self):
+        for wrong in ({"may": ""}, {"may": self.MAY + "\n[Key] com.apple.security.get-task-allow"},
+                      {"may": self.MAY.replace("app-sandbox", "x")}, {"signature": "flags=0x2(adhoc)\nSignature=adhoc"}):
+            answer, said = self.build(**wrong)
+            self.assertEqual(answer, 1, said)
+            self.assertIn("may do more, or less", said)
+
+    def test_the_look_is_cut_short(self):
+        # The one who asks is stopped, after its first heading and before it could complain.
+        answer, said = self.build(at_the_end='kill -9 "$PPID"')
+        self.assertIn("== codesign -d --entitlements", said)
+        self.assertNotIn("FAIL", said)
+        self.assertEqual(answer, 1, said)
+        self.assertIn("stopped halfway", said)
+
+    def test_only_ci_accepts_a_signature_for_this_mac(self):
+        self.build()
+        done = subprocess.run(
+            [HERE.parents[1] / "check-macos-release-entitlements.sh", self.folder / "derived/Build/Products/Release/Kudos.app"],
+            capture_output=True, text=True, check=False,
+            env={**os.environ, "PATH": f"{self.folder}/tools:{os.environ['PATH']}"})
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("still ad-hoc signed", done.stderr + done.stdout)
 
 
 if __name__ == "__main__":
