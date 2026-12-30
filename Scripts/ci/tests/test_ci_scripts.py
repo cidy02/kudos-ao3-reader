@@ -230,7 +230,7 @@ final class Older: XCTestCase { func testOne() { let raw = #""}"#; _ = raw }; fu
 struct NotOlder { func testNothing() {} }
 """
     NAMES = ["Older/testOne()", "Together/Some/behind()", "Together/Some/plain()", "Together/Some/values(_:by:)",
-             "on its own()"]
+             "`on its own`()"]
 
     def setUp(self):
         super().setUp()
@@ -261,8 +261,39 @@ struct NotOlder { func testNothing() {} }
         self.assertIn("KudosTests/Some.swift:5: KudosTests/Together/Some/other() isn't in", said)
         self.assertIn("names a test that is gone: KudosTests/Together/Some/plain()", said)
 
+    def find(self, source, more="class Base: XCTestCase {}\nclass Between: Base {}"):
+        self.write("KudosTests/Some.swift", source)
+        self.write("KudosTests/More.swift", more)
+        return sorted(name.removeprefix("KudosTests/") for name in test_list.in_source(self.folder)
+                      if name.startswith("KudosTests/"))
+
+    def test_unusual_swift(self):
+        for source, name in (
+            ("@Test(arguments: x) func a(_ w: Dictionary<String, Int>, by n:String) {}", "a(_:by:)"),
+            ("@Test func a(@Some(1, 2) x: Int = b < c ? 1 : 2, `in` y: @escaping (Int, Int) -> Void) {}", "a(x:in:)"),
+            ("@Test func a<T: Some>(_ t: T) where T: Other {}", "a(_:)"),
+            ("struct `My suite` { @Test func `default`() {} }", "`My suite`/default()"),
+            ("extension A.B where C == D { @Test func a() { let r = #/\n \" { /#; _ = r } }", "A/B/a()"),
+            ("struct S {\n#if X\n @Test func a() { if a {\n#else\n @Test func a() { if b {\n#endif\n} } }", "S/a()"),
+            ("#if X\nstruct S: P {\n#elseif Y\nstruct S: Q {\n#else\nstruct S {\n#endif\n@Test func a() {} }", "S/a()"),
+        ):
+            self.assertEqual(self.find(source), [name], source)
+
+    def test_the_older_kind_of_test(self):
+        for source in ("class C: XCTestCase { func testA() {} }", "final class C: Between { func testA() {} }",
+                       "class C: Between {}\nextension C { func testA() async throws {}; func testHelper(_ a: Int) {} }"):
+            self.assertEqual(self.find(source), ["C/testA()"], source)
+        self.assertEqual(self.find("class C: Other { func testA() {} }"), [])
+
+    def test_two_tests_with_one_name(self):
+        for source in ("struct S { @Test func a(_ x: Int) {}; @Test func a(_ x: String) {} }",
+                       "@Test func a() {}\n#if X\n@Test func a() {}\n#endif"):
+            with self.assertRaises(SystemExit) as stop:
+                self.find(source)
+            self.assertIn("another name", str(stop.exception))
+
     def test_a_file_that_makes_no_sense(self):
-        for text in ("struct A {", "}", '"abc', "/* never ends"):
+        for text in ("struct A {", "}", '"abc', "/* never ends", "#endif"):
             self.write("KudosTests/Some.swift", text)
             with self.assertRaises(SystemExit):
                 self.ask("check")
@@ -583,6 +614,20 @@ if [ "$2" = --entitlements ]; then cat "{self.folder}/may.txt"; else cat "{self.
         self.assertNotIn("FAIL", said)
         self.assertEqual(answer, 1, said)
         self.assertIn("stopped halfway", said)
+
+    def test_a_look_that_does_not_say_it_is_done(self):
+        # The same script beside a checker that answers "fine" without having come to its end.
+        script = self.folder / "copy/Scripts/ci/build-mac-app.sh"
+        for last, wanted in (("check-macos-release-entitlements: OK", 0), ("Signature=adhoc", 1)):
+            self.build()
+            self.write(script.relative_to(self.folder), (HERE.parent / "build-mac-app.sh").read_text())
+            checker = pathlib.Path(self.write("copy/Scripts/check-macos-release-entitlements.sh",
+                                              f"#!/bin/sh\necho '== codesign a'\necho '== codesign b'\necho '{last}'\n"))
+            for file in (script, checker):
+                file.chmod(0o755)
+            done = subprocess.run([script, self.folder / "out"], capture_output=True, text=True, check=False, env={
+                **os.environ, "PATH": f"{self.folder}/tools:{os.environ['PATH']}", "RUNNER_TEMP": str(self.folder)})
+            self.assertEqual(done.returncode, wanted, done.stdout + done.stderr)
 
     def test_only_ci_accepts_a_signature_for_this_mac(self):
         self.build()

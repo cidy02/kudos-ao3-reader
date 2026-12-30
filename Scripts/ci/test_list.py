@@ -27,7 +27,7 @@ class Unreadable(Exception):
 
 
 # `/…/` or `#/…/#`, where a value can stand: after an opening bracket, an operator or a word like `return`.
-REGEX = re.compile(r"/(?![\s/*])(?:\\.|[^\\/\n])+/|#/(?:\\.|[^\\\n])+?/#")
+REGEX = re.compile(r"/(?![\s/*])(?:\\.|[^\\/\n])+/|#/(?:\\.|[^\\])+?/#", re.S)
 BEFORE_REGEX = re.compile(r"(?:[(\[{,=:!&|?;]|\b(?:return|in|case|try|await))\s*\Z")
 
 
@@ -97,11 +97,22 @@ def bare(text):
     return "".join(out)
 
 
+NAME = r"(?:`[^`\n]+`|\w+)"
 TOKEN = re.compile(
     r"(?P<open>\{)|(?P<close>\})|(?P<test>@(?:Testing\.)?Test\b)"
-    r"|\b(?:struct|class|actor|enum|extension)\s+(?!func\b|var\b|let\b|subscript\b)(?P<type>[\w.`]+)[^{;}]*(?=\{)"
-    r"|\bfunc\s+(?P<func>`[^`]+`|[^\s(<]+)"
+    r"|(?m:^[ \t]*\#(?P<if>if|elseif|else|endif)\b)"
+    rf"|\b(?P<kind>struct|class|actor|enum|extension)\s+(?!(?:func|var|let|subscript)\b)(?P<type>{NAME}(?:\.{NAME})*)"
+    r"(?P<rest>[^{;}]*)(?=\{)"
+    rf"|\bfunc\s+(?P<func>{NAME})"
 )
+# A parameter begins with its name for the caller, after any attributes, and has a colon. What follows a comma inside
+# `<…>` has none, so it isn't taken for a parameter.
+LABEL = re.compile(rf"\s*(?:@[\w.]+(?:\([^)]*\))?\s+)*({NAME})(?:\s+{NAME})?\s*:")
+
+
+def plain(name):
+    """Without the backticks, unless the name needs them (`` `on its own` ``)."""
+    return re.sub(r"`([^\W\d]\w*)`", r"\1", name)
 
 
 def signature(text, at):
@@ -110,9 +121,9 @@ def signature(text, at):
     depth, labels, start = 0, [], at
     while True:
         letter = text[at]
-        if (letter == "," and depth == 0) or (letter == ")" and depth == 0):
-            if words := text[start:at].split():
-                labels.append(words[0].rstrip(":") + ":")
+        if depth == 0 and letter in ",)":
+            if label := LABEL.match(text, start, at + 1):
+                labels.append(plain(label[1]) + ":")
             start = at + 1
             if letter == ")":
                 return "(" + "".join(labels) + ")"
@@ -120,14 +131,37 @@ def signature(text, at):
         at += 1
 
 
-def tests_in(text):
-    """(name, line) of every test in a file, whatever `#if` it stands in."""
-    code = bare(text)
+def xctest_classes(sources):
+    """The names of the classes that are an XCTestCase, also by way of a class between."""
+    parents = {}
+    for code in sources:
+        for name, rest in re.findall(r"\bclass\s+(\w+)(?:<[^{]*?>)?\s*:\s*([^{]*)\{", code):
+            parents.setdefault(name, set()).update(re.findall(r"\w+", rest))
+    found = {"XCTestCase"}
+    while more := {name for name, of in parents.items() if name not in found and of & found}:
+        found |= more
+    return found
+
+
+def tests_in(code, older):
+    """(name, line, branches) of every test in a file, whatever `#if` it stands in. `code` is without comments and
+    strings, `older` holds the classes of the older kind of test."""
     scopes = []  # for each open brace the type it belongs to, or None
-    classes = {m[1] for m in re.finditer(r"\bclass\s+(\w+)[^{]*:[^{]*\bXCTestCase\b", code)}
+    conditions = []  # for each open #if: its number, which of its branches this is, and the scopes where it began
     upcoming = waiting = None
-    for token in TOKEN.finditer(code):
-        if token["open"]:
+    for number, token in enumerate(TOKEN.finditer(code)):
+        if word := token["if"]:
+            # Each branch goes on from where the #if stood.
+            if word == "if":
+                conditions.append([number, 0, list(scopes), upcoming])
+            elif not conditions:
+                raise Unreadable(f"an #{word} has no #if")
+            elif word == "endif":
+                conditions.pop()
+            else:
+                conditions[-1][1] += 1
+                scopes, upcoming = list(conditions[-1][2]), conditions[-1][3]
+        elif token["open"]:
             scopes.append(upcoming)
             upcoming = None
         elif token["close"]:
@@ -137,19 +171,19 @@ def tests_in(text):
         elif token["test"]:
             waiting = len(scopes)
         elif token["type"]:
-            upcoming = token["type"].replace("`", "").replace(".", "/")
+            upcoming = plain(token["type"]).replace(".", "/")
         else:
-            name = token["func"].strip("`")
             upcoming = None
             marked = waiting == len(scopes)
             if marked:
                 waiting = None
             if None in scopes:
                 continue
-            older = bool(scopes) and scopes[-1] in classes and name.startswith("test")
-            if marked or older:
-                line = code.count("\n", 0, token.start()) + 1
-                yield "/".join([*scopes, name + signature(code, token.end())]), line
+            name = plain(token["func"])
+            whole = name + signature(code, token.end())
+            in_older = bool(scopes) and scopes[-1].split("/")[-1] in older
+            if marked or (in_older and name.startswith("test") and whole.endswith("()")):
+                yield "/".join([*scopes, whole]), code.count("\n", 0, token.start()) + 1, [c[:2] for c in conditions]
     if scopes:
         raise Unreadable("it opens more braces than it closes")
 
@@ -158,13 +192,25 @@ def in_source(root):
     """Every test in the source, with the place it stands."""
     found = {}
     for bundle in BUNDLES:
+        sources = {}
         for file in sorted((root / bundle).rglob("*.swift")):
-            try:
-                for name, line in tests_in(file.read_text()):
-                    found[f"{bundle}/{name}"] = f"{file.relative_to(root)}:{line}"
-            except (Unreadable, ValueError, IndexError) as error:
-                raise SystemExit(f"{file.relative_to(root)}: test_list.py can't read this file: {error}") from error
-    return found
+            sources[str(file.relative_to(root))] = file.read_text()
+        try:
+            for file in sources:
+                sources[file] = bare(sources[file])
+            older = xctest_classes(sources.values())
+            for file, code in sources.items():
+                for name, line, branches in tests_in(code, older):
+                    name, place = f"{bundle}/{name}", f"{file}:{line}"
+                    # The same name twice is fine only in two branches of one #if, of which one alone is built.
+                    for earlier, others in found.get(name, []):
+                        if not any(a[0] == b[0] and a[1] != b[1] for a in branches for b in others):
+                            raise SystemExit(f"{place}: {name} is also at {earlier}. Give one of them another name: "
+                                             "with one name for two, nobody would miss the other.")
+                    found.setdefault(name, []).append((place, branches))
+        except (Unreadable, ValueError, IndexError) as error:
+            raise SystemExit(f"{file}: test_list.py can't read this file: {error}") from error
+    return {name: places[0][0] for name, places in found.items()}
 
 
 def read(path):

@@ -15,7 +15,8 @@ import zipfile
 APP = "Payload/Kudos.app/"
 ARM64, IPHONE, BUILD_VERSION, OLDER_IPHONE = 0x0100000C, 2, 0x32, 0x25
 # Parts that a build can lose without failing: the widgets, the pictures, the editor for writing, the licences.
-WHOLE = ("PlugIns/KudosWidgets.appex/Info.plist", "Assets.car", "editor.js", "ThirdPartyNotices.txt")
+WHOLE = ("PlugIns/KudosWidgets.appex/Info.plist", "Assets.car", "editor.html", "editor.css", "editor.js",
+         "LICENSE.txt", "ThirdPartyNotices.txt", "THIRD-PARTY-NOTICES.txt")
 PROGRAM, SEVERAL = b"\xcf\xfa\xed\xfe", (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
 
 
