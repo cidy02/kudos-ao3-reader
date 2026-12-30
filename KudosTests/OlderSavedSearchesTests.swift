@@ -74,6 +74,92 @@ struct OlderSavedSearchesTests {
         try library.checkSavedSearches(in: library.open())
     }
 
+    /// As long as the searches can't be written down, their library can't be opened either. The app stays and says so,
+    /// and once there's space again the next try finds everything.
+    @Test(arguments: olderLibraries)
+    func aLibraryThatCantOpenYetCanBeTriedAgain(_ name: String) throws {
+        let library = try OlderLibrary(name)
+        defer { library.remove() }
+        let file = OlderSavedSearches.file(beside: library.store)
+        let inTheWay = file.appendingPathComponent("in the way")
+        try FileManager.default.createDirectory(at: inTheWay, withIntermediateDirectories: true)
+
+        let place = ModelConfiguration(schema: MyApp.sharedModelContainer.schema, url: library.store)
+        let launch = LibraryAtLaunch { try MyApp.openLibrary(at: place) }
+        for _ in 1 ... 2 {
+            #expect(launch.container == nil)
+            #expect(launch.problem?.isEmpty == false)
+            launch.tryToOpen()
+        }
+
+        try FileManager.default.removeItem(at: file)
+        launch.tryToOpen()
+        #expect(launch.problem == nil)
+        let context = try #require(launch.container).mainContext
+        try library.checkSavedSearches(in: context)
+        #expect(try context.fetchCount(FetchDescriptor<SavedWork>()) == (library.facts["works"] as? [Any])?.count)
+    }
+
+    /// Somebody else changes a search after the copy was made and before the originals go. Either the change is refused,
+    /// or it comes along.
+    @Test(arguments: olderLibraries)
+    func aChangeMadeMeanwhileIsNotLost(_ name: String) throws {
+        let library = try OlderLibrary(name)
+        defer { library.remove() }
+        var other: OpaquePointer?
+        defer { sqlite3_close(other) }
+        let opened = sqlite3_open(library.store.path, &other)
+        try #require(opened == SQLITE_OK)
+        var answer: Int32?
+        try OlderSavedSearches.setAside(from: library.store) { data, file in
+            try OlderSavedSearches.writeToDisk(data, to: file)
+            answer = sqlite3_exec(other, "UPDATE ZSAVEDSEARCH SET ZNAME = 'Piers' WHERE ZNAME = 'Quays'", nil, nil, nil)
+        }
+        sqlite3_close(other)
+        other = nil
+        let names = try library.open().fetch(FetchDescriptor<SavedSearch>()).map(\.name)
+        #expect(Set(names) == [answer == SQLITE_OK ? "Piers" : "Quays", "Finished lighthouses"], "\(answer ?? -1)")
+    }
+
+    /// The copy isn't what it should be: the originals stay.
+    @Test(arguments: olderLibraries)
+    func aCopyThatIsNotWholeCostsNothing(_ name: String) throws {
+        let library = try OlderLibrary(name)
+        defer { library.remove() }
+        #expect(throws: (any Error).self) {
+            try OlderSavedSearches.setAside(from: library.store) { _, file in try Data("[]".utf8).write(to: file) }
+        }
+        try library.checkSavedSearches(in: library.open())
+    }
+
+    /// A file from an earlier launch that can't be read any more may be all that's left of some searches.
+    @Test(arguments: olderLibraries)
+    func aFileThatCantBeReadIsKeptAsItIs(_ name: String) throws {
+        let library = try OlderLibrary(name)
+        defer { library.remove() }
+        let file = OlderSavedSearches.file(beside: library.store)
+        let damaged = Data(#"[{"id":"397939CE-91FE-4CEA-A4C5"#.utf8)
+        try damaged.write(to: file)
+        try library.checkSavedSearches(in: library.open())
+        let folder = library.store.deletingLastPathComponent()
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        #expect(files.contains { (try? Data(contentsOf: $0)) == damaged }, "\(files.map(\.lastPathComponent))")
+    }
+
+    /// Two libraries in one folder don't get each other's searches.
+    @Test(arguments: olderLibraries)
+    func everyLibraryHasAFileOfItsOwn(_ name: String) throws {
+        let library = try OlderLibrary(name)
+        defer { library.remove() }
+        let second = library.store.deletingLastPathComponent().appendingPathComponent("second.store")
+        try FileManager.default.copyItem(at: library.store, to: second)
+        try OlderSavedSearches.setAside(from: second)
+        try library.run("DELETE FROM ZSAVEDSEARCH")
+        #expect(try library.open().fetchCount(FetchDescriptor<SavedSearch>()) == 0)
+        let place = ModelConfiguration(schema: MyApp.sharedModelContainer.schema, url: second)
+        try library.checkSavedSearches(in: ModelContext(MyApp.openLibrary(at: place)))
+    }
+
     /// Searches still waiting from an earlier try stay with the ones that come now.
     @Test(arguments: olderLibraries)
     func searchesAlreadyWaitingAreKept(_ name: String) throws {
