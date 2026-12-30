@@ -272,7 +272,8 @@ private struct HomeDrawerPanel: View {
                         .accessibilityFocused($titleHasFocus)
                     Spacer(minLength: 0)
                     Button { model.close() } label: {
-                        Image(systemName: "xmark")
+                        Label("Close Sidebar", systemImage: "xmark")
+                            .labelStyle(.iconOnly)
                             .font(.body.weight(.semibold))
                             .foregroundStyle(.secondaryInk)
                             .frame(width: 44, height: 44)
@@ -280,7 +281,6 @@ private struct HomeDrawerPanel: View {
                     }
                     .buttonStyle(.cardPress)
                     .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("Close Sidebar")
                 }
                 .padding(.leading, 12)
                 .padding(.bottom, 8)
