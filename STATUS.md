@@ -147,14 +147,24 @@ log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | 3971516b | 2b9585a4: yes | 52405146168 on 2b9585a4: everything green but the last group of 53 tests, for which GitHub had no Mac in five tries (all 53 passed in earlier runs). 3971516b changes two tests that haven't run yet | round 4: nothing serious |
-| claude/ci-pipeline-lab2 | e8f42ccd | yes | broken on purpose, 52389326688: 149 tests red, among them 36 of the 44 end-to-end tests and both screen tests | |
+| claude/ci-pipeline | c5ddd6b9 | not yet compiled | 2b9585a4 is fully green (run 52405146168). The run for c5ddd6b9, 52803029323, waits for GitHub | round 5: one serious point, fixed |
+| claude/ci-pipeline-lab2 | b43bb2e0 | not yet compiled | the next planted mistakes follow once c5ddd6b9 compiles | |
 
 **All 5,312 tests of that time have passed on GitHub's Mac**, but for the 9 named exceptions in `Scripts/ci/skips-allowed.txt` (runs
 52365089234 and 52375126755, December 28): unit tests, end-to-end tests with the made-up AO3, both screen tests, and the start
 of the app on an older library. The release builds were green in run 52314626312 and run again at the end.
 
-**Yan wants a review by Astra 6.3 before the yes.** It can start now, on 2b9585a4, and checks again after the last fixes.
+**Astra 6.3 reviewed 2b9585a4 on December 28:** six serious points, three smaller ones. Yan wants the six fixed. All six
+hold in the code, and all six are fixed:
+
+- 65cd2e09 and its follow-up: a test that vanished while another one came wasn't missed. `Scripts/ci/tests.txt` names every
+  test now (5,324) in place of a number. The look at the finished Mac app passed when it was cut short. The widgets'
+  pictures could stand in for the app's own.
+- f209c665 and c5ddd6b9, in the repair of the launch crash: a full disk still stopped the app at launch, a search saved at
+  the wrong moment could get lost, and a damaged file was written over.
+
+Only one of the two repairs of the launch crash may land, this one or the one in the phone build. Yan chooses. Astra looks
+at the fixes again afterwards.
 
 **The app didn't open after an update from `main` if there was a saved search.** The filters added since then had no value in
 the older library, so it couldn't be opened and the app stopped at every launch. On Yan's word it's fixed here, in commits of
@@ -204,9 +214,6 @@ known issue now. A new compiler warning no longer keeps the tests from running.
   reader's last page can't be saved by chance any more; a failed search now follows one that found something. The plain
   Delete on an unpaired device stays with T-242.
 
-**Left:** a green full run of the clean branch, the breaks that need a Mac (end-to-end and screen
-tests, update from an older version, release builds, installable build), then Astra 6.3's review and what it finds.
-
 **Round 4** (one fresh agent, on the crash fix and on everything since round 3): nothing serious, five small points, all
 fixed in 2b9585a4.
 
@@ -214,5 +221,8 @@ fixed in 2b9585a4.
 never compared, and an imported book lost its number of chapters: both have a test now. The third was hidden by another
 mistake and is planted by itself next time.
 
-**Waiting, to go easy on the week's usage:** the last sets of planted mistakes (test reports, release builds, installable
-build, secrets), the full run on the last commit, and Astra's review.
+**Round 5** (one fresh agent, on these fixes): some valid Swift was misread in the new list of tests, and six small points.
+All fixed.
+
+**Left:** a green full run on the last commit, the last planted mistakes (test reports, Astra's six, release builds,
+installable build, secrets), Astra's second look, Yan's choice of repair, Yan's yes.
