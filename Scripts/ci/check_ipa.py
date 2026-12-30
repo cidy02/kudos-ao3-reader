@@ -15,7 +15,8 @@ import zipfile
 APP = "Payload/Kudos.app/"
 ARM64, IPHONE, BUILD_VERSION, OLDER_IPHONE = 0x0100000C, 2, 0x32, 0x25
 # Parts that a build can lose without failing: the widgets, the pictures, the editor for writing, the licences.
-WHOLE = ("PlugIns/KudosWidgets.appex/Info.plist", "Assets.car", "editor.js", "ThirdPartyNotices.txt")
+WHOLE = ("PlugIns/KudosWidgets.appex/Info.plist", "Assets.car", "editor.html", "editor.css", "editor.js",
+         "LICENSE.txt", "ThirdPartyNotices.txt", "THIRD-PARTY-NOTICES.txt")
 PROGRAM, SEVERAL = b"\xcf\xfa\xed\xfe", (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
 
 
@@ -54,7 +55,12 @@ def look(path, commit, build, project):
             problems.append(f"{broken} is damaged in the archive")
         if stray := [n for n in names if not n.startswith(APP) and n not in ("Payload/", APP)]:
             problems.append(f"holds more than the app: {stray[:5]}")
-        problems.extend(f"{part} is missing" for part in WHOLE if not any(n.endswith("/" + part) for n in names))
+        # Each in its own place: an extension has pictures of its own, and those don't stand in for the app's.
+        for part in WHOLE:
+            if APP + part not in names:
+                problems.append(f"{part} is missing")
+            elif ipa.getinfo(APP + part).file_size == 0:
+                problems.append(f"{part} is empty")
         info = plistlib.loads(ipa.read(APP + "Info.plist"))
         # The app's own settings, not those of its widgets or tests.
         app = " ".join(block for block in re.findall(r"buildSettings = \{(.*?)\n\t\t\t\};", project, re.S)

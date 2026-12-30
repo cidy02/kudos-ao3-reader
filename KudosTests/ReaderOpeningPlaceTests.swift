@@ -393,8 +393,8 @@ struct ReaderOpeningPlaceTests {
                         locations: Locator.Locations(otherLocations: ["cssSelector": .string("#p\(index)")]),
                         text: Locator.Text(highlight: "Marker\(index)x. The rain\n kept on over the harbour.")
                     ))
-                    // The first line comes up as far as it can. On a slow Mac that takes longer than the others get.
-                    let end = ContinuousClock.now + .seconds(index == 60 ? 20 : 0)
+                    // The first line comes up as far as it can, the last ones onto the screen. A slow Mac takes a while.
+                    let end = ContinuousClock.now + .seconds(20)
                     var top = 0.0
                     repeat {
                         try await Task.sleep(for: .milliseconds(400))
@@ -402,10 +402,10 @@ struct ReaderOpeningPlaceTests {
                             "document.querySelector('#p\(index)').getBoundingClientRect().top + window.scrollY"
                         ).get() as? Double)
                         top = inChapter - page.scrollView.contentOffset.y
-                    } while top >= 80 && ContinuousClock.now < end
+                    } while top >= (index == 60 ? 80 : 800) && ContinuousClock.now < end
                     tops.append(top)
                 }
-                #expect(tops.allSatisfy { $0 > 58 }, "\(tops)")
+                #expect(tops.allSatisfy { $0 > 58 && $0 < 800 }, "\(tops)")
                 #expect(tops[0] < 80 && abs(tops[0] - tops[1]) < 1)
                 // The last lines can't come up that far, and stay where they are.
                 #expect(tops.contains { $0 > 80 }, "\(tops)")

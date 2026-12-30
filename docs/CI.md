@@ -25,7 +25,7 @@ Mac, by hand (`Scripts/verify.sh`), or not at all:
 Still only by hand: how it looks and feels on an iPhone, Face ID, the real Keychain, Read Aloud's sound, and AO3 itself.
 Tests run only in an iPhone simulator, so the five that are compiled only for the Mac don't run here:
 `ReaderControllerM8Tests` (the Mac reader opens no other files) and `EntitlementReleasePinTests` (the Mac app's
-permissions, which `Scripts/check-macos-release-entitlements.sh` checks here too). A small check fails when there are more.
+permissions, which `Scripts/check-macos-release-entitlements.sh` checks here too). They're marked in `Scripts/ci/tests.txt`.
 CI never contacts AO3, so it can't notice that AO3 changed a page (`Scripts/check-otwarchive-drift.sh` watches AO3's
 public code for that).
 
@@ -50,7 +50,8 @@ public code for that).
 answers with invented works. The app keeps its real addresses. A test that asks for a page the server doesn't know fails.
 
 **How a red run can't look green.** The tests that exist are listed first, and each must have a result for this commit.
-There must be at least as many as `Scripts/ci/tests-floor.txt` says. A test that is skipped, or
+They must be the ones that `Scripts/ci/tests.txt` names, so a test that is deleted, or stands behind an `#if` that doesn't
+hold, is missed even if another one came meanwhile. A test that is skipped, or
 fails as a "known issue", must be in `Scripts/ci/skips-allowed.txt` with its reason, and has to go from there once it
 passes. A crashed test process fails the run even if Xcode's last line is
 cheerful. Failed tests aren't tried again.
@@ -58,12 +59,16 @@ cheerful. Failed tests aren't tried again.
 ## When something is red
 
 - **A test:** the job's log names it with its reason. The whole record is under the run, "failed-…", for 7 days.
-- **A Mac job "cancelled" with no log:** GitHub had no Mac to give ("not acquired by Runner"), or the job ran out of time.
+- **A test that "timed out waiting", and only here:** GitHub's Macs can be many times slower than yours. A wait should end as soon
+  as it has what it waits for and give up after 30 seconds, not 2 or 3. Never fix it by trying the test again.
+- **A Mac job "cancelled" with no log:** GitHub had no Mac to give within 15 minutes ("not acquired by Runner"), or the job ran out of time.
   Use "Re-run failed jobs", within three days: until then the build is kept.
 - **Nothing ran at all:** the message of the last commit says `[skip ci]`. GitHub then starts no run, for a pull request
   either, and "CI passed" never comes. Keep those words out of a squash merge's message.
 - **New compiler warning:** the job Build for iPhone lists it. Fix it. If it has to stay, download `build-log` from the run, run `Scripts/ci/compiler_warnings.py write build.log /Users/runner/work/kudos-ao3-reader/kudos-ao3-reader`, and say why.
-- **Fewer tests than before:** if you removed some on purpose, lower the floor in the same commit and say why.
+- **The list of tests** (after adding, renaming or removing one): run `python3 Scripts/ci/test_list.py write`, look at what
+  changed in `Scripts/ci/tests.txt`, and commit it with the tests. It needs no Mac. If a test went on purpose, say why.
+  A test that CI can't build stays in the list with its reason.
 - **A dependency's licence:** `Scripts/checks/dependency-licences/licences.txt` says what to do. For a Rust crate it's
   `kudos-mail-core/deny.toml`.
 - **A known vulnerability:** the log only counts them. Run `Scripts/ci/advisories.sh` for the list, update the package,

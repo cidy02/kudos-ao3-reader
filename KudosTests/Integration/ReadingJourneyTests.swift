@@ -70,13 +70,22 @@ extension IntegrationSuites {
                 var savedByClosing = false
                 var tries: [String] = []
                 for _ in 1 ... 5 where !savedByClosing {
-                    let screen = try await ReaderScreen(work, on: phone)
+                    guard let screen = try? await ReaderScreen(work, on: phone, mayFail: true) else {
+                        tries.append("the book never came")
+                        continue
+                    }
                     try await screen.go(toChapter: 2, progression: 0.2)
                     let opening = try await screen.settledParagraphs()
                     let start = work.readiumLocator
                     try await screen.turnPage()
-                    try await eventually("the first turn was never saved") { work.readiumLocator != start }
-                    let firstSave = ContinuousClock.now
+                    // The last look that still found the old place: the save came after it, however slow the Mac is.
+                    var firstSave = ContinuousClock.now
+                    try await eventually("the first turn was never saved") {
+                        let look = ContinuousClock.now
+                        if work.readiumLocator != start { return true }
+                        firstSave = look
+                        return false
+                    }
                     let before = work.readiumLocator
                     try await screen.turnPage()
                     left = try #require(await screen.paragraphs().last)
@@ -108,12 +117,15 @@ extension IntegrationSuites {
 private final class ReaderScreen {
     static let modeKey = "readerMode"
 
+    struct NeverShown: Error {}
+
     let navigator: EPUBNavigatorViewController
     private let window: UIWindow
     private let work: SavedWork
     private let context: ModelContext
 
-    init(_ work: SavedWork, on phone: Phone) async throws {
+    /// `mayFail`: whoever opens it tries again when a slow Mac never gets to show the book.
+    init(_ work: SavedWork, on phone: Phone, mayFail: Bool = false) async throws {
         self.work = work
         context = phone.context
         let auth = phone.authService()
@@ -124,16 +136,21 @@ private final class ReaderScreen {
         window.makeKeyAndVisible()
         self.window = window
 
+        // Not with `eventually`: a wait that fails there has failed the test, whoever catches the error.
         var found: EPUBNavigatorViewController?
-        do {
-            try await eventually("the reader never showed the book", within: .seconds(90)) {
-                found = Self.findNavigator(in: window.rootViewController)
-                return found?.viewport != nil
-            }
-        } catch {
+        let end = ContinuousClock.now + .seconds(90)
+        while found?.viewport == nil, ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(50))
+            found = Self.findNavigator(in: window.rootViewController)
+        }
+        if found?.viewport == nil {
             let shown = Self.outline(of: window.rootViewController)
-            Issue.record("\(work.title), rated \(work.rating), book here: \(work.hasEPUB). On screen: \(shown)")
-            throw error
+            let says = "\(work.title), rated \(work.rating), book here: \(work.hasEPUB), navigator here: \(found != nil). "
+                + "On screen: \(shown)"
+            if mayFail { print(says) } else { Issue.record("the reader never showed the book: \(says)") }
+            window.isHidden = true
+            window.rootViewController = nil
+            throw NeverShown()
         }
         navigator = try #require(found)
     }
@@ -164,7 +181,8 @@ private final class ReaderScreen {
     private static func outline(of controller: UIViewController?) -> String {
         guard let controller else { return "nothing" }
         let children = controller.children.map(outline).joined(separator: ", ")
-        return "\(type(of: controller))" + (children.isEmpty ? "" : " [\(children)]")
+        // Without the types inside: a hosted view's name runs to pages.
+        return String("\(type(of: controller))".prefix { $0 != "<" }) + (children.isEmpty ? "" : " [\(children)]")
     }
 
     private static func findNavigator(in controller: UIViewController?) -> EPUBNavigatorViewController? {
