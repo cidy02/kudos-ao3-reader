@@ -346,7 +346,7 @@ final class AppRouter {
                 restoredWritingSelection = false
             }
             // Library never got to it, and the reader has gone elsewhere since.
-            if selection != .library { pendingLibraryShelf = nil }
+            if selection != .library, pendingLibraryShelf != nil { pendingLibraryShelf = nil }
         }
     }
 

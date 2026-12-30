@@ -387,8 +387,9 @@ private struct HomeDrawerPan: UIGestureRecognizerRepresentable {
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
                   !(pan is UIScreenEdgePanGestureRecognizer) else { return true }
-            let velocity = pan.velocity(in: pan.view)
-            return abs(velocity.x) > abs(velocity.y)
+            // The way so far, and not the speed: a slow finger can report none at this moment.
+            let way = pan.translation(in: pan.view)
+            return abs(way.x) > abs(way.y)
         }
 
         func gestureRecognizer(
