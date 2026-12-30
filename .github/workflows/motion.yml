@@ -1,10 +1,10 @@
-name: Job 1
+name: iPhone motion
 
 # Builds and tests the commits named in targets.json on GitHub's hosted Macs. Reads the repository, publishes
 # nothing but its log, signs nothing. AO3's names point at the runner itself, so it is never contacted.
 on:
   push:
-    branches: ['claude/job1-ci']
+    branches: ['claude/iphone-motion-ci']
 
 permissions:
   contents: read
@@ -110,3 +110,11 @@ jobs:
       - name: Run
         working-directory: src
         run: bash ../tool/run.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        continue-on-error: true
+        with:
+          name: pictures-${{ matrix.target.name }}
+          path: ${{ runner.temp }}/out/pictures
+          if-no-files-found: ignore
+          retention-days: 3

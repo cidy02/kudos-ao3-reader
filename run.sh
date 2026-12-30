@@ -4,6 +4,7 @@
 #
 #   kind    ios (build, run the tests) | mac (build the Mac app) | mutate (build, then each patch of a set)
 #           mactest (build the Mac app and its tests, run the suites: the whole set was never written for the Mac)
+#           touch (build the app and touch/HomeDrawerTouchTests.swift, run them on a simulator, keep the pictures)
 #   suites  optional: only these suites
 #   devices optional: simulator models, default ["iPhone 17"]
 #   minimum optional: an IPHONEOS_DEPLOYMENT_TARGET for the test build, for a branch whose minimum is newer
@@ -97,7 +98,71 @@ only=()
 while IFS= read -r suite; do [ -n "$suite" ] && only+=("-only-testing:KudosTests/$suite"); done \
   < <(jq -r '.suites[]?' <<< "$TARGET")
 
+emit() { # <file>: a small file, into the log
+  echo "FILE-START $(basename "$1") $(wc -c < "$1" | tr -d ' ')"; base64 -b 4000 -i "$1"; echo "FILE-END"
+}
+
+touch_tests() { # <device>: real touches, with pictures and a recording
+  local device="$1" label pictures="$OUT/pictures" bundle status=0 recorder
+  label="$(tr -c 'A-Za-z0-9\n' - <<< "$device")"
+  bundle="$OUT/touch-$label.xcresult"
+  mkdir -p "$pictures"
+  new_simulator "$device"
+  local ui=(-project AO3_App_OpenSource.xcodeproj -scheme KudosUITests -clonedSourcePackagesDirPath "$PACKAGES"
+    -skipPackagePluginValidation -skipMacroValidation ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=
+    COMPILER_INDEX_STORE_ENABLE=NO -derivedDataPath "$DERIVED")
+  step "building the touch tests"
+  if ! xcodebuild build-for-testing -destination "id=$udid" "${ui[@]}" > "$OUT/touch-build.log" 2>&1; then
+    errors "$OUT/touch-build.log"; tail -3 "$OUT/touch-build.log"; return 1
+  fi
+  step "touching $device"
+  local only=()
+  while IFS= read -r t; do [ -n "$t" ] && only+=("-only-testing:KudosUITests/HomeDrawerTouchTests/$t"); done \
+    < <(jq -r '.touches[]?' <<< "$TARGET")
+  xcodebuild test-without-building -destination "id=$udid" "${ui[@]}" "${only[@]+"${only[@]}"}" \
+    -skip-testing:KudosUITests/HomeDrawerTouchTests/testForTheRecording \
+    -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 \
+    -resultBundlePath "$bundle" > "$OUT/touch.log" 2>&1 || status=1
+  failures "$bundle" "$OUT/touch.json" || tail -40 "$OUT/touch.log"
+  grep -E "^NOTE |error: -\[|Test Case.*(passed|failed)" "$OUT/touch.log" | cut -c1-600 | head -120
+  sed -n '/TREE-START/,/TREE-END/p' "$OUT/touch.log" | cut -c1-260 | head -500
+  if [ "$(get .record)" = true ]; then
+    step "recording"
+    xcrun simctl io "$udid" recordVideo --codec h264 --force "$OUT/recording.mp4" > /dev/null 2>&1 & recorder=$!
+    sleep 3
+    xcodebuild test-without-building -destination "id=$udid" "${ui[@]}" \
+      -only-testing:KudosUITests/HomeDrawerTouchTests/testForTheRecording -parallel-testing-enabled NO \
+      -resultBundlePath "$OUT/recording.xcresult" > "$OUT/recording.log" 2>&1 || status=1
+    kill -INT "$recorder"; wait "$recorder" || true
+    grep -E "^NOTE |error: -\[|Test Case.*(passed|failed)" "$OUT/recording.log" | cut -c1-600
+    avconvert --preset Preset960x540 --source "$OUT/recording.mp4" --output "$pictures/recording-$label.mp4" --replace \
+      > /dev/null 2>&1 || cp "$OUT/recording.mp4" "$pictures/recording-$label.mp4"
+    ls -l "$OUT/recording.mp4" "$pictures"
+  fi
+  step "pictures"
+  mkdir -p "$OUT/raw"
+  xcrun xcresulttool export attachments --path "$bundle" --output-path "$OUT/raw" > /dev/null 2>&1 || echo "no attachments"
+  jq -r '.[].attachments[]? | [.exportedFileName, .suggestedHumanReadableName] | @tsv' "$OUT/raw/manifest.json" 2> /dev/null \
+    | while IFS=$'\t' read -r file name; do
+      case "$name" in shot-*)
+        short="$(sed -E 's/_[0-9]+_[0-9A-F-]{36}//; s/\.(png|heic|jpg|jpeg)$//' <<< "$name")"
+        sips -Z 1000 -s format jpeg -s formatOptions 55 "$OUT/raw/$file" --out "$pictures/$label-$short.jpg" > /dev/null ;;
+      esac
+    done
+  for file in "$pictures"/*; do [ -f "$file" ] && emit "$file"; done
+  xcrun simctl shutdown "$udid" || true
+  return "$status"
+}
+
 case "$KIND" in
+touch)
+  git apply "$TOOL/touch/uitests-target.patch" || exit 1
+  mkdir -p KudosUITests && cp "$TOOL"/touch/*.swift KudosUITests/
+  bad=0
+  while IFS= read -r device <&3; do touch_tests "$device" || bad=1; done \
+    3< <(jq -r '(.devices // ["iPhone 17"])[]' <<< "$TARGET")
+  step "done"
+  exit "$bad" ;;
 mac)
   step "building the Mac app"
   status=0

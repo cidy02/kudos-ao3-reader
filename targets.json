@@ -1,3 +1,4 @@
 [
- {"kind": "ios", "name": "ui-lists", "ref": "91a945e6096f2574699a7722899de83bd3464712", "suites": ["WorkDetailSheetOriginTests"]}
+ {"kind": "ios", "name": "motion", "ref": "fe7210db5d39d80bd08ca8c4bbde69d1f7ac3c6b", "suites": ["HomeDrawerModelTests", "HomeDrawerStageTests", "LibraryShelfShortcutTests", "WorkZoomKeyTests", "AppMotionTests", "ShellSheetOriginTests", "HomeTabHandoffTests", "LibraryShelfSeeAllTests", "T652CollectionCountPrivacyTests", "AppRouterM19Tests"]},
+ {"kind": "touch", "name": "motion", "ref": "fe7210db5d39d80bd08ca8c4bbde69d1f7ac3c6b", "record": true, "lint": false}
 ]
