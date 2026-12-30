@@ -172,9 +172,10 @@ struct HomeDrawerStageTests {
     func aPullDoesNotBuildHomesDashboardAgain(knowsOfTheSidebar: Bool) async throws {
         let stage = try Stage(front: { page in
             let dashboard = DashboardRegionHost {
-                DuoFoldAdaptiveScrollHost { EmptyView() } trailing: { EmptyView() } fallback: {
-                    DashboardProbe(page: page).id(page.gather())
-                }
+                DuoFoldAdaptiveScrollHost(
+                    leading: { EmptyView() }, trailing: { EmptyView() },
+                    fallback: { DashboardProbe(page: page).id(page.gather()) }
+                )
             }
             return AnyView(TabView {
                 NavigationStack {
