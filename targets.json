@@ -1,4 +1,26 @@
 [
- {"kind": "ios", "name": "motion", "ref": "fe7210db5d39d80bd08ca8c4bbde69d1f7ac3c6b", "suites": ["HomeDrawerModelTests", "HomeDrawerStageTests", "LibraryShelfShortcutTests", "WorkZoomKeyTests", "AppMotionTests", "ShellSheetOriginTests", "HomeTabHandoffTests", "LibraryShelfSeeAllTests", "T652CollectionCountPrivacyTests", "AppRouterM19Tests"]},
- {"kind": "touch", "name": "motion", "ref": "fe7210db5d39d80bd08ca8c4bbde69d1f7ac3c6b", "record": true, "lint": false}
+  {
+    "kind": "ios",
+    "name": "motion",
+    "ref": "85a6bb69c059184cc11d2f1dae657b452a28b91c",
+    "suites": [
+      "HomeDrawerModelTests",
+      "HomeDrawerStageTests",
+      "LibraryShelfShortcutTests",
+      "WorkZoomKeyTests",
+      "AppMotionTests",
+      "ShellSheetOriginTests",
+      "HomeTabHandoffTests",
+      "LibraryShelfSeeAllTests",
+      "T652CollectionCountPrivacyTests",
+      "AppRouterM19Tests"
+    ]
+  },
+  {
+    "kind": "touch",
+    "name": "motion",
+    "ref": "85a6bb69c059184cc11d2f1dae657b452a28b91c",
+    "record": true,
+    "lint": false
+  }
 ]
