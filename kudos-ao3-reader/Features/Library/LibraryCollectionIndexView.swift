@@ -8,6 +8,8 @@ struct LibraryCollectionIndexView: View {
 
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.workCardTransitionNamespace) private var zoomNamespace
+    /// This visit to the page, for its rows' zoom.
+    @State private var page = UUID()
 
     var body: some View {
         List {
@@ -16,8 +18,10 @@ struct LibraryCollectionIndexView: View {
                     .bareListRow()
             } else {
                 ForEach(collections) { collection in
-                    NavigationLink(value: collection) {
+                    let route = CollectionCardRoute(collection: collection, place: .collectionsIndex(page: page))
+                    NavigationLink(value: route) {
                         LibraryCollectionIndexRow(collection: collection)
+                            .collectionZoomSource(route)
                     }
                     .collectionCardMenu(collection)
                     .appThemedRows()

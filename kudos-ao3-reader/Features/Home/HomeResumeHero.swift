@@ -356,7 +356,7 @@ struct HomeResumeHero: View {
     @ViewBuilder
     private var readerLinkedCard: some View {
         if variant == .home {
-            NavigationLink(value: LocalWorkDestination.reader(work)) {
+            NavigationLink(value: LocalWorkDestination.reader(work).from(.homeResume)) {
                 resumeCard(interactive: true)
             }
             .buttonStyle(.plain)
@@ -384,7 +384,8 @@ struct HomeResumeHero: View {
                 onReadAloud?()
             }
         )
-        .workCardZoomSource(work.zoomKey, in: zoomNamespace)
+        // Home can show the same work again further down: see `WorkZoomShelf`.
+        .workCardZoomSource(work.zoomKey.on(variant == .home ? .homeResume : nil), in: zoomNamespace)
     }
 }
 

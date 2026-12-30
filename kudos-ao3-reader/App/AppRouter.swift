@@ -345,6 +345,8 @@ final class AppRouter {
             if selection != .home, selection != .writing {
                 restoredWritingSelection = false
             }
+            // Library never got to it, and the reader has gone elsewhere since.
+            if selection != .library { pendingLibraryShelf = nil }
         }
     }
 
@@ -432,6 +434,9 @@ final class AppRouter {
     /// A Library section to push on its next appearance (e.g. Home Resume "See all"
     /// → Reading Now). Consumed + cleared by `LibraryView`.
     var pendingLibrarySection: LibrarySectionKind?
+    /// A shelf chosen in Home's sidebar, to open on top of Library's own stack. Consumed + cleared by
+    /// `LibraryView`.
+    private(set) var pendingLibraryShelf: LibraryShelfID?
     /// The focused Comments screen owns its tab's system accessory while its
     /// composer is available; Read Aloud remains visible on other tabs.
     var commentAccessoryTab: AppTab?
@@ -1112,6 +1117,43 @@ final class AppRouter {
         pendingLibrarySection = kind
         pendingLibrarySectionOrigin = origin
         selection = .library
+    }
+
+    /// Switches to the Library and opens a shelf's page there, keeping what Library had open under it.
+    func openLibraryShelf(_ shelf: LibraryShelfID) {
+        pendingLibraryShelf = shelf
+        selection = .library
+    }
+
+    /// Puts the waiting shelf on top of Library's path. A deep link clears that path first. A shortcut
+    /// keeps it, so Back returns to the page the reader had open there. Nothing is added when the same
+    /// page is on top already, also when it came from Home's "See All".
+    func consumeLibraryShelf(into path: inout NavigationPath) {
+        guard selection == .library, let shelf = pendingLibraryShelf else { return }
+        pendingLibraryShelf = nil
+        let destination = LibraryShelfDestination.destination(for: shelf)
+        var samePages: [any Hashable] = [destination]
+        if let section = destination as? LibrarySectionRoute {
+            samePages.append(LibrarySectionRoute(kind: section.kind, originKicker: "Home"))
+        }
+        guard !samePages.contains(where: { Self.isOnTop($0, of: path) }) else { return }
+        path.append(destination)
+    }
+
+    /// A path does not name its elements, but two paths can be compared.
+    private static func isOnTop(_ page: any Hashable, of path: NavigationPath) -> Bool {
+        guard !path.isEmpty else { return false }
+        var candidate = path
+        candidate.removeLast()
+        candidate.append(page)
+        return candidate == path
+    }
+
+    /// Home shows its own first page, with nothing over it that the app's root presents.
+    var isHomeAtRest: Bool {
+        selection == .home && isHomeReadyForAccountInspector && panel == .none
+            && !isPresentingAccount && !isPresentingWebBrowser
+            && !isPresentingLinkedWork && !isPresentingLinkedWorkLogin
     }
 
     /// Switches to Search and runs an AO3 search for `value` in the given tag `field`

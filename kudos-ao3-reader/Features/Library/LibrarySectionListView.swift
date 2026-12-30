@@ -51,6 +51,8 @@ struct LibrarySectionListView: View {
     @State private var isSelecting: Bool
     @State private var selection: Set<UUID>
     @State private var previewedWorkID: UUID?
+    /// This visit to the page, for its cards' zoom. See `WorkZoomShelf`.
+    @State private var zoomPage = UUID()
     /// Spec 1aj/1ak/1bc/1bd's Works / Authors / Fandoms / Tags strip, and the order
     /// its three aggregate scopes are ranked by. Favorites only.
     @AppStorage("library.favorites.scope") private var favoriteScope: FavoriteScope = .works
@@ -951,13 +953,14 @@ struct LibrarySectionListView: View {
                     )
                     .localWorkContextMenu(work: work)
                 } else {
-                    NavigationLink(value: LocalWorkDestination.reader(work)) {
+                    NavigationLink(value: LocalWorkDestination.reader(work).from(.page(zoomPage))) {
                         SensitiveWorkCoverCard(
                             work: work,
                             footer: gridCardFooter(for: work),
                             metadataStyle: kind == .downloaded ? .downloaded : .standard
                         )
                     }
+                    .environment(\.workZoomShelf, .page(zoomPage))
                     .buttonStyle(.plain)
                     .localWorkContextMenu(
                         work: work,

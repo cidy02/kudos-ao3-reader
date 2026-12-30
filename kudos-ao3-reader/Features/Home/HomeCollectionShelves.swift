@@ -49,7 +49,7 @@ struct HomeCollectionShelf: View {
                 onSeeAll: onSeeAll
             ) {
                 ForEach(works.prefix(limit)) { work in
-                    NavigationLink(value: LocalWorkDestination.reader(work)) {
+                    NavigationLink(value: LocalWorkDestination.reader(work).from(.homeCollection(collection.id))) {
                         SensitiveWorkCoverCard(
                             work: work,
                             progress: work.isFinished ? nil : work.startedReadingProgress
@@ -58,6 +58,7 @@ struct HomeCollectionShelf: View {
                     .buttonStyle(.plain)
                     .localWorkContextMenu(work: work)
                 }
+                .environment(\.workZoomShelf, .homeCollection(collection.id))
             } emptyState: {
                 SectionEmptyState(
                     message: "Add works to this collection to see them here.",

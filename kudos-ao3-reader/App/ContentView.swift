@@ -90,14 +90,14 @@ struct ContentView: View {
             .background { WebKitPrewarmView() }
             // Overlay first so the environments below wrap it too — otherwise the
             // banner sits outside the .environment scope and can't find the queue.
+            #if !os(iOS)
             .overlay(alignment: .bottom) {
                 VStack(spacing: 8) {
                     SubscriptionScanBanner()
-                    #if !os(iOS)
                     DownloadQueueProgressView()
-                    #endif
                 }
             }
+            #endif
             // Account sheet presentation lives inside `duoLayoutProbe()` (in
             // `IOSTabShell` on iOS, or directly below on macOS/visionOS) so iOS reads
             // `\.duoLayout` and yields to HomeView's trailing inspector on Open/Book Duo.
@@ -578,6 +578,9 @@ struct ContentView: View {
             speechReaderWork = nil
             importedReader = nil
         }
+        // Inside the sidebar's host: the banner moves aside with the tabs.
+        .overlay(alignment: .bottom) { SubscriptionScanBanner() }
+        .homeDrawerHost()
         .duoLayoutProbe()
         #else
         visionTabs

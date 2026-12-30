@@ -15,6 +15,8 @@ enum LocalWorkRowOpenMode {
 
 struct LocalWorkDestinationView: View {
     let destination: LocalWorkDestination
+    /// The shelf the card stands on, when the page it is on can show the work twice.
+    var zoomShelf: WorkZoomShelf?
     var onReaderOpen: (SavedWork) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @Environment(AppRouter.self) private var router
@@ -48,7 +50,7 @@ struct LocalWorkDestinationView: View {
         // On the *pushed view as a whole*, not inside the switch: the transition
         // describes this screen's own push, so a modifier buried on one branch of a
         // `Group` never registers it.
-        .workCardZoomDestination(zoomKey, in: zoomNamespace)
+        .workCardZoomDestination(zoomKey.on(zoomShelf), in: zoomNamespace)
         // Author byline taps can also activate the row NavigationLink. Dismiss must
         // be async — SwiftUI often ignores dismiss() inside the same navigation
         // transaction as the push (profile stayed buried until the user pressed Back).

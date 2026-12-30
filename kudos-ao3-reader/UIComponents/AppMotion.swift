@@ -12,6 +12,9 @@ struct AppMotion {
     /// Something growing out of a control, and shrinking back into it: one curve both ways.
     static let grow = AppMotion(full: .spring(response: 0.44, dampingFraction: 0.88), reduced: reducedFade)
 
+    /// `grow` as the spring itself, for something a finger lets go of: it can carry the release speed on.
+    static let growSpring = Spring(response: 0.44, dampingRatio: 0.88)
+
     /// A selected pill's background sliding to the pill just tapped
     /// (`SubjectSegmentedControl`'s value). Under Reduce Motion it is simply there.
     static let pillGlide = AppMotion(full: .snappy(duration: 0.25), reduced: nil)

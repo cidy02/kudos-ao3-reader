@@ -271,6 +271,12 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         #endif
     }
 
+    private func shelfWorkPage(_ route: ShelfWorkRoute) -> some View {
+        LocalWorkDestinationView(
+            destination: route.destination, zoomShelf: route.shelf, onReaderOpen: markUpdateSeen
+        )
+    }
+
     private var homeNavigationStack: some View {
         AO3SeriesNavigationStack(path: $path) {
             DashboardTabHandoff(
@@ -336,6 +342,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 .navigationDestination(for: LocalWorkDestination.self) { destination in
                     LocalWorkDestinationView(destination: destination, onReaderOpen: markUpdateSeen)
                 }
+                .navigationDestination(for: ShelfWorkRoute.self, destination: shelfWorkPage)
                 // Still live for New Chapters (`newChaptersSection` → path.append(kind)).
                 // Resume "See all" intentionally does NOT use this: it deep-links into
                 // Library via `router.showLibrarySection(.readingNow)` so the full list
@@ -518,6 +525,9 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         }
                         .toolbarZoomSource("account", in: accountZoomNamespace)
                     } else {
+                        #if os(iOS)
+                        HomeDrawerToolbarItem()
+                        #endif
                         let hasMature = hideMature
                         // Gated as a whole, not just its inner pieces — an empty HStack
                         // still reserves an (empty-looking) toolbar slot, which is
@@ -716,8 +726,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 isSelected: allowsSelection(heroWork) && selection.contains(heroWork.id),
                 onToggleSelection: { toggleSelection(heroWork) },
                 onSelect: selectAction(for: heroWork),
-                onPrimary: { path.append(LocalWorkDestination.reader(heroWork)) },
-                onReadAloud: { path.append(LocalWorkDestination.readerReadAloud(heroWork)) }
+                onPrimary: { path.append(LocalWorkDestination.reader(heroWork).from(.homeResume)) },
+                onReadAloud: { path.append(LocalWorkDestination.readerReadAloud(heroWork).from(.homeResume)) }
             )
             .downloadDimmed(heroWork)
             .padding(.horizontal, 16)
@@ -813,13 +823,14 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     progress: progress(.readingNow, work)
                 )
             } else {
-                NavigationLink(value: LocalWorkDestination.reader(work)) {
+                NavigationLink(value: LocalWorkDestination.reader(work).from(.homeReadingNow)) {
                     SensitiveWorkCoverCard(
                         work: work,
                         footer: footer(.readingNow, work),
                         progress: progress(.readingNow, work)
                     )
                 }
+                .environment(\.workZoomShelf, .homeReadingNow)
                 .buttonStyle(.plain)
                 .localWorkContextMenu(work: work, onSelect: selectAction(for: work))
             }
@@ -842,8 +853,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             isSelected: allowsSelection(heroWork) && selection.contains(heroWork.id),
                             onToggleSelection: { toggleSelection(heroWork) },
                             onSelect: selectAction(for: heroWork),
-                            onPrimary: { path.append(LocalWorkDestination.reader(heroWork)) },
-                            onReadAloud: { path.append(LocalWorkDestination.readerReadAloud(heroWork)) }
+                            onPrimary: { path.append(LocalWorkDestination.reader(heroWork).from(.homeResume)) },
+                            onReadAloud: { path.append(LocalWorkDestination.readerReadAloud(heroWork).from(.homeResume)) }
                         )
                         .downloadDimmed(heroWork)
                         .padding(.horizontal, 16)
@@ -866,8 +877,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             isSelected: allowsSelection(heroWork) && selection.contains(heroWork.id),
                             onToggleSelection: { toggleSelection(heroWork) },
                             onSelect: selectAction(for: heroWork),
-                            onPrimary: { path.append(LocalWorkDestination.reader(heroWork)) },
-                            onReadAloud: { path.append(LocalWorkDestination.readerReadAloud(heroWork)) }
+                            onPrimary: { path.append(LocalWorkDestination.reader(heroWork).from(.homeResume)) },
+                            onReadAloud: { path.append(LocalWorkDestination.readerReadAloud(heroWork).from(.homeResume)) }
                         )
                         .downloadDimmed(heroWork)
                     } next: {

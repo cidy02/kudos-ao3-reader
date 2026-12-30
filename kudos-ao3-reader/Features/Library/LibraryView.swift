@@ -229,6 +229,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 .navigationDestination(for: AllCollectionsDestination.self) { _ in collectionsIndexDestination }
                 .navigationDestination(for: AllReadingQueuesDestination.self, destination: queuesDestination)
                 .navigationDestination(for: LibraryCatalogueDestination.self, destination: catalogueDestination)
+                .libraryCardDestinations()
                 .toolbar { toolbarContent }
                 #if os(iOS)
                 .modifier(LocalSelectModeActions(
@@ -360,6 +361,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         // zoom transition matches on.
         .environment(\.workCardTransitionNamespace, cardZoomNamespace)
         .sheetOriginScope(cardZoomNamespace)
+        .libraryShelfShortcuts(path: $path)
         .workFileImporter(
             isPresented: $isChoosingImportFiles,
             isImporting: $isImportingFiles,
@@ -716,6 +718,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             ForEach(sectionWorks.prefix(12)) { work in
                 localCarouselCard(
                     work: work,
+                    shelf: shelf,
                     footer: footer(kind, work),
                     progress: progress(kind, work),
                     metadataStyle: kind == .downloaded ? .downloaded : .standard
@@ -740,8 +743,10 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             // The "New collection" card is the toolbar's "+" now (owner,
             // 2026-10-01: global actions live in the top-right chrome).
             ForEach(collections.prefix(12)) { collection in
-                NavigationLink(value: collection) {
+                let route = CollectionCardRoute(collection: collection, place: .libraryShelf)
+                NavigationLink(value: route) {
                     CollectionCard(collection: collection)
+                        .collectionZoomSource(route)
                         .collectionCardMenu(collection)
                 }
                 .buttonStyle(.plain)
@@ -975,7 +980,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             } else {
                 DashboardCardShelf {
                     ForEach(sectionWorks.prefix(12)) { work in
-                        localCarouselCard(work: work, footer: nil, progress: nil)
+                        localCarouselCard(work: work, shelf: .imported, footer: nil, progress: nil)
                     }
                 }
             }
@@ -1028,11 +1033,13 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             } else {
                 VStack(spacing: 8) {
                     ForEach(collections.prefix(12)) { collection in
-                        NavigationLink(value: collection) {
+                        let route = CollectionCardRoute(collection: collection, place: .libraryShelf)
+                        NavigationLink(value: route) {
                             CollectionLedgerRow(
                                 collection: collection,
                                 previewWorks: collectionPreviews(collection)
                             )
+                            .collectionZoomSource(route)
                         }
                         .buttonStyle(.plain)
                         .collectionCardMenu(collection)
@@ -1474,12 +1481,14 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     @ViewBuilder
     private func localCarouselCard(
         work: SavedWork,
+        shelf: LibraryShelfID,
         footer: String?,
         progress: Double?,
         metadataStyle: WorkCoverMetadataStyle = .standard
     ) -> some View {
         localCoverCard(
             work: work,
+            shelf: shelf,
             footer: footer,
             progress: progress,
             metadataStyle: metadataStyle
@@ -1489,6 +1498,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     @ViewBuilder
     private func localCoverCard(
         work: SavedWork,
+        shelf: LibraryShelfID,
         footer: String?,
         progress: Double?,
         metadataStyle: WorkCoverMetadataStyle
@@ -1505,7 +1515,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             )
             .localWorkContextMenu(work: work, onSelect: selectAction(for: work))
         } else {
-            NavigationLink(value: LocalWorkDestination.reader(work)) {
+            NavigationLink(value: LocalWorkDestination.reader(work).from(.library(shelf))) {
                 SensitiveWorkCoverCard(
                     work: work,
                     footer: footer,
@@ -1514,6 +1524,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 )
             }
             .buttonStyle(.plain)
+            .environment(\.workZoomShelf, .library(shelf))
             .localWorkContextMenu(work: work, onSelect: selectAction(for: work))
         }
     }

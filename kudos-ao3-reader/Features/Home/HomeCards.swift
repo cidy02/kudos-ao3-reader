@@ -109,6 +109,7 @@ struct WorkCoverCard: View {
     /// Set per tab stack; the pushed reader zooms out of this card. See
     /// `WorkCardZoomTransition.swift`.
     @Environment(\.workCardTransitionNamespace) private var zoomNamespace
+    @Environment(\.workZoomShelf) private var zoomShelf
 
     var body: some View {
         WorkSummaryCardSurface(
@@ -150,7 +151,7 @@ struct WorkCoverCard: View {
         .downloadDimmed(work)
         // The reader pushed from this card zooms out of it, and collapses back into
         // it on dismiss. No-ops where no namespace is provided.
-        .workCardZoomSource(work.zoomKey, in: zoomNamespace)
+        .workCardZoomSource(work.zoomKey.on(zoomShelf), in: zoomNamespace)
         // Only a card that prints "Ch N" needs the measured chapters.
         .task(id: progressValue == nil || metadataStyle == .downloaded ? "none" : ChapterLengthCache.taskKey(for: work)) {
             guard progressValue != nil, metadataStyle != .downloaded else { chapterLengths = nil; return }
