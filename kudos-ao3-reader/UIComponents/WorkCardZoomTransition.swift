@@ -40,8 +40,8 @@ private struct WorkCardTransitionNamespaceKey: EnvironmentKey {
 enum WorkZoomKey: Hashable {
     case ao3(Int)
     case local(UUID)
-    /// The work's card on one shelf of a page that can show it twice. See `WorkZoomShelf`.
-    indirect case onShelf(WorkZoomShelf, WorkZoomKey)
+    /// The kept work's card on one shelf of a page that can show it twice. See `WorkZoomShelf`.
+    case onShelf(WorkZoomShelf, UUID)
 }
 
 extension SavedWork {

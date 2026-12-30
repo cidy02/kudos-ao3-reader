@@ -151,7 +151,7 @@ struct WorkCoverCard: View {
         .downloadDimmed(work)
         // The reader pushed from this card zooms out of it, and collapses back into
         // it on dismiss. No-ops where no namespace is provided.
-        .workCardZoomSource(work.zoomKey.on(zoomShelf), in: zoomNamespace)
+        .workCardZoomSource(work.zoomKey(on: zoomShelf), in: zoomNamespace)
         // Only a card that prints "Ch N" needs the measured chapters.
         .task(id: progressValue == nil || metadataStyle == .downloaded ? "none" : ChapterLengthCache.taskKey(for: work)) {
             guard progressValue != nil, metadataStyle != .downloaded else { chapterLengths = nil; return }

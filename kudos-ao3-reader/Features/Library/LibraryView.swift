@@ -361,7 +361,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         // zoom transition matches on.
         .environment(\.workCardTransitionNamespace, cardZoomNamespace)
         .sheetOriginScope(cardZoomNamespace)
-        .libraryShelfShortcuts(path: $path)
+        .libraryShelfShortcuts(path: $path, onOpen: exitSelectMode)
         .workFileImporter(
             isPresented: $isChoosingImportFiles,
             isImporting: $isImportingFiles,
@@ -1524,8 +1524,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 )
             }
             .buttonStyle(.plain)
-            .environment(\.workZoomShelf, .library(shelf))
             .localWorkContextMenu(work: work, onSelect: selectAction(for: work))
+            .environment(\.workZoomShelf, .library(shelf))
         }
     }
 

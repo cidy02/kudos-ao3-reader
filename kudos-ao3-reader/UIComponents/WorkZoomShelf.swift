@@ -6,26 +6,44 @@ import SwiftUI
 /// on Downloaded, the system picks either card, and a page could grow out of the wrong one. The shelf
 /// is part of the id there, and the route carries it to the page.
 enum WorkZoomShelf: Hashable {
-    case homeResume
-    case homeReadingNow
+    /// Home's Resume card and the covers after it: one list, where a work read last moves to the front.
+    /// The page then closes into the Resume card.
+    case homeReading
     case homeCollection(UUID)
     case library(LibraryShelfID)
     /// One visit to a pushed grid. The same grid can be further down the same stack.
     case page(UUID)
 }
 
-extension WorkZoomKey {
-    /// The same work, on one shelf. Unchanged without a shelf.
-    func on(_ shelf: WorkZoomShelf?) -> WorkZoomKey {
-        shelf.map { .onShelf($0, self) } ?? self
+extension SavedWork {
+    /// The work's card on one shelf, or its ordinary key without a shelf. A shelf holds works kept here,
+    /// and so does the page it opens: their own ids also tell two kept copies of one AO3 work apart.
+    func zoomKey(on shelf: WorkZoomShelf?) -> WorkZoomKey {
+        shelf.map { .onShelf($0, id) } ?? zoomKey
     }
 }
 
-/// A work opened from a card that stands on a named shelf. A row, a link or a menu pushes the plain
-/// `LocalWorkDestination`, which matches no such card.
+/// A work opened from a card that stands on a named shelf, by a tap or from the card's menu. A row or
+/// a link elsewhere pushes the plain `LocalWorkDestination`.
 struct ShelfWorkRoute: Hashable {
     let destination: LocalWorkDestination
     let shelf: WorkZoomShelf
+}
+
+/// A link in the menu of a work's card. It opens the page out of the card the menu belongs to.
+struct WorkCardMenuLink: View {
+    let title: String
+    let systemImage: String
+    let destination: LocalWorkDestination
+    let shelf: WorkZoomShelf?
+
+    var body: some View {
+        if let shelf {
+            NavigationLink(value: destination.from(shelf)) { Label(title, systemImage: systemImage) }
+        } else {
+            NavigationLink(value: destination) { Label(title, systemImage: systemImage) }
+        }
+    }
 }
 
 extension LocalWorkDestination {
@@ -33,6 +51,6 @@ extension LocalWorkDestination {
 }
 
 extension EnvironmentValues {
-    /// Set around the cards of one shelf. `WorkCoverCard` puts it in its zoom id.
+    /// Set around the cards of one shelf, their menus included. A card puts it in its zoom id.
     @Entry var workZoomShelf: WorkZoomShelf? = nil
 }

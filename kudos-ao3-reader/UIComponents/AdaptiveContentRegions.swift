@@ -195,6 +195,10 @@ extension EnvironmentValues {
 /// even while sections move. No device identity, screen bounds or fold constants.
 struct DashboardRegionHost<Content: View>: View {
     @Environment(\.dashboardContentRegions) private var inheritedRegions
+    #if os(iOS)
+    @Environment(HomeDrawerModel.self) private var drawer: HomeDrawerModel?
+    @State private var place = DashboardPlace()
+    #endif
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -202,13 +206,15 @@ struct DashboardRegionHost<Content: View>: View {
         if inheritedRegions != nil {
             content()
         } else {
+            // Made here and not inside the reader: a reading that changes nothing then builds nothing.
+            let dashboard = content()
             GeometryReader { proxy in
-                let regions = AdaptiveContentRegions(viewport: proxy)
+                let reading = place.read(proxy, whileAsideOf: drawer)
+                let regions = reading.regions
                 let viewport = regions.viewport
-                let globalMinX = proxy.frame(in: .global).minX + viewport.minX
-                content()
+                dashboard
                     .environment(\.dashboardContentRegions, regions)
-                    .environment(\.dashboardViewportMinX, globalMinX)
+                    .environment(\.dashboardViewportMinX, reading.globalMinX)
                     .frame(width: viewport.width, height: viewport.height)
                     .position(x: viewport.midX, y: viewport.midY)
                     .opacity(viewport.isEmpty ? 0 : 1)
@@ -222,6 +228,31 @@ struct DashboardRegionHost<Content: View>: View {
 }
 
 #if os(iOS)
+/// The last reading of where a dashboard is.
+///
+/// While Home's sidebar moves the page aside, its place in the window is another one on every frame
+/// and its layout is not. It keeps the reading from before, so the works on it are not gathered and
+/// sorted again for each step of a finger.
+private final class DashboardPlace {
+    struct Reading {
+        let size: CGSize
+        let regions: AdaptiveContentRegions
+        let globalMinX: CGFloat
+    }
+
+    private var last: Reading?
+
+    func read(_ proxy: GeometryProxy, whileAsideOf drawer: HomeDrawerModel?) -> Reading {
+        // First and always, so that the page is read once more when it is back in its place.
+        let minX = proxy.frame(in: .global).minX
+        if let last, let drawer, drawer.isPageAside, last.size == proxy.size { return last }
+        let regions = AdaptiveContentRegions(viewport: proxy)
+        let reading = Reading(size: proxy.size, regions: regions, globalMinX: minX + regions.viewport.minX)
+        last = reading
+        return reading
+    }
+}
+
 extension AdaptiveContentRegions {
     @MainActor init(viewport proxy: GeometryProxy) {
         var reservations: [AdaptiveContentRegions.Reservation] = []

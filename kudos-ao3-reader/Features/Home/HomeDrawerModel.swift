@@ -52,6 +52,18 @@ enum HomeDrawerMetrics {
     static func isOffered(width: CGFloat, isPhone: Bool, isDuo: Bool) -> Bool {
         isPhone && !isDuo && width > 0 && width <= widestWindow
     }
+
+    /// Space beside the list and beside the words in a row. At the largest text sizes "Collections" is
+    /// nearly as wide as the sidebar, and it must not break inside the word.
+    static func listInset(isAccessibilitySize: Bool) -> CGFloat { isAccessibilitySize ? 4 : 12 }
+    static func rowInset(isAccessibilitySize: Bool) -> CGFloat { isAccessibilitySize ? 8 : 12 }
+}
+
+/// Which of the two pulls has hold of the page. The other one waits its turn: a second finger must not
+/// move the page too, or let go of it.
+enum HomeDrawerReach {
+    case fromEdge
+    case anywhere
 }
 
 /// How the sidebar settles once the finger lets go.
@@ -91,8 +103,9 @@ final class HomeDrawerLiveProgress {
 /// Home's sidebar: open or closed, how far, and what happens once it has closed.
 ///
 /// The page in front follows `progress` alone, and only the small view that moves it reads that, so a
-/// drag redraws neither Home nor the tabs. Every movement takes a new `turn`. A spring's end counts
-/// only if nothing has moved since it began.
+/// drag draws neither Home nor the tabs again. Home's dashboard, which measures its place in the
+/// window, looks at `isPageAside` for the same reason. Every movement takes a new `turn`. A spring's
+/// end counts only if nothing has moved since it began.
 @Observable
 final class HomeDrawerModel {
     typealias Animate = @MainActor (
@@ -110,15 +123,21 @@ final class HomeDrawerModel {
 
     @ObservationIgnored let live = HomeDrawerLiveProgress()
     @ObservationIgnored var reduceMotion = false
-    /// Runs once the sidebar has closed on a shortcut.
+    /// Runs once the sidebar has come to rest open.
+    @ObservationIgnored var onOpen: () -> Void = {}
+    /// Runs once it has closed on a shortcut.
     @ObservationIgnored var onShortcut: (HomeDrawerShortcut) -> Void = { _ in }
     /// Runs once it has closed without one.
     @ObservationIgnored var onCancel: () -> Void = {}
     @ObservationIgnored private let animate: Animate
     @ObservationIgnored private var pendingShortcut: HomeDrawerShortcut?
-    @ObservationIgnored private var dragStart: CGFloat?
+    @ObservationIgnored private var hand: HomeDrawerReach?
+    @ObservationIgnored private var dragStart: CGFloat = 0
     @ObservationIgnored private var dragged: CGFloat = 0
     @ObservationIgnored private var turn = 0
+
+    /// The page is out of its place, or about to be. It has no news about its own layout until it is back.
+    var isPageAside: Bool { isPresented || live.value > 0 }
 
     init(animate: Animate? = nil) {
         self.animate = animate ?? { animation, changes, completion in
@@ -133,19 +152,19 @@ final class HomeDrawerModel {
     }
 
     func open() {
-        guard isOffered, !isOpen, dragStart == nil else { return }
+        guard isOffered, !isOpen, hand == nil else { return }
         pendingShortcut = nil
         settle(open: true)
     }
 
     func close() {
-        guard isOpen, dragStart == nil else { return }
+        guard isOpen, hand == nil else { return }
         settle(open: false)
     }
 
     /// Closes, then opens the section. A second tap while it closes does nothing.
     func choose(_ shortcut: HomeDrawerShortcut) {
-        guard isOpen, dragStart == nil else { return }
+        guard isOpen, hand == nil else { return }
         pendingShortcut = shortcut
         settle(open: false)
     }
@@ -156,10 +175,12 @@ final class HomeDrawerModel {
         guard isPresented else { return }
         turn += 1
         pendingShortcut = nil
-        dragStart = nil
+        hand = nil
         isOpen = false
         withoutAnimation {
-            progress = 0
+            // While it closes, `progress` is 0 already and the page is not. Only another value stops
+            // the spring. The page is never drawn past its place, so this one means 0 as well.
+            progress = progress == 0 ? -0.0001 : 0
             isPresented = false
         }
         live.record(0)
@@ -168,8 +189,9 @@ final class HomeDrawerModel {
     // MARK: Dragging
 
     /// Takes hold of the page where it is, also in the middle of a spring.
-    func beginDrag() {
-        guard isOffered, dragStart == nil else { return }
+    func beginDrag(_ reach: HomeDrawerReach = .fromEdge) {
+        guard isOffered, hand == nil else { return }
+        hand = reach
         turn += 1
         pendingShortcut = nil
         let position: CGFloat = reduceMotion ? (isOpen ? 1 : 0) : min(1, max(0, live.value))
@@ -182,24 +204,27 @@ final class HomeDrawerModel {
     }
 
     /// `distance` since the drag began, as a share of the sidebar's width, positive towards open.
-    func drag(by distance: CGFloat) {
-        guard let dragStart else { return }
+    func drag(_ reach: HomeDrawerReach = .fromEdge, by distance: CGFloat) {
+        guard hand == reach else { return }
         dragged = min(1, max(0, dragStart + distance))
         // Reduce Motion: nothing follows the finger. The release fades it one way or the other.
         guard !reduceMotion else { return }
         withoutAnimation { progress = dragged }
     }
 
-    /// `velocity` in sidebar widths a second, positive towards open.
-    func endDrag(velocity: CGFloat) {
-        guard dragStart != nil else { return }
-        dragStart = nil
+    /// `velocity` in sidebar widths a second, positive towards open. The last bit of the way, up to
+    /// `distance`, belongs to the spring. Moving the page there first would be a second change in the
+    /// same frame, without an animation, and the page could jump to its end.
+    func endDrag(_ reach: HomeDrawerReach = .fromEdge, at distance: CGFloat? = nil, velocity: CGFloat) {
+        guard hand == reach else { return }
+        hand = nil
+        if let distance { dragged = min(1, max(0, dragStart + distance)) }
         settle(open: HomeDrawerMotion.settlesOpen(at: dragged, velocity: velocity), velocity: velocity)
     }
 
-    func cancelDrag() {
-        guard dragStart != nil else { return }
-        dragStart = nil
+    func cancelDrag(_ reach: HomeDrawerReach = .fromEdge) {
+        guard hand == reach else { return }
+        hand = nil
         settle(open: isOpen)
     }
 
@@ -212,15 +237,18 @@ final class HomeDrawerModel {
         let animation = reduceMotion
             ? AppMotion.reducedFade
             : HomeDrawerMotion.settle(from: progress, to: target, velocity: velocity)
-        isPresented = true
-        isOpen = open
-        animate(animation, { progress = target }, { [weak self] in self?.settled(turn) })
+        // All in one go. A view draws once for all of it, with the animation of whatever changed first.
+        animate(animation, {
+            isPresented = true
+            isOpen = open
+            progress = target
+        }, { [weak self] in self?.settled(turn) })
     }
 
     private func settled(_ turn: Int) {
-        guard turn == self.turn, !isOpen else { return }
+        guard turn == self.turn else { return }
+        guard !isOpen else { return onOpen() }
         isPresented = false
-        live.record(0)
         if let shortcut = pendingShortcut {
             pendingShortcut = nil
             onShortcut(shortcut)

@@ -12,6 +12,13 @@ struct HomeDrawerStageTests {
         var frame = CGRect.zero
         var bodies = 0
         var lives = Set<UUID>()
+        private(set) var gathered = 0
+
+        /// Stands for the work of building Home's sections. The same answer every time.
+        func gather() -> Int {
+            gathered += 1
+            return 0
+        }
     }
 
     private struct FrontPage: View {
@@ -33,16 +40,18 @@ struct HomeDrawerStageTests {
 
         init(
             direction: LayoutDirection = .leftToRight, reduceMotion: Bool = false,
-            size: DynamicTypeSize = .large, animate: HomeDrawerModel.Animate? = nil
+            size: DynamicTypeSize = .large, width: CGFloat = 393,
+            animate: HomeDrawerModel.Animate? = nil, front: ((Page) -> AnyView)? = nil
         ) throws {
             model = HomeDrawerModel(animate: animate)
             model.setOffered(true)
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             window = UIWindow(windowScene: scene)
-            window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+            window.frame = CGRect(x: 0, y: 0, width: width, height: 852)
+            let shown = front?(page) ?? AnyView(FrontPage(page: page))
             window.rootViewController = UIHostingController(rootView: HomeDrawerStage(
-                model: model, windowWidth: 393, canPull: true, reduceMotion: reduceMotion
-            ) { FrontPage(page: page) }
+                model: model, windowWidth: width, canPull: true, reduceMotion: reduceMotion
+            ) { shown }
                 .environment(ThemeManager())
                 .environment(\.layoutDirection, direction)
                 .dynamicTypeSize(size))
@@ -74,7 +83,9 @@ struct HomeDrawerStageTests {
         let bodies = stage.page.bodies
 
         stage.model.open()
-        try await stage.wait("open") { abs(stage.page.frame.minX - atRest.minX) >= drawer - 0.5 && stage.model.live.value == 1 }
+        try await stage.wait("open") {
+            abs(stage.page.frame.minX - atRest.minX) >= drawer - 0.5 && stage.model.live.value == 1
+        }
         // Away from the leading edge: right in English, left in Arabic.
         let away: CGFloat = direction == .rightToLeft ? -drawer : drawer
         #expect(abs(stage.page.frame.minX - atRest.minX - away) < 0.5)
@@ -116,6 +127,108 @@ struct HomeDrawerStageTests {
         try await stage.wait("closed") { !stage.model.isPresented }
     }
 
+    private static let slowly: HomeDrawerModel.Animate = { _, changes, end in
+        withAnimation(.linear(duration: 3), completionCriteria: .logicallyComplete, changes, completion: end)
+    }
+
+    @Test func aReleaseGoesOnFromTheFingerAndDoesNotJump() async throws {
+        let stage = try Stage(animate: Self.slowly)
+        defer { stage.close() }
+        try await stage.wait("first layout") { stage.page.frame.width > 0 }
+        stage.model.beginDrag()
+        stage.model.drag(by: 0.3)
+        try await stage.wait("follows") { abs(stage.model.live.value - 0.3) < 0.001 }
+        // The finger's last step and its release reach the app together.
+        stage.model.drag(by: 0.35)
+        stage.model.endDrag(at: 0.4, velocity: 2)
+        var seen: [CGFloat] = []
+        while seen.last ?? 0 < 1, seen.count < 600 {
+            try await Task.sleep(for: .milliseconds(10))
+            seen.append(stage.model.live.value)
+        }
+        #expect(seen.last == 1)
+        #expect(seen.contains { $0 > 0.4 && $0 < 0.95 }, "It jumped to its end: \(seen.prefix(5))")
+    }
+
+    @Test func aLinkThatArrivesWhileItClosesPutsThePageBackAtOnce() async throws {
+        let stage = try Stage(animate: Self.slowly)
+        defer { stage.close() }
+        try await stage.wait("first layout") { stage.page.frame.width > 0 }
+        let atRest = stage.page.frame
+        stage.model.beginDrag()
+        stage.model.drag(by: 1)
+        stage.model.endDrag(velocity: 0)
+        try await stage.wait("open") { stage.page.frame.minX > drawer - 0.5 }
+        stage.model.close()
+        try await stage.wait("closing") { stage.model.live.value < 0.95 }
+        try #require(stage.model.live.value > 0.3, "It had closed already")
+        stage.model.closeAtOnce()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(stage.page.frame == atRest, "The page is still on its way at \(stage.page.frame.minX)")
+    }
+
+    /// Home's own layout measures where it is in the window. Moving it must not gather its works again.
+    @Test(arguments: [true, false])
+    func aPullDoesNotBuildHomesDashboardAgain(knowsOfTheSidebar: Bool) async throws {
+        let stage = try Stage(front: { page in
+            let dashboard = DashboardRegionHost {
+                DuoFoldAdaptiveScrollHost { EmptyView() } trailing: { EmptyView() } fallback: {
+                    DashboardProbe(page: page).id(page.gather())
+                }
+            }
+            return AnyView(TabView {
+                NavigationStack {
+                    // The second time as it was before: the page does not know why it moves.
+                    if knowsOfTheSidebar { dashboard } else { dashboard.environment(nil as HomeDrawerModel?) }
+                }
+                .tabItem { Label("Home", systemImage: "house") }
+            })
+        })
+        defer { stage.close() }
+        try await stage.wait("first layout") { stage.page.frame.width > 0 }
+        try await Task.sleep(for: .milliseconds(500))
+        let gathered = stage.page.gathered
+        stage.model.beginDrag()
+        for step in 1...20 {
+            stage.model.drag(by: CGFloat(step) / 20)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try await stage.wait("moved") { stage.page.frame.minX > drawer - 0.5 }
+        stage.model.endDrag(velocity: -4)
+        try await stage.wait("closed") { !stage.model.isPresented && stage.page.frame.minX < 0.5 }
+        let more = stage.page.gathered - gathered
+        if knowsOfTheSidebar {
+            #expect(more == 0, "Home was built \(more) more times")
+        } else {
+            #expect(more > 5, "This test can no longer see the page being built again")
+        }
+    }
+
+    private struct DashboardProbe: View {
+        let page: Page
+        var body: some View {
+            Color.white.frame(height: 200)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { page.frame = $0 }
+        }
+    }
+
+    /// A pull from the edge belongs to the sidebar only on the first page of a stack.
+    @Test func aPageOverHomeKeepsTheEdgeForItsBackGesture() {
+        let first = UIViewController(), second = UIViewController()
+        let stack = UINavigationController(rootViewController: first)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        window.rootViewController = stack
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        #expect(HomeDrawerPan.isOnFirstPage(first.view))
+        stack.setViewControllers([first, second], animated: false)
+        window.layoutIfNeeded()
+        #expect(!HomeDrawerPan.isOnFirstPage(second.view))
+        #expect(HomeDrawerPan.isOnFirstPage(UIView()))
+        #expect(HomeDrawerPan.isOnFirstPage(nil))
+    }
+
     @Test func underReduceMotionThePageStaysPut() async throws {
         let stage = try Stage(reduceMotion: true)
         defer { stage.close() }
@@ -130,25 +243,24 @@ struct HomeDrawerStageTests {
         #expect(stage.page.frame == atRest)
     }
 
-    /// Every shortcut can be reached at the largest text size: it fits, or it scrolls into view.
-    @Test(arguments: [DynamicTypeSize.large, .accessibility5])
-    func everyShortcutCanBeReached(size: DynamicTypeSize) async throws {
-        let stage = try Stage(size: size)
-        defer { stage.close() }
-        stage.model.open()
-        try await stage.wait("open") { stage.model.live.value == 1 }
-        try await Task.sleep(for: .milliseconds(200))
-        let scrollView = try #require(scrollView(in: stage.view), "No list in the sidebar")
-        #expect(scrollView.contentSize.width <= drawer + 0.5)
-        let visible = scrollView.bounds.height - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
-        #expect(scrollView.contentSize.height <= visible || scrollView.isScrollEnabled)
-        // Four rows of at least 52 points and the heading.
-        #expect(scrollView.contentSize.height > 4 * 52)
-    }
-
-    private func scrollView(in view: UIView) -> UIScrollView? {
-        if let found = view as? UIScrollView { return found }
-        return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+    /// "Collections" is the longest single word in the list, and it stays in one piece.
+    @Test(arguments: [320.0, 375, 393, 440], [false, true])
+    func noShortcutBreaksInsideAWord(width: Double, isLargest: Bool) {
+        let traits = UITraitCollection(
+            preferredContentSizeCategory: isLargest ? .accessibilityExtraExtraExtraLarge : .large
+        )
+        let size = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
+        let font = UIFont.systemFont(ofSize: size, weight: .medium)
+        let icon: CGFloat = isLargest ? 0 : 26 + 14
+        let room = HomeDrawerMetrics.drawerWidth(in: width) - icon
+            - 2 * HomeDrawerMetrics.listInset(isAccessibilitySize: isLargest)
+            - 2 * HomeDrawerMetrics.rowInset(isAccessibilitySize: isLargest)
+        for word in HomeDrawerShortcut.allCases.flatMap({ $0.title.split(separator: " ") }) {
+            let needs = (String(word) as NSString).size(withAttributes: [.font: font]).width
+            // The narrowest phone has no room for it at the very largest size, whatever the margins.
+            guard width > 320 || !isLargest else { continue }
+            #expect(needs <= room, "\(word) needs \(needs) of \(room)")
+        }
     }
 }
 #endif

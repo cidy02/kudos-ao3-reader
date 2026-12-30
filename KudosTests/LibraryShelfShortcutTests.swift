@@ -106,11 +106,16 @@ struct LibraryShelfShortcutTests {
     @Test func aWorkOnTwoShelvesHasTwoCards() {
         let work = SavedWork(title: "Salt Road", author: "Wren")
         let key = work.zoomKey
-        #expect(key.on(nil) == key)
-        #expect(key.on(.library(.readingNow)) != key)
-        #expect(key.on(.library(.readingNow)) != key.on(.library(.downloaded)))
-        #expect(key.on(.homeResume) != key.on(.homeReadingNow))
-        #expect(key.on(.library(.downloaded)) == work.zoomKey.on(.library(.downloaded)))
+        #expect(work.zoomKey(on: nil) == key)
+        #expect(work.zoomKey(on: .library(.readingNow)) != key)
+        #expect(work.zoomKey(on: .library(.readingNow)) != work.zoomKey(on: .library(.downloaded)))
+        #expect(work.zoomKey(on: .homeReading) != work.zoomKey(on: .homeCollection(UUID())))
+        #expect(work.zoomKey(on: .library(.downloaded)) == work.zoomKey(on: .library(.downloaded)))
+        // Two kept copies of one AO3 work, side by side.
+        let copies = [SavedWork(title: "Salt Road", author: "Wren"), SavedWork(title: "Salt Road", author: "Wren")]
+        copies.forEach { $0.ao3WorkID = 4242 }
+        #expect(copies[0].zoomKey == copies[1].zoomKey)
+        #expect(copies[0].zoomKey(on: .library(.downloaded)) != copies[1].zoomKey(on: .library(.downloaded)))
         // The page is told which card it came from, and still opens the same thing.
         let route = LocalWorkDestination.reader(work).from(.library(.downloaded))
         #expect(route.shelf == .library(.downloaded))
@@ -125,9 +130,11 @@ struct LibraryShelfShortcutTests {
         let shelf = CollectionCardRoute(collection: collection, place: .libraryShelf)
         let index = CollectionCardRoute(collection: collection, place: .collectionsIndex(page: visit))
         #expect(shelf.zoomKey != index.zoomKey)
-        #expect(index.zoomKey == CollectionCardRoute(collection: collection, place: .collectionsIndex(page: visit)).zoomKey)
+        let sameVisit = CollectionCardRoute(collection: collection, place: .collectionsIndex(page: visit))
+        #expect(index.zoomKey == sameVisit.zoomKey)
         // The index a second time in the same stack.
-        #expect(index.zoomKey != CollectionCardRoute(collection: collection, place: .collectionsIndex(page: UUID())).zoomKey)
+        let nextVisit = CollectionCardRoute(collection: collection, place: .collectionsIndex(page: UUID()))
+        #expect(index.zoomKey != nextVisit.zoomKey)
         // Two collections with one name.
         #expect(shelf.zoomKey != CollectionCardRoute(collection: other, place: .libraryShelf).zoomKey)
     }
@@ -159,6 +166,72 @@ struct LibraryShelfShortcutTests {
         // A deep link still starts Library's stack over.
         fixture.router.showLibrarySection(.finished)
         #expect(try await depth(of: host, becomes: 2))
+    }
+
+    /// A tap on the real card opens the collection itself, and not a page nobody registered.
+    @Test func aCollectionsCardOpensItsPage() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .home)
+        defer { fixture.cleanUp() }
+        let host = try SweepWindow(
+            root: AnyView(fixture.root(hosting: LibraryView())), size: CGSize(width: 393, height: 852)
+        )
+        defer { host.close() }
+        let name = fixture.collection.name
+        #expect(try await depth(of: host, becomes: 1))
+        let tapped = try await host.activate(name, matchSubstring: true)
+        try #require(tapped, "No card for the collection")
+        #expect(try await depth(of: host, becomes: 2))
+        #expect(navigation(in: host.window.rootViewController)?.topViewController?.navigationItem.title == name)
+        #expect(host.popNavigation())
+
+        // The same collection from the index, over the page that shows it too.
+        fixture.router.openLibraryShelf(.collections)
+        #expect(try await depth(of: host, becomes: 2))
+        let tappedRow = try await host.activate(name, matchSubstring: true)
+        try #require(tappedRow, "No row for the collection")
+        #expect(try await depth(of: host, becomes: 3))
+        #expect(navigation(in: host.window.rootViewController)?.topViewController?.navigationItem.title == name)
+    }
+
+    /// The app's own Home page with its sidebar: the button, a shortcut and what the router is told.
+    @Test func homesButtonOpensTheSidebarAndAShortcutLeavesForLibrary() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .home)
+        defer { fixture.cleanUp() }
+        var layout = DuoLayoutSignal()
+        layout.width = 393
+        let host = try SweepWindow(
+            root: AnyView(fixture.root(hosting: HomeView().homeDrawerHost().environment(\.duoLayout, layout))),
+            size: CGSize(width: 393, height: 852)
+        )
+        defer { host.close() }
+        fixture.router.selection = .home
+
+        let atRest = try await host.read(until: "Open Sidebar", attempts: 40)
+        #expect(atRest.contains("Open Sidebar"))
+        #expect(!atRest.contains("Close Sidebar"))
+        let pressed = try await host.activate("Open Sidebar")
+        try #require(pressed)
+        let open = try await host.read(until: "Close Sidebar", attempts: 40)
+        for shortcut in HomeDrawerShortcut.allCases { #expect(open.contains(shortcut.title)) }
+        try await Task.sleep(for: .milliseconds(700))
+        let chosen = try await host.activate("Collections")
+        try #require(chosen)
+        for _ in 0..<100 where fixture.router.selection != .library { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(fixture.router.selection == .library)
+        #expect(fixture.router.pendingLibraryShelf == .collections)
+
+        // Back on Home it is closed, and a link closes it where it stands.
+        fixture.router.selection = .home
+        let back = try await host.read(until: "Open Sidebar", attempts: 40)
+        #expect(back.contains("Open Sidebar") && !back.contains("Close Sidebar"))
+        let pressedAgain = try await host.activate("Open Sidebar")
+        try #require(pressedAgain)
+        let openAgain = try await host.read(until: "Close Sidebar", attempts: 40)
+        #expect(openAgain.contains("Close Sidebar"))
+        fixture.router.selection = .browse
+        try await Task.sleep(for: .milliseconds(100))
+        let left = try await host.read()
+        #expect(!left.contains("Close Sidebar"))
     }
 
     private func depth(of host: SweepWindow, becomes expected: Int, andStays stays: Bool = false) async throws -> Bool {

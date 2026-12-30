@@ -3,11 +3,13 @@ import SwiftUI
 private struct LibraryShelfShortcuts: ViewModifier {
     @Environment(AppRouter.self) private var router
     @Binding var path: NavigationPath
+    let onOpen: () -> Void
 
     func body(content: Content) -> some View {
         // `initial` catches a shortcut chosen before Library was ever opened.
         content.onChange(of: router.pendingLibraryShelf, initial: true) { _, shelf in
             guard shelf != nil else { return }
+            onOpen()
             // The tab changes at the same moment, so the section is simply there: no second push.
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -18,7 +20,8 @@ private struct LibraryShelfShortcuts: ViewModifier {
 
 extension View {
     /// Library's stack answers `AppRouter.openLibraryShelf`, also with a page over its dashboard.
-    func libraryShelfShortcuts(path: Binding<NavigationPath>) -> some View {
-        modifier(LibraryShelfShortcuts(path: path))
+    /// `onOpen` runs first: a Select mode left on there would open the section selecting too.
+    func libraryShelfShortcuts(path: Binding<NavigationPath>, onOpen: @escaping () -> Void) -> some View {
+        modifier(LibraryShelfShortcuts(path: path, onOpen: onOpen))
     }
 }

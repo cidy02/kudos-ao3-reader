@@ -46,6 +46,8 @@ private struct HomeDrawerHost: ViewModifier {
             // Covered works were hidden again. Start from the plain page.
             .onChange(of: gate.revealGeneration) { model.closeAtOnce() }
             .onAppear {
+                // VoiceOver looks for its place again, and finds the sidebar: the page is hidden from it.
+                model.onOpen = { UIAccessibility.post(notification: .screenChanged, argument: nil) }
                 model.onShortcut = { [router] in router.openLibraryShelf($0.shelf) }
                 // VoiceOver goes back to the page it left, from the top, where the button is.
                 model.onCancel = { UIAccessibility.post(notification: .screenChanged, argument: nil) }
@@ -57,7 +59,8 @@ private struct HomeDrawerHost: ViewModifier {
 struct HomeDrawerStage<Front: View>: View {
     let model: HomeDrawerModel
     let windowWidth: CGFloat
-    /// A pull from the leading edge opens the sidebar. Off on every page that has a Back gesture there.
+    /// A pull from the leading edge opens the sidebar. Off wherever the app's root knows of a page or a
+    /// sheet over Home. `HomeDrawerPan` looks for itself whether there is a way back under the finger.
     let canPull: Bool
     let reduceMotion: Bool
     @ViewBuilder let front: Front
@@ -72,6 +75,8 @@ struct HomeDrawerStage<Front: View>: View {
             ZStack(alignment: .topLeading) {
                 if model.isPresented {
                     HomeDrawerPanel(model: model, width: drawerWidth, coversPage: reduceMotion)
+                        // It is there at once, under the page. Only Reduce Motion fades it, below.
+                        .transition(.identity)
                 }
             }
             .modifier(HomeDrawerPanelFade(model: model, isOn: reduceMotion))
@@ -95,7 +100,7 @@ struct HomeDrawerStage<Front: View>: View {
         .onChange(of: reduceMotion, initial: true) { _, reduce in model.reduceMotion = reduce }
     }
 
-    private func pan(_ reach: HomeDrawerPan.Reach, isEnabled: Bool, width: CGFloat) -> HomeDrawerPan {
+    private func pan(_ reach: HomeDrawerReach, isEnabled: Bool, width: CGFloat) -> HomeDrawerPan {
         HomeDrawerPan(
             reach: reach, isEnabled: isEnabled, isRightToLeft: layoutDirection == .rightToLeft,
             width: width, model: model
@@ -246,7 +251,7 @@ private struct HomeDrawerPanelFade: ViewModifier {
     let isOn: Bool
 
     func body(content: Content) -> some View {
-        content.opacity(isOn ? Double(model.progress) : 1)
+        content.opacity(isOn ? max(0, Double(model.progress)) : 1)
     }
 }
 
@@ -259,9 +264,10 @@ private struct HomeDrawerPanel: View {
     let coversPage: Bool
 
     @Environment(ThemeManager.self) private var theme
-    @AccessibilityFocusState private var titleHasFocus: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        let isLargest = dynamicTypeSize.isAccessibilitySize
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 8) {
@@ -269,7 +275,6 @@ private struct HomeDrawerPanel: View {
                         .font(.title2.bold())
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
-                        .accessibilityFocused($titleHasFocus)
                     Spacer(minLength: 0)
                     Button { model.close() } label: {
                         Label("Close Sidebar", systemImage: "xmark")
@@ -282,7 +287,7 @@ private struct HomeDrawerPanel: View {
                     .buttonStyle(.cardPress)
                     .keyboardShortcut(.cancelAction)
                 }
-                .padding(.leading, 12)
+                .padding(.leading, HomeDrawerMetrics.rowInset(isAccessibilitySize: isLargest))
                 .padding(.bottom, 8)
 
                 ForEach(HomeDrawerShortcut.allCases) { shortcut in
@@ -292,7 +297,7 @@ private struct HomeDrawerPanel: View {
                     .buttonStyle(HomeDrawerRowStyle())
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, HomeDrawerMetrics.listInset(isAccessibilitySize: isLargest))
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
@@ -311,9 +316,6 @@ private struct HomeDrawerPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { model.close() }
-        .onChange(of: model.isOpen, initial: true) { _, isOpen in
-            if isOpen { titleHasFocus = true }
-        }
     }
 }
 
@@ -336,7 +338,7 @@ private struct HomeDrawerRow: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(.body.weight(.medium))
-        .padding(.horizontal, 12)
+        .padding(.horizontal, HomeDrawerMetrics.rowInset(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize))
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
         .contentShape(Rectangle())
@@ -374,16 +376,31 @@ struct HomeDrawerToolbarItem: ToolbarContent {
 /// Opening takes a real screen-edge recognizer, so a shelf, a list swipe or a text selection that
 /// starts anywhere else keeps its touch. Only at the very edge do scroll views wait for it. Once the
 /// sidebar shows, a sideways pan anywhere takes hold of the page, also while it is still settling.
-private struct HomeDrawerPan: UIGestureRecognizerRepresentable {
-    enum Reach { case fromEdge, anywhere }
-
-    let reach: Reach
+struct HomeDrawerPan: UIGestureRecognizerRepresentable {
+    let reach: HomeDrawerReach
     let isEnabled: Bool
     let isRightToLeft: Bool
     let width: CGFloat
     let model: HomeDrawerModel
 
+    /// Whether the page under a touch is the first of its stack. A page over it has its own Back gesture
+    /// at this edge. Not every such page is in Home's path: a work read from a Subscriptions card's menu
+    /// is pushed beside it.
+    static func isOnFirstPage(_ touched: UIResponder?) -> Bool {
+        var responder = touched
+        while let current = responder {
+            if let stack = current as? UINavigationController { return stack.viewControllers.count <= 1 }
+            responder = current.next
+        }
+        return true
+    }
+
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard gestureRecognizer is UIScreenEdgePanGestureRecognizer else { return true }
+            return HomeDrawerPan.isOnFirstPage(touch.view)
+        }
+
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
                   !(pan is UIScreenEdgePanGestureRecognizer) else { return true }
@@ -426,14 +443,15 @@ private struct HomeDrawerPan: UIGestureRecognizerRepresentable {
         switch pan.state {
         case .began:
             pan.setTranslation(.zero, in: nil)
-            model.beginDrag()
+            model.beginDrag(reach)
         case .changed:
-            model.drag(by: pan.translation(in: nil).x * share)
+            model.drag(reach, by: pan.translation(in: nil).x * share)
         case .ended:
-            model.drag(by: pan.translation(in: nil).x * share)
-            model.endDrag(velocity: pan.velocity(in: nil).x * share)
+            model.endDrag(
+                reach, at: pan.translation(in: nil).x * share, velocity: pan.velocity(in: nil).x * share
+            )
         case .cancelled, .failed:
-            model.cancelDrag()
+            model.cancelDrag(reach)
         default:
             break
         }

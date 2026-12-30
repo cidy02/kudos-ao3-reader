@@ -350,13 +350,17 @@ struct HomeResumeHero: View {
                 .localWorkContextMenu(
                     work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu
                 )
+                .environment(\.workZoomShelf, zoomShelf)
         }
     }
+
+    /// Home can show the same work again further down: see `WorkZoomShelf`.
+    private var zoomShelf: WorkZoomShelf? { variant == .home ? .homeReading : nil }
 
     @ViewBuilder
     private var readerLinkedCard: some View {
         if variant == .home {
-            NavigationLink(value: LocalWorkDestination.reader(work).from(.homeResume)) {
+            NavigationLink(value: LocalWorkDestination.reader(work).from(.homeReading)) {
                 resumeCard(interactive: true)
             }
             .buttonStyle(.plain)
@@ -384,8 +388,7 @@ struct HomeResumeHero: View {
                 onReadAloud?()
             }
         )
-        // Home can show the same work again further down: see `WorkZoomShelf`.
-        .workCardZoomSource(work.zoomKey.on(variant == .home ? .homeResume : nil), in: zoomNamespace)
+        .workCardZoomSource(work.zoomKey(on: zoomShelf), in: zoomNamespace)
     }
 }
 

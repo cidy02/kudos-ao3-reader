@@ -32,7 +32,8 @@ struct LocalWorkDestinationView: View {
     /// source, since a remote card only ever knows the AO3 id.
     private var zoomKey: WorkZoomKey {
         switch destination {
-        case let .reader(work, _), let .readerReadAloud(work), let .detail(work, _): work.zoomKey
+        case let .reader(work, _), let .readerReadAloud(work), let .detail(work, _):
+            work.zoomKey(on: zoomShelf)
         }
     }
 
@@ -50,7 +51,7 @@ struct LocalWorkDestinationView: View {
         // On the *pushed view as a whole*, not inside the switch: the transition
         // describes this screen's own push, so a modifier buried on one branch of a
         // `Group` never registers it.
-        .workCardZoomDestination(zoomKey.on(zoomShelf), in: zoomNamespace)
+        .workCardZoomDestination(zoomKey, in: zoomNamespace)
         // Author byline taps can also activate the row NavigationLink. Dismiss must
         // be async — SwiftUI often ignores dismiss() inside the same navigation
         // transaction as the push (profile stayed buried until the user pressed Back).
@@ -583,6 +584,7 @@ struct LocalWorkContextMenuModifier: ViewModifier {
     /// so a library or home menu stays as it was.
     var queueMenu: QueueItemMenuActions?
 
+    @Environment(\.workZoomShelf) private var zoomShelf
     @Environment(\.modelContext) private var context
     @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @AppStorage("confirmBeforeDelete") private var confirmBeforeDelete = true
@@ -618,9 +620,10 @@ struct LocalWorkContextMenuModifier: ViewModifier {
                 if !isConcealed {
                     if let queueMenu {
                         MenuTopRow {
-                            NavigationLink(value: LocalWorkDestination.reader(work, remote: remote)) {
-                                Label("Read", systemImage: "book")
-                            }
+                            WorkCardMenuLink(
+                                title: "Read", systemImage: "book",
+                                destination: .reader(work, remote: remote), shelf: zoomShelf
+                            )
                             if let sortIntoLine = queueMenu.sortIntoLine {
                                 Button(action: sortIntoLine) {
                                     Label("Sort into line", systemImage: "text.insert")
@@ -648,9 +651,10 @@ struct LocalWorkContextMenuModifier: ViewModifier {
                     } else {
                         // Board 20: a work menu leads with its icon row.
                         MenuTopRow {
-                            NavigationLink(value: LocalWorkDestination.reader(work, remote: remote)) {
-                                Label("Read", systemImage: "book")
-                            }
+                            WorkCardMenuLink(
+                                title: "Read", systemImage: "book",
+                                destination: .reader(work, remote: remote), shelf: zoomShelf
+                            )
                             let fav = MenuTopRowRules.favorite(isFavorite: work.isFavorite)
                             Button(action: toggleFavorite) {
                                 Label(fav.title, systemImage: fav.systemImage)
@@ -769,9 +773,10 @@ struct LocalWorkContextMenuModifier: ViewModifier {
                         }
                     }
 
-                    NavigationLink(value: LocalWorkDestination.detail(work, remote: remote)) {
-                        Label("Work Details", systemImage: "info.circle")
-                    }
+                    WorkCardMenuLink(
+                        title: "Work Details", systemImage: "info.circle",
+                        destination: .detail(work, remote: remote), shelf: zoomShelf
+                    )
 
                     Divider()
 

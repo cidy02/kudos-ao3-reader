@@ -960,12 +960,12 @@ struct LibrarySectionListView: View {
                             metadataStyle: kind == .downloaded ? .downloaded : .standard
                         )
                     }
-                    .environment(\.workZoomShelf, .page(zoomPage))
                     .buttonStyle(.plain)
                     .localWorkContextMenu(
                         work: work,
                         onSelect: { select(work) }
                     )
+                    .environment(\.workZoomShelf, .page(zoomPage))
                 }
             }
         }

@@ -154,6 +154,55 @@ struct HomeDrawerModelTests {
         #expect(HomeDrawerMotion.relativeVelocity(from: 1, to: 1, velocity: 12) == 0)
     }
 
+    /// The page may be drawn once for the release and the spring together. Then a last step without an
+    /// animation would take the whole way with it, and the page would jump.
+    @Test func aReleaseLeavesTheLastStepToTheSpring() {
+        var drawn: [CGFloat] = []
+        var model: HomeDrawerModel!
+        model = HomeDrawerModel { _, changes, _ in
+            drawn.append(model.progress)
+            changes()
+        }
+        model.setOffered(true)
+        model.beginDrag()
+        model.drag(by: 0.4)
+        model.endDrag(at: 0.6, velocity: 0)
+        #expect(drawn == [0.4])
+        #expect(model.isOpen && model.progress == 1, "Where the finger let go still decides")
+    }
+
+    @Test func aSecondFingerNeitherMovesThePageNorLetsGoOfIt() {
+        let (model, held, _) = made()
+        model.beginDrag(.fromEdge)
+        model.drag(.fromEdge, by: 0.3)
+        model.beginDrag(.anywhere)
+        model.drag(.anywhere, by: 0.9)
+        model.endDrag(.anywhere, velocity: 9)
+        model.cancelDrag(.anywhere)
+        #expect(model.progress == 0.3)
+        #expect(held.ends.isEmpty)
+        model.endDrag(.fromEdge, velocity: 9)
+        #expect(model.isOpen)
+        // And the next pull is anyone's.
+        model.live.record(1)
+        model.beginDrag(.anywhere)
+        model.endDrag(.anywhere, at: -0.8, velocity: 0)
+        #expect(!model.isOpen)
+    }
+
+    @Test func voiceOverHearsOfItOnceItRestsOpen() {
+        let (model, held, _) = made()
+        var opened = 0
+        model.onOpen = { opened += 1 }
+        model.open()
+        #expect(opened == 0)
+        held.ends[0]()
+        #expect(opened == 1)
+        model.close()
+        held.ends[1]()
+        #expect(opened == 1)
+    }
+
     // MARK: Leaving
 
     @Test func leavingHomeClosesItAtOnceAndForgetsTheShortcut() {
@@ -162,7 +211,8 @@ struct HomeDrawerModelTests {
         held.ends[0]()
         model.choose(.collections)
         model.closeAtOnce()
-        #expect(!model.isPresented && !model.isOpen && model.progress == 0)
+        #expect(!model.isPresented && !model.isOpen && model.progress <= 0)
+        #expect(model.progress != 0, "Nothing new for the page: the spring it was in goes on")
         held.ends[1]()
         #expect(outcome.shortcuts.isEmpty && outcome.cancels == 0)
 
@@ -172,7 +222,7 @@ struct HomeDrawerModelTests {
         model.closeAtOnce()
         model.drag(by: 0.8)
         model.endDrag(velocity: 5)
-        #expect(!model.isPresented && model.progress == 0)
+        #expect(!model.isPresented && model.progress <= 0)
     }
 
     @Test func aWindowWithoutOneNeverOpensIt() {
