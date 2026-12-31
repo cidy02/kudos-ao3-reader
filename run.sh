@@ -191,6 +191,7 @@ mactest)
   step "done"
   exit "$status" ;;
 ios|mutate)
+  [ "$(get .debug)" != true ] || git apply "$TOOL/touch/debug-ios.patch" || exit 1
   if [ -n "$(get .minimum)" ]; then
     step "building with the branch's own minimum"
     if ! build_tests "$OUT/own.log" "$RUNNER_TEMP/derived-own"; then
@@ -217,6 +218,14 @@ ios|mutate)
     label="$(tr -c 'A-Za-z0-9\n' - <<< "$device")"
     if [ "$KIND" = ios ]; then
       run_tests "$udid" "$label" "${only[@]+"${only[@]}"}" || bad=1
+      if [ "$(get .debug)" = true ]; then
+        for log in "$OUT/$label.log" "$OUT/$label-again.log"; do
+          [ -f "$log" ] || continue
+          step "what $(basename "$log") says about building"
+          grep -E "PLACE|DashboardRegionHost|DuoFoldAdaptiveScrollHost|Test .*(started|passed|failed)" "$log" \
+            | cut -c1-420 | uniq -c | tail -320
+        done
+      fi
     else
       # Each patch breaks one thing on purpose. A patch whose suites still pass names a test that proves nothing.
       for patch in "$TOOL/mutations/$(get .patches)"/*.patch; do

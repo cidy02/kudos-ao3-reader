@@ -1,0 +1,32 @@
+diff --git a/kudos-ao3-reader/UIComponents/AdaptiveContentRegions.swift b/kudos-ao3-reader/UIComponents/AdaptiveContentRegions.swift
+index 38c4a74e..36556449 100644
+--- a/kudos-ao3-reader/UIComponents/AdaptiveContentRegions.swift
++++ b/kudos-ao3-reader/UIComponents/AdaptiveContentRegions.swift
+@@ -203,6 +203,7 @@ struct DashboardRegionHost<Content: View>: View {
+ 
+     var body: some View {
+         #if os(iOS)
++        let _ = { print("PLACE host body"); Self._printChanges() }()
+         if inheritedRegions != nil {
+             content()
+         } else {
+@@ -245,6 +246,7 @@ private final class DashboardPlace {
+     func read(_ proxy: GeometryProxy, whileAsideOf drawer: HomeDrawerModel?) -> Reading {
+         // First and always, so that the page is read once more when it is back in its place.
+         let minX = proxy.frame(in: .global).minX
++        print("PLACE read minX=\(minX) size=\(proxy.size) last=\(String(describing: last?.size)) lastX=\(String(describing: last?.globalMinX)) presented=\(String(describing: drawer?.isPresented))")
+         if let last, let drawer, drawer.isPresented, last.size == proxy.size { return last }
+         let regions = AdaptiveContentRegions(viewport: proxy)
+         let reading = Reading(size: proxy.size, regions: regions, globalMinX: minX + regions.viewport.minX)
+diff --git a/kudos-ao3-reader/UIComponents/DuoFoldSplitView.swift b/kudos-ao3-reader/UIComponents/DuoFoldSplitView.swift
+index eb8dddd0..df069dbc 100644
+--- a/kudos-ao3-reader/UIComponents/DuoFoldSplitView.swift
++++ b/kudos-ao3-reader/UIComponents/DuoFoldSplitView.swift
+@@ -460,6 +460,7 @@ struct DuoFoldAdaptiveScrollHost<Leading: View, Trailing: View, Fallback: View>:
+     }
+ 
+     var body: some View {
++        let _ = { print("PLACE scroll body minX=\(viewportMinX) regions=\(String(describing: regions))"); Self._printChanges() }()
+         let panes = regions.flatMap {
+             duoLayout.foldPanes(
+                 viewportWidth: $0.viewport.width,

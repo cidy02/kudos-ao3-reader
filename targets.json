@@ -1,24 +1,12 @@
 [
   {
-    "kind": "touch",
-    "name": "base",
-    "pinned": true,
-    "ref": "b8c5a67cae5402fda470ebad6d6f27bb3bfe9c06",
-    "lint": false,
-    "touches": [
-      "testWhatTheEdgeDoesOnAPushedPage"
-    ]
-  },
-  {
-    "kind": "touch",
-    "name": "motion",
+    "kind": "ios",
+    "name": "why",
     "ref": "af5a314965342c8b5c2f315765e5358d0f44a4b0",
-    "record": false,
-    "lint": false,
     "debug": true,
-    "touches": [
-      "testWhatTheEdgeDoesOnAPushedPage",
-      "testAPageOnHomeKeepsItsOwnBackGesture"
+    "lint": false,
+    "suites": [
+      "HomeDrawerStageTests"
     ]
   }
 ]
