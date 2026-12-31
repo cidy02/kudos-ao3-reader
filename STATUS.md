@@ -147,12 +147,13 @@ log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | 5f30dfda | yes | fully green: run 52963491717, 5,319 tests, 10 named exceptions | round 5: one serious point, fixed |
-| claude/ci-pipeline-lab2 | the same files | yes | the last planted mistakes run now | |
+| claude/ci-pipeline | fe293c3c | runs now | 5f30dfda is fully green (run 52963491717, 5,319 tests, 10 named exceptions). fe293c3c only changes scripts and one message; its run is 52990630955 | round 6: nothing serious |
+| claude/ci-pipeline-lab2 | the same files | yes | every planted mistake is done and reverted | |
 
-**The newest commit is fully green in one run** (52963491717, December 31): unit tests, end-to-end tests with the made-up AO3,
+**5f30dfda is fully green in one run** (52963491717, December 31): unit tests, end-to-end tests with the made-up AO3,
 both screen tests, and the start of the app on an older library, but for the 10 named exceptions in
-`Scripts/ci/skips-allowed.txt`. The release builds were green in run 52314626312 and run again now.
+`Scripts/ci/skips-allowed.txt`. The release builds are green in run 52976373983, and the
+installable build in 52986523281.
 
 **Astra 6.3 reviewed 2b9585a4 on December 28:** six serious points, three smaller ones. Yan wants the six fixed. All six
 hold in the code, and all six are fixed:
@@ -226,4 +227,12 @@ mistake and is planted by itself next time.
 **Round 5** (one fresh agent, on these fixes): some valid Swift was misread in the new list of tests, and six small points.
 All fixed.
 
-**Left:** the last planted mistakes (Astra's cases once more, release builds, installable build, secrets), Astra's second look, Yan's choice of repair, Yan's yes.
+**Round 6** (one fresh agent, on everything since round 5): nothing serious, nine small points, five of them fixed.
+
+**The last planted mistakes** (December 31, all reverted). Red for the planted reason: all six of Astra's cases, a test process
+that dies, skips and known issues that aren't on the list, tests that are gone or hidden, a release that stops at launch though
+its debug build is fine, a finished Mac app without its rights, a phone package without its widgets, without the app's pictures
+or from another commit, a known vulnerability before handing out, and a key in an earlier commit. The first real phone package
+also showed a mistake in the check itself: it turned down a healthy one. Fixed in fe293c3c, and a healthy package passes.
+
+**Left:** the green run on the last commit, Astra's second look, Yan's choice of repair, Yan's yes.
