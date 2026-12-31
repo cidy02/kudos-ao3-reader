@@ -147,12 +147,12 @@ log output. Test runs and deliberate breaks happen there; never merge it.
 
 | Branch | Commit | Compiles | Full run | Review |
 |---|---|---|---|---|
-| claude/ci-pipeline | c5ddd6b9 | not yet compiled | 2b9585a4 is fully green (run 52405146168). The run for c5ddd6b9, 52803029323, waits for GitHub | round 5: one serious point, fixed |
-| claude/ci-pipeline-lab2 | b43bb2e0 | not yet compiled | the next planted mistakes follow once c5ddd6b9 compiles | |
+| claude/ci-pipeline | 5f30dfda | yes | fully green: run 52963491717, 5,319 tests, 10 named exceptions | round 5: one serious point, fixed |
+| claude/ci-pipeline-lab2 | the same files | yes | the last planted mistakes run now | |
 
-**All 5,312 tests of that time have passed on GitHub's Mac**, but for the 9 named exceptions in `Scripts/ci/skips-allowed.txt` (runs
-52365089234 and 52375126755, December 28): unit tests, end-to-end tests with the made-up AO3, both screen tests, and the start
-of the app on an older library. The release builds were green in run 52314626312 and run again at the end.
+**The newest commit is fully green in one run** (52963491717, December 31): unit tests, end-to-end tests with the made-up AO3,
+both screen tests, and the start of the app on an older library, but for the 10 named exceptions in
+`Scripts/ci/skips-allowed.txt`. The release builds were green in run 52314626312 and run again now.
 
 **Astra 6.3 reviewed 2b9585a4 on December 28:** six serious points, three smaller ones. Yan wants the six fixed. All six
 hold in the code, and all six are fixed:
@@ -171,6 +171,8 @@ the older library, so it couldn't be opened and the app stopped at every launch.
 its own: dc192ef6, e9b26138, fe63a570, b444c47a, d207073c, cc134717. Their part in the app also applies to the redesign
 branch by itself. The app now opens the older library with both saved searches, as a debug build and as it's released, and all
 16 update tests behave as they should on the Mac.
+
+**Also found:** an unfinished AO3 work that comes in as a file shows as finished (4 of 4 chapters). A known issue now.
 
 **Also found:** after that update all saved links have one identity. Small; it's marked as a known issue, and a test keeps
 watch on it.
@@ -224,5 +226,4 @@ mistake and is planted by itself next time.
 **Round 5** (one fresh agent, on these fixes): some valid Swift was misread in the new list of tests, and six small points.
 All fixed.
 
-**Left:** a green full run on the last commit, the last planted mistakes (test reports, Astra's six, release builds,
-installable build, secrets), Astra's second look, Yan's choice of repair, Yan's yes.
+**Left:** the last planted mistakes (Astra's cases once more, release builds, installable build, secrets), Astra's second look, Yan's choice of repair, Yan's yes.
