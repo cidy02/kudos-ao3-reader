@@ -17,7 +17,9 @@ ARM64, IPHONE, BUILD_VERSION, OLDER_IPHONE = 0x0100000C, 2, 0x32, 0x25
 # Parts that a build can lose without failing: the widgets, the pictures, the editor for writing, the licences.
 WHOLE = ("PlugIns/KudosWidgets.appex/Info.plist", "Assets.car", "editor.html", "editor.css", "editor.js",
          "LICENSE.txt", "ThirdPartyNotices.txt", "THIRD-PARTY-NOTICES.txt")
-PROGRAM, SEVERAL = b"\xcf\xfa\xed\xfe", (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
+# A program begins with the first of these. One in a wrapper, which has room for several processors, with the others:
+# the wrapper's list has entries in this shape, and the third thing in each is where that program begins.
+PROGRAM, WRAPPERS = b"\xcf\xfa\xed\xfe", {b"\xca\xfe\xba\xbe": ">iiIII", b"\xca\xfe\xba\xbf": ">iiQQII"}
 
 
 def platform(binary):
@@ -36,15 +38,25 @@ def platform(binary):
     return processor, None
 
 
+def platforms(binary):
+    """The same for each program in a wrapper. Some libraries come in one even when they are for one processor alone."""
+    entry = WRAPPERS[binary[:4]]
+    return {platform(binary[struct.unpack_from(entry, binary, 8 + number * struct.calcsize(entry))[2]:])
+            for number in range(struct.unpack_from(">I", binary, 4)[0])}
+
+
 def programs(ipa):
-    """Every program and library in the app, extensions and frameworks included, by name: what it was built for."""
+    """Every program and library in the app, extensions and frameworks included, by name: all that it was built for."""
     for name in ipa.namelist():
         with ipa.open(name) as file:
             start = file.read(4)
-            if start == PROGRAM:
-                yield name, platform(start + file.read())
-            elif start in SEVERAL:
-                raise ValueError(f"{name} is built for more than one processor")
+            if start != PROGRAM and start not in WRAPPERS:
+                continue
+            binary = start + file.read()
+        try:
+            yield name, {platform(binary)} if start == PROGRAM else platforms(binary)
+        except (ValueError, struct.error):
+            yield name, {"unreadable"}
 
 
 def look(path, commit, build, project):
@@ -78,15 +90,11 @@ def look(path, commit, build, project):
         stamp = info.get("KudosBuildCommit") or ""
         if len(stamp) < 7 or not commit.startswith(stamp):
             problems.append(f"says it was built from {stamp!r}, not {commit}")
-        built = {}
-        try:
-            built = dict(programs(ipa))
-            if APP + str(info.get("CFBundleExecutable")) not in built:
-                problems.append("the app's own program is missing")
-            problems.extend(f"{name.removeprefix(APP)} isn't built for an iPhone"
-                            for name, made_for in built.items() if made_for != (ARM64, IPHONE))
-        except (ValueError, struct.error) as error:
-            problems.append(f"no readable program inside: {error}")
+        built = dict(programs(ipa))
+        if APP + str(info.get("CFBundleExecutable")) not in built:
+            problems.append("the app's own program is missing")
+        problems.extend(f"{name.removeprefix(APP)} isn't built for an iPhone alone, but for {made_for or 'nothing'}"
+                        for name, made_for in built.items() if made_for != {(ARM64, IPHONE)})
         for name in names:
             if re.fullmatch(re.escape(APP) + r"PlugIns/[^/]+\.appex/Info\.plist", name):
                 part = plistlib.loads(ipa.read(name))

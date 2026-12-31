@@ -283,10 +283,10 @@ final class Phone {
         await auth.restoreSession()
         // The app gives AO3's sign-in page 25 seconds and then shows it instead. Only a Mac that is too slow for that
         // gets another try.
-        for _ in 1 ... 3 {
+        for attempt in 1 ... 3 {
             let start = ContinuousClock.now
             await auth.login(username: reader.name, password: reader.password)
-            guard auth.status == .usingFallback, ContinuousClock.now - start > .seconds(24) else { break }
+            guard attempt < 3, auth.status == .usingFallback, ContinuousClock.now - start > .seconds(24) else { break }
             auth.cancelLogin()
         }
         let reason = auth.errorMessage ?? auth.fallbackMessage ?? "no reason given"
