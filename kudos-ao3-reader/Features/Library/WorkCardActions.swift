@@ -583,8 +583,9 @@ struct LocalWorkContextMenuModifier: ViewModifier {
     /// Queue rows lead with To Top, To Bottom and Share. Nil everywhere else,
     /// so a library or home menu stays as it was.
     var queueMenu: QueueItemMenuActions?
+    /// The shelf the card stands on, so that Read and Work Details open out of this card.
+    var zoomShelf: WorkZoomShelf?
 
-    @Environment(\.workZoomShelf) private var zoomShelf
     @Environment(\.modelContext) private var context
     @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @AppStorage("confirmBeforeDelete") private var confirmBeforeDelete = true
@@ -927,6 +928,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
 
     @State private var working = false
     @State private var actionError: String?
+    @Environment(HomeDrawerModel.self) private var drawer: HomeDrawerModel?
     @State private var readerWork: SavedWork?
     @State private var queueWork: SavedWork?
     @State private var collectionWork: SavedWork?
@@ -1158,6 +1160,8 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
             if !WorkReaderPreparation.hasReadableEPUB(for: saved) {
                 try await WorkReaderPreparation.restoreReadableEPUB(for: saved, in: context)
             }
+            // The download took its time, and Home's sidebar may be open by now.
+            drawer?.closeAtOnce()
             readerWork = saved
         }
     }
@@ -1286,10 +1290,12 @@ extension View {
         onSelect: (() -> Void)? = nil,
         scopedRemoval: ScopedRemoval? = nil,
         queueMenu: QueueItemMenuActions? = nil,
-        remote: AO3WorkSummary? = nil
+        remote: AO3WorkSummary? = nil,
+        shelf: WorkZoomShelf? = nil
     ) -> some View {
         modifier(LocalWorkContextMenuModifier(
-            work: work, remote: remote, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu
+            work: work, remote: remote, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu,
+            zoomShelf: shelf
         ))
     }
 

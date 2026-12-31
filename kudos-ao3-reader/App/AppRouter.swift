@@ -1127,17 +1127,19 @@ final class AppRouter {
 
     /// Puts the waiting shelf on top of Library's path. A deep link clears that path first. A shortcut
     /// keeps it, so Back returns to the page the reader had open there. Nothing is added when the same
-    /// page is on top already, also when it came from Home's "See All".
-    func consumeLibraryShelf(into path: inout NavigationPath) {
-        guard selection == .library, let shelf = pendingLibraryShelf else { return }
+    /// page is on top already, also when it came from Home's "See All". Says whether a page was added.
+    @discardableResult
+    func consumeLibraryShelf(into path: inout NavigationPath) -> Bool {
+        guard selection == .library, let shelf = pendingLibraryShelf else { return false }
         pendingLibraryShelf = nil
         let destination = LibraryShelfDestination.destination(for: shelf)
         var samePages: [any Hashable] = [destination]
         if let section = destination as? LibrarySectionRoute {
             samePages.append(LibrarySectionRoute(kind: section.kind, originKicker: "Home"))
         }
-        guard !samePages.contains(where: { Self.isOnTop($0, of: path) }) else { return }
+        guard !samePages.contains(where: { Self.isOnTop($0, of: path) }) else { return false }
         path.append(destination)
+        return true
     }
 
     /// A path does not name its elements, but two paths can be compared.

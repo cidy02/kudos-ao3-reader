@@ -77,7 +77,7 @@ enum HomeDrawerMotion {
         progress + velocity * lookAhead > 0.5
     }
 
-    /// Held to what the spring can take without shooting past its end.
+    /// Held to what the spring can take without shooting far past its end.
     static func releaseVelocity(from start: CGFloat, to target: CGFloat, velocity: CGFloat) -> CGFloat {
         let decay = 2 * Double.pi / AppMotion.growSpring.response * AppMotion.growSpring.dampingRatio
         let most = CGFloat(decay) * abs(target - start)
@@ -134,6 +134,8 @@ final class HomeDrawerModel {
     @ObservationIgnored private var hand: HomeDrawerReach?
     @ObservationIgnored private var dragStart: CGFloat = 0
     @ObservationIgnored private var dragged: CGFloat = 0
+    /// Sidebar widths a second, while the clock moves the page.
+    @ObservationIgnored private var speed: CGFloat = 0
 
     init(clock: any HomeDrawerClock) {
         self.clock = clock
@@ -167,7 +169,7 @@ final class HomeDrawerModel {
     /// that was waiting is dropped.
     func closeAtOnce() {
         guard isPresented else { return }
-        clock.stop()
+        halt()
         pendingShortcut = nil
         hand = nil
         isOpen = false
@@ -179,7 +181,7 @@ final class HomeDrawerModel {
     /// Takes hold of the page where it is, also half way.
     func beginDrag(_ reach: HomeDrawerReach = .fromEdge) {
         guard isOffered, hand == nil else { return }
-        clock.stop()
+        halt()
         hand = reach
         pendingShortcut = nil
         // Reduce Motion: nothing follows the finger. The release fades it one way or the other.
@@ -210,22 +212,33 @@ final class HomeDrawerModel {
 
     // MARK: Settling
 
-    private func settle(open: Bool, velocity: CGFloat = 0) {
+    /// Without a `velocity` it turns round with the speed it has.
+    private func settle(open: Bool, velocity: CGFloat? = nil) {
         let start = progress, target: CGFloat = open ? 1 : 0
+        let velocity = velocity ?? speed
         let fades = reduceMotion
+        var shownAt: TimeInterval = 0
         isOpen = open
         show(start)
         clock.run { [weak self, weak clock = clock] time in
             guard let self else { clock?.stop(); return }
-            let next = fades
+            guard let next = fades
                 ? HomeDrawerMotion.fade(from: start, to: target, after: time)
                 : HomeDrawerMotion.position(from: start, to: target, velocity: velocity, after: time)
-            if let next { show(next) } else { arrive() }
+            else { return arrive() }
+            if time > shownAt { speed = (next - progress) / (time - shownAt) }
+            shownAt = time
+            show(next)
         }
     }
 
-    private func arrive() {
+    private func halt() {
         clock.stop()
+        speed = 0
+    }
+
+    private func arrive() {
+        halt()
         show(isOpen ? 1 : 0, presented: isOpen)
         if isOpen {
             onOpen()

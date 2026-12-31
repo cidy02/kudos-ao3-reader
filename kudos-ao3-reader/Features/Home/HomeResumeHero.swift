@@ -338,7 +338,8 @@ struct HomeResumeHero: View {
             .accessibilityHint("Double-tap to \(isSelected ? "deselect" : "select") this work.")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .localWorkContextMenu(
-                work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu
+                work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu,
+                shelf: zoomShelf
             )
         } else {
             // Home is a ScrollView. A background `cardNavigation` link never
@@ -348,9 +349,9 @@ struct HomeResumeHero: View {
             // the link. Detail opens through `read()`, not this destination.
             readerLinkedCard
                 .localWorkContextMenu(
-                    work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu
+                    work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu,
+                    shelf: zoomShelf
                 )
-                .environment(\.workZoomShelf, zoomShelf)
         }
     }
 

@@ -1513,7 +1513,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 isSelected: allowsSelection(work) && selection.contains(work.id),
                 onToggleSelection: { toggleSelection(work) }
             )
-            .localWorkContextMenu(work: work, onSelect: selectAction(for: work))
+            .environment(\.workZoomShelf, .library(shelf))
+            .localWorkContextMenu(work: work, onSelect: selectAction(for: work), shelf: .library(shelf))
         } else {
             NavigationLink(value: LocalWorkDestination.reader(work).from(.library(shelf))) {
                 SensitiveWorkCoverCard(
@@ -1524,8 +1525,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 )
             }
             .buttonStyle(.plain)
-            .localWorkContextMenu(work: work, onSelect: selectAction(for: work))
             .environment(\.workZoomShelf, .library(shelf))
+            .localWorkContextMenu(work: work, onSelect: selectAction(for: work), shelf: .library(shelf))
         }
     }
 

@@ -51,6 +51,8 @@ extension LocalWorkDestination {
 }
 
 extension EnvironmentValues {
-    /// Set around the cards of one shelf, their menus included. A card puts it in its zoom id.
+    /// Set around a card. `WorkCoverCard` puts it in its zoom id. A card's menu gets the shelf as a value
+    /// (`localWorkContextMenu(shelf:)`), and this must not reach it: the menu's sheets would inherit it, and
+    /// their own stacks do not know a `ShelfWorkRoute`.
     @Entry var workZoomShelf: WorkZoomShelf? = nil
 }

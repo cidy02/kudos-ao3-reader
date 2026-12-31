@@ -46,9 +46,9 @@ struct LibraryShelfShortcutTests {
     @Test func thePageOnTopIsNotAddedAgain() {
         let router = AppRouter()
         var stack = path(RecentlyDeletedDestination())
-        for _ in 0..<3 {
+        for time in 0..<3 {
             router.openLibraryShelf(.readingNow)
-            router.consumeLibraryShelf(into: &stack)
+            #expect(router.consumeLibraryShelf(into: &stack) == (time == 0))
         }
         #expect(stack.count == 2)
         router.openLibraryShelf(.wantToRead)
@@ -190,6 +190,47 @@ struct LibraryShelfShortcutTests {
         #expect(page.contains("Show on Home"), "It shows \(page.accessibility.sorted())")
     }
 
+    /// Library was left in Select mode. The section still opens as a list to read from.
+    @Test func aShortcutEndsASelectModeThatWasLeftOn() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .home)
+        defer { fixture.cleanUp() }
+        let host = try SweepWindow(
+            root: AnyView(fixture.root(hosting: LibraryView(initiallySelecting: true))),
+            size: CGSize(width: 393, height: 852)
+        )
+        defer { host.close() }
+        #expect(try await depth(of: host, becomes: 1))
+        let selecting = WorkSelectionTitle.text(selectedCount: 0)
+        let before = try await host.read(until: selecting, attempts: 40)
+        try #require(before.contains(selecting), "Library is not selecting: \(before.accessibility.sorted())")
+        fixture.router.openLibraryShelf(.readingNow)
+        #expect(try await depth(of: host, becomes: 2))
+        let list = try await host.read(until: "Reading Now", attempts: 40)
+        #expect(list.contains("Reading Now") && !list.contains(selecting))
+    }
+
+    /// Read and Work Details in a card's menu say which card they belong to, and only on a shelf.
+    @Test(arguments: [WorkZoomShelf?.none, .library(.downloaded)])
+    func aCardsMenuOpensOutOfTheCard(shelf: WorkZoomShelf?) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .home)
+        defer { fixture.cleanUp() }
+        let work = SavedWork(title: "Salt Road", author: "Wren")
+        let stack = NavigationStack {
+            WorkCardMenuLink(title: "Read", systemImage: "book", destination: .reader(work), shelf: shelf)
+                .navigationDestination(for: LocalWorkDestination.self) { _ in Text("Opened from a row") }
+                .navigationDestination(for: ShelfWorkRoute.self) { Text("Opened from \(String(describing: $0.shelf))") }
+        }
+        let host = try SweepWindow(
+            root: AnyView(fixture.root(hosting: stack)), size: CGSize(width: 393, height: 852)
+        )
+        defer { host.close() }
+        let tapped = try await host.activate("Read")
+        try #require(tapped)
+        let expected = shelf.map { "Opened from \(String(describing: $0))" } ?? "Opened from a row"
+        let page = try await host.read(until: expected, attempts: 40)
+        #expect(page.contains(expected), "\(page.accessibility.sorted())")
+    }
+
     /// The app's own Home page with its sidebar: the button, a shortcut and what the router is told.
     @Test func homesButtonOpensTheSidebarAndAShortcutLeavesForLibrary() async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: .home)
@@ -226,8 +267,11 @@ struct LibraryShelfShortcutTests {
         let openAgain = try await host.read(until: "Close Sidebar", attempts: 40)
         #expect(openAgain.contains("Close Sidebar"))
         fixture.router.selection = .browse
-        try await Task.sleep(for: .milliseconds(100))
-        let left = try await host.read()
+        var left = try await host.read()
+        for _ in 0..<40 where left.contains("Close Sidebar") {
+            try await Task.sleep(for: .milliseconds(50))
+            left = try await host.read()
+        }
         #expect(!left.contains("Close Sidebar"))
     }
 

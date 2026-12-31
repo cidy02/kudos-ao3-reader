@@ -56,9 +56,9 @@ struct HomeCollectionShelf: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .localWorkContextMenu(work: work)
+                    .environment(\.workZoomShelf, .homeCollection(collection.id))
+                    .localWorkContextMenu(work: work, shelf: .homeCollection(collection.id))
                 }
-                .environment(\.workZoomShelf, .homeCollection(collection.id))
             } emptyState: {
                 SectionEmptyState(
                     message: "Add works to this collection to see them here.",

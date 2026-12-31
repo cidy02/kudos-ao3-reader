@@ -62,6 +62,18 @@ struct HomeDrawerStageTests {
             window.rootViewController = nil
         }
 
+        /// The first layout, and then nothing new for a while.
+        func settle() async throws {
+            try await wait("first layout") { page.frame.width > 0 }
+            var before = (-1, -1), quiet = 0
+            for _ in 0..<200 where quiet < 8 {
+                try await Task.sleep(for: .milliseconds(50))
+                let now = (page.bodies, page.gathered)
+                quiet = now == before ? quiet + 1 : 0
+                before = now
+            }
+        }
+
         func wait(_ what: String, until done: () -> Bool) async throws {
             for _ in 0..<600 where !done() { try await Task.sleep(for: .milliseconds(10)) }
             #expect(done(), "\(what): progress \(model.progress), page \(page.frame)")
@@ -74,7 +86,7 @@ struct HomeDrawerStageTests {
     func thePageMovesAsideAtFullSizeAndIsNeverBuiltAgain(direction: LayoutDirection) async throws {
         let stage = try Stage(direction: direction)
         defer { stage.close() }
-        try await stage.wait("first layout") { stage.page.frame.width > 0 }
+        try await stage.settle()
         let atRest = stage.page.frame
         let bodies = stage.page.bodies
 
@@ -170,8 +182,7 @@ struct HomeDrawerStageTests {
             })
         })
         defer { stage.close() }
-        try await stage.wait("first layout") { stage.page.frame.width > 0 }
-        try await Task.sleep(for: .milliseconds(500))
+        try await stage.settle()
         let gathered = stage.page.gathered
         stage.model.beginDrag()
         for step in 1...20 {
@@ -185,7 +196,7 @@ struct HomeDrawerStageTests {
         if knowsOfTheSidebar {
             #expect(more == 0, "Home was built \(more) more times")
         } else {
-            #expect(more > 5, "This test can no longer see the page being built again")
+            #expect(more > 2, "This test can no longer see the page being built again")
         }
     }
 

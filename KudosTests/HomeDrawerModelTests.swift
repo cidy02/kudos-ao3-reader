@@ -101,6 +101,28 @@ struct HomeDrawerModelTests {
         #expect(outcome.shortcuts.isEmpty)
     }
 
+    @Test func turningRoundHalfWayKeepsTheSpeed() {
+        let (model, clock, _) = made()
+        model.open()
+        for frame in 1...8 { clock.show(Double(frame) / 60) }
+        let turn = model.progress
+        #expect(turn > 0.3 && turn < 0.9)
+        model.close()
+        clock.show(1.0 / 60)
+        #expect(model.progress > turn, "It stopped dead before it turned")
+        clock.finish()
+        #expect(!model.isPresented && model.progress == 0)
+
+        // And a finger that had it at rest leaves no speed behind.
+        model.open()
+        clock.show(0.1)
+        model.beginDrag()
+        let held = model.progress
+        model.cancelDrag()
+        clock.show(1.0 / 60)
+        #expect(abs(model.progress - held) < 0.03)
+    }
+
     // MARK: The finger
 
     @Test func aGrabTakesThePageWhereItIsAndNotWhereItWasGoing() {

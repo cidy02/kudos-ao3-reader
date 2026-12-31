@@ -951,7 +951,8 @@ struct LibrarySectionListView: View {
                         isSelected: selection.contains(work.id) && !isConcealed(work),
                         onToggleSelection: { toggleSelection(work) }
                     )
-                    .localWorkContextMenu(work: work)
+                    .environment(\.workZoomShelf, .page(zoomPage))
+                    .localWorkContextMenu(work: work, shelf: .page(zoomPage))
                 } else {
                     NavigationLink(value: LocalWorkDestination.reader(work).from(.page(zoomPage))) {
                         SensitiveWorkCoverCard(
@@ -961,11 +962,12 @@ struct LibrarySectionListView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .environment(\.workZoomShelf, .page(zoomPage))
                     .localWorkContextMenu(
                         work: work,
-                        onSelect: { select(work) }
+                        onSelect: { select(work) },
+                        shelf: .page(zoomPage)
                     )
-                    .environment(\.workZoomShelf, .page(zoomPage))
                 }
             }
         }
