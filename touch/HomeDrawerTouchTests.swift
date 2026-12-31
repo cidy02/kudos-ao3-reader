@@ -159,6 +159,54 @@ final class HomeDrawerTouchTests: XCTestCase {
         XCTAssertFalse(app.buttons["Open Sidebar"].exists && app.buttons["Open Sidebar"].isHittable, "No book opened")
     }
 
+    /// Says what a pull from the edge does on Home's pushed pages, with and without the sidebar in the app.
+    func testWhatTheEdgeDoesOnAPushedPage() {
+        for rightToLeft in [false, true] {
+            let turn = rightToLeft ? ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"] : []
+            for (route, name) in [("homesection:recentlyUpdated", "chapters"), ("", "library")] {
+                let app = openedApp(turn + (route.isEmpty ? [] : ["-KudosDebugRoute", route]), waitForButton: false)
+                sleep(8)
+                let back = app.buttons["BackButton"].firstMatch
+                if route.isEmpty {
+                    app.tabBars.buttons["Library"].tap()
+                    let shelfCard = card(app, "Comfort reads")
+                    _ = shelfCard.waitForExistence(timeout: 30)
+                    shelfCard.tap()
+                }
+                guard back.waitForExistence(timeout: 60) else { note("\(name) rtl=\(rightToLeft): no page"); continue }
+                sleep(2)
+                for (edge, height) in [(0.0, 0.5), (0.0, 0.2), (0.004, 0.5), (0.012, 0.5), (0.03, 0.5)] where back.exists {
+                    let from = rightToLeft ? 0.9999 - edge : edge
+                    print("NOTE-TIME \(Date()) \(name) rtl=\(rightToLeft) from \(from),\(height)")
+                    drag(app, from: (from, height), to: (rightToLeft ? 0.15 : 0.85, height))
+                    sleep(2)
+                    note("\(name) rtl=\(rightToLeft) from \(from),\(height): \(back.exists ? "still there" : "went back")"
+                        + " sidebar=\(app.buttons["Close Sidebar"].exists)")
+                }
+                shoot("30-\(name)-\(rightToLeft ? "rtl" : "ltr")", app)
+                app.terminate()
+            }
+        }
+    }
+
+    /// Where the right edge begins, for a finger.
+    func testWhatTheRightEdgeDoesOnHome() {
+        let app = openedApp(["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"])
+        for from in [0.9999, 0.998, 0.995, 0.99, 0.98, 0.96] {
+            drag(app, from: (from, 0.62), to: (0.15, 0.62))
+            sleep(2)
+            let isOpen = app.buttons["Close Sidebar"].exists
+            note("home rtl from \(from): sidebar=\(isOpen) button=\(app.buttons["Open Sidebar"].exists)")
+            shoot("31-from-\(from)", app)
+            if isOpen { app.buttons["Close Sidebar"].tap(); sleep(1) }
+        }
+        for from in [0.0, 0.002] {
+            drag(app, from: (from, 0.62), to: (0.85, 0.62))
+            sleep(2)
+            note("home rtl from the left \(from): sidebar=\(app.buttons["Close Sidebar"].exists)")
+        }
+    }
+
     // MARK: Other settings
 
     func testRightToLeft() {

@@ -126,6 +126,11 @@ touch_tests() { # <device>: real touches, with pictures and a recording
   failures "$bundle" "$OUT/touch.json" || tail -40 "$OUT/touch.log"
   grep -E "^NOTE |error: -\[|Test Case.*(passed|failed)" "$OUT/touch.log" | cut -c1-600 | head -120
   sed -n '/TREE-START/,/TREE-END/p' "$OUT/touch.log" | cut -c1-260 | head -500
+  if [ "$(get .debug)" = true ]; then
+    step "what the app said"
+    xcrun simctl spawn "$udid" log show --last 40m --style compact --predicate 'eventMessage CONTAINS "DRAWER"' 2> /dev/null \
+      | sed -E 's/^[0-9-]+ //; s/ (Df|Db|E|I) .*(DRAWER)/ \2/' | awk '{k=$0; sub(/^[0-9:.]+ /,"",k)} k!=last {print} {last=k}' | tail -600 | cut -c1-240
+  fi
   if [ "$(get .record)" = true ]; then
     step "recording"
     xcrun simctl io "$udid" recordVideo --codec h264 --force "$OUT/recording.mp4" > /dev/null 2>&1 & recorder=$!
@@ -157,6 +162,7 @@ touch_tests() { # <device>: real touches, with pictures and a recording
 case "$KIND" in
 touch)
   git apply "$TOOL/touch/uitests-target.patch" || exit 1
+  [ "$(get .debug)" != true ] || git apply "$TOOL/touch/debug.patch" || exit 1
   mkdir -p KudosUITests && cp "$TOOL"/touch/*.swift KudosUITests/
   bad=0
   while IFS= read -r device <&3; do touch_tests "$device" || bad=1; done \

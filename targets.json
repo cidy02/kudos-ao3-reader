@@ -2,7 +2,7 @@
   {
     "kind": "ios",
     "name": "motion",
-    "ref": "52025ae3f665ac4acde3339c9c7645f6453fb029",
+    "ref": "af5a314965342c8b5c2f315765e5358d0f44a4b0",
     "suites": [
       "HomeDrawerModelTests",
       "HomeDrawerStageTests",
@@ -19,8 +19,25 @@
   {
     "kind": "touch",
     "name": "motion",
-    "ref": "52025ae3f665ac4acde3339c9c7645f6453fb029",
+    "ref": "af5a314965342c8b5c2f315765e5358d0f44a4b0",
     "record": true,
+    "lint": false,
+    "debug": true
+  },
+  {
+    "kind": "touch",
+    "name": "base",
+    "pinned": true,
+    "ref": "b8c5a67cae5402fda470ebad6d6f27bb3bfe9c06",
+    "lint": false,
+    "touches": [
+      "testWhatTheEdgeDoesOnAPushedPage"
+    ]
+  },
+  {
+    "kind": "mac",
+    "name": "motion",
+    "ref": "af5a314965342c8b5c2f315765e5358d0f44a4b0",
     "lint": false
   }
 ]
