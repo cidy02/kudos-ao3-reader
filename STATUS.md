@@ -94,6 +94,16 @@ on 8999ca50e too, and `claude/ui-lists` has a longer wait for it (bd6817fc).
 The co-author lines of the commits on `claude/ci-pipeline` and `claude/iphone-motion` name the model that wrote the last work on jobs 3 and 4.
 The same model reviewed it, with no switch to another. Astra 6.3 reviewed job 3 at 2b9585a4.
 
+## Worker jobs, from `JOBS.md`
+
+Test runs for these live on the throwaway branch `claude/w2-ci`; never merge it.
+
+### 1. The four screen branches together: `claude/w2-rehearsal`
+
+**Started December 31, 2026, 2:00 PM ET.** All four are merged onto 8999ca50e in the order asked for, last commit 284a7771. Text conflicts:
+only `.swiftlint-baseline.json`, at the second and the third merge, made again with SwiftLint 0.65.1. The build for iPhone and
+Mac and all tests are running.
+
 ## Job 1: the four screen branches
 
 **Done: all four are ready to land, with the owner's yes.** Base for all four: `claude/kudos-iphone-redesign-74f213` at
