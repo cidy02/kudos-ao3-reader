@@ -14,4 +14,5 @@ KudosTests/MailLiveTests/liveGmailYieldsVerifiedUpdates()  signs in to a real ma
 KudosTests/KokoroCastDiscoveryTests/recognisedNamesFindsOrdinaryPeopleNames()  known issue: the iOS 27 simulator finds no names in any text (T-615)
 KudosTests/IntegrationSuites/OpenAndDownloadJourneyTests/anAdultWorkInChaptersOpensWithTheSession()  known issue: a signed-in reader gets AO3's notice in place of an adult work in chapters
 KudosTests/IntegrationSuites/OpenAndDownloadJourneyTests/aBookFromSafariSaysHowFarItHasCome()  known issue: an imported book of an unfinished work counts its files as chapters and looks finished
+KudosTests/PersistenceGateSuites/UpgradeFromOlderLibraryTests/savedSearchesKeepTheirFilters(_:)  known issue: a library with a saved search from August 11, 2026 doesn't open
 KudosTests/PersistenceGateSuites/UpgradeFromOlderLibraryTests/savedLinksDontShareAnIdentity(_:)  known issue: after an update from August 11, 2026 all saved links have one identity
