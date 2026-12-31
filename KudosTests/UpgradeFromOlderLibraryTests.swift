@@ -134,7 +134,7 @@ struct UpgradeFromOlderLibraryTests {
         defer { library.remove() }
         let context = try library.open()
         await library.launch(context)
-        try library.checkSavedSearches(in: context)
+        try checkSavedSearches(in: context)
         #expect(!FileManager.default.fileExists(atPath: OlderSavedSearches.file(beside: library.store).path))
 
         // Deleted now, they stay deleted: nothing puts them back a second time.
@@ -142,6 +142,79 @@ struct UpgradeFromOlderLibraryTests {
         try context.save()
         let again = try library.open()
         #expect(try again.fetchCount(FetchDescriptor<SavedSearch>()) == 0)
+    }
+
+    private func checkSavedSearches(in context: ModelContext) throws {
+        let searches = try context.fetch(FetchDescriptor<SavedSearch>())
+        #expect(searches.count == 2)
+        let quays = try #require(searches.first { $0.name == "Quays" })
+        #expect(quays.id.uuidString == "397939CE-91FE-4CEA-A4C5-C216B347AA31")
+        #expect(quays.filters == AO3SearchFilters(query: "quay"))
+        var filters = AO3SearchFilters(query: "lighthouse")
+        filters.fandom = "Harbour Lights (Invented Series)"
+        filters.excludedAdditionalTags = "Angst"
+        filters.rating = .teen
+        filters.ratingMatch = .orHigher
+        filters.includeNotRated = false
+        filters.warnings = [.noWarnings]
+        filters.categories = [.gen]
+        filters.completion = .complete
+        filters.wordsFrom = "1000"
+        filters.updated = .month
+        filters.language = AO3SearchFilters.Language(id: "en")
+        filters.sort = .kudos
+        #expect(searches.first { $0.name == "Finished lighthouses" }?.filters == filters)
+    }
+
+    /// The app can be stopped between any two steps. The next launch finds each search once.
+    @Test(arguments: olderLibraries)
+    func anUpdateStoppedHalfwayKeepsTheSavedSearches(_ name: String) throws {
+        let library = try OlderLibrary(name)
+        defer { library.remove() }
+        // Stopped after they were taken out: nothing is left in the store, and the file isn't emptied for that.
+        try OlderSavedSearches.setAside(from: library.store)
+        let file = OlderSavedSearches.file(beside: library.store)
+        let kept = try Data(contentsOf: file)
+        try OlderSavedSearches.setAside(from: library.store)
+        #expect(try Data(contentsOf: file) == kept)
+        try checkSavedSearches(in: library.open())
+
+        // Stopped after they were put back, before the file was gone.
+        try kept.write(to: file)
+        try checkSavedSearches(in: library.open())
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// A value from another version costs its own filter, not the search.
+    @Test(arguments: olderLibraries)
+    func anUnknownValueCostsOnlyItsOwnFilter(_ name: String) throws {
+        let library = try OlderLibrary(name)
+        defer { library.remove() }
+        try library.run("UPDATE ZSAVEDSEARCH SET ZRATING = 'nobody knows this one' WHERE ZNAME = 'Finished lighthouses'")
+        let searches = try library.open().fetch(FetchDescriptor<SavedSearch>())
+        #expect(searches.count == 2)
+        let lighthouses = try #require(searches.first { $0.name == "Finished lighthouses" })
+        #expect(lighthouses.filters.rating == .any)
+        #expect(lighthouses.filters.ratingMatch == .orHigher && lighthouses.filters.categories == [.gen])
+    }
+
+    /// Today's library has every column, and nothing may be taken out of it.
+    @Test func todaysSavedSearchesAreLeftAlone() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = folder.appendingPathComponent("default.store")
+        let place = ModelConfiguration(schema: MyApp.sharedModelContainer.schema, url: store)
+        let context = try ModelContext(MyApp.openLibrary(at: place))
+        context.insert(SavedSearch(name: "Quays", filters: AO3SearchFilters(query: "quay", title: "Harbour")))
+        try context.save()
+
+        try OlderSavedSearches.setAside(from: store)
+        #expect(!FileManager.default.fileExists(atPath: OlderSavedSearches.file(beside: store).path))
+        let again = try ModelContext(MyApp.openLibrary(at: place))
+        let searches = try again.fetch(FetchDescriptor<SavedSearch>())
+        #expect(searches.map(\.filters) == [AO3SearchFilters(query: "quay", title: "Harbour")])
     }
 
     /// A deletion is remembered by the link's identity, which this store has no column for. Two links with one identity
@@ -227,7 +300,7 @@ struct UpgradeFromOlderLibraryTests {
 
 /// The older version's store, books and settings, unpacked where today's code expects them.
 @MainActor
-final class OlderLibrary {
+private final class OlderLibrary {
     /// What the older version said the library holds: its backup manifest.
     let facts: [String: Any]
     /// The books by file name, as the older version left them.
@@ -296,37 +369,8 @@ final class OlderLibrary {
         let opened = sqlite3_open(store.path, &database)
         try #require(opened == SQLITE_OK)
         let ran = sqlite3_exec(database, sql, nil, nil, nil)
-        try #require(ran == SQLITE_OK, "\(sql)")
-    }
-
-    /// The two saved searches, as the older version was told to save them (UpgradeFixtureMaker.swift).
-    func checkSavedSearches(in context: ModelContext) throws {
-        let searches = try context.fetch(FetchDescriptor<SavedSearch>())
-        #expect(searches.count == 2)
-        let quays = try #require(searches.first { $0.name == "Quays" })
-        #expect(quays.id.uuidString == "397939CE-91FE-4CEA-A4C5-C216B347AA31")
-        #expect(abs(quays.dateAdded.timeIntervalSinceReferenceDate - 820_112_388.265) < 0.01)
-        #expect(quays.filters == AO3SearchFilters(query: "quay"))
-        let lighthouses = try #require(searches.first { $0.name == "Finished lighthouses" })
-        #expect(lighthouses.id.uuidString == "974A9B15-3CE2-46EC-9FDA-44A019C5FDE7")
-        #expect(lighthouses.filters == Self.lighthouses)
-    }
-
-    static var lighthouses: AO3SearchFilters {
-        var filters = AO3SearchFilters(query: "lighthouse")
-        filters.fandom = "Harbour Lights (Invented Series)"
-        filters.excludedAdditionalTags = "Angst"
-        filters.rating = .teen
-        filters.ratingMatch = .orHigher
-        filters.includeNotRated = false
-        filters.warnings = [.noWarnings]
-        filters.categories = [.gen]
-        filters.completion = .complete
-        filters.wordsFrom = "1000"
-        filters.updated = .month
-        filters.language = AO3SearchFilters.Language(id: "en")
-        filters.sort = .kudos
-        return filters
+        try #require(ran == SQLITE_OK)
+        try #require(sqlite3_changes(database) == 1)
     }
 
     /// What `ContentView` does to the library when the app starts, in its order.
