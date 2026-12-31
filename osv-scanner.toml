@@ -6,7 +6,7 @@
 # reason = "…"
 
 [[IgnoredVulns]]
-id = "GHSA-0000-0000-0000"
+id = "GHSA-g454-wj9r-jpg4"
 reason = "Zip, through Readium, which links it and calls nothing in it. Kudos doesn't either: books are unpacked by other code."
 
 [[IgnoredVulns]]
