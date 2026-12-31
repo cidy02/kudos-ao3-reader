@@ -98,6 +98,8 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/Payload"
 cp -R "$APP" "$STAGE/Payload/"
+rm "$STAGE/Payload/$APP_NAME.app/Assets.car"
+find "$STAGE/Payload" -name Assets.car # LAB
 
 # Belt and braces: strip anything that would make a sideloader's re-sign fail.
 # CODE_SIGNING_ALLOWED=NO should leave none of these behind, but a stale
