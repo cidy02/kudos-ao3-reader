@@ -2,18 +2,18 @@
   {
     "kind": "touch",
     "name": "motion",
-    "ref": "efc84d46dedf5c165dfa88cb394728899f7b8ac6",
+    "ref": "1e2e4b1af2788cebe5c696681d60ba854fa3c84e",
     "record": true
   },
   {
     "kind": "ios",
     "name": "everything",
-    "ref": "efc84d46dedf5c165dfa88cb394728899f7b8ac6"
+    "ref": "1e2e4b1af2788cebe5c696681d60ba854fa3c84e"
   },
   {
     "kind": "mac",
     "name": "motion",
-    "ref": "efc84d46dedf5c165dfa88cb394728899f7b8ac6",
+    "ref": "1e2e4b1af2788cebe5c696681d60ba854fa3c84e",
     "lint": false
   }
 ]
