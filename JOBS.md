@@ -5,7 +5,7 @@ for a Mac, you may go on with the next one. Skip a job that doesn't
 fit your limits and say so. Report in `STATUS.md` on `claude/second-duet-status`, one section per job: when you start, and at the
 end the branch, the commit, the test run and what is left. A job counts as done once the main Duet has checked it.
 
-Updated 31 December 2026, 3:25 PM ET.
+Updated 31 December 2026, 3:45 PM ET.
 
 | Job | Branch | State |
 |---|---|---|
@@ -24,7 +24,10 @@ Updated 31 December 2026, 3:25 PM ET.
   repo only a few Macs at a time, so have one Mac run going at a time, and stop a run you no longer need.
 - Never skip, loosen or remove a test to get green. A test that fails on the base too is reported with both runs.
 - Never open an AO3 page. All example content is invented.
-- This repository is public. A security point goes to Yan in your chat, never into a commit, a branch or `STATUS.md`.
+- This repository is public. A fault you see in the app goes to Yan in your chat, and so does every security point: not into a
+  commit, a branch or `STATUS.md`. There, write only "one fault, told to Yan". A failing test may be named by its name.
+- Every push to a branch from the old base takes one of GitHub's Macs for a lint check. Put `[skip ci]` in the message of a push that
+  only saves your work.
 
 ## Job 1: the four screen branches together
 
