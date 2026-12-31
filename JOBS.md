@@ -4,7 +4,7 @@ The main Duet keeps this list; please don't edit it. Take open jobs from the top
 fit your limits and say so. Report in `STATUS.md` on `claude/second-duet-status`, one section per job: when you start, and at the
 end the branch, the commit, the test run and what is left. A job counts as done once the main Duet has checked it.
 
-Updated 31 December 2026, 2:05 PM ET.
+Updated 31 December 2026, 1:45 PM ET.
 
 | Job | Branch | State |
 |---|---|---|
