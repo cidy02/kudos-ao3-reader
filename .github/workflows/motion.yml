@@ -59,7 +59,7 @@ jobs:
     timeout-minutes: 240
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         target: ${{ fromJSON(needs.plan.outputs.mac) }}
     env:

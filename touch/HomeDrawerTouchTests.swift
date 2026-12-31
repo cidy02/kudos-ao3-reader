@@ -147,6 +147,37 @@ final class HomeDrawerTouchTests: XCTestCase {
         XCTAssertEqual(steps, 3, "Library's stack was not kept, or shortcuts pile up")
     }
 
+    /// What Fits is a page of its own: the queues stay under it, and the shortcut for the queues leads to them.
+    func testWhatFitsStaysUnderTheNextShortcut() {
+        let app = openedApp()
+        choose("Reading Queues", app)
+        let search = app.textFields["Search queues"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 20), "No queues")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'What Fits'")).firstMatch
+        note("What Fits as VoiceOver finds it: \(row.exists)")
+        if row.exists, row.isHittable {
+            row.tap()
+        } else {
+            // The row under the search field.
+            search.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 60)).tap()
+        }
+        let half = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '30 min'")).firstMatch
+        if !half.waitForExistence(timeout: 10) { tree(app) }
+        XCTAssertTrue(half.exists, "What Fits did not open")
+        shoot("21-what-fits", app)
+        app.tabBars.buttons["Home"].tap()
+        choose("Reading Queues", app)
+        shoot("22-the-queues-again", app)
+        XCTAssertTrue(search.waitForExistence(timeout: 10) && search.isHittable, "The shortcut did not lead to the queues")
+        XCTAssertFalse(half.exists && half.isHittable, "The shortcut landed on What Fits")
+        app.buttons["BackButton"].firstMatch.tap()
+        sleep(2)
+        XCTAssertTrue(half.exists && half.isHittable, "What Fits is gone from under it")
+        app.buttons["BackButton"].firstMatch.tap()
+        sleep(2)
+        XCTAssertTrue(search.isHittable, "The first queues are gone")
+    }
+
     // MARK: Cards
 
     func testACollectionGrowsOutOfItsCardAndClosesIntoIt() {

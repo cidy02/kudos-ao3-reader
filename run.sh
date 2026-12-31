@@ -100,7 +100,10 @@ run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only
     xcodebuild test-without-building -destination "$DEST" -derivedDataPath "$DERIVED" "${common[@]}" \
       "${minimum[@]+"${minimum[@]}"}" \
       -parallel-testing-enabled NO "${again[@]}" -resultBundlePath "$OUT/$label-again.xcresult" \
-      > "$OUT/$label-again.log" 2>&1
+      > "$OUT/$label-again.log" 2>&1 &
+    build=$!
+    watch_log "$OUT/$label-again.log" "$build"
+    wait "$build" || true
     failures "$OUT/$label-again.xcresult" "$OUT/$label-again.json" | sed 's/^FAILED/FAILED AGAIN/'
     grep -E "recorded an issue|^ *↳" "$OUT/$label-again.log" | cut -c1-700 | awk '!seen[$0]++' | head -40
   fi
