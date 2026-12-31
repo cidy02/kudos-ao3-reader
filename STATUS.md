@@ -104,6 +104,11 @@ Test runs for these live on the throwaway branch `claude/w2-ci`; never merge it.
 only `.swiftlint-baseline.json`, at the second and the third merge, made again with SwiftLint 0.65.1. The build for iPhone and
 Mac and all tests are running.
 
+### 2. The privacy manifest: `claude/w2-privacy-manifest`
+
+**Started December 31, 2026, 2:15 PM ET**, while job 1 waits for its Mac. Both files and a test for them are written on 8999ca50e. Not built
+yet: the iPhone release build and the tests come after job 1's run.
+
 ## Job 1: the four screen branches
 
 **Done: all four are ready to land, with the owner's yes.** Base for all four: `claude/kudos-iphone-redesign-74f213` at
