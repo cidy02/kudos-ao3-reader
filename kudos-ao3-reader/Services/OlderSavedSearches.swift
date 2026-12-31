@@ -33,25 +33,33 @@ nonisolated enum OlderSavedSearches {
     /// Takes the searches out of a store whose saved searches lack today's filters. Any other store isn't touched.
     static func setAside(from store: URL) throws {
         guard FileManager.default.fileExists(atPath: store.path) else { return }
+        let isOlder = try connected(to: store, flags: SQLITE_OPEN_READONLY) { database in
+            let table = try rows(of: "PRAGMA table_info(ZSAVEDSEARCH)", in: database)
+            let columns = table.compactMap { $0["name"] as? String }
+            // One of the newer filters, and the one name among them that no other column can have.
+            return !columns.isEmpty && !columns.contains("ZSORTDIRECTION")
+        }
+        guard isOlder else { return }
+
+        try connected(to: store, flags: SQLITE_OPEN_READWRITE) { database in
+            let searches = try rows(of: "SELECT * FROM ZSAVEDSEARCH ORDER BY Z_PK", in: database).map(search(from:))
+            // None left: a launch before this one took them out and was stopped. Its file still has them.
+            guard !searches.isEmpty else { return }
+            let kept = file(beside: store)
+            let waiting = try? JSONDecoder().decode([Search].self, from: Data(contentsOf: kept))
+            let all = searches + (waiting ?? []).filter { search in !searches.contains { $0.id == search.id } }
+            try JSONEncoder().encode(all).write(to: kept, options: .atomic)
+            _ = try rows(of: "DELETE FROM ZSAVEDSEARCH", in: database)
+        }
+    }
+
+    private static func connected<Answer>(
+        to store: URL, flags: Int32, _ work: (OpaquePointer?) throws -> Answer
+    ) throws -> Answer {
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
-        // Not read-only, though most stores are only looked at: without its journal beside it (`-wal`) this kind of
-        // store can't be opened so on Apple's systems.
-        guard sqlite3_open_v2(store.path, &database, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
-            throw error(of: database)
-        }
-        let columns = try rows(of: "PRAGMA table_info(ZSAVEDSEARCH)", in: database).compactMap { $0["name"] as? String }
-        // One of the newer filters, and the one name among them that no other column can have.
-        guard !columns.isEmpty, !columns.contains("ZSORTDIRECTION") else { return }
-
-        let searches = try rows(of: "SELECT * FROM ZSAVEDSEARCH ORDER BY Z_PK", in: database).map(search(from:))
-        // None left: a launch before this one took them out and was stopped. Its file still has them.
-        guard !searches.isEmpty else { return }
-        let kept = file(beside: store)
-        let waiting = try? JSONDecoder().decode([Search].self, from: Data(contentsOf: kept))
-        let all = searches + (waiting ?? []).filter { search in !searches.contains { $0.id == search.id } }
-        try JSONEncoder().encode(all).write(to: kept, options: .atomic)
-        _ = try rows(of: "DELETE FROM ZSAVEDSEARCH", in: database)
+        guard sqlite3_open_v2(store.path, &database, flags, nil) == SQLITE_OK else { throw error(of: database) }
+        return try work(database)
     }
 
     private static func error(of database: OpaquePointer?) -> StoreError {
