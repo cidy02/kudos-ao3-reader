@@ -131,6 +131,8 @@ final class HomeDrawerModel {
     @ObservationIgnored var onCancel: () -> Void = {}
     @ObservationIgnored private let clock: any HomeDrawerClock
     @ObservationIgnored private var pendingShortcut: HomeDrawerShortcut?
+    /// Another page is over Home: until the sidebar is closed, nothing opens it or takes hold of it.
+    @ObservationIgnored private var isLettingGo = false
     @ObservationIgnored private var hand: HomeDrawerReach?
     @ObservationIgnored private var dragStart: CGFloat = 0
     @ObservationIgnored private var dragged: CGFloat = 0
@@ -148,7 +150,7 @@ final class HomeDrawerModel {
     }
 
     func open() {
-        guard isOffered, !isOpen, hand == nil else { return }
+        guard isOffered, !isOpen, hand == nil, !isLettingGo else { return }
         pendingShortcut = nil
         settle(open: true)
     }
@@ -165,8 +167,10 @@ final class HomeDrawerModel {
         settle(open: false)
     }
 
-    /// Closes also out of a hand that still holds it. What the hand does after that counts for nothing.
+    /// Closes also out of a hand that still holds it. What a hand does after that counts for nothing.
     func letGoAndClose() {
+        guard isPresented else { return }
+        isLettingGo = true
         guard isOpen || hand != nil else { return }
         hand = nil
         settle(open: false)
@@ -187,7 +191,7 @@ final class HomeDrawerModel {
 
     /// Takes hold of the page where it is, also half way.
     func beginDrag(_ reach: HomeDrawerReach = .fromEdge) {
-        guard isOffered, hand == nil else { return }
+        guard isOffered, hand == nil, !isLettingGo else { return }
         halt()
         hand = reach
         pendingShortcut = nil
@@ -242,6 +246,7 @@ final class HomeDrawerModel {
     private func halt() {
         clock.stop()
         speed = 0
+        isLettingGo = false
     }
 
     private func arrive() {

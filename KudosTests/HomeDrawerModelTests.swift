@@ -286,10 +286,18 @@ struct HomeDrawerModelTests {
         model.drag(by: 0.9)
         model.endDrag(velocity: 5)
         #expect(model.progress == 0.7 && !model.isOpen)
+
+        // Nor can it be caught on its way.
+        clock.show(0.05)
+        model.beginDrag(.anywhere)
+        model.drag(.anywhere, by: 0.5)
+        model.endDrag(.anywhere, velocity: 5)
+        model.open()
+        #expect(!model.isOpen && clock.isRunning)
         clock.finish()
         #expect(!model.isPresented && model.progress == 0)
 
-        // A shortcut that is already closing it is not lost.
+        // Closed, it opens again as ever, and a shortcut that is already closing it is not lost.
         model.open()
         clock.finish()
         model.choose(.collections)
