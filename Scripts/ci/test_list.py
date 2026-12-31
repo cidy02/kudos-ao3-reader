@@ -77,6 +77,10 @@ def bare(text):
                         raise Unreadable("a comment has no end")
                     nested += 1 if mark[0] == "/*" else -1
                     at = mark.end()
+            elif name := re.compile(r"`[^`\n]+`").match(text, at):
+                if out is not None:
+                    out.append(name[0])
+                at = name.end()
             elif (pattern := REGEX.match(text, at)) and BEFORE_REGEX.search(text, max(0, at - 40), at):
                 at = pattern.end()
             elif re.compile(r'#*"').match(text, at):
@@ -101,8 +105,8 @@ NAME = r"(?:`[^`\n]+`|\w+)"
 TOKEN = re.compile(
     r"(?P<open>\{)|(?P<close>\})|(?P<test>@(?:Testing\.)?Test\b)"
     r"|(?m:^[ \t]*\#(?P<if>if|elseif|else|endif)\b)"
-    rf"|\b(?P<kind>struct|class|actor|enum|extension)\s+(?!(?:func|var|let|subscript)\b)(?P<type>{NAME}(?:\.{NAME})*)"
-    r"(?P<rest>[^{;}]*)(?=\{)"
+    r"|(?<!\.)(?<!\bimport )\b(?P<kind>struct|class|actor|enum|extension)\s+(?!(?:func|var|let|subscript)\b)"
+    rf"(?P<type>{NAME}(?:\.{NAME})*)(?P<rest>[^{{;}}]*)(?=\{{)"
     rf"|\bfunc\s+(?P<func>{NAME})"
 )
 # A parameter begins with its name for the caller, after any attributes, and has a colon. What follows a comma inside
@@ -113,6 +117,11 @@ LABEL = re.compile(rf"\s*(?:@[\w.]+(?:\([^)]*\))?\s+)*({NAME})(?:\s+{NAME})?\s*:
 def plain(name):
     """Without the backticks, unless the name needs them (`` `on its own` ``)."""
     return re.sub(r"`([^\W\d]\w*)`", r"\1", name)
+
+
+def path_of(name):
+    """`Outer.Inner` as Xcode writes it, `Outer/Inner`. A dot between backticks belongs to the name."""
+    return "/".join(plain(part) for part in re.findall(NAME, name))
 
 
 def signature(text, at):
@@ -132,14 +141,16 @@ def signature(text, at):
 
 
 def xctest_classes(sources):
-    """The names of the classes that are an XCTestCase, also by way of a class between."""
+    """Every class that is an XCTestCase, also by way of a class between, with the classes that it comes from."""
     parents = {}
     for code in sources:
         for name, rest in re.findall(r"\bclass\s+(\w+)(?:<[^{]*?>)?\s*:\s*([^{]*)\{", code):
             parents.setdefault(name, set()).update(re.findall(r"\w+", rest))
-    found = {"XCTestCase"}
-    while more := {name for name, of in parents.items() if name not in found and of & found}:
-        found |= more
+    found = {"XCTestCase": set()}
+    while more := {name for name, of in parents.items() if name not in found and of & found.keys()}:
+        for name in more:
+            above = parents[name] & found.keys()
+            found[name] = above.union(*(found[parent] for parent in above))
     return found
 
 
@@ -171,7 +182,7 @@ def tests_in(code, older):
         elif token["test"]:
             waiting = len(scopes)
         elif token["type"]:
-            upcoming = plain(token["type"]).replace(".", "/")
+            upcoming = path_of(token["type"])
         else:
             upcoming = None
             marked = waiting == len(scopes)
@@ -202,12 +213,19 @@ def in_source(root):
             for file, code in sources.items():
                 for name, line, branches in tests_in(code, older):
                     name, place = f"{bundle}/{name}", f"{file}:{line}"
+                    branches = [(file, *branch) for branch in branches]
                     # The same name twice is fine only in two branches of one #if, of which one alone is built.
                     for earlier, others in found.get(name, []):
-                        if not any(a[0] == b[0] and a[1] != b[1] for a in branches for b in others):
+                        if not any(a[:2] == b[:2] and a[2] != b[2] for a in branches for b in others):
                             raise SystemExit(f"{place}: {name} is also at {earlier}. Give one of them another name: "
                                              "with one name for two, nobody would miss the other.")
                     found.setdefault(name, []).append((place, branches))
+            # A class of the older kind also runs the tests of the classes that it comes from.
+            for name, above in older.items():
+                for parent in above:
+                    start = f"{bundle}/{parent}/"
+                    for test in [test for test in found if test.startswith(start)]:
+                        found.setdefault(f"{bundle}/{name}/{test[len(start):]}", found[test])
         except (Unreadable, ValueError, IndexError) as error:
             raise SystemExit(f"{file}: test_list.py can't read this file: {error}") from error
     return {name: places[0][0] for name, places in found.items()}

@@ -276,6 +276,10 @@ struct NotOlder { func testNothing() {} }
             ("extension A.B where C == D { @Test func a() { let r = #/\n \" { /#; _ = r } }", "A/B/a()"),
             ("struct S {\n#if X\n @Test func a() { if a {\n#else\n @Test func a() { if b {\n#endif\n} } }", "S/a()"),
             ("#if X\nstruct S: P {\n#elseif Y\nstruct S: Q {\n#else\nstruct S {\n#endif\n@Test func a() {} }", "S/a()"),
+            ("import struct Foundation.URL\nstruct S { @Test func a() {} }", "S/a()"),
+            ("struct S { static let k = Kind.class\n static let n = 1\n @Test func a() {} }", "S/a()"),
+            ("struct S { @Test func `says \"hi\" // {`() {} }", "S/`says \"hi\" // {`()"),
+            ("extension A { struct `v1.2 import` { @Test func a() {} } }", "A/`v1.2 import`/a()"),
         ):
             self.assertEqual(self.find(source), [name], source)
 
@@ -284,6 +288,8 @@ struct NotOlder { func testNothing() {} }
                        "class C: Between {}\nextension C { func testA() async throws {}; func testHelper(_ a: Int) {} }"):
             self.assertEqual(self.find(source), ["C/testA()"], source)
         self.assertEqual(self.find("class C: Other { func testA() {} }"), [])
+        self.assertEqual(self.find("class C: Between { func testB() {} }\nextension Base { func testA() {} }"),
+                         ["Base/testA()", "Between/testA()", "C/testA()", "C/testB()"])
 
     def test_two_tests_with_one_name(self):
         for source in ("struct S { @Test func a(_ x: Int) {}; @Test func a(_ x: String) {} }",
@@ -291,6 +297,8 @@ struct NotOlder { func testNothing() {} }
             with self.assertRaises(SystemExit) as stop:
                 self.find(source)
             self.assertIn("another name", str(stop.exception))
+        with self.assertRaises(SystemExit):  # two files, so two different #ifs, though both stand first in theirs
+            self.find("#if X\n@Test func a(_ x: Int) {}\n#endif", "#if Y\n#else\n@Test func a(_ x: String) {}\n#endif")
 
     def test_a_file_that_makes_no_sense(self):
         for text in ("struct A {", "}", '"abc', "/* never ends", "#endif"):
@@ -508,6 +516,17 @@ class TheFinishedApp(Folder):
         return struct.pack("<IiiIIIII", 0xFEEDFACF, processor, 0, 2, 1, 24, 0, 0) + struct.pack(
             "<IIIIII", check_ipa.BUILD_VERSION, 24, made_for, 0, 0, 0)
 
+    @staticmethod
+    def wrapped(wide, *programs):
+        """Programs in one file, each for its own processor, as `lipo` writes them."""
+        entry, start = (">iiQQII", b"\xca\xfe\xba\xbf") if wide else (">iiIII", b"\xca\xfe\xba\xbe")
+        at = 8 + len(programs) * struct.calcsize(entry)
+        head, body = start + struct.pack(">I", len(programs)), b""
+        for program in programs:
+            head += struct.pack(entry, check_ipa.ARM64, 0, at + len(body), len(program), 14, *([0] if wide else []))
+            body += program
+        return head + body
+
     WIDGETS = {"CFBundleIdentifier": "com.cidy02.Kudos.KudosWidgets", "CFBundleExecutable": "KudosWidgets"}
 
     def look(self, info=None, built_for=(check_ipa.ARM64, check_ipa.IPHONE), extra=(), without=None, widgets=None):
@@ -567,6 +586,12 @@ class TheFinishedApp(Folder):
         self.assertEqual(self.look(extra=good), [])
         self.assertEqual(len(self.look(extra={**good, widgets + "KudosWidgets": simulator})), 1)
         self.assertEqual(len(self.look(extra={"Payload/Kudos.app/Frameworks/a.framework/a": simulator})), 1)
+        library = "Payload/Kudos.app/Frameworks/a.framework/a"
+        for wide in (False, True):
+            self.assertEqual(self.look(extra={library: self.wrapped(wide, phone)}), [])
+            for programs in ([phone, simulator], [phone, self.program(0x01000007, 7)], [], [phone[:20]], [b"x" * 60]):
+                self.assertEqual(len(self.look(extra={library: self.wrapped(wide, *programs)})), 1, programs)
+        self.assertEqual(len(self.look(extra={library: phone[:40]})), 1)
         old = plistlib.dumps({**versions, "CFBundleVersion": "1"})
         self.assertEqual(len(self.look(extra={**good, widgets + "Info.plist": old})), 1)
         self.assertEqual(len(self.look(extra={"Payload/Kudos.app/Kudos.debug.dylib": phone})), 1)
