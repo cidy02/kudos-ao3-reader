@@ -27,6 +27,8 @@ struct LibraryCatalogueListView: View {
     @State private var pendingRemoval: PendingLibraryRemoval?
     @State private var isSelecting = false
     @State private var selection = Set<UUID>()
+    /// This visit to the page, for its cards' zoom. See `WorkZoomShelf`.
+    @State private var zoomPage = UUID()
 
     init(kind: LibraryCatalogueDestination.Kind) {
         self.kind = kind
@@ -186,15 +188,18 @@ struct LibraryCatalogueListView: View {
                                 isSelected: allowsSelection(work) && selection.contains(work.id),
                                 onToggleSelection: { toggleSelection(work) }
                             )
-                            .localWorkContextMenu(work: work)
+                            .environment(\.workZoomShelf, .page(zoomPage))
+                            .localWorkContextMenu(work: work, shelf: .page(zoomPage))
                         } else {
-                            NavigationLink(value: LocalWorkDestination.reader(work)) {
+                            NavigationLink(value: LocalWorkDestination.reader(work).from(.page(zoomPage))) {
                                 SensitiveWorkCoverCard(work: work)
                             }
                             .buttonStyle(.plain)
+                            .environment(\.workZoomShelf, .page(zoomPage))
                             .localWorkContextMenu(
                                 work: work,
-                                onSelect: { select(work) }
+                                onSelect: { select(work) },
+                                shelf: .page(zoomPage)
                             )
                         }
                     }

@@ -30,7 +30,7 @@ struct LocalWorkDestinationView: View {
     /// The card this screen was opened from — the other half of the zoom pair. See
     /// `WorkZoomKey`: a raw `SavedWork.id` would never match a remote card's advertised
     /// source, since a remote card only ever knows the AO3 id.
-    private var zoomKey: WorkZoomKey {
+    var zoomKey: WorkZoomKey {
         switch destination {
         case let .reader(work, _), let .readerReadAloud(work), let .detail(work, _):
             work.zoomKey(on: zoomShelf)

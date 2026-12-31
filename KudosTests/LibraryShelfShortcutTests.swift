@@ -51,15 +51,41 @@ struct LibraryShelfShortcutTests {
             #expect(router.consumeLibraryShelf(into: &stack) == (time == 0))
         }
         #expect(stack.count == 2)
-        router.openLibraryShelf(.wantToRead)
-        router.consumeLibraryShelf(into: &stack)
-        #expect(stack.count == 3)
 
         // The same list, opened by "See All" on Home, has another word above its title.
         var fromHome = path(LibrarySectionRoute(kind: .readingNow, originKicker: "Home"))
         router.openLibraryShelf(.readingNow)
         router.consumeLibraryShelf(into: &fromHome)
         #expect(fromHome.count == 1)
+    }
+
+    /// A shortcut a day must not become a pile of pages to go back through.
+    @Test func aShortcutTakesThePlaceOfTheOneBefore() {
+        let router = AppRouter()
+        let earlier = path(RecentlyDeletedDestination())
+        var stack = earlier
+        for shelf in [LibraryShelfID.readingNow, .wantToRead, .queues, .collections, .readingNow] {
+            router.openLibraryShelf(shelf)
+            #expect(router.consumeLibraryShelf(into: &stack))
+            var expected = earlier
+            expected.append(LibraryShelfDestination.destination(for: shelf))
+            #expect(stack == expected, "\(shelf)")
+        }
+
+        // Something was opened from it: both stay.
+        stack.append(ReadingInsightsDestination())
+        router.openLibraryShelf(.collections)
+        router.consumeLibraryShelf(into: &stack)
+        #expect(stack.count == 4)
+        stack.removeLast(2)
+        #expect(stack.count == 2)
+
+        // A section that Library itself opened is the reader's own, and stays too.
+        let other = AppRouter()
+        var own = path(LibrarySectionRoute(kind: .readingNow, originKicker: "Library"))
+        other.openLibraryShelf(.wantToRead)
+        other.consumeLibraryShelf(into: &own)
+        #expect(own.count == 2)
     }
 
     @Test func aShortcutNobodyCollectedIsForgottenOnAnotherTab() {
@@ -93,6 +119,12 @@ struct LibraryShelfShortcutTests {
         router.isPresentingLinkedWork = true
         #expect(!router.isHomeAtRest)
         router.isPresentingLinkedWork = false
+        router.isPresentingLinkedWorkLogin = true
+        #expect(!router.isHomeAtRest)
+        router.isPresentingLinkedWorkLogin = false
+        router.panel = .libraryFilters
+        #expect(!router.isHomeAtRest)
+        router.panel = .none
         router.isPresentingWebBrowser = true
         #expect(!router.isHomeAtRest)
         router.isPresentingWebBrowser = false
@@ -121,6 +153,10 @@ struct LibraryShelfShortcutTests {
         #expect(route.shelf == .library(.downloaded))
         #expect(route.destination == .reader(work))
         #expect(route != LocalWorkDestination.reader(work).from(.library(.readingNow)))
+        // And it asks for that card.
+        let page = LocalWorkDestinationView(destination: route.destination, zoomShelf: route.shelf)
+        #expect(page.zoomKey == work.zoomKey(on: .library(.downloaded)))
+        #expect(LocalWorkDestinationView(destination: route.destination).zoomKey == key)
     }
 
     @Test func aCollectionOnThePageAndInTheIndexHasTwoCards() {
@@ -157,12 +193,21 @@ struct LibraryShelfShortcutTests {
         #expect(fixture.router.pendingLibraryShelf == nil)
         fixture.router.openLibraryShelf(.collections)
         #expect(try await depth(of: host, becomes: 2, andStays: true))
-        fixture.router.openLibraryShelf(.queues)
+        // A collection is opened from it, so the index stays, and the next shortcut lies on top.
+        let name = fixture.collection.name
+        _ = try await host.read(until: name, attempts: 40)
+        let tapped = try await host.activate(name, matchSubstring: true)
+        try #require(tapped)
         #expect(try await depth(of: host, becomes: 3))
         fixture.router.openLibraryShelf(.wantToRead)
         #expect(try await depth(of: host, becomes: 4))
-        fixture.router.openLibraryShelf(.readingNow)
-        #expect(try await depth(of: host, becomes: 5))
+        // The one after that takes its place, and it is really the other page.
+        for (shelf, title) in [(LibraryShelfID.readingNow, "Reading Now"), (.wantToRead, "Want to Read")] {
+            fixture.router.openLibraryShelf(shelf)
+            #expect(try await depth(of: host, becomes: 4, andStays: true))
+            let page = try await host.read(until: title, attempts: 40)
+            #expect(page.contains(title), "\(shelf): \(page.accessibility.sorted())")
+        }
         // A deep link still starts Library's stack over.
         fixture.router.showLibrarySection(.finished)
         #expect(try await depth(of: host, becomes: 2))
@@ -273,6 +318,36 @@ struct LibraryShelfShortcutTests {
             left = try await host.read()
         }
         #expect(!left.contains("Close Sidebar"))
+    }
+
+    /// Turned on its side with the sidebar out, the window has none: the page is back and whole.
+    @Test func turningThePhoneClosesTheSidebar() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .home)
+        defer { fixture.cleanUp() }
+        var layout = DuoLayoutSignal()
+        layout.width = 393
+        let host = try SweepWindow(
+            root: AnyView(fixture.root(hosting: HomeView().homeDrawerHost().environment(\.duoLayout, layout))),
+            size: CGSize(width: 393, height: 852)
+        )
+        defer { host.close() }
+        fixture.router.selection = .home
+        _ = try await host.read(until: "Open Sidebar", attempts: 40)
+        let pressed = try await host.activate("Open Sidebar")
+        try #require(pressed)
+        let open = try await host.read(until: "Close Sidebar", attempts: 40)
+        try #require(open.contains("Close Sidebar"))
+
+        let wide = CGSize(width: 852, height: 393)
+        host.window.lockedSize = wide
+        host.window.frame = CGRect(origin: .zero, size: wide)
+        host.window.layoutIfNeeded()
+        var turned = try await host.read()
+        for _ in 0..<60 where turned.contains("Close Sidebar") || turned.contains("Open Sidebar") {
+            try await Task.sleep(for: .milliseconds(50))
+            turned = try await host.read()
+        }
+        #expect(!turned.contains("Close Sidebar") && !turned.contains("Open Sidebar"))
     }
 
     /// The number of pages, once it is the expected one and the last push is over.

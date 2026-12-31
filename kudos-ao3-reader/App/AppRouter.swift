@@ -437,6 +437,8 @@ final class AppRouter {
     /// A shelf chosen in Home's sidebar, to open on top of Library's own stack. Consumed + cleared by
     /// `LibraryView`.
     private(set) var pendingLibraryShelf: LibraryShelfID?
+    /// How many pages Library's path had once the last shortcut's page lay on top of it.
+    @ObservationIgnored private var shortcutDepth: Int?
     /// The focused Comments screen owns its tab's system accessory while its
     /// composer is available; Read Aloud remains visible on other tabs.
     var commentAccessoryTab: AppTab?
@@ -1119,15 +1121,18 @@ final class AppRouter {
         selection = .library
     }
 
-    /// Switches to the Library and opens a shelf's page there, keeping what Library had open under it.
+    /// Switches to the Library and opens a shelf's page there, on top of the pages in Library's own path.
     func openLibraryShelf(_ shelf: LibraryShelfID) {
         pendingLibraryShelf = shelf
         selection = .library
     }
 
     /// Puts the waiting shelf on top of Library's path. A deep link clears that path first. A shortcut
-    /// keeps it, so Back returns to the page the reader had open there. Nothing is added when the same
-    /// page is on top already, also when it came from Home's "See All". Says whether a page was added.
+    /// keeps it, so Back returns to the last page there. (A page pushed beside the path, such as Queue
+    /// Details, is not in it: SwiftUI lets go of that one.) Nothing is added when the same page is on top
+    /// already, also when it came from Home's "See All". An earlier shortcut's page, with nothing opened
+    /// from it, makes room: Back must not lead through every shortcut of the week. Says whether a page
+    /// was opened.
     @discardableResult
     func consumeLibraryShelf(into path: inout NavigationPath) -> Bool {
         guard selection == .library, let shelf = pendingLibraryShelf else { return false }
@@ -1138,7 +1143,13 @@ final class AppRouter {
             samePages.append(LibrarySectionRoute(kind: section.kind, originKicker: "Home"))
         }
         guard !samePages.contains(where: { Self.isOnTop($0, of: path) }) else { return false }
+        if path.count == shortcutDepth, HomeDrawerShortcut.allCases.contains(where: {
+            Self.isOnTop(LibraryShelfDestination.destination(for: $0.shelf), of: path)
+        }) {
+            path.removeLast()
+        }
         path.append(destination)
+        shortcutDepth = path.count
         return true
     }
 

@@ -280,6 +280,7 @@ struct HomeDrawerStageTests {
         defer { stage.close() }
         try await stage.wait("first layout") { stage.page.frame.width > 0 }
         let atRest = stage.page.frame
+        #expect(stage.model.reduceMotion, "The setting never reached the model")
         stage.model.open()
         try await stage.wait("open") { stage.model.progress == 1 }
         #expect(stage.page.frame == atRest)

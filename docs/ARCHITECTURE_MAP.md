@@ -9,7 +9,7 @@ All paths relative to `kudos-ao3-reader/` unless noted. Confirmed as of 2026-07-
 | App entry, shared `ModelContainer`, BGTask registration | `App/MyApp.swift` |
 | Root TabView, launch housekeeping (`.task`: session restore → queue normalize → migration → Recently-Deleted sweep → index rebuild → folder sync), scene-phase sync triggers | `App/ContentView.swift` |
 | Cross-tab routing (tag→search, native author profiles, pending URLs, linked-work sheet, inspector panel ownership) | `App/AppRouter.swift`; AO3 URL classification in `App/AO3Link.swift`; linked-work loading in `Features/WorkDetail/LinkedWorkLandingView.swift`; author destinations registered by `UIComponents/AO3AuthorNavigation.swift` |
-| Home's sidebar (phones held upright): state and settling rules, the views and gestures under the iOS tabs, and Library's side of a shortcut | `Features/Home/HomeDrawerModel.swift`, `Features/Home/HomeDrawerHost.swift` (applied in `ContentView`), `Features/Library/LibraryShelfShortcut.swift`; `AppRouter.openLibraryShelf` keeps Library's stack, `showLibrarySection` (deep links) clears it |
+| Home's sidebar (phones held upright): state and settling rules, the views and gestures under the iOS tabs, and Library's side of a shortcut | `Features/Home/HomeDrawerModel.swift`, `Features/Home/HomeDrawerHost.swift` (applied in `ContentView`), `Features/Library/LibraryShelfShortcut.swift`; `AppRouter.openLibraryShelf` keeps the pages in Library's path, `showLibrarySection` (deep links) clears it |
 | Cards that open into their page (system zoom) | `UIComponents/WorkCardZoomTransition.swift`; `UIComponents/WorkZoomShelf.swift` tells two cards of one work apart; collections in `Features/Library/CollectionCardRoute.swift` |
 
 ## Feature surfaces

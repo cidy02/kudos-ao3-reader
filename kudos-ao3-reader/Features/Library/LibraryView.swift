@@ -381,6 +381,9 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             initialSelecting: isSelecting,
             initialSelection: selection
         )
+        // A shortcut can put one section in another's place. It starts afresh, without the filters and
+        // the selection of the one before.
+        .id(route)
     }
 
     @ViewBuilder

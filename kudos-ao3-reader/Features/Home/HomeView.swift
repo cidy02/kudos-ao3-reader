@@ -826,6 +826,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     footer: footer(.readingNow, work),
                     progress: progress(.readingNow, work)
                 )
+                // Covered again while its page was open: the page still closes into this card.
+                .environment(\.workZoomShelf, .homeReading)
             } else {
                 NavigationLink(value: LocalWorkDestination.reader(work).from(.homeReading)) {
                     SensitiveWorkCoverCard(
