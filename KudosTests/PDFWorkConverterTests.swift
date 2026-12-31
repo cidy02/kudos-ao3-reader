@@ -122,12 +122,15 @@ struct PDFWorkConverterTests {
 
     @Test func aTypedSceneBreakStaysInsideItsChapter() throws {
         // No outline, so this takes the plain-text path, where `* * *` alone on a line used to start a new chapter.
+        // Over 200 characters, or the page would be OCR'd instead (`textLayerThreshold`).
         let url = try makePDF(pages: [[
             "The first scene ends with the door closing behind her.",
             "",
             "* * *",
             "",
-            "The second scene opens on the morning after the storm."
+            "The second scene opens on the morning after the storm.",
+            "The rain had stopped by the time the carriage reached the bridge, and the river",
+            "below ran high and brown with everything the storm had carried down from the hills."
         ]])
         defer { try? FileManager.default.removeItem(at: url) }
         let result = try convert(url)
@@ -296,6 +299,7 @@ struct PDFWorkConverterTests {
 
     @Test func aPrivateUseCharacterInTheProseStaysProse() throws {
         // The plain-text path used to replace every U+E000, so this sentence became a second scene break.
+        // Over 200 characters, or the page would be OCR'd instead (`textLayerThreshold`).
         let marked = "She wrote \u{E000} in the margin."
         let url = try makePDF(pages: [[
             "The first scene ends with the door closing behind her.",
@@ -304,14 +308,16 @@ struct PDFWorkConverterTests {
             "",
             marked,
             "",
-            "The second scene opens on the morning after the storm."
+            "The second scene opens on the morning after the storm.",
+            "The rain had stopped by the time the carriage reached the bridge, and the river",
+            "below ran high and brown with everything the storm had carried down from the hills."
         ]])
         defer { try? FileManager.default.removeItem(at: url) }
         let result = try convert(url)
         #expect(result.chapters.count == 1)
         let body = bodies(result)
         #expect(sceneBreakCount(in: body) == 1)
-        #expect(body.contains("She wrote"))
+        #expect(body.contains(marked))
         #expect(!body.contains("She wrote * * *"))
         let first = try #require(body.range(of: "door closing behind her"))
         let rule = try #require(body.range(of: "* * *"))
@@ -603,12 +609,260 @@ struct PDFWorkConverterTests {
 
     // MARK: - OCR
 
+    @Test func aTypedSceneBreakSurvivesOCR() throws {
+        // Under 200 characters on purpose, so the page is rendered and read by Vision. At scale 2, Vision on iOS 27.3
+        // returned no line at all for the break.
+        let url = try makePDF(pages: [[
+            "The first scene ends with the door closing behind her.",
+            "",
+            "* * *",
+            "",
+            "The second scene opens on the morning after the storm."
+        ]])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let result = try convert(url)
+        #expect(result.chapters.count == 1)
+        // Only the break is checked exactly: Vision's wording of the prose can change with the OS.
+        let body = bodies(result)
+        #expect(sceneBreakCount(in: body) == 1)
+        #expect(body.contains("<p>* * *</p>"))
+        let first = try #require(body.range(of: "door closing"))
+        let rule = try #require(body.range(of: "* * *"))
+        let second = try #require(body.range(of: "morning after"))
+        #expect(first.upperBound < rule.lowerBound && rule.upperBound < second.lowerBound)
+    }
+
+    private let sceneEnd = "The first scene ends with the door closing behind her."
+    private let sceneStart = "The second scene opens on the morning after the storm."
+
+    /// One page of OCR'd lines as the repair pass leaves it: what the chapters are built from.
+    private func ocrPage(_ lines: String...) -> [String] {
+        PDFParagraphRepair.repair([PDFWorkConverter.ocrParagraphs(lines)]).flatMap { $0.map(\.text) }
+    }
+
+    @Test(arguments: [
+        "line break", "Line break", "—", "--", "xxx", "Oooo", "Oooo—", "xxx xxx", "o0o", "xXx", "x x x",
+        "•", "·", "*"
+    ])
+    func aLineThatCanBePartOfASentenceStaysInIt(_ lastLine: String) {
+        let start = "She read the message twice, and at the end of it was a"
+        #expect(ocrPage(start, lastLine, sceneStart) == [start + " " + lastLine, sceneStart])
+    }
+
+    @Test(arguments: [
+        "* * *", "***", "** *", "~~~", "---", "❦", "❧", "⁂", "**", "~~", "§§", "★★", "❖ ❖",
+        String(repeating: "-", count: 60), String(repeating: "~*", count: 25)
+    ])
+    func anOCRdBreakIsItsOwnParagraph(_ line: String) {
+        // The prose lines fill the measure, so nothing but the break itself ends the paragraph before it.
+        #expect(ocrPage(sceneEnd, line, sceneStart) == [sceneEnd, "* * *", sceneStart])
+    }
+
+    @Test(arguments: [
+        "xXx", "oOo", "XxX", "xxXXxx", "o0o", "-x-x-x-", "~o0o~", "xXx—", "oOo~", "~o0o", "o0o~", "x x x", "x-x-x",
+        "~xxx~", "Line Break"
+    ])
+    func anOrnamentWithLettersIsABreakOnceTheSentenceBeforeItHasEnded(_ ornament: String) {
+        // After a full-width line only the full stop says so, after "She left." the short line does,
+        // and "Things to pack:" ends its paragraph without a full stop.
+        #expect(ocrPage(sceneEnd, ornament, sceneStart) == [sceneEnd, "* * *", sceneStart])
+        #expect(ocrPage(sceneEnd, "She left.", ornament, sceneStart) == [sceneEnd + " She left.", "* * *", sceneStart])
+        #expect(ocrPage(sceneEnd, "", shortLine, ornament, sceneStart) == [sceneEnd, shortLine, "* * *", sceneStart])
+    }
+
+    private let shortLine = "Things to pack:"
+    /// Kisses, a gasp, a stutter, a cut-off dash, a bullet: `isSeparator` accepts each one, and none is a break here.
+    private static let words = [
+        "Oooo", "xxx", "OOO", "Oooo—", "xxx~", "OOOooo", "OOOooo—", "OOo—", "Ooooo~", "Oooo--", "O-o-o", "Ooo-ooo",
+        "Oooo ooo", "xxx xxx", "•", "·", "—", "--"
+    ]
+
+    @Test(arguments: PDFWorkConverterTests.words)
+    func aWordOrBulletThatOnlyLooksLikeABreakIsNeverLostOrMoved(_ word: String) {
+        #expect(PDFParagraphRepair.isSeparator(word), "The repair pass would keep this one without being told")
+        #expect(ocrPage(sceneEnd, word, sceneStart) == [sceneEnd + " " + word, sceneStart])
+        #expect(ocrPage(sceneEnd, "She screamed.", word, sceneStart) == [sceneEnd + " She screamed.", word, sceneStart])
+        #expect(ocrPage(sceneEnd, "", shortLine, word, sceneStart) == [sceneEnd, shortLine, word, sceneStart])
+        #expect(ocrPage(sceneEnd, "~~~", word, sceneStart) == [sceneEnd, "* * *", word, sceneStart])
+        #expect(ocrPage(sceneEnd, "~~~", word, "", sceneStart) == [sceneEnd, "* * *", word, sceneStart])
+        #expect(ocrPage(sceneEnd, sceneStart, "x x x", word) == [sceneEnd + " " + sceneStart, "* * *", word])
+        #expect(ocrPage("* * *", word, "Chapter 2", sceneStart) == ["* * *", word, "Chapter 2", sceneStart])
+        #expect(ocrPage("~~~", word, "~~~", sceneStart) == ["* * *", word, "* * *", sceneStart])
+    }
+
+    @Test(arguments: ["*", "§", "❖", "◆", "★", "✦", "~", "#"])
+    func aLoneOrnamentIsABreakOnlyAfterAFinishedParagraph(_ mark: String) {
+        #expect(ocrPage(sceneEnd, "She left.", mark, sceneStart) == [sceneEnd + " She left.", "* * *", sceneStart])
+        #expect(ocrPage(mark, sceneEnd, sceneStart) == ["* * *", sceneEnd + " " + sceneStart])
+        // Vision returns a list bullet, a footnote mark or a speck as a line of its own.
+        #expect(ocrPage(sceneEnd, mark, sceneStart) == [sceneEnd + " " + mark, sceneStart])
+        #expect(ocrPage(sceneEnd, "", shortLine, mark, sceneStart) == [sceneEnd, shortLine, mark, sceneStart])
+        #expect(ocrPage(sceneEnd, "x x x", mark, sceneStart) == [sceneEnd, "* * *", "* * *", sceneStart])
+        // The page's number is above its first line, and goes.
+        #expect(ocrPage("12", mark, sceneStart, sceneEnd) == ["* * *", sceneStart + " " + sceneEnd])
+    }
+
+    /// A widely spaced break, read one mark at a time.
+    @Test(arguments: [["*", "*", "*"], ["§", "§"], ["~", "*", "~"], ["❖", "❖", "❖", "❖"]])
+    func aBreakReadOneMarkAtATimeIsOneBreak(_ marks: [String]) {
+        let page = [sceneEnd] + marks + [sceneStart]
+        #expect(PDFParagraphRepair.repair([PDFWorkConverter.ocrParagraphs(page)]).map { $0.map(\.text) }
+            == [[sceneEnd, "* * *", sceneStart]])
+    }
+
+    /// Two eyes and a mouth, not a break.
+    @Test(arguments: ["-_-", "=_=", "*_*", "~__~"])
+    func aFaceStaysWhereItWasTyped(_ face: String) {
+        #expect(!PDFParagraphRepair.isSeparator(face))
+        #expect(ocrPage(sceneEnd, face, sceneStart) == [sceneEnd + " " + face, sceneStart])
+    }
+
+    /// A rule typed across every page above its number is part of the footer. Scanned or not, the
+    /// pages get no break each.
+    @Test func aRuleOnEveryPageIsNotABreakOnEveryPage() {
+        let rule = String(repeating: "_", count: 72)
+        let pages = (1 ... 4).map { [sceneEnd, "He went out \($0) times.", rule, "\($0)"] }
+        let expected = (1 ... 4).map { [sceneEnd + " He went out \($0) times."] }
+        #expect(PDFParagraphRepair.repair(pages.map(PDFWorkConverter.ocrParagraphs)).map { $0.map(\.text) } == expected)
+        let typed = pages.map { [$0[0] + " " + $0[1], $0[2], $0[3]] }
+        #expect(PDFParagraphRepair.repair(typed) == expected)
+        // The same rule once, between two scenes, is one.
+        #expect(PDFParagraphRepair.repair([[sceneEnd, rule, sceneStart], [sceneEnd]]).flatMap { $0 }
+            .filter { $0 == "* * *" }.count == 1)
+    }
+
+    @Test func aLoneOrnamentBreakIsNotGluedOntoThePageNumberBelowIt() {
+        // The page number is dropped only when it is a block of its own.
+        #expect(ocrPage(sceneEnd, sceneStart, "She left.", "*", "12") == [
+            sceneEnd + " " + sceneStart + " She left.", "* * *"
+        ])
+    }
+
+    @Test func aWordThatOnlyLooksLikeABreakReachesTheBook() throws {
+        let blocks = PDFWorkConverter.ocrParagraphs(["Chapter 1", sceneEnd, "She screamed.", "Oooo—", sceneStart])
+        let repaired = PDFParagraphRepair.repair([blocks])
+        #expect(HTMLWorkSanitizer.styledParagraphs(from: repaired[0]).contains("<p>Oooo—</p>"))
+    }
+
+    @Test(arguments: [
+        "*Never*, she thought, and closed the door on him",
+        "** she had underlined it twice in the margin",
+        "and the note on the door said only room #",
+        "#she would not cry, not in front of them all"
+    ])
+    func anOCRdLineThatStartsOrEndsWithASymbolStaysProse(_ line: String) {
+        let joined = ocrPage(sceneEnd, line, sceneStart)
+        #expect(!joined.contains("* * *"))
+        #expect(joined.contains { $0.contains(line) })
+    }
+
+    @Test func anOCRdBreakAfterAHyphenLeavesTheHyphen() {
+        let cutOff = "The first scene ends with the door closing behind her and-"
+        #expect(ocrPage(cutOff, "~~~", sceneStart) == [cutOff, "* * *", sceneStart])
+    }
+
+    @Test func anOCRdLineEndingInATypedDashKeepsIt() {
+        let cutOff = "The first scene ends with the door closing behind her--"
+        #expect(ocrPage(cutOff, "and then the lights went out in the hall below them") == [
+            cutOff + " and then the lights went out in the hall below them"
+        ])
+        let pause = "The first scene ends with the door closing behind her -"
+        #expect(ocrPage(pause, "and then the lights went out in the hall below them") == [
+            pause + " and then the lights went out in the hall below them"
+        ])
+        #expect(ocrPage("The first scene ends with the door closing be-", "hind her while the lights go out in the hall") == [
+            "The first scene ends with the door closing behind her while the lights go out in the hall"
+        ])
+    }
+
+    @Test func ocrdBreaksAtPageEdgesAndInARowSurviveTheRepairPass() {
+        let pages = [
+            ["~~~", sceneEnd, "~~~"],
+            ["***", sceneStart, sceneEnd, "~~~", "~~~"]
+        ].map(PDFWorkConverter.ocrParagraphs)
+        #expect(PDFParagraphRepair.repair(pages).map { $0.map(\.text) } == [
+            ["* * *", sceneEnd, "* * *"],
+            ["* * *", sceneStart + " " + sceneEnd, "* * *", "* * *"]
+        ])
+    }
+
+    @Test func ocrScaleIsThreeUntilThePageIsHuge() {
+        #expect(PDFWorkConverter.ocrScale(for: CGSize(width: 612, height: 792)) == 3)
+        // The largest page box stays within 64 million pixels.
+        let huge = PDFWorkConverter.ocrScale(for: CGSize(width: 14_400, height: 14_400))
+        #expect(abs(huge * 14_400 - 8000) < 1)
+        // A story printed as one tall page keeps at least the old scale.
+        #expect(PDFWorkConverter.ocrScale(for: CGSize(width: 612, height: 20_000)) > 2)
+    }
+
+    @Test(arguments: [
+        CGSize(width: 4e18, height: 0),
+        CGSize(width: 1e25, height: 1e-6),
+        CGSize(width: 1e200, height: 1e200),
+        CGSize(width: CGFloat.infinity, height: 792),
+        CGSize(width: CGFloat.nan, height: 792)
+    ])
+    func aCorruptPageSizeHasNoBitmap(_ size: CGSize) {
+        #expect(PDFWorkConverter.ocrPixelSize(for: size) == nil)
+    }
+
+    @Test func aPDFWithACorruptMediaBoxFailsInsteadOfCrashing() throws {
+        let width = "1" + String(repeating: "0", count: 25)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("box-\(UUID().uuidString).pdf")
+        try Data("""
+        %PDF-1.4
+        1 0 obj
+        << /Type /Catalog /Pages 2 0 R >>
+        endobj
+        2 0 obj
+        << /Type /Pages /Kids [3 0 R] /Count 1 >>
+        endobj
+        3 0 obj
+        << /Type /Page /Parent 2 0 R /MediaBox [0 0 \(width).0 0.000001] >>
+        endobj
+        trailer
+        << /Size 4 /Root 1 0 R >>
+        %%EOF
+        """.utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        // The box has to reach the converter as written, or this proves nothing.
+        let page = try #require(PDFDocument(url: url)?.page(at: 0))
+        let box = page.bounds(for: .mediaBox)
+        #expect(box.width > 1e24 && box.height < 0.001, "PDFKit reports \(box)")
+        #expect(throws: ImportedDocumentConverter.ConversionError.noReadableText) {
+            _ = try convert(url)
+        }
+    }
+
+    @Test func eachOCRPageReleasesWhatItAutoreleased() throws {
+        let url = try makeImageOnlyPDF()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let document = try #require(AutoreleasingDocument(url: url))
+        _ = PDFWorkConverter.ocrLines(onPage: 0, of: document)
+        #expect(document.pagesRead == 1)
+        #expect(document.lastAutoreleased == nil)
+    }
+
+    /// Leaves an object in the current autorelease pool each time a page is read.
+    private nonisolated final class AutoreleasingDocument: PDFDocument {
+        weak var lastAutoreleased: NSObject?
+        var pagesRead = 0
+
+        override func page(at index: Int) -> PDFPage? {
+            let object = NSObject()
+            lastAutoreleased = object
+            pagesRead += 1
+            _ = Unmanaged.passRetained(object).autorelease()
+            return super.page(at: index)
+        }
+    }
+
     @Test func aPDFWithNoTextLayerTakesTheOCRPathAndFailsHonestlyWhenThereIsNothingToRead() throws {
         // A grey rectangle has no text layer *and* no glyphs to recognize, so this
         // asserts the OCR path runs and then reports honestly rather than importing a
-        // blank work. A real scan of prose would return text here; generating one
-        // legibly enough for Vision is not something a unit test can promise, so the
-        // positive OCR case is left to the on-device check recorded in TASKS.md.
+        // blank work. A real, noisy scan is left to the on-device check recorded in
+        // TASKS.md; `aTypedSceneBreakSurvivesOCR` covers a cleanly drawn page.
         let url = try makeImageOnlyPDF()
         defer { try? FileManager.default.removeItem(at: url) }
 

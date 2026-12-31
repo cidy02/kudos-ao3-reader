@@ -7,19 +7,25 @@ nonisolated struct PDFStyledBlock: Equatable, Sendable {
     var boldRanges: [NSRange]
     var isCentered: Bool
     var isLargerThanBody: Bool
+    /// Whether the block is a scene break, when whoever made it already knows. `PDFWorkConverter.ocrParagraphs` does:
+    /// it saw the line's neighbours, so a word such as "Oooo" standing alone stays that word. Nil leaves it to
+    /// `PDFParagraphRepair.isSeparator`, which has only the text to go by.
+    var isSceneBreak: Bool?
 
     init(
         text: String,
         italicRanges: [NSRange] = [],
         boldRanges: [NSRange] = [],
         isCentered: Bool = false,
-        isLargerThanBody: Bool = false
+        isLargerThanBody: Bool = false,
+        isSceneBreak: Bool? = nil
     ) {
         self.text = text
         self.italicRanges = italicRanges
         self.boldRanges = boldRanges
         self.isCentered = isCentered
         self.isLargerThanBody = isLargerThanBody
+        self.isSceneBreak = isSceneBreak
     }
 
     init(_ block: KudosPDFBlock) {
@@ -58,7 +64,8 @@ nonisolated struct PDFStyledBlock: Equatable, Sendable {
             italicRanges: Self.shiftedAndClamped(italicRanges, by: -leadingUTF16, limit: keptLength),
             boldRanges: Self.shiftedAndClamped(boldRanges, by: -leadingUTF16, limit: keptLength),
             isCentered: isCentered,
-            isLargerThanBody: isLargerThanBody
+            isLargerThanBody: isLargerThanBody,
+            isSceneBreak: isSceneBreak
         )
     }
 
@@ -145,6 +152,7 @@ nonisolated enum PDFParagraphRepair {
     /// lines before a capital stay separate so titles and headings survive.
     private static let longParagraphThreshold = 60
 
+    /// The longest break that has letters in it. A rule typed with symbols only can run the width of the page.
     private static let maxSeparatorLength = 30
     private static let maxPureOrnamentLength = 12
 
@@ -263,7 +271,7 @@ nonisolated enum PDFParagraphRepair {
             for (index, block) in page.enumerated() {
                 if index == edges.first || index == edges.last {
                     let trimmed = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty, !isSeparator(trimmed), repeated.contains(trimmed) {
+                    if !trimmed.isEmpty, !isSparedAtEdge(trimmed), repeated.contains(trimmed) {
                         if isExplicitChapterHeading(trimmed), keptHeading.insert(trimmed).inserted {
                             kept.append(block)
                         }
@@ -299,7 +307,7 @@ nonisolated enum PDFParagraphRepair {
                 guard !block.text.isEmpty else { continue }
 
                 defer { placedOnThisPage = true }
-                if isSeparator(block.text) {
+                if block.isSceneBreak ?? isSeparator(block.text) {
                     result[pageIndex].append(PDFStyledBlock(text: normalizedSeparator))
                     lastPageIndex = pageIndex
                     continue
@@ -328,12 +336,12 @@ nonisolated enum PDFParagraphRepair {
     /// Whether `text` is a scene-break divider (`* * *`, `~~~`, `o0o`, `❦`, `-x-x-x-`, `Line Break`, …).
     static func isSeparator(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= maxSeparatorLength, !trimmed.contains("\n") else {
-            return false
-        }
+        guard !trimmed.isEmpty, !trimmed.contains("\n"), !isFace(trimmed) else { return false }
+        if isSymbolSeparator(trimmed) { return true }
+        guard trimmed.count <= maxSeparatorLength else { return false }
         let collapsed = trimmed.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         if collapsed.lowercased() == "line break" { return true }
-        return isSymbolSeparator(trimmed) || isOrnamentSeparator(trimmed)
+        return isOrnamentSeparator(trimmed)
     }
 
     /// Whether `second` continues the sentence/paragraph started in `first`.
@@ -395,7 +403,8 @@ nonisolated enum PDFParagraphRepair {
         return (first, last)
     }
 
-    private static func isBarePageNumber(_ trimmed: String) -> Bool {
+    /// Internal for `PDFWorkConverter.ocrParagraphs`: a lone mark right under a page number stands at the page's top.
+    static func isBarePageNumber(_ trimmed: String) -> Bool {
         guard trimmed.count <= 24, !trimmed.contains("\n") else { return false }
         if trimmed.range(of: #"^[\-–—\s]*\d{1,4}[.\-–—\s]*$"#, options: .regularExpression) != nil {
             return true
@@ -406,15 +415,28 @@ nonisolated enum PDFParagraphRepair {
         ) != nil
     }
 
+    /// Whether a line at a page's edge is a scene break however often it repeats. A long typed rule isn't: on page
+    /// after page it is part of the header or footer.
+    private static func isSparedAtEdge(_ trimmed: String) -> Bool {
+        trimmed.count <= maxSeparatorLength && isSeparator(trimmed)
+    }
+
     /// A repeated edge line is a header or footer. A sentence that happens to end
     /// the page is a refrain. Chapter headings are counted so the first copy can
     /// be kept and the running copies dropped.
     private static func isRepeatedEdgeCandidate(_ trimmed: String) -> Bool {
-        if trimmed.isEmpty || isSeparator(trimmed) { return false }
+        if trimmed.isEmpty || isSparedAtEdge(trimmed) { return false }
         if endsWithTerminalPunctuation(trimmed), !isExplicitChapterHeading(trimmed) {
             return false
         }
         return true
+    }
+
+    /// `-_-`, `=_=`, `*__*`: two eyes and a mouth, never a break.
+    private static func isFace(_ trimmed: String) -> Bool {
+        guard (3 ... 4).contains(trimmed.count), let eye = trimmed.first, eye != "_", trimmed.last == eye
+        else { return false }
+        return trimmed.dropFirst().dropLast().allSatisfy { $0 == "_" }
     }
 
     private static func isSymbolSeparator(_ trimmed: String) -> Bool {
@@ -471,7 +493,8 @@ nonisolated enum PDFParagraphRepair {
         return ornamentChars.count >= 3 || (ornamentChars.count >= 2 && symbolCount >= 2)
     }
 
-    private static func endsWithTerminalPunctuation(_ text: String) -> Bool {
+    /// Internal for `PDFWorkConverter.ocrParagraphs`, which asks it of the prose before a line.
+    static func endsWithTerminalPunctuation(_ text: String) -> Bool {
         var slice = text[...]
         var strippedClosingQuote = false
         while let last = slice.last, closingDelimiters.contains(last) {

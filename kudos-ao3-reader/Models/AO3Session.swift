@@ -27,7 +27,7 @@ struct AO3StoredCookie: Codable, Hashable {
         isHTTPOnly = cookie.properties?[httpOnlyKey] != nil
         // Public Foundation API (`HTTPCookie.sameSitePolicy` /
         // `HTTPCookiePropertyKey.sameSitePolicy`, iOS 13+). This deployment
-        // target is 26.5+, so no availability gate. Unlike HttpOnly, this is
+        // target is 27.3+, so no availability gate. Unlike HttpOnly, this is
         // not a private property key. Foundation only recognises Lax and
         // Strict (`NSHTTPCookieSameSiteLax` / `NSHTTPCookieSameSiteStrict`);
         // any other value — including SameSite=None — is ignored by

@@ -138,7 +138,7 @@ nonisolated enum PDFWorkConverter {
             guard !recognized.isEmpty else {
                 throw ImportedDocumentConverter.ConversionError.pdfHasNoExtractableText
             }
-            return recognized.map { ocrParagraphs($0).map { PDFStyledBlock(text: $0) } }
+            return recognized.map(ocrParagraphs)
         }
 
         let pages: [[PDFStyledBlock]] = extracted.map { page in
@@ -153,7 +153,7 @@ nonisolated enum PDFWorkConverter {
             guard !recognized.isEmpty else {
                 throw ImportedDocumentConverter.ConversionError.pdfHasNoExtractableText
             }
-            return recognized.map { ocrParagraphs($0).map { PDFStyledBlock(text: $0) } }
+            return recognized.map(ocrParagraphs)
         }
 
         // A document can carry text on most pages and an image on one — a scanned
@@ -181,11 +181,10 @@ nonisolated enum PDFWorkConverter {
             )
         }
         for index in budgeted {
-            guard let page = document.page(at: index), let image = render(page) else { continue }
-            let recognized = recognizeText(in: image)
+            let recognized = ocrLines(onPage: index, of: document)
             guard !recognized.isEmpty else { continue }
             Log.library.info("Recovered page \(index + 1) of the PDF by OCR")
-            filled[index] = ocrParagraphs(recognized).map { PDFStyledBlock(text: $0) }
+            filled[index] = ocrParagraphs(recognized)
         }
         return filled
     }
@@ -228,26 +227,28 @@ nonisolated enum PDFWorkConverter {
             )
         }
 
-        var pages: [[String]] = []
-        for index in 0..<pageCount {
-            guard let page = document.page(at: index), let image = render(page) else {
-                pages.append([])
-                continue
-            }
-            pages.append(recognizeText(in: image))
+        return (0..<pageCount).map { ocrLines(onPage: $0, of: document) }
+    }
+
+    /// One page's lines, or none when it cannot be drawn. Each page drains its own
+    /// pool: up to 60 page images of up to 64 MB would otherwise pile up until the end.
+    ///
+    /// Internal for tests.
+    static func ocrLines(onPage index: Int, of document: PDFDocument) -> [String] {
+        autoreleasepool {
+            guard let page = document.page(at: index), let image = render(page) else { return [] }
+            return recognizeText(in: image)
         }
-        return pages
     }
 
     /// Rasterizes a page through CoreGraphics rather than `PDFPage.thumbnail`,
     /// which returns `UIImage` on iOS and `NSImage` on macOS — this keeps one code
     /// path for both platforms and hands Vision a `CGImage` directly.
-    private static func render(_ page: PDFPage, scale: CGFloat = 2) -> CGImage? {
+    private static func render(_ page: PDFPage) -> CGImage? {
         guard let pageRef = page.pageRef else { return nil }
         let box = page.bounds(for: .mediaBox)
-        let width = Int(box.width * scale)
-        let height = Int(box.height * scale)
-        guard width > 0, height > 0,
+        let scale = ocrScale(for: box.size)
+        guard let (width, height) = ocrPixelSize(for: box.size),
               let context = CGContext(
                   data: nil,
                   width: width,
@@ -268,6 +269,26 @@ nonisolated enum PDFWorkConverter {
         return context.makeImage()
     }
 
+    /// 3, not 2: at 2, Vision on iOS 27.3 drops a typed `* * *` line altogether.
+    ///
+    /// A page stops at 64 million pixels (64 MB of grey), because a page box can be
+    /// 14,400 points square. The limit is on area, not on the longest side: a story
+    /// printed as one very tall page has to stay legible.
+    static func ocrScale(for size: CGSize) -> CGFloat {
+        min(3, (64_000_000 / max(size.width * size.height, 1)).squareRoot())
+    }
+
+    /// The bitmap size for a page, or nil when its box is corrupt. Checked before `Int`,
+    /// which traps on NaN, infinity and anything too large; NaN fails both ranges.
+    static func ocrPixelSize(for size: CGSize) -> (width: Int, height: Int)? {
+        let scale = ocrScale(for: size)
+        let width = size.width * scale
+        let height = size.height * scale
+        let allowed: ClosedRange<CGFloat> = 1...64_000_000
+        guard allowed.contains(width), allowed.contains(height) else { return nil }
+        return (Int(width), Int(height))
+    }
+
     private static func recognizeText(in image: CGImage) -> [String] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
@@ -283,75 +304,6 @@ nonisolated enum PDFWorkConverter {
         }
         let observations = request.results ?? []
         return observations.compactMap { $0.topCandidates(1).first?.string }
-    }
-
-    /// Joins OCR'd lines into paragraphs.
-    ///
-    /// Only the OCR path needs this now. MuPDF hands over real paragraph blocks, but
-    /// Vision returns bare lines with no block structure, so a width heuristic is
-    /// still the best available signal *there*: recognized body lines fill the
-    /// measure, and a noticeably shorter line ends its paragraph.
-    ///
-    /// This is deliberately the *only* surviving piece of the old heuristic stack.
-    /// The geometry-based version of it is gone — see `pageBlocks`.
-    ///
-    /// The signal used is the ragged right edge: body lines run to the full measure,
-    /// so a line **noticeably shorter than the page's typical line** is the end of
-    /// its paragraph (or a heading). Length in characters stands in for typeset
-    /// width, which is close enough for prose in one font and needs no glyph metrics.
-    ///
-    /// Chosen over the obvious alternative — "a line ending in `.`/`!`/`?` ends a
-    /// paragraph" — because fanfic is dialogue-heavy, and that rule turns every
-    /// sentence into its own paragraph.
-    private static func ocrParagraphs(_ lines: [String]) -> [String] {
-        let trimmed = lines.map { $0.trimmingCharacters(in: .whitespaces) }
-        let widths = trimmed.filter { !$0.isEmpty }.map(\.count).sorted()
-        guard !widths.isEmpty else { return [] }
-
-        // The "measure" is the 90th-percentile line width, not the median: body lines
-        // fill the measure and paragraph-final lines are short, so a median is
-        // dragged down by the very lines we are trying to detect. The 90th percentile
-        // rather than the maximum so one freak long line (a bare URL) cannot inflate
-        // it. A line below 85% of the measure is ragged, i.e. ends its paragraph.
-        let measure = widths[Int(0.9 * Double(widths.count - 1))]
-        let raggedWidth = Int(Double(measure) * 0.85)
-
-        var result: [String] = []
-        var current = ""
-
-        func flush() {
-            let paragraph = current.trimmingCharacters(in: .whitespaces)
-            if !paragraph.isEmpty {
-                result.append(paragraph)
-                result.append("")
-            }
-            current = ""
-        }
-
-        for line in trimmed {
-            guard !line.isEmpty else {
-                flush()
-                continue
-            }
-            // A heading always stands alone. Without this, "Chapter 2" followed
-            // immediately by prose merges into one block and the chapter split later
-            // mistakes the whole first sentence for the chapter's title.
-            let isHeading = PlainTextWorkConverter.isChapterHeading(line)
-            if isHeading { flush() }
-
-            // A trailing hyphen means a word was split across lines: rejoin it with
-            // neither the hyphen nor a space.
-            if current.hasSuffix("-") {
-                current = String(current.dropLast()) + line
-            } else if current.isEmpty {
-                current = line
-            } else {
-                current += " " + line
-            }
-            if isHeading || line.count < raggedWidth { flush() }
-        }
-        flush()
-        return result
     }
 
     // MARK: - Chapters
@@ -652,6 +604,160 @@ nonisolated enum PDFWorkConverter {
                 .filter { !$0.isEmpty }
         )
     }
+}
+
+// MARK: - OCR paragraphs
+
+nonisolated extension PDFWorkConverter {
+    /// Joins OCR'd lines into paragraphs.
+    ///
+    /// Only the OCR path needs this now. MuPDF hands over real paragraph blocks, but
+    /// Vision returns bare lines with no block structure, so a width heuristic is
+    /// still the best available signal *there*: recognized body lines fill the
+    /// measure, and a noticeably shorter line ends its paragraph.
+    ///
+    /// This is deliberately the *only* surviving piece of the old heuristic stack.
+    /// The geometry-based version of it is gone — see `pageBlocks`.
+    ///
+    /// The signal used is the ragged right edge: body lines run to the full measure,
+    /// so a line **noticeably shorter than the page's typical line** is the end of
+    /// its paragraph (or a heading). Length in characters stands in for typeset
+    /// width, which is close enough for prose in one font and needs no glyph metrics.
+    ///
+    /// Chosen over the obvious alternative — "a line ending in `.`/`!`/`?` ends a
+    /// paragraph" — because fanfic is dialogue-heavy, and that rule turns every
+    /// sentence into its own paragraph.
+    ///
+    /// Every line is either a scene break or text, and text is never dropped or moved. Each block says which it is
+    /// (`isSceneBreak`), so a mark or a word that stands alone but is no break ("•", "Oooo—") stays as it was read.
+    ///
+    /// Internal for tests: Vision reads a break differently on each OS version.
+    static func ocrParagraphs(_ lines: [String]) -> [PDFStyledBlock] {
+        let trimmed = joiningSpreadOrnaments(lines.map { $0.trimmingCharacters(in: .whitespaces) })
+        let widths = trimmed.filter { !$0.isEmpty }.map(\.count).sorted()
+        guard !widths.isEmpty else { return [] }
+
+        // The "measure" is the 90th-percentile line width, not the median: body lines
+        // fill the measure and paragraph-final lines are short, so a median is
+        // dragged down by the very lines we are trying to detect. The 90th percentile
+        // rather than the maximum so one freak long line (a bare URL) cannot inflate
+        // it. A line below 85% of the measure is ragged, i.e. ends its paragraph.
+        let measure = widths[Int(0.9 * Double(widths.count - 1))]
+        let raggedWidth = Int(Double(measure) * 0.85)
+
+        var result: [PDFStyledBlock] = []
+        var current = ""
+
+        func flush() {
+            guard !current.isEmpty else { return }
+            result.append(PDFStyledBlock(text: current, isSceneBreak: false))
+            current = ""
+        }
+
+        for line in trimmed {
+            guard !line.isEmpty else {
+                flush()
+                continue
+            }
+            if isSceneBreakLine(line, after: current, on: result) {
+                flush()
+                // As it was read: `PDFParagraphRepair` drops a long rule that is part of every page's header, then
+                // writes each break its own way.
+                result.append(PDFStyledBlock(text: line, isSceneBreak: true))
+                continue
+            }
+            // A heading always stands alone. Without this, "Chapter 2" followed
+            // immediately by prose merges into one block and the chapter split later
+            // mistakes the whole first sentence for the chapter's title.
+            let isHeading = PlainTextWorkConverter.isChapterHeading(line)
+            if isHeading { flush() }
+            if current.isEmpty {
+                current = line
+            } else if current.hasSuffix("-"), current.dropLast().last?.isLetter == true {
+                // A hyphen right after a letter means a word was split across lines: rejoin it
+                // with neither the hyphen nor a space. "--", " -" and "1990-" are typed that way.
+                current = String(current.dropLast()) + line
+            } else {
+                current += " " + line
+            }
+            if isHeading || line.count < raggedWidth { flush() }
+        }
+        flush()
+        return result
+    }
+
+    /// A widely spaced `*   *   *` can be read as three lines of one mark each. Two or more in a row are that one break.
+    private static func joiningSpreadOrnaments(_ lines: [String]) -> [String] {
+        var joined: [String] = []
+        var lastIsLoneMark = false
+        for line in lines {
+            let isLoneMark = line.count == 1 && line.allSatisfy(clearOrnaments.contains)
+            if isLoneMark, lastIsLoneMark {
+                joined[joined.count - 1] += " " + line
+            } else {
+                joined.append(line)
+            }
+            lastIsLoneMark = isLoneMark
+        }
+        return joined
+    }
+
+    /// Whether an OCR'd line is a scene break, given the paragraph still open before it (`current`, empty when the
+    /// last one has ended) and the last finished block of the page.
+    ///
+    /// - Symbols that can be nothing else are always a break: see `isUnmistakableBreak`.
+    /// - An ornament with letters (`xXx`, `o0o`, "x x x", "Line Break") is one unless it falls inside a sentence.
+    /// - One lone ornament (`*`, `#`, `§`) is one only after a paragraph that ended short on a full stop, after another
+    ///   break, or at the top of the page, also under its number. After a full-width line it may be a footnote mark,
+    ///   and after "Things to pack:" a list bullet.
+    private static func isSceneBreakLine(_ line: String, after current: String, on page: [PDFStyledBlock]) -> Bool {
+        guard PDFParagraphRepair.isSeparator(line) else { return false }
+        if isUnmistakableBreak(line) { return true }
+        if isLetterOrnament(line) {
+            return current.isEmpty || PDFParagraphRepair.endsWithTerminalPunctuation(current)
+        }
+        guard current.isEmpty, line.count == 1, line.allSatisfy(clearOrnaments.contains) else { return false }
+        guard let lastBlock = page.last else { return true }
+        return lastBlock.isSceneBreak == true || PDFParagraphRepair.endsWithTerminalPunctuation(lastBlock.text)
+            || (page.count == 1 && PDFParagraphRepair.isBarePageNumber(lastBlock.text))
+    }
+
+    /// Whether a line `isSeparator` accepts can only be a scene break: symbols only, no letter or digit, and
+    /// either a lone mark that is never a bullet (`❦`, `❧`, `⁂`), two or more ornaments (`**`, `~~`, `★★`, `§§`),
+    /// or three or more symbols. A cut-off `—` or `--` and a bullet or speck read as `•` are none of these.
+    private static func isUnmistakableBreak(_ line: String) -> Bool {
+        guard !line.contains(where: { $0.isLetter || $0.isNumber }) else { return false }
+        let symbols = line.filter { !$0.isWhitespace }
+        return symbols.count >= 3
+            || symbols.allSatisfy(loneBreakMarks.contains)
+            || (symbols.count >= 2 && symbols.allSatisfy(clearOrnaments.contains))
+    }
+
+    /// Marks that are never a bullet or a footnote mark, so one alone on a line is a break.
+    private static let loneBreakMarks: Set<Character> = Set("❦❧⁂")
+
+    /// Marks that never sit inside a sentence, so two or more of them on a line are a break.
+    /// The rest (`•·-–—` and the like) need three or more.
+    private static let clearOrnaments: Set<Character> = loneBreakMarks.union("✦✧★☆◆◇❖§*~#=")
+
+    /// Whether a line with letters that `isSeparator` accepts is an ornament, not a word. Kisses, a gasp and a
+    /// stutter are made of the same letters: "xxx", "Oooo", "OOOooo—", "Oooo--", "O-o-o", "Oooo ooo".
+    ///
+    /// - "Line Break", or any with a digit (`o0o`, `~o0o`): always.
+    /// - Both cases: only when the letters read the same backwards (`xXx`, `oOo~`, `xxXXxx`).
+    /// - One case: only when no two letters touch ("x x x", `-x-x-x-`) or symbols stand on both sides (`~xxx~`).
+    private static func isLetterOrnament(_ line: String) -> Bool {
+        let letters = line.filter(\.isLetter)
+        guard !letters.isEmpty else { return false }
+        if !letters.allSatisfy(ornamentLetters.contains) || line.contains(where: \.isNumber) { return true }
+        if letters.contains(where: \.isLowercase), letters.contains(where: \.isUppercase) {
+            return letters == String(letters.reversed())
+        }
+        let lettersStandApart = !zip(line, line.dropFirst()).contains { $0.isLetter && $1.isLetter }
+        return lettersStandApart || (line.first?.isLetter == false && line.last?.isLetter == false)
+    }
+
+    private static let ornamentLetters: Set<Character> = Set("oOxX")
 }
 
 // MARK: - Visual unnumbered chapter headings

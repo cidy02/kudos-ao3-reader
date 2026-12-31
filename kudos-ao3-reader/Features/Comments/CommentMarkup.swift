@@ -211,7 +211,7 @@ extension CommentMarkup {
     /// Applies a tag to a live field and moves its caret.
     ///
     /// `TextEditor(text:selection:)` is iOS 18 / macOS 15 and up and the app
-    /// targets 26.5, so a real selection range is available here — the pure
+    /// targets 27.3, so a real selection range is available here — the pure
     /// function above does not depend on that, and still does the right thing
     /// given nothing but an insertion point.
     static func apply(
