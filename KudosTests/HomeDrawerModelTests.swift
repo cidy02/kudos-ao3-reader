@@ -274,6 +274,30 @@ struct HomeDrawerModelTests {
         #expect(!model.isPresented && model.progress == 0 && !clock.isRunning)
     }
 
+    @Test func anotherPageOverHomeClosesItAlsoOutOfAHand() {
+        let (model, clock, outcome) = made()
+        model.letGoAndClose()
+        #expect(!model.isPresented && !clock.isRunning)
+
+        model.beginDrag()
+        model.drag(by: 0.7)
+        model.letGoAndClose()
+        #expect(model.progress == 0.7 && !model.isOpen, "It goes home from where it is")
+        model.drag(by: 0.9)
+        model.endDrag(velocity: 5)
+        #expect(model.progress == 0.7 && !model.isOpen)
+        clock.finish()
+        #expect(!model.isPresented && model.progress == 0)
+
+        // A shortcut that is already closing it is not lost.
+        model.open()
+        clock.finish()
+        model.choose(.collections)
+        model.letGoAndClose()
+        clock.finish()
+        #expect(outcome.shortcuts == [.collections])
+    }
+
     @Test func aWindowWithoutOneNeverOpensIt() {
         let (model, _, _) = made()
         model.open()

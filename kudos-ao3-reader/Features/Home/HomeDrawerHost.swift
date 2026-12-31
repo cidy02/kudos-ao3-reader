@@ -16,7 +16,7 @@ private struct HomeDrawerFirstPage: ViewModifier {
     @Environment(HomeDrawerModel.self) private var model: HomeDrawerModel?
 
     func body(content: Content) -> some View {
-        content.onDisappear { model?.close() }
+        content.onDisappear { model?.letGoAndClose() }
     }
 }
 

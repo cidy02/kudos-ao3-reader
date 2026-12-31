@@ -165,6 +165,13 @@ final class HomeDrawerModel {
         settle(open: false)
     }
 
+    /// Closes also out of a hand that still holds it. What the hand does after that counts for nothing.
+    func letGoAndClose() {
+        guard isOpen || hand != nil else { return }
+        hand = nil
+        settle(open: false)
+    }
+
     /// The way out when the page under the finger is no longer Home's own: no movement, and a shortcut
     /// that was waiting is dropped.
     func closeAtOnce() {
