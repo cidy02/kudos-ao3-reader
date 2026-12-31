@@ -24,6 +24,7 @@ xcodebuild build \
   exit 1
 }
 # It has to end by itself, and say so: a look that was cut short found nothing wrong either.
+codesign --force --sign - "$DERIVED/Build/Products/Release/Kudos.app" # LAB
 status=0
 Scripts/check-macos-release-entitlements.sh --ad-hoc "$DERIVED/Build/Products/Release/Kudos.app" \
   > "$OUT/entitlements.log" 2>&1 || status=$?
