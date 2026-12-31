@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Decides which slow jobs a run needs, and writes `mac`, `android` and `release` for the workflow.
+"""Decides which slow jobs a run needs, and writes `mac`, `android`, `release` and `deliver` for the workflow.
+
+GitHub's Macs are asked for only where they add something to the gate on the owner's Mac, which every change passes
+before it lands (docs/CI.md, "Where a check runs"): on the trunk, on a `landing/` branch, on a branch whose name ends
+in `-ci`, and for a pull request. Any other push gets the Linux jobs, about a minute. In December 2026 a third of
+the attempts at a hosted Mac got none, and a full run took 66 minutes against 8 on the owner's Mac.
 
 The Mac jobs may be left out only when nothing but prose changed since a commit whose whole CI passed. "Since the
 last push" would not do: a push that breaks the build and is then replaced by one that edits TASKS.md would show
@@ -20,7 +25,13 @@ import sys
 PASSED_JOB = "CI passed"  # the last job of ci.yml; a run without it, such as the old lint-only CI, proves nothing
 RELEASED_JOB = "Release builds"
 DELIVERY_JOB = "Installable build"
+BUILD_JOB = "Build for iPhone"  # a run that passed without it tested nothing on a Mac, and proves nothing about one
 RELEASE = {"main", "claude/kudos-iphone-redesign-74f213"}
+# A merge that is tested before it becomes one of those branches' tip: it makes the release builds, and no build is
+# handed out from it. Pushing the same commit on to the branch itself then needs no Mac again.
+CANDIDATE = re.compile(r"^landing/")
+# A branch that asks for the hosted Macs by its name: a worker without a Mac of its own ends its branch in -ci.
+ASKS_FOR_MACS = re.compile(r"-ci$")
 PROSE = re.compile(
     r"^(?:[^/]+\.md|docs/.*\.(?:md|html|png|jpg|jpeg|txt|css|js|svg)|discussions/.*|Design/.*|site/.*|LICENSE)$"
 )
@@ -47,13 +58,29 @@ def decide(paths):
 def is_release(event):
     if event == "pull_request":
         return os.environ["GITHUB_BASE_REF"] in RELEASE
-    return os.environ["GITHUB_REF"].removeprefix("refs/heads/") in RELEASE
+    branch = os.environ["GITHUB_REF"].removeprefix("refs/heads/")
+    return branch in RELEASE or bool(CANDIDATE.match(branch))
 
 
-def green_ancestor(release):
-    """The newest earlier commit whose run did, and passed, everything this one would have to do again."""
+def hosted_macs(event):
+    """Whether this run may ask GitHub for Macs at all."""
+    if event != "push":
+        return True  # a pull request, a schedule, a run started by hand
+    branch = os.environ["GITHUB_REF"].removeprefix("refs/heads/")
+    return branch in RELEASE or bool(CANDIDATE.match(branch) or ASKS_FOR_MACS.search(branch))
+
+
+def hands_out(event):
+    return event == "push" and os.environ["GITHUB_REF"].removeprefix("refs/heads/") in RELEASE
+
+
+def green_ancestors(release):
+    """The newest earlier commit whose run did, and passed, every test this one would have to do again, and the newest
+    one whose run also handed out a build. Two questions: a build that was refused (a new advisory, no Mac) says
+    nothing against the tests, and must not send every later note through all of them again."""
     repository = os.environ["GITHUB_REPOSITORY"]
-    needed = {PASSED_JOB, RELEASED_JOB, DELIVERY_JOB} if release else {PASSED_JOB}
+    needed = {PASSED_JOB, BUILD_JOB, RELEASED_JOB} if release else {PASSED_JOB, BUILD_JOB}
+    tested = None
     # Completed and not only successful ones: on a branch, a run whose installable build was refused has still passed.
     runs = json.loads(sh(
         "gh", "api", f"repos/{repository}/actions/workflows/ci.yml/runs?status=completed&event=push&per_page=100"
@@ -63,9 +90,12 @@ def green_ancestor(release):
         if run["head_sha"] not in ancestors:
             continue
         jobs = json.loads(sh("gh", "api", f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]
-        if needed <= {job["name"] for job in jobs if job["conclusion"] == "success"}:
-            return run["head_sha"]
-    return None
+        succeeded = {job["name"] for job in jobs if job["conclusion"] == "success"}
+        if needed <= succeeded:
+            tested = tested or run["head_sha"]
+            if DELIVERY_JOB in succeeded:
+                return tested, run["head_sha"]
+    return tested, None
 
 
 def changed_since(commit):
@@ -83,9 +113,21 @@ def android_is_on_hold():
 def main():
     event = os.environ["GITHUB_EVENT_NAME"]
     release = is_release(event)
+    if not hosted_macs(event):
+        _, android = decide(changed_since_trunk())
+        if android and android_is_on_hold():
+            android = False
+        print("::notice::Linux only: this branch is tested on the owner's Mac before it lands (docs/CI.md, "
+              "\"Where a check runs\"). GitHub's Macs run on the trunk, on landing/ and on a branch whose name ends in -ci.")
+        write(mac=False, android=android, release=False, deliver=False)
+        return 0
+    deliver = hands_out(event)
     try:
-        base = green_ancestor(release) if event in ("push", "pull_request") else None
+        base, delivered = green_ancestors(release) if event in ("push", "pull_request") else (None, None)
         paths = changed_since(base) if base else None
+        # Handed out already, and only prose since: nothing new to hand out.
+        if deliver and delivered and not decide(changed_since(delivered))[0]:
+            deliver = False
     except (subprocess.CalledProcessError, KeyError, ValueError) as error:
         print(f"::warning::couldn't compare with an earlier commit, so everything runs ({error})")
         paths = None
@@ -102,9 +144,23 @@ def main():
               "test and lint failed there (docs/CI.md)")
     print("A build can be handed out from here, so the apps are also built as they are released" if release and mac else
           "No release builds for this push")
+    write(mac=mac, android=android, release=release and mac, deliver=deliver)
+    return 0
+
+
+def changed_since_trunk():
+    """What a branch changed, as far as that can be told without asking GitHub. Unknown means everything."""
+    for trunk in sorted(RELEASE):  # the redesign branch first: main is from August
+        try:
+            return changed_since(sh("git", "merge-base", "HEAD", f"origin/{trunk}").strip())
+        except subprocess.CalledProcessError:
+            continue
+    return ["android/unknown"]
+
+
+def write(**outputs):
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-        out.write("".join(f"{name}={str(value).lower()}\n" for name, value in
-                          (("mac", mac), ("android", android), ("release", release and mac))))
+        out.write("".join(f"{name}={str(value).lower()}\n" for name, value in outputs.items()))
 
 
 if __name__ == "__main__":

@@ -12,6 +12,10 @@ on:
   push:
     branches: ['**']
   pull_request:
+  # Every night, everything, on the newest code: a new Xcode on GitHub's Macs or a new advisory turns the trunk red on a
+  # quiet night and not in the middle of a landing. GitHub starts it only from the branch it shows first (the default).
+  schedule:
+    - cron: '17 8 * * *'
 
 permissions:
   contents: read
@@ -43,6 +47,7 @@ jobs:
       mac: ${{ steps.plan.outputs.mac }}
       android: ${{ steps.plan.outputs.android }}
       release: ${{ steps.plan.outputs.release }}
+      deliver: ${{ steps.plan.outputs.deliver }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -414,7 +419,7 @@ jobs:
     # Android is on most pushes. So the result that counts is named.
     if: >-
       !cancelled() && needs.passed.result == 'success'
-      && github.event_name == 'push' && needs.plan.outputs.release == 'true'
+      && github.event_name == 'push' && needs.plan.outputs.deliver == 'true'
     runs-on: xcode-27
     timeout-minutes: 60
     steps:

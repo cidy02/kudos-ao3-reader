@@ -412,7 +412,7 @@ class Planning(Folder):
         self.count = 0
         self.git("init", "-q", "-b", "main")
 
-    def plan(self, green, event="push", ref="refs/heads/claude/work", base=""):
+    def plan(self, green, event="push", ref="refs/heads/claude/work-ci", base=""):
         """Runs the whole script in a repository of its own, with these commits as the ones that passed."""
         def answer(*command):
             if command[0] != "gh":
@@ -433,8 +433,8 @@ class Planning(Folder):
             run(plan.main)
         return dict(line.split("=") for line in out.read_text().split())
 
-    PASSED = ["CI passed"]
-    HANDED_OUT = ["CI passed", "Release builds", "Installable build"]
+    PASSED = ["CI passed", "Build for iPhone"]
+    HANDED_OUT = [*PASSED, "Release builds", "Installable build"]
     REDESIGN = "refs/heads/claude/kudos-iphone-redesign-74f213"
 
     def test_prose_after_a_broken_push_still_builds(self):
@@ -448,7 +448,7 @@ class Planning(Folder):
 
     def test_with_nothing_to_compare_everything_runs(self):
         self.commit("App.swift")
-        everything = {"mac": "true", "android": "true", "release": "false"}
+        everything = {"mac": "true", "android": "true", "release": "false", "deliver": "false"}
         self.assertEqual(self.plan([]), everything)
         self.assertEqual(self.plan(None), everything)  # GitHub didn't answer
 
@@ -456,7 +456,8 @@ class Planning(Folder):
         self.commit("App.swift", "android/A.kt")
         with mock.patch.object(plan, "ANDROID_ON_HOLD", self.git("rev-parse", "HEAD:android")):
             for green in ([], None):
-                self.assertEqual(self.plan(green), {"mac": "true", "android": "false", "release": "false"})
+                self.assertEqual(self.plan(green),
+                                 {"mac": "true", "android": "false", "release": "false", "deliver": "false"})
             passed = self.commit("App2.swift")
             self.commit("android/B.kt")
             for green in ([], None, [(passed, self.PASSED)]):
@@ -474,16 +475,48 @@ class Planning(Folder):
             self.git("checkout", "-qB", "main", released)
             self.git("merge", "-q", *merge, "work")
             for ref in ("refs/heads/main", self.REDESIGN):
-                self.assertEqual(self.plan(green, ref=ref), {"mac": "true", "android": "false", "release": "true"})
+                self.assertEqual(self.plan(green, ref=ref),
+                                 {"mac": "true", "android": "false", "release": "true", "deliver": "true"})
         self.assertEqual(self.plan(green)["mac"], "false")
         built = self.git("rev-parse", "HEAD")
         self.commit("TASKS.md")
-        self.assertEqual(self.plan([(built, self.HANDED_OUT), *green], ref=self.REDESIGN)["release"], "false")
-        # Its installable build failed or never came, so the next push makes one, even if that push only changes prose.
-        for jobs in ([*self.HANDED_OUT[:2], "Installable build!"], self.HANDED_OUT[:2]):
+        handed_out = self.plan([(built, self.HANDED_OUT), *green], ref=self.REDESIGN)
+        self.assertEqual((handed_out["release"], handed_out["deliver"]), ("false", "false"))
+        # Its installable build failed or never came. The tests it passed still count, so a note after it goes through
+        # no Mac job again, and the build that is owed is made.
+        tested = [*self.PASSED, "Release builds"]
+        for jobs in ([*tested, "Installable build!"], tested):
             self.assertEqual(self.plan([(built, jobs)], ref=self.REDESIGN),
-                             {"mac": "true", "android": "true", "release": "true"})
+                             {"mac": "false", "android": "false", "release": "false", "deliver": "true"})
             self.assertEqual(self.plan([(built, jobs)])["mac"], "false")
+
+    def test_hosted_macs_only_where_they_add_something(self):
+        self.git("checkout", "-qb", "claude/kudos-iphone-redesign-74f213")
+        tip = self.commit("App.swift")
+        self.git("update-ref", "refs/remotes/origin/claude/kudos-iphone-redesign-74f213", tip)
+        self.git("checkout", "-qb", "work")
+        work = self.commit("App2.swift")
+        linux_only = {"mac": "false", "android": "false", "release": "false", "deliver": "false"}
+        # An ordinary branch asks GitHub for no Mac, whatever passed before and even when GitHub doesn't answer.
+        for green in ([], None, [(tip, self.HANDED_OUT)]):
+            self.assertEqual(self.plan(green, ref="refs/heads/claude/work"), linux_only)
+        # Its name can ask for them, and so do a landing candidate, the trunk and a pull request.
+        self.assertEqual(self.plan([], ref="refs/heads/claude/work-ci")["mac"], "true")
+        self.assertEqual(self.plan([], ref="refs/heads/landing/work"),
+                         {"mac": "true", "android": "true", "release": "true", "deliver": "false"})
+        self.assertEqual(self.plan([], ref=self.REDESIGN)["deliver"], "true")
+        self.assertEqual(self.plan([], event="pull_request", ref="refs/pull/1/merge", base="main")["mac"], "true")
+        # A run that passed on Linux alone tested nothing on a Mac: prose after it doesn't spare the Macs.
+        self.commit("NOTES.md")
+        self.assertEqual(self.plan([(work, ["CI passed"])], ref="refs/heads/claude/work-ci")["mac"], "true")
+        self.assertEqual(self.plan([(work, self.PASSED)], ref="refs/heads/claude/work-ci")["mac"], "false")
+        # The same commit, tested as a candidate and then pushed on to the trunk, isn't tested twice.
+        candidate = self.git("rev-parse", "HEAD")
+        again = self.plan([(candidate, [*self.PASSED, "Release builds"])], ref=self.REDESIGN)
+        self.assertEqual((again["mac"], again["release"], again["deliver"]), ("false", "false", "true"))
+        # Android is asked for on Linux only when the branch changed it.
+        self.commit("android/A.kt")
+        self.assertEqual(self.plan([], ref="refs/heads/claude/work")["android"], "true")
 
     def test_a_pull_request_answers_for_the_branch_it_goes_into(self):
         good = self.commit("App.swift")

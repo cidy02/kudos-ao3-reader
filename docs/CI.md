@@ -29,11 +29,31 @@ permissions, which `Scripts/check-macos-release-entitlements.sh` checks here too
 CI never contacts AO3, so it can't notice that AO3 changed a page (`Scripts/check-otwarchive-drift.sh` watches AO3's
 public code for that).
 
+## Where a check runs
+
+One definition of "passed", in two places. The scripts that judge a run are in this repository (`Scripts/ci/results.py`,
+`Scripts/ci/tests.txt`, `Scripts/ci/skips-allowed.txt`, `Scripts/ci/asks_less.py`), so the owner's Mac and GitHub ask
+the same questions.
+
+| Where | When | What |
+|---|---|---|
+| The owner's Mac | before every landing, on the merged result | everything: build, every test but the case-sensitive and made-up AO3 ones, the Mac app. About 8 minutes. Nothing lands without it. |
+| GitHub, Linux | every push to every branch | the checks that need no Mac. About a minute. |
+| GitHub's Macs | the trunk after each landing, `landing/` branches, a branch whose name ends in `-ci`, pull requests | everything again on a clean machine, and the release builds on the trunk |
+
+GitHub's Macs are not asked for on every push: in December 2026 a third of the attempts got none, and a full run took
+66 minutes. A worker without a Mac of its own ends its branch's name in `-ci`.
+
+**Three lists merge as sets.** `.swiftlint-baseline.json`, `Scripts/ci/tests.txt` and `Scripts/ci/compiler-warnings.json`
+get a line from every branch. Run `python3 Scripts/ci/merge_lists.py install` once per clone and git stops reporting
+conflicts in them. `Scripts/ci/asks_less.py <earlier commit>` says what a change lets CI ask less: a test that went,
+one more allowed skip, a longer lint baseline, a changed pipeline script.
+
 ## The jobs
 
 | Job | Where | What |
 |---|---|---|
-| What this change needs | Linux | `Scripts/ci/plan.py`. A push that changes only prose since an earlier commit that passed skips the Macs. Android runs only when `android/` changed. It's on hold: as long as the folder is as it was on December 27, 2026, when one test and lint failed there, the job is left out and the plan says so (`ANDROID_ON_HOLD`). On `main` and the redesign branch an earlier commit counts only if its run made the release builds too, so merging a branch that passed still makes them. With nothing to compare, everything else runs. |
+| What this change needs | Linux | `Scripts/ci/plan.py`. GitHub's Macs are asked for only where the table above says. There, a push that changes only prose since an earlier commit that passed skips the Macs. Android runs only when `android/` changed. It's on hold: as long as the folder is as it was on December 27, 2026, when one test and lint failed there, the job is left out and the plan says so (`ANDROID_ON_HOLD`). On `main` and the redesign branch an earlier commit counts only if its run made the release builds too, so merging a branch that passed still makes them. With nothing to compare, everything else runs. |
 | Checks | Linux | the CI's own scripts, small checks, invariants, SwiftLint, scripts and workflows, secrets |
 | Dependencies | Linux | licences and known vulnerabilities. A new vulnerability warns on a branch and stops a build from being handed out. The lists don't know the libraries that MuPDF brings along, only MuPDF. |
 | Mail core, Editor core | Linux | their own tests |
