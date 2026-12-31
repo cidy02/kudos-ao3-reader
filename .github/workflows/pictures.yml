@@ -1,0 +1,83 @@
+name: Design pictures
+
+# Takes pictures of one commit of the app, with invented content, on a hosted Mac. Reads the repository, publishes
+# nothing but its log, signs nothing. AO3's names point at the runner itself, so it is never contacted.
+on:
+  push:
+    branches: ['claude/design-pictures-ci']
+
+concurrency:
+  group: design-pictures
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.t.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: t
+        run: echo "ref=$(jq -r .ref plan.json)" >> "$GITHUB_OUTPUT"
+
+  mac:
+    needs: plan
+    name: pictures
+    runs-on: xcode-27
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+      - name: Block AO3, select Xcode
+        run: |
+          for name in archiveofourown.org www.archiveofourown.org download.archiveofourown.org \
+            media.archiveofourown.org static.archiveofourown.org archiveofourown.com archiveofourown.net \
+            archiveofourown.gay ao3.org www.ao3.org; do
+            echo "127.0.0.1 $name"; echo "::1 $name"
+          done | sudo tee -a /etc/hosts > /dev/null
+          sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder || true
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27.?.app | sort -V | tail -1)"; xcodebuild -version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src/Vendor/MuPDF.xcframework
+          key: job1-mupdf-${{ hashFiles('src/Scripts/build-mupdf.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src/build/KudosMail.xcframework
+          key: job1-mail-${{ hashFiles('src/kudos-mail-core/**', 'src/Scripts/build-mail-xcframework.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/packages
+          key: job1-packages-${{ hashFiles('src/AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: What the app links
+        working-directory: src
+        run: |
+          if [ ! -d Vendor/MuPDF.xcframework ]; then
+            Scripts/build-mupdf.sh > "$RUNNER_TEMP/mupdf.log" 2>&1 || { tail -60 "$RUNNER_TEMP/mupdf.log"; exit 1; }
+            mkdir -p Vendor && cp -R build-mupdf/MuPDF.xcframework Vendor/
+          fi
+          if [ ! -d build/KudosMail.xcframework ]; then
+            Scripts/build-mail-xcframework.sh > "$RUNNER_TEMP/mail.log" 2>&1 || { tail -60 "$RUNNER_TEMP/mail.log"; exit 1; }
+            git checkout -- kudos-ao3-reader/Generated/KudosMail
+          fi
+          Scripts/fetch-fluidaudio.sh > "$RUNNER_TEMP/fluid.log" 2>&1 || { tail -40 "$RUNNER_TEMP/fluid.log"; exit 1; }
+      - name: Run
+        working-directory: src
+        run: bash ../tool/run.sh
