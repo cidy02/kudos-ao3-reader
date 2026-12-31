@@ -23,17 +23,15 @@ nonisolated enum OlderSavedSearches {
         let errorDescription: String?
     }
 
-    /// Beside the store, until the searches are back. Each store has its own.
+    /// Beside the store, until the searches are back.
     static func file(beside store: URL) -> URL {
-        store.appendingPathExtension("SavedSearchesFromOlderVersion.json")
+        store.deletingLastPathComponent().appendingPathComponent("SavedSearchesFromOlderVersion.json")
     }
 
     // MARK: Before the store is opened
 
     /// Takes the searches out of a store whose saved searches lack today's filters. Any other store isn't touched.
-    static func setAside(
-        from store: URL, write: (Data, URL) throws -> Void = OlderSavedSearches.writeToDisk
-    ) throws {
+    static func setAside(from store: URL) throws {
         guard FileManager.default.fileExists(atPath: store.path) else { return }
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
@@ -46,40 +44,14 @@ nonisolated enum OlderSavedSearches {
         // One of the newer filters, and the one name among them that no other column can have.
         guard !columns.isEmpty, !columns.contains("ZSORTDIRECTION") else { return }
 
-        // Until the end nobody else can write to the store: a search saved after the copy and before the removal would
-        // be lost. Closing the store without the `COMMIT` leaves everything in it.
-        sqlite3_busy_timeout(database, 2000)
-        _ = try rows(of: "BEGIN IMMEDIATE", in: database)
         let searches = try rows(of: "SELECT * FROM ZSAVEDSEARCH ORDER BY Z_PK", in: database).map(search(from:))
         // None left: a launch before this one took them out and was stopped. Its file still has them.
         guard !searches.isEmpty else { return }
         let kept = file(beside: store)
-        let waiting = try leftByAnEarlierLaunch(in: kept)
-        let all = searches + waiting.filter { search in !searches.contains { $0.id == search.id } }
-        try write(JSONEncoder().encode(all), kept)
-        guard try JSONDecoder().decode([Search].self, from: Data(contentsOf: kept)) == all else {
-            throw StoreError(errorDescription: "The saved searches weren't written down as they are.")
-        }
+        let waiting = try? JSONDecoder().decode([Search].self, from: Data(contentsOf: kept))
+        let all = searches + (waiting ?? []).filter { search in !searches.contains { $0.id == search.id } }
+        try JSONEncoder().encode(all).write(to: kept, options: .atomic)
         _ = try rows(of: "DELETE FROM ZSAVEDSEARCH", in: database)
-        _ = try rows(of: "COMMIT", in: database)
-    }
-
-    /// What an earlier launch left in `file`. A file that can't be read may be the last trace of a reader's searches, so
-    /// it's kept as it is, under another name.
-    private static func leftByAnEarlierLaunch(in file: URL) throws -> [Search] {
-        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
-        let data = try Data(contentsOf: file)
-        if let searches = try? JSONDecoder().decode([Search].self, from: data) { return searches }
-        try FileManager.default.moveItem(at: file, to: file.appendingPathExtension("unreadable-\(UUID().uuidString)"))
-        return []
-    }
-
-    /// On the disk itself, before the searches leave the store.
-    static func writeToDisk(_ data: Data, to file: URL) throws {
-        try data.write(to: file, options: .atomic)
-        let written = try FileHandle(forWritingTo: file)
-        defer { try? written.close() }
-        try written.synchronize()
     }
 
     private static func error(of database: OpaquePointer?) -> StoreError {

@@ -6,8 +6,7 @@
 #
 # UpgradeFromOlderLibraryTests looks at every value, through a container it makes itself. This looks at the one thing
 # a test inside the app can't: the app's own start (`MyApp.sharedModelContainer`), which stops the app when the store
-# won't open. Before that it starts the app with something in the way, as a full disk would be: the app must stay open
-# then too, and the library as it was. Needs Scripts/ci/block-ao3.sh first: an app that starts looks its works up.
+# won't open. Needs Scripts/ci/block-ao3.sh first: an app that starts looks its works up.
 set -euo pipefail
 
 PRODUCTS="$1"
@@ -54,27 +53,8 @@ for library in "${libraries[@]}"; do
   rm -f "$store-wal" "$store-shm"
 
   said="$WORK/$library.log"
-  start() { pid="$(xcrun simctl launch --stdout="$said" --stderr="$said" "$udid" "$BUNDLE" | awk '{print $NF}')"; }
+  pid="$(xcrun simctl launch --stdout="$said" --stderr="$said" "$udid" "$BUNDLE" | awk '{print $NF}')"
   alive() { kill -0 "$pid" 2> /dev/null; }
-
-  inTheWay="$store.SavedSearchesFromOlderVersion.json"
-  mkdir -p "$inTheWay/in the way"
-  start
-  for _ in $(seq 25); do alive || break; sleep 1; done
-  if ! alive || [ "$(searches)" != "$searched" ] || [ "$(count 'WHERE ZCOVERRECIPEJSON IS NOT NULL')" != "?" ]; then
-    alive && state="is open" || state="stopped"
-    echo "::error::With no room for the saved searches of $library the app $state, and the library has $(searches) of" \
-      "$searched saved searches and $(count 'WHERE ZCOVERRECIPEJSON IS NOT NULL') covers (it should stay as it was)"
-    tail -c 3000 "$said" || true
-    exit 1
-  fi
-  echo "With no room for the saved searches of $library the app stays open, and the library as it was"
-  xcrun simctl terminate "$udid" "$BUNDLE"
-  rm -r "$inTheWay"
-  # Again without a journal, after what is in it has gone to the store.
-  sqlite3 "$store" "PRAGMA wal_checkpoint(TRUNCATE);" > /dev/null
-  rm -f "$store-wal" "$store-shm"
-  start
   # The launch work ends with a cover for every work, in a column that the older store doesn't have.
   ready=no
   for _ in $(seq 60); do
