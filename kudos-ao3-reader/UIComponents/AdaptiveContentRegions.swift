@@ -207,9 +207,9 @@ struct DashboardRegionHost<Content: View>: View {
             content()
         } else {
             // Made here and not inside the reader: a reading that changes nothing then builds nothing.
-            let dashboard = content()
+            let dashboard = DashboardBuild(number: place.nextBuild(), content: content()).equatable()
             GeometryReader { proxy in
-                let reading = place.read(proxy, whileAsideOf: drawer)
+                let reading = place.read(proxy, hasSidebar: drawer?.isOffered == true)
                 let regions = reading.regions
                 let viewport = regions.viewport
                 dashboard
@@ -228,11 +228,11 @@ struct DashboardRegionHost<Content: View>: View {
 }
 
 #if os(iOS)
-/// The last reading of where a dashboard is.
+/// The last reading of a dashboard's place in the window.
 ///
-/// While Home's sidebar moves the page aside, its place in the window is another one on every frame
-/// and its layout is not. It keeps the reading from before, so the works on it are not gathered and
-/// sorted again for each step of a finger.
+/// Where it stands across the window counts only with a fold in it. A window that has Home's sidebar has
+/// none, and there the page is somewhere else on every frame of a pull. So such a window is read once for
+/// each size, and the works on the page are not gathered and sorted again for each step of a finger.
 private final class DashboardPlace {
     struct Reading {
         let size: CGSize
@@ -241,16 +241,34 @@ private final class DashboardPlace {
     }
 
     private var last: Reading?
+    private var builds = 0
 
-    func read(_ proxy: GeometryProxy, whileAsideOf drawer: HomeDrawerModel?) -> Reading {
-        // First and always, so that the page is read once more when it is back in its place.
-        let minX = proxy.frame(in: .global).minX
-        if let last, let drawer, drawer.isPresented, last.size == proxy.size { return last }
+    func nextBuild() -> Int {
+        builds += 1
+        return builds
+    }
+
+    func read(_ proxy: GeometryProxy, hasSidebar: Bool) -> Reading {
+        if hasSidebar, let last, last.size == proxy.size { return last }
         let regions = AdaptiveContentRegions(viewport: proxy)
-        let reading = Reading(size: proxy.size, regions: regions, globalMinX: minX + regions.viewport.minX)
+        let reading = Reading(
+            size: proxy.size, regions: regions,
+            globalMinX: proxy.frame(in: .global).minX + regions.viewport.minX
+        )
         last = reading
         return reading
     }
+}
+
+/// A dashboard's content as it was made once. SwiftUI cannot compare the closures in it at first, and takes
+/// the same content for new. The number says that it is the same.
+private struct DashboardBuild<Content: View>: View, Equatable {
+    let number: Int
+    let content: Content
+
+    nonisolated static func == (one: Self, other: Self) -> Bool { one.number == other.number }
+
+    var body: some View { content }
 }
 
 extension AdaptiveContentRegions {

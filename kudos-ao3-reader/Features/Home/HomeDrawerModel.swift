@@ -107,9 +107,9 @@ enum HomeDrawerMotion {
 /// Home's sidebar: open or closed, how far, and what happens once it has closed.
 ///
 /// The page in front follows `progress` alone, and only the small view that moves it reads that, so a
-/// drag draws neither Home nor the tabs again. Home's dashboard, which measures its place in the
-/// window, looks at `isPresented` for the same reason. A finger that takes hold, or a page that must be
-/// back at once, stops the clock, and with it whatever was to happen at the end of the way.
+/// drag draws neither Home nor the tabs again (`DashboardRegionHost`, which measures its place in the
+/// window, has a rule for it). A finger that takes hold, or a page that must be back at once, stops the
+/// clock, and with it whatever was to happen at the end of the way.
 @Observable
 final class HomeDrawerModel {
     /// This window has the sidebar. Home draws its button from it.
