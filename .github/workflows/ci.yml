@@ -19,7 +19,7 @@ permissions:
 concurrency:
   # A newer push stops the run it replaces, so the few hosted Macs work on what matters. A pull request has a group
   # of its own, by number: a branch name chosen in a fork can't stop a run in this repository.
-  group: ci-${{ github.sha }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   # Not on the branches a build is handed out from: a note pushed after a change would stop that change's build, and
   # need none itself.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/claude/kudos-iphone-redesign-74f213' }}
@@ -52,9 +52,7 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 Scripts/ci/plan.py
-          printf 'mac=false\nandroid=false\nrelease=false\n' >> "$GITHUB_OUTPUT" # LAB: Linux jobs only
+        run: python3 Scripts/ci/plan.py
 
   checks:
     name: Checks
@@ -103,11 +101,6 @@ jobs:
           "$TOOLS/shellcheck" --severity=warning Scripts/ci/*.sh Scripts/ci/upgrade/*.sh Scripts/checks/run.sh
           "$TOOLS/actionlint" -shellcheck "$TOOLS/shellcheck"
           "$TOOLS/zizmor" --offline --min-severity=low .github
-      - name: LAB a key that was committed and taken away again
-        run: |
-          openssl genrsa 2048 > docs/lab-break.txt
-          git config user.name lab && git config user.email lab@example.com
-          git add docs/lab-break.txt && git commit -qm "LAB a key" && git rm -q docs/lab-break.txt && git commit -qm "LAB gone"
       - name: Committed secrets
         if: success() || failure()
         run: |
