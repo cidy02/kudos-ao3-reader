@@ -53,7 +53,7 @@ def main():
         found = lambda text: {m.strip() for line in lines(text) for m in re.findall(ids, line)}
         if was and (added := sorted(found(now) - found(was))):
             said.append(f"{path} excuses {len(added)} more: " + "; ".join(x[:60] for x in added[:5]))
-    changed = subprocess.run(["git", "diff", "--name-only", base, "HEAD", "--", ".github", "Scripts/ci", "Scripts/checks"],
+    changed = subprocess.run(["git", "diff", "--name-only", base, "HEAD", "--", ".github", ".swiftlint.yml", "Scripts"],
                              capture_output=True, text=True).stdout.split()
     judges = [p for p in changed if not p.endswith((".txt", ".json"))]
     if judges:

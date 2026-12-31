@@ -79,7 +79,7 @@ jobs:
         if: success() || failure()
         run: python3 Scripts/ci/test_list.py check
       - name: What this change lets CI ask less
-        # A warning here, and a stop at the landing: the Mac's land.sh runs the same script with --fail.
+        # A warning, because a change may do this for a good reason. With --fail it stops instead, for a landing script.
         if: success() || failure()
         run: |
           trunk=origin/claude/kudos-iphone-redesign-74f213

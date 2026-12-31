@@ -410,6 +410,7 @@ class Planning(Folder):
     def setUp(self):
         super().setUp()
         self.count = 0
+        self.asked, self.newest, self.on_branch = [], 100, False
         self.git("init", "-q", "-b", "main")
 
     def plan(self, green, event="push", ref="refs/heads/claude/work-ci", base=""):
@@ -419,8 +420,13 @@ class Planning(Folder):
                 return subprocess.run(command, check=True, capture_output=True, text=True, cwd=self.folder).stdout
             if green is None:
                 raise subprocess.CalledProcessError(1, command)
+            self.asked.append(command[2])
             if "/workflows/" in command[2]:
-                return json.dumps({"workflow_runs": [{"id": i, "head_sha": sha} for i, (sha, _) in enumerate(green)]})
+                only = command[2].split("per_page=100")[1]
+                return json.dumps({"workflow_runs": [
+                    {"id": i, "head_sha": sha} for i, (sha, _) in enumerate(green)
+                    if not only or only == f"&head_sha={sha}" or (self.on_branch and only.startswith("&branch="))
+                ][:None if only else self.newest]})
             jobs = green[int(command[2].split("/runs/")[1].split("/")[0])][1]
             return json.dumps({"jobs": [{"name": n.removesuffix("!"), "conclusion": "failure" if n.endswith("!") else
                                          "success"} for n in jobs]})
@@ -489,6 +495,25 @@ class Planning(Folder):
             self.assertEqual(self.plan([(built, jobs)], ref=self.REDESIGN),
                              {"mac": "false", "android": "false", "release": "false", "deliver": "true"})
             self.assertEqual(self.plan([(built, jobs)])["mac"], "false")
+
+    def test_a_green_run_that_is_not_among_the_newest(self):
+        passed = self.commit("App.swift")
+        green = [(passed, self.PASSED)]
+        self.newest = 0
+        self.assertEqual(self.plan(green)["mac"], "false")  # the same commit, from another branch
+        self.commit("TASKS.md")
+        self.assertEqual(self.plan(green)["mac"], "true")
+        self.on_branch = True
+        self.assertEqual(self.plan(green)["mac"], "false")
+        self.assertIn("&branch=claude%2Fwork-ci", " ".join(self.asked))
+
+    def test_a_build_is_looked_for_only_where_one_is_handed_out(self):
+        passed = self.commit("App.swift")
+        many = [(passed, [*self.PASSED, "Release builds"])] * 9
+        self.plan(many)
+        self.assertEqual(sum("/jobs?" in question for question in self.asked), 1)
+        self.plan(many, ref=self.REDESIGN)
+        self.assertEqual(sum("/jobs?" in question for question in self.asked), 10)
 
     def test_hosted_macs_only_where_they_add_something(self):
         self.git("checkout", "-qb", "claude/kudos-iphone-redesign-74f213")

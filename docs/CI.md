@@ -32,17 +32,19 @@ public code for that).
 ## Where a check runs
 
 One definition of "passed", in two places. The scripts that judge a run are in this repository (`Scripts/ci/results.py`,
-`Scripts/ci/tests.txt`, `Scripts/ci/skips-allowed.txt`, `Scripts/ci/asks_less.py`), so the owner's Mac and GitHub ask
-the same questions.
+`Scripts/ci/tests.txt`, `Scripts/ci/skips-allowed.txt`, `Scripts/ci/asks_less.py`) and need no Mac, so the owner's Mac
+can ask the same questions as GitHub.
 
 | Where | When | What |
 |---|---|---|
-| The owner's Mac | before every landing, on the merged result | everything: build, every test but the case-sensitive and made-up AO3 ones, the Mac app. About 8 minutes. Nothing lands without it. |
+| The owner's Mac | before every landing, on the merged result | everything: build, every test but the case-sensitive ones and those with the made-up AO3, the Mac app. About 8 minutes. |
 | GitHub, Linux | every push to every branch | the checks that need no Mac. About a minute. |
-| GitHub's Macs | the trunk after each landing, `landing/` branches, a branch whose name ends in `-ci`, pull requests | everything again on a clean machine, and the release builds on the trunk |
+| GitHub's Macs | the trunk after each landing, `landing/` branches, a branch whose name ends in `-ci`, pull requests, and once a night | everything again on a clean machine; on the trunk, on `landing/` branches and at night also the release builds |
 
 GitHub's Macs are not asked for on every push: in December 2026 a third of the attempts got none, and a full run took
-66 minutes. A worker without a Mac of its own ends its branch's name in `-ci`.
+66 minutes. A worker without a Mac of its own ends its branch's name in `-ci`. **On any other branch "CI passed" says nothing
+about the app's tests:** the run's page says "Linux only". The nightly run starts only once this workflow is on the
+branch that GitHub shows first.
 
 **Three lists merge as sets.** `.swiftlint-baseline.json`, `Scripts/ci/tests.txt` and `Scripts/ci/compiler-warnings.json`
 get a line from every branch. Run `python3 Scripts/ci/merge_lists.py install` once per clone and git stops reporting

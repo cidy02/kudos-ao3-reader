@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 
 PASSED_JOB = "CI passed"  # the last job of ci.yml; a run without it, such as the old lint-only CI, proves nothing
 RELEASED_JOB = "Release builds"
@@ -74,27 +75,38 @@ def hands_out(event):
     return event == "push" and os.environ["GITHUB_REF"].removeprefix("refs/heads/") in RELEASE
 
 
-def green_ancestors(release):
+def finished_runs(repository):
+    """This commit's own runs on any branch, this branch's, and the newest of all. The last alone would not do: every
+    push to every branch leaves a run, so with many branches at work a green one is out of the newest 100 in a day."""
+    branch = os.environ.get("GITHUB_HEAD_REF") or os.environ["GITHUB_REF"].removeprefix("refs/heads/")
+    head = sh("git", "rev-parse", "HEAD").strip()
+    runs = {}
+    for only in (f"&head_sha={head}", f"&branch={urllib.parse.quote(branch, safe='')}", ""):
+        # Completed and not only successful ones: a run whose installable build was refused has still passed.
+        found = sh("gh", "api", f"repos/{repository}/actions/workflows/ci.yml/runs?status=completed&event=push"
+                   f"&per_page=100{only}")
+        for run in json.loads(found)["workflow_runs"]:
+            runs.setdefault(run["id"], run)
+    return runs.values()
+
+
+def green_ancestors(release, handing_out):
     """The newest earlier commit whose run did, and passed, every test this one would have to do again, and the newest
     one whose run also handed out a build. Two questions: a build that was refused (a new advisory, no Mac) says
     nothing against the tests, and must not send every later note through all of them again."""
     repository = os.environ["GITHUB_REPOSITORY"]
     needed = {PASSED_JOB, BUILD_JOB, RELEASED_JOB} if release else {PASSED_JOB, BUILD_JOB}
     tested = None
-    # Completed and not only successful ones: on a branch, a run whose installable build was refused has still passed.
-    runs = json.loads(sh(
-        "gh", "api", f"repos/{repository}/actions/workflows/ci.yml/runs?status=completed&event=push&per_page=100"
-    ))["workflow_runs"]
     ancestors = set(sh("git", "rev-list", "--max-count=400", "HEAD").split())
-    for run in runs:
+    for run in finished_runs(repository):
         if run["head_sha"] not in ancestors:
             continue
         jobs = json.loads(sh("gh", "api", f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]
         succeeded = {job["name"] for job in jobs if job["conclusion"] == "success"}
         if needed <= succeeded:
             tested = tested or run["head_sha"]
-            if DELIVERY_JOB in succeeded:
-                return tested, run["head_sha"]
+            if not handing_out or DELIVERY_JOB in succeeded:
+                return tested, run["head_sha"] if handing_out else None
     return tested, None
 
 
@@ -117,13 +129,13 @@ def main():
         _, android = decide(changed_since_trunk())
         if android and android_is_on_hold():
             android = False
-        print("::notice::Linux only: this branch is tested on the owner's Mac before it lands (docs/CI.md, "
+        print("::notice::Linux only: no test of the app ran here. That happens on the owner's Mac before a landing (docs/CI.md, "
               "\"Where a check runs\"). GitHub's Macs run on the trunk, on landing/ and on a branch whose name ends in -ci.")
         write(mac=False, android=android, release=False, deliver=False)
         return 0
     deliver = hands_out(event)
     try:
-        base, delivered = green_ancestors(release) if event in ("push", "pull_request") else (None, None)
+        base, delivered = green_ancestors(release, deliver) if event in ("push", "pull_request") else (None, None)
         paths = changed_since(base) if base else None
         # Handed out already, and only prose since: nothing new to hand out.
         if deliver and delivered and not decide(changed_since(delivered))[0]:

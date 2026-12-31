@@ -4,8 +4,8 @@
 On the trunk it is the count of commits, as it was before, so numbers already handed out stay in line. A commit that
 is not on the trunk yet (a build for the owner's phone that holds work not yet public, or a branch) gets the number
 of the trunk commit it stands on, a dot, and how many commits it is ahead: 3712.41. So a build from the trunk and a
-build from a branch never share a number, the next landing is always higher than every build before it, and the
-number says at a glance whether a build is one that could be released (no dot) or not.
+build from a branch never share a number, the next landing is always higher than every build before it, and a number
+without a dot is always the trunk's. `main` has one with a dot as soon as it holds a merge that the trunk doesn't.
 
 The trunk is origin/<TRUNK>; in a clone that doesn't have it, the count of commits is all there is to say.
 """

@@ -57,7 +57,7 @@ jobs:
           cd build
           [ "$(jq -r .commit build.json)" = "$COMMIT" ] || { echo "::error::build.json names another commit"; exit 1; }
           file="$(jq -r .file build.json)"
-          [[ "$file" =~ ^Kudos-[0-9.]+-[0-9]+-[0-9a-f]{9}\.ipa$ ]] && [ -f "$file" ] || { echo "::error::no build inside"; exit 1; }
+          [[ "$file" =~ ^Kudos-[0-9.]+-[0-9]+(\.[0-9]+)?-[0-9a-f]{9}\.ipa$ ]] && [ -f "$file" ] || { echo "::error::no build inside"; exit 1; }
           echo "$(jq -r .sha256 build.json)  $file" | sha256sum --check
       - name: Release it
         env:
