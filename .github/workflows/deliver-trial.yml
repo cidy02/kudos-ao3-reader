@@ -1,0 +1,30 @@
+name: Deliver trial
+
+# A trial of Scripts/ci/deliver.sh alone, on a throwaway branch. Never merge it.
+on:
+  push:
+    branches: [claude/deliver-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  deliver:
+    name: Installable build (trial)
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/mac-setup
+        with:
+          cache: 'false'
+      - run: Scripts/ci/deliver.sh out
+        env:
+          KUDOS_TESTED_BY: '53012995806'
+      - run: |
+          ls -l out
+          unzip -l out/*.dSYM.zip | tail -40
+          cd out && shasum -a 256 -c SHA256SUMS
