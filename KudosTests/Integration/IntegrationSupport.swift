@@ -283,14 +283,21 @@ final class Phone {
         await auth.restoreSession()
         // The app gives AO3's sign-in page 25 seconds and then shows it instead. Only a Mac that is too slow for that
         // gets another try.
-        for attempt in 1 ... 3 {
+        var tries: [Duration] = []
+        repeat {
+            if !tries.isEmpty { auth.cancelLogin() }
             let start = ContinuousClock.now
             await auth.login(username: reader.name, password: reader.password)
-            guard attempt < 3, auth.status == .usingFallback, ContinuousClock.now - start > .seconds(24) else { break }
-            auth.cancelLogin()
+            tries.append(ContinuousClock.now - start)
+        } while auth.status == .usingFallback && tries.last! > .seconds(24) && tries.count < 3
+        if auth.status != .signedIn(username: reader.name) {
+            let asked = try await FakeAO3.requests().suffix(12).map {
+                "\($0.method) \($0.path) \($0.status) \($0.signedInAs ?? "signed out") with \($0.cookies)"
+            }
+            let reason = auth.errorMessage ?? auth.fallbackMessage ?? "no reason given"
+            Issue.record("\(auth.status) after \(tries): \(reason). \(asked)")
         }
-        let reason = auth.errorMessage ?? auth.fallbackMessage ?? "no reason given"
-        try #require(auth.status == .signedIn(username: reader.name), "\(reason)")
+        try #require(auth.status == .signedIn(username: reader.name))
         return auth
     }
 
