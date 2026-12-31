@@ -237,7 +237,7 @@ struct AO3WritingWritePathAndCopyTests {
         #expect(WritePathRedirectStubProtocol.recorded().count == 1)
     }
 
-    @Test func removeMeAsCoCreatorDetectsOnlyCreatorThroughReal302RedirectChain() async throws {
+    @Test(arguments: 1 ... 400) func removeMeAsCoCreatorDetectsOnlyCreatorThroughReal302RedirectChain(_: Int) async throws {
         let auth = await makeSignedInAuth()
         let cocreatedHTML = try fixture("ao3_work_edit_cocreated")
         let orphanWorkURL = URL(string: "https://archiveofourown.org/orphans/new?work_id=424242")!
