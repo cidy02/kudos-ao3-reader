@@ -3,8 +3,9 @@
 #
 #   Scripts/ci/deliver.sh <output directory>
 #
-# Leaves the unsigned .ipa, build.json (version, build number, commit, branch, checksum, the run that tested it) and
-# SHA256SUMS there. Refuses a changed working tree, so the commit in build.json is all that went in.
+# Leaves the unsigned .ipa, its symbol files, build.json (version, build number, commit, branch, checksum, the runs that
+# tested and built it) and SHA256SUMS there. KUDOS_TESTED_BY is the run that tested it, when that was an earlier one.
+# Refuses a changed working tree, so the commit in build.json is all that went in.
 set -euo pipefail
 
 mkdir -p "$1"
@@ -33,13 +34,15 @@ ipa="Kudos-$version-$build-${commit:0:9}.ipa"
 mv "$OUT"/Kudos-*.ipa "$OUT/$ipa"
 ( cd "$OUT" && shasum -a 256 "$ipa" > SHA256SUMS )
 # Without these files nobody can read where in the code this build crashed, and they can't be made again later.
-( cd .build/ipa-derived/Build/Products/Release-iphoneos && [ -d Kudos.app.dSYM ] \
-  && zip -qry "$OUT/${ipa%.ipa}.dSYM.zip" ./*.dSYM ) || { echo "::error::the build left no symbol files"; exit 1; }
+products="$PWD/.build/ipa-derived/Build/Products/Release-iphoneos"
+[ -d "$products/Kudos.app.dSYM" ] || { echo "::error::the build left no symbol files in $products"; ls "$products"; exit 1; }
+( cd "$products" && zip -qry "$OUT/${ipa%.ipa}.dSYM.zip" ./*.dSYM )
 jq -n --arg version "$version" --arg build "$build" --arg commit "$commit" --arg branch "${GITHUB_REF_NAME:-}" \
   --arg file "$ipa" --arg sha256 "$(cut -d' ' -f1 "$OUT/SHA256SUMS")" --arg xcode "$(xcodebuild -version | tr '\n' ' ')" \
-  --arg run "${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
+  --arg runs "${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/" --arg built "${GITHUB_RUN_ID:-}" \
+  --arg tested "${KUDOS_TESTED_BY:-${GITHUB_RUN_ID:-}}" \
   '{version: $version, build: $build, commit: $commit, branch: $branch, file: $file, sha256: $sha256,
-    xcode: ($xcode | rtrimstr(" ")), tested_by: $run, signed: false}' | tee "$OUT/build.json"
+    xcode: ($xcode | rtrimstr(" ")), tested_by: ($runs + $tested), built_by: ($runs + $built), signed: false}' | tee "$OUT/build.json"
 {
   echo "### Installable build"
   echo

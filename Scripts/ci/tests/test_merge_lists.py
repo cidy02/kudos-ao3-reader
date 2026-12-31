@@ -1,6 +1,8 @@
 """Scripts/ci/merge_lists.py: python3 -m unittest discover -s Scripts/ci/tests"""
 import json
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -43,12 +45,26 @@ class Lists(unittest.TestCase):
             merge_lists.test_list("T/A/a()\n", "T/A/a()  one reason\n", "T/A/a()  another\n")
         with self.assertRaises(ValueError):
             merge_lists.test_list("", "T/A/a()\nT/A/a()\n", "")
+        self.assertEqual(merge_lists.test_list("# a\nT/A/a()\n", "# a\nT/A/a()\n", "# new\nT/A/a()\n"), "# new\nT/A/a()\n")
+        with self.assertRaises(ValueError):
+            merge_lists.test_list("# a\n", "# b\n", "# c\n")
 
     def test_warning_counts(self):
         merged = json.loads(merge_lists.warning_counts('{"a": 2, "b": 1}', '{"a": 3, "b": 1}', '{"a": 2, "c": 1}'))
         self.assertEqual(merged, {"a": 3, "c": 1})  # b went on one side
         merged = json.loads(merge_lists.warning_counts('{"a": 2}', '{"a": 3}', '{"a": 4}'))
-        self.assertEqual(merged, {"a": 5})  # one more here, two more there
+        self.assertEqual(merged, {"a": 4})  # one more here, two more there, and one of them may be the same
+        merged = json.loads(merge_lists.warning_counts('{"a": 2}', '{"a": 1, "x": 1}', '{"a": 1, "x": 1, "y": 1}'))
+        self.assertEqual(merged, {"a": 1, "x": 1, "y": 1})  # the same change on both sides is one change
+
+    def test_a_mistake_that_moved_on_both_sides_is_excused_once(self):
+        a, b, c = (entry("k/A.swift", line) for line in (14, 15, 16))
+        self.assertEqual(json.loads(merge_lists.lint_baseline(baseline(a), baseline(b), baseline(c))), [b])
+        # Two in one file: one side adds a third, the other only moves them.
+        two, moved = [entry("k/A.swift", 1), entry("k/A.swift", 5)], [entry("k/A.swift", 2), entry("k/A.swift", 6)]
+        merged = json.loads(merge_lists.lint_baseline(baseline(*two), baseline(*two, c), baseline(*moved)))
+        self.assertEqual(len(merged), 3)
+        self.assertEqual(json.loads(merge_lists.lint_baseline(baseline(*two), baseline(two[0]), baseline(*moved))), [two[0]])
 
     def test_as_git_calls_it(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -59,8 +75,34 @@ class Lists(unittest.TestCase):
             self.assertEqual(pathlib.Path(names[1]).read_text(), "T/A/a()\nT/A/b()\nT/A/c()\n")
             pathlib.Path(names[2]).write_text("{not json")
             self.assertEqual(merge_lists.main([*names, ".swiftlint-baseline.json"]), 1)
-            self.assertEqual(pathlib.Path(names[1]).read_text(), "T/A/a()\nT/A/b()\nT/A/c()\n")  # left alone
+            self.assertIn("=======\n{not json", pathlib.Path(names[1]).read_text())
             self.assertEqual(merge_lists.main([*names, "README.md"]), 64)
+
+    def test_in_a_real_merge(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def git(*arguments):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *arguments], cwd=folder,
+                                      check=True, capture_output=True, text=True).stdout
+            path = pathlib.Path(folder, "Scripts/ci/tests.txt")
+            path.parent.mkdir(parents=True)
+
+            def commit(text):
+                path.write_text(text)
+                git("add", "-A")
+                git("commit", "-qm", "x")
+            git("init", "-q", "-b", "a")
+            script = path.with_name("merge_lists.py")
+            shutil.copy(merge_lists.__file__, script)
+            pathlib.Path(folder, ".gitattributes").write_text("Scripts/ci/tests.txt merge=kudos-lists\n")
+            commit("T/A/a()\n")
+            subprocess.run([sys.executable, script, "install"], cwd=folder, check=True, capture_output=True)
+            git("checkout", "-qb", "b")
+            commit("T/A/a()\nT/A/b()\n")
+            git("checkout", "-q", "a")
+            script.write_text("raise SystemExit('the branch that is checked out has another one')")
+            commit("T/A/a()\nT/A/c()\n")
+            git("merge", "-q", "--no-edit", "b")
+            self.assertEqual(path.read_text(), "T/A/a()\nT/A/b()\nT/A/c()\n")
 
 
 if __name__ == "__main__":

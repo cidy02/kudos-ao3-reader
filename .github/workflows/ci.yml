@@ -12,8 +12,8 @@ on:
   push:
     branches: ['**']
   pull_request:
-  # Every night, everything, on the newest code: a new Xcode on GitHub's Macs or a new advisory turns the trunk red on a
-  # quiet night and not in the middle of a landing. GitHub starts it only from the branch it shows first (the default).
+  # Every night, everything, on the branch that GitHub shows first (the default), and only there: what GitHub changed on its
+  # Macs shows on a quiet night and not in the middle of a landing.
   schedule:
     - cron: '17 8 * * *'
 
@@ -48,6 +48,8 @@ jobs:
       android: ${{ steps.plan.outputs.android }}
       release: ${{ steps.plan.outputs.release }}
       deliver: ${{ steps.plan.outputs.deliver }}
+      linux-only: ${{ steps.plan.outputs.linux_only }}
+      tested: ${{ steps.plan.outputs.tested }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,11 +83,16 @@ jobs:
       - name: What this change lets CI ask less
         # A warning, because a change may do this for a good reason. With --fail it stops instead, for a landing script.
         if: success() || failure()
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           trunk=origin/claude/kudos-iphone-redesign-74f213
           base="$(git merge-base HEAD "$trunk")" || { echo "::warning::no commit in common with $trunk"; exit 0; }
-          # On the trunk itself, compare a landing with the tip before it.
-          [ "$base" != "$(git rev-parse HEAD)" ] || base="$(git rev-parse 'HEAD^1')"
+          # On the trunk itself, compare with its tip before this push. A push whose run was replaced by a newer one isn't
+          # in that: a landing/ branch tells it before the landing.
+          if [ "$base" = "$(git rev-parse HEAD)" ]; then
+            base="$(git rev-parse --verify --quiet "$BEFORE^{commit}" || git rev-parse 'HEAD^1')"
+          fi
           python3 Scripts/ci/asks_less.py "$base"
       - name: Repeat mistakes (Scripts/checks)
         if: success() || failure()
@@ -156,6 +163,9 @@ jobs:
       run:
         shell: bash
         working-directory: kudos-mail-core
+    env:
+      # By number, because a newer Rust knows new warnings, and those stop the check. Another one is a commit of its own.
+      RUSTUP_TOOLCHAIN: 1.100.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,6 +173,7 @@ jobs:
       - run: ../Scripts/ci/block-ao3.sh
       - id: rust
         run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
           rustc --version
           echo "version=$(rustc --version | tr -c 'A-Za-z0-9.\n' -)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -387,7 +398,8 @@ jobs:
 
   passed:
     # A pull request has a name of its own: a push of the same commit asks for less, and must not answer for it.
-    name: ${{ github.event_name == 'pull_request' && 'CI passed (pull request)' || 'CI passed' }}
+    # A run that only had the checks on Linux says so in its name too: plan.py and the publish workflow look for "CI passed".
+    name: ${{ github.event_name == 'pull_request' && 'CI passed (pull request)' || needs.plan.outputs.linux-only == 'true' && 'CI passed (Linux only)' || 'CI passed' }}
     needs: [plan, checks, dependencies, mail-core, editor-core, build, warnings, test, integration, mac-app, android]
     if: always()
     runs-on: ubuntu-latest
@@ -413,6 +425,8 @@ jobs:
       # last attempt alone wouldn't show it.
       - name: What earlier attempts of this run failed at
         if: always() && github.run_attempt != '1'
+        continue-on-error: true
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 Scripts/ci/attempts.py
@@ -451,6 +465,8 @@ jobs:
         with:
           cache: 'false'
       - run: Scripts/ci/deliver.sh out
+        env:
+          KUDOS_TESTED_BY: ${{ needs.plan.outputs.tested }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Kudos-${{ github.sha }}

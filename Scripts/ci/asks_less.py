@@ -2,69 +2,115 @@
 """What this commit lets CI ask less than an earlier commit did: python3 Scripts/ci/asks_less.py <earlier commit> [--fail]
 
 Every list that excuses something is a file in the same change as the thing it excuses. This compares them with the
-earlier commit and says each loosening in plain words, in the log and in the run's summary. With --fail it ends with 1.
+earlier commit and says each loosening in plain words, in the log and in the run's summary. A changed setting or script
+is only named: whether it asks for less, somebody has to read. With --fail it ends with 1. It can't see a test whose
+body was emptied.
 """
-import json, os, re, subprocess, sys
+
+import collections
+import json
+import os
+import re
+import subprocess
+import sys
+
+# Whatever tells a check what to look at, wherever it is in the tree. The three lists are compared line by line.
+SETTINGS = re.compile(
+    r"^\.github/|^Scripts/|(^|/)\.swiftlint\.yml$|(^|/)\.shellcheckrc$|^\.gitleaks|^osv-scanner\.toml$|^\.gitattributes$"
+    r"|(^|/)(deny|clippy|rust-toolchain|rustfmt)\.toml$|(^|/)rust-toolchain$|(^|/)\.cargo/|^editor-core/(package\.json|[^/]*config[^/]*)$"
+    r"|\.xctestplan$|\.xcscheme$")
+LISTS = {"Scripts/ci/tests.txt", "Scripts/ci/skips-allowed.txt", "Scripts/ci/compiler-warnings.json"}
+# Build settings that quiet the compiler or leave code out.
+QUIET = re.compile(r"SUPPRESS_WARNINGS|INHIBIT_ALL_WARNINGS|WARNINGS_AS_ERRORS|OTHER_SWIFT_FLAGS|EXCLUDED_SOURCE_FILE_NAMES"
+                   r"|membershipExceptions|SWIFT_ACTIVE_COMPILATION_CONDITIONS")
+
+
+def git(*arguments):
+    return subprocess.run(["git", *arguments], capture_output=True, text=True)
+
 
 def old(commit, path):
-    done = subprocess.run(["git", "show", f"{commit}:{path}"], capture_output=True, text=True)
+    done = git("show", f"{commit}:{path}")
     return done.stdout if done.returncode == 0 else ""
+
 
 def new(path):
     try:
-        return open(path).read()
+        with open(path) as file:
+            return file.read()
     except FileNotFoundError:
         return ""
 
-def lines(text):
-    return {l.strip() for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")}
 
-def names(text, with_reason=None):
-    found = set()
-    for line in lines(text):
-        name, _, why = line.partition("  ")
-        if with_reason is None or bool(why.strip()) == with_reason:
-            found.add(name)
+def entries(text):
+    """{name: reason} of a list with a reason after two spaces."""
+    found = {}
+    for line in text.splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            name, _, why = line.strip().partition("  ")
+            found[name] = why.strip()
     return found
 
-def count(text):  # a JSON list (SwiftLint: only what would fail the run) or {text: count} (compiler warnings)
-    data = json.loads(text) if text.strip() else []
-    if isinstance(data, dict):
-        return sum(data.values())
-    return sum((entry.get("violation", entry).get("severity", "error")).lower() == "error" for entry in data)
 
-def main():
-    base, said = sys.argv[1], []
-    a, b = old(base, "Scripts/ci/tests.txt"), new("Scripts/ci/tests.txt")
-    if a:  # before the list existed there is nothing to compare
-        if gone := sorted(names(a) - names(b)):
-            said.append(f"{len(gone)} tests are gone: " + ", ".join(gone[:8]) + (" ..." if len(gone) > 8 else ""))
-        if off := sorted((names(b, True) - names(a, True)) & names(a)):
-            said.append(f"{len(off)} tests are no longer built: " + ", ".join(off[:8]))
-    if more := sorted(names(new("Scripts/ci/skips-allowed.txt")) - names(old(base, "Scripts/ci/skips-allowed.txt"))):
-        said.append(f"{len(more)} more tests may be skipped or fail as a known issue: " + ", ".join(more[:8]))
-    for path, what in ((".swiftlint-baseline.json", "lint errors"), ("Scripts/ci/compiler-warnings.json", "compiler warnings")):
-        was, now = count(old(base, path)), count(new(path))
-        if old(base, path) and now > was:
-            said.append(f"{now - was} more known {what} ({was} before, {now} now)")
-    for path, ids in (("osv-scanner.toml", r"(?:GHSA|RUSTSEC|CVE)-[\w-]+"), ("kudos-mail-core/deny.toml", r"(?:GHSA|RUSTSEC|CVE)-[\w-]+|\"[^\"]+\""),
-                      (".gitleaks.toml", r"\S.*"), ("Scripts/checks/dependency-licences/licences.txt", r"\S.*")):
-        was, now = old(base, path), new(path)
-        found = lambda text: {m.strip() for line in lines(text) for m in re.findall(ids, line)}
-        if was and (added := sorted(found(now) - found(was))):
-            said.append(f"{path} excuses {len(added)} more: " + "; ".join(x[:60] for x in added[:5]))
-    changed = subprocess.run(["git", "diff", "--name-only", base, "HEAD", "--", ".github", ".swiftlint.yml", "Scripts"],
-                             capture_output=True, text=True).stdout.split()
-    judges = [p for p in changed if not p.endswith((".txt", ".json"))]
-    if judges:
-        said.append(f"the pipeline itself changed ({len(judges)} files): " + ", ".join(judges[:6]))
-    text = "### This change makes CI ask for less\n\n" + "".join(f"- {s}\n" for s in said) if said else "CI asks for as much as before\n"
+def lint_errors(text):
+    """How often each rule is excused in each file. Only what would fail the run: warnings don't."""
+    return collections.Counter(
+        f"{e['violation'].get('ruleIdentifier')} in {e['violation'].get('location', {}).get('file')}"
+        for e in json.loads(text or "[]") if e["violation"].get("severity", "error").lower() == "error")
+
+
+def some(names, limit=8):
+    names = sorted(names)
+    return ", ".join(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
+
+
+def loosened(base):
+    before, now = entries(old(base, "Scripts/ci/tests.txt")), entries(new("Scripts/ci/tests.txt"))
+    if before:  # before the list existed there is nothing to compare
+        if gone := before.keys() - now.keys():
+            yield f"{len(gone)} tests are gone: {some(gone)}"
+        if off := {name for name, why in now.items() if why and not before.get(name)}:
+            yield f"{len(off)} tests aren't built: {some(off)}"
+    before, now = entries(old(base, "Scripts/ci/skips-allowed.txt")), entries(new("Scripts/ci/skips-allowed.txt"))
+
+    def may_fail(why):
+        return why.startswith("known issue: ")
+    if more := now.keys() - before.keys():
+        yield f"{len(more)} more tests may be skipped or fail as a known issue: {some(more)}"
+    if worse := {name for name in now.keys() & before.keys() if may_fail(now[name]) and not may_fail(before[name])}:
+        yield f"{len(worse)} tests that could be skipped may now fail: {some(worse)}"
+    for path, what, read in (
+            (".swiftlint-baseline.json", "lint errors", lint_errors),
+            ("Scripts/ci/compiler-warnings.json", "compiler warnings", lambda text: collections.Counter(json.loads(text or "{}")))):
+        if was := old(base, path):
+            if more := read(new(path)) - read(was):
+                yield f"{sum(more.values())} more known {what}: {some(more)}"
+    changed = git("diff", "--name-only", "--no-renames", base, "--").stdout.splitlines()
+    if settings := [path for path in changed if SETTINGS.search(path) and path not in LISTS]:
+        yield f"{len(settings)} settings and scripts of the checks changed, so read them: {some(settings)}"
+    quiet = [line for line in git("diff", "-U0", base, "--", "*.pbxproj", "*.xcconfig").stdout.splitlines()
+             if line[:1] in "+-" and QUIET.search(line)]
+    if quiet:
+        yield f"build settings that can quiet the compiler or leave code out changed: {some({line[1:].strip()[:90] for line in quiet}, 4)}"
+
+
+def main(arguments):
+    if not arguments or git("rev-parse", "--verify", "--quiet", arguments[0] + "^{commit}").returncode != 0:
+        print(f"::error::no earlier commit to compare with: {' '.join(arguments) or 'none given'}")
+        return 64
+    said = list(loosened(arguments[0]))
+    if not said:
+        print(f"CI asks for as much as it did at {arguments[0][:9]}")
+        return 0
+    text = f"### Where CI may ask for less than at {arguments[0][:9]}\n\n" + "".join(f"- {s}\n" for s in said)
     print(text)
-    if said and os.environ.get("GITHUB_STEP_SUMMARY"):
-        open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(text + "\n")
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a") as out:
+            out.write(text + "\n")
     for s in said:
-        print(f"::warning::CI asks for less: {s}")
-    return 1 if said and "--fail" in sys.argv else 0
+        print(f"::warning::CI may ask for less: {s}")
+    return 1 if "--fail" in arguments else 0
+
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

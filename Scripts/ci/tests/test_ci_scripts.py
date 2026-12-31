@@ -393,7 +393,20 @@ class EarlierAttempts(unittest.TestCase):
                     "steps": [{"name": step, "conclusion": "failure"} for step in steps]}
         jobs = [job("Tests (1)", "cancelled"), job("Tests (rest)", "failure", "Run the tests", "Keep"), job("Build", "success"),
                 job("CI passed", "failure", "Every job that had to run did"), {**job("Android", "skipped"), "steps": None}]
-        self.assertEqual(list(attempts.failures(jobs)), ['attempt 1: Tests (rest) failed at "Run the tests"'])
+        hung = {"name": "Integration", "conclusion": "cancelled", "run_attempt": 2,
+                "steps": [{"name": "Set up", "conclusion": "success"}, {"name": "Run the tests", "conclusion": "cancelled"}]}
+        self.assertEqual(list(attempts.failures([*jobs, hung])), [
+            'attempt 1: Tests (rest) failed at "Run the tests", "Keep"',
+            'attempt 2: Integration was stopped in "Run the tests"'])
+
+    def test_it_never_fails_the_run(self):
+        for answer in (FileNotFoundError(), subprocess.TimeoutExpired("gh", 60), mock.Mock(stdout='{"jobs": null}')):
+            with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "a/b", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "2"}), \
+                    mock.patch.object(attempts.subprocess, "run", side_effect=[answer]):
+                code, said = run(attempts.main)
+            self.assertEqual(code, 0)
+            self.assertIn("can't be read", said)
+            self.assertNotIn("No earlier attempt", said)
 
 
 class Planning(Folder):
@@ -448,7 +461,9 @@ class Planning(Folder):
                 "GITHUB_EVENT_NAME": event, "GITHUB_REPOSITORY": "a/b", "GITHUB_REF": ref, "GITHUB_BASE_REF": base,
                 "GITHUB_OUTPUT": str(out)}):
             run(plan.main)
-        return dict(line.split("=") for line in out.read_text().split())
+        said = dict(line.split("=") for line in out.read_text().split())
+        self.also = {name: said.pop(name) for name in ("linux_only", "tested")}
+        return said
 
     PASSED = ["CI passed", "Build for iPhone"]
     HANDED_OUT = [*PASSED, "Release builds", "Installable build"]
@@ -525,6 +540,31 @@ class Planning(Folder):
         self.assertEqual(sum("/jobs?" in question for question in self.asked), 1)
         self.plan(many, ref=self.REDESIGN)
         self.assertEqual(sum("/jobs?" in question for question in self.asked), 10)
+        self.asked.clear()
+        self.plan([(passed, ["CI passed!"])] * 90)
+        self.assertEqual(sum("/jobs?" in question for question in self.asked), 40)
+
+    def test_after_a_candidate_landed_one_build_is_made_and_not_one_for_every_note(self):
+        candidate = self.commit("App.swift")
+        tested = (candidate, [*self.PASSED, "Release builds"])
+        self.assertEqual(self.plan([tested], ref=self.REDESIGN)["deliver"], "true")
+        self.assertEqual(self.also, {"linux_only": "false", "tested": "0"})
+        handed_out = (candidate, ["CI passed", "Installable build"])  # that push: its tests were spared
+        for note in ("TASKS.md", "NOTES.md"):
+            self.commit(note)
+            for green in ([handed_out, tested], [tested, handed_out]):
+                self.assertEqual(self.plan(green, ref=self.REDESIGN),
+                                 {"mac": "false", "android": "false", "release": "false", "deliver": "false"})
+        self.commit("App2.swift")
+        self.assertEqual(self.plan([handed_out, tested], ref=self.REDESIGN)["deliver"], "true")
+        self.assertEqual(self.also["tested"], "")
+
+    def test_the_closest_green_commit_counts(self):
+        far = self.commit("App.swift")
+        close = self.commit("App2.swift")
+        self.commit("TASKS.md")
+        self.assertEqual(self.plan([(far, self.PASSED), (close, self.PASSED)])["mac"], "false")
+        self.assertEqual(self.also["tested"], "1")
 
     def test_hosted_macs_only_where_they_add_something(self):
         self.git("checkout", "-qb", "claude/kudos-iphone-redesign-74f213")
@@ -536,6 +576,7 @@ class Planning(Folder):
         # An ordinary branch asks GitHub for no Mac, whatever passed before and even when GitHub doesn't answer.
         for green in ([], None, [(tip, self.HANDED_OUT)]):
             self.assertEqual(self.plan(green, ref="refs/heads/claude/work"), linux_only)
+            self.assertEqual(self.also, {"linux_only": "true", "tested": ""})
         # Its name can ask for them, and so do a landing candidate, the trunk and a pull request.
         self.assertEqual(self.plan([], ref="refs/heads/claude/work-ci")["mac"], "true")
         self.assertEqual(self.plan([], ref="refs/heads/landing/work"),
@@ -544,7 +585,8 @@ class Planning(Folder):
         self.assertEqual(self.plan([], event="pull_request", ref="refs/pull/1/merge", base="main")["mac"], "true")
         # A run that passed on Linux alone tested nothing on a Mac: prose after it doesn't spare the Macs.
         self.commit("NOTES.md")
-        self.assertEqual(self.plan([(work, ["CI passed"])], ref="refs/heads/claude/work-ci")["mac"], "true")
+        for name in ("CI passed", "CI passed (Linux only)"):
+            self.assertEqual(self.plan([(work, [name])], ref="refs/heads/claude/work-ci")["mac"], "true")
         self.assertEqual(self.plan([(work, self.PASSED)], ref="refs/heads/claude/work-ci")["mac"], "false")
         # The same commit, tested as a candidate and then pushed on to the trunk, isn't tested twice.
         candidate = self.git("rev-parse", "HEAD")

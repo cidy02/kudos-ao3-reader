@@ -72,7 +72,8 @@ jobs:
             printf 'SHA-256: %s\n\n' "$(jq -r .sha256 build.json)"
             printf '**This isn'"'"'t signed and won'"'"'t install as it is.** Sign it with AltStore, Sideloadly or SideStore '
             printf 'and your own Apple ID.\n\n'
-            printf 'Tested and built by https://github.com/%s/actions/runs/%s\n' "$GH_REPO" "$RUN"
+            printf 'Built by https://github.com/%s/actions/runs/%s\n' "$GH_REPO" "$RUN"
+            printf 'Tested by %s\n' "$(jq -r .tested_by build.json)"
           } > ../notes.md
           # Every build keeps its own tag, so a release never changes under someone who has its address.
           gh release create "build-$number-${COMMIT:0:9}" "$(jq -r .file build.json)" SHA256SUMS build.json \

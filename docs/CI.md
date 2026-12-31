@@ -31,9 +31,9 @@ public code for that).
 
 ## Where a check runs
 
-One definition of "passed", in two places. The scripts that judge a run are in this repository (`Scripts/ci/results.py`,
-`Scripts/ci/tests.txt`, `Scripts/ci/skips-allowed.txt`, `Scripts/ci/asks_less.py`) and need no Mac, so the owner's Mac
-can ask the same questions as GitHub.
+The scripts that judge a run (`Scripts/ci/results.py`, `Scripts/ci/tests.txt`, `Scripts/ci/skips-allowed.txt`,
+`Scripts/ci/asks_less.py`) need no Mac, so the check before a landing can ask the same questions as GitHub.
+`Scripts/verify.sh` doesn't do that yet.
 
 | Where | When | What |
 |---|---|---|
@@ -42,14 +42,14 @@ can ask the same questions as GitHub.
 | GitHub's Macs | the trunk after each landing, `landing/` branches, a branch whose name ends in `-ci`, pull requests, and once a night | everything again on a clean machine; on the trunk, on `landing/` branches and at night also the release builds |
 
 GitHub's Macs are not asked for on every push: in December 2026 a third of the attempts got none, and a full run took
-66 minutes. A worker without a Mac of its own ends its branch's name in `-ci`. **On any other branch "CI passed" says nothing
-about the app's tests:** the run's page says "Linux only". The nightly run starts only once this workflow is on the
-branch that GitHub shows first.
+66 minutes. A worker without a Mac of its own ends its branch's name in `-ci`. On any other branch the
+last job is called **"CI passed (Linux only)"**, and it says nothing about the app's tests. The nightly run is for the branch that
+GitHub shows first (Settings, General, Default branch), and starts only once this workflow is there. Today that is `main`.
 
 **Three lists merge as sets.** `.swiftlint-baseline.json`, `Scripts/ci/tests.txt` and `Scripts/ci/compiler-warnings.json`
-get a line from every branch. Run `python3 Scripts/ci/merge_lists.py install` once per clone and git stops reporting
-conflicts in them. `Scripts/ci/asks_less.py <earlier commit>` says what a change lets CI ask less: a test that went,
-one more allowed skip, a longer lint baseline, a changed pipeline script.
+get a line from every branch. Run `python3 Scripts/ci/merge_lists.py install` once per clone, and again when that script changes,
+and git there stops reporting conflicts in them. GitHub's own merge of a pull request still does. `Scripts/ci/asks_less.py <earlier commit>` says what a change lets CI ask less: a test that went,
+one more allowed skip, a longer lint baseline. It names a changed setting or script of the checks, for somebody to read.
 
 ## The jobs
 
@@ -63,7 +63,7 @@ one more allowed skip, a longer lint baseline, a changed pipeline script.
 | Compiler warnings | Linux | fails when that build gave a warning that isn't in `Scripts/ci/compiler-warnings.json`. The tests run all the same. |
 | Tests | Mac | shares from `Scripts/ci/shares.txt`; a suite nobody named runs in `rest` |
 | Integration tests | Mac | the unchanged app against a made-up AO3 (`Scripts/ci/fake-ao3`), one evening tapped through on screen, and a start on an older library |
-| Release builds | Mac | the Mac app with what it may do, and the iPhone app without debugging, started on an older library. Only on `main`, on the redesign branch and for pull requests into them: there are only a few hosted Macs |
+| Release builds | Mac | the Mac app with what it may do, and the iPhone app without debugging, started on an older library. Only on `main`, on the redesign branch, on `landing/` branches, for pull requests into the first two, and at night: there are only a few hosted Macs |
 | Android | Linux | build, unit tests and lint |
 | CI passed | Linux | `Scripts/ci/results.py` and `Scripts/ci/gate.py` |
 | Installable build | Mac | only on `main` and the redesign branch, only after CI passed, from pinned source without a cache |
@@ -88,7 +88,7 @@ cheerful. Failed tests aren't tried again.
 - **Green, and the summary says "Failed in an earlier attempt":** a test failed and passed when it was run again. It isn't
   repaired. Look at it as if it were red.
 - **A run "cancelled" on the trunk, after several landings in a row:** GitHub keeps one run going and one waiting, and a newer push
-  takes the waiting one's place. Its code is tested in the newer run. On a `landing/` branch each one gets a run of its own.
+  takes the waiting one's place. Its code is tested in the newer run. A `landing/` branch with a name of its own gets a run of its own.
 - **"GitHub's Mac no longer has Xcode …":** the version is named in `.github/actions/mac-setup/action.yml`. Name the new one in a
   commit of its own, with what its new warnings need.
 - **Nothing ran at all:** the message of the last commit says `[skip ci]`. GitHub then starts no run, for a pull request

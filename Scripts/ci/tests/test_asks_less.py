@@ -9,8 +9,9 @@ import unittest
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "asks_less.py"
 
 
-def lint(*severities):
-    return json.dumps([{"text": f"line {n}", "violation": {"severity": s}} for n, s in enumerate(severities)])
+def lint(*severities, rule="file_length"):
+    return json.dumps([{"text": f"line {n}", "violation": {"severity": s, "ruleIdentifier": rule, "location": {"file": "A.swift"}}}
+                       for n, s in enumerate(severities)])
 
 
 class AsksLess(unittest.TestCase):
@@ -20,7 +21,9 @@ class AsksLess(unittest.TestCase):
         self.folder = pathlib.Path(folder.name)
         self.git("init", "-q")
         self.write("Scripts/ci/tests.txt", "# how\nT/A/one()\nT/A/two()\n")
-        self.write("Scripts/ci/skips-allowed.txt", "T/A/two()\n")
+        self.write("Scripts/ci/skips-allowed.txt", "T/A/two()  needs a Mac\n")
+        self.write("Scripts/ci/compiler-warnings.json", '{"A.swift: old": 1}')
+        self.write("K.xcodeproj/project.pbxproj", "A = 1;\n")
         self.write(".swiftlint-baseline.json", lint("error", "warning"))
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "before")
@@ -48,8 +51,43 @@ class AsksLess(unittest.TestCase):
         self.assertIn("1 tests are gone: T/A/one()", said)
 
     def test_a_new_excuse_is_named(self):
-        self.write("Scripts/ci/skips-allowed.txt", "T/A/two()\nT/A/one()\n")
-        self.assertIn("T/A/one()", self.ask()[1])
+        self.write("Scripts/ci/skips-allowed.txt", "T/A/two()  needs a Mac\nT/A/one()  why\n")
+        self.assertIn("1 more tests may be skipped or fail as a known issue: T/A/one()", self.ask()[1])
+        self.write("Scripts/ci/skips-allowed.txt", "T/A/two()  known issue: broken\n")
+        self.assertIn("1 tests that could be skipped may now fail: T/A/two()", self.ask()[1])
+
+    def test_a_test_that_is_not_built(self):
+        for text in ("T/A/one()  only on the Mac\nT/A/two()\n", "T/A/one()\nT/A/two()\nT/A/three()  later\n"):
+            self.write("Scripts/ci/tests.txt", text)
+            self.assertIn("1 tests aren't built: ", self.ask()[1])
+
+    def test_one_mistake_for_another(self):
+        self.write(".swiftlint-baseline.json", lint("error", rule="force_cast"))
+        self.assertIn("1 more known lint errors: force_cast in A.swift", self.ask()[1])
+        self.write(".swiftlint-baseline.json", lint("error"))
+        self.write("Scripts/ci/compiler-warnings.json", '{"A.swift: new": 1}')
+        self.assertIn("1 more known compiler warnings: A.swift: new", self.ask()[1])
+
+    def test_a_setting_is_named(self):
+        for name in ("osv-scanner.toml", "kudos-mail-core/deny.toml", "kudos-mail-core/.cargo/config.toml", ".gitleaksignore",
+                     "editor-core/package.json", "KudosTests/.swiftlint.yml", ".shellcheckrc", "Scripts/check-invariants.sh",
+                     "Scripts/ci/gate.py", ".github/workflows/ci.yml"):
+            self.write(name, "x")
+            self.git("add", "-N", name)
+            answer, said = self.ask()
+            self.assertEqual(answer, 1, name)
+            self.assertIn(name, said)
+            self.git("rm", "-q", "--cached", name)
+            (self.folder / name).unlink()
+        self.write("K.xcodeproj/project.pbxproj", "A = 1;\nSWIFT_SUPPRESS_WARNINGS = YES;\n")
+        self.assertIn("SWIFT_SUPPRESS_WARNINGS = YES", self.ask()[1])
+        self.write("K.xcodeproj/project.pbxproj", "A = 2;\n")
+        self.write("App.swift", "x")
+        self.assertEqual(self.ask()[0], 0)
+
+    def test_nothing_to_compare_with(self):
+        done = subprocess.run([sys.executable, SCRIPT, "0" * 40], cwd=self.folder, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 64)
 
     def test_only_lint_errors_count(self):
         self.write(".swiftlint-baseline.json", lint("error", "warning", "warning", "warning"))

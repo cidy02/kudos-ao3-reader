@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Decides which slow jobs a run needs, and writes `mac`, `android`, `release` and `deliver` for the workflow.
+"""Decides which slow jobs a run needs, and writes `mac`, `android`, `release` and `deliver` for the workflow, and with
+them `linux_only` and `tested`, the number of the earlier run that tested the app when this one doesn't.
 
 GitHub's Macs are asked for only where they add something to the gate on the owner's Mac, which every change passes
 before it lands (docs/CI.md, "Where a check runs"): on the trunk, on a `landing/` branch, on a branch whose name ends
@@ -23,7 +24,9 @@ import subprocess
 import sys
 import urllib.parse
 
-PASSED_JOB = "CI passed"  # the last job of ci.yml; a run without it, such as the old lint-only CI, proves nothing
+# The last job of ci.yml. A run without it, such as the old lint-only CI, proves nothing, and one that only ran on Linux
+# calls it "CI passed (Linux only)".
+PASSED_JOB = "CI passed"
 RELEASED_JOB = "Release builds"
 DELIVERY_JOB = "Installable build"
 BUILD_JOB = "Build for iPhone"  # a run that passed without it tested nothing on a Mac, and proves nothing about one
@@ -91,23 +94,27 @@ def finished_runs(repository):
 
 
 def green_ancestors(release, handing_out):
-    """The newest earlier commit whose run did, and passed, every test this one would have to do again, and the newest
-    one whose run also handed out a build. Two questions: a build that was refused (a new advisory, no Mac) says
-    nothing against the tests, and must not send every later note through all of them again."""
+    """An earlier commit whose run did, and passed, every test this one would have to do again, with that run's number, and
+    one whose run handed out a build: if there is one that only prose tells from this commit, then that one. Two questions: a build that was refused (a new advisory,
+    no Mac) says nothing against the tests, and must not send every later note through all of them again. And a run
+    that handed out a build may have left its tests to an earlier one."""
     repository = os.environ["GITHUB_REPOSITORY"]
     needed = {PASSED_JOB, BUILD_JOB, RELEASED_JOB} if release else {PASSED_JOB, BUILD_JOB}
-    tested = None
-    ancestors = set(sh("git", "rev-list", "--max-count=400", "HEAD").split())
-    for run in finished_runs(repository):
-        if run["head_sha"] not in ancestors:
-            continue
+    tested = delivered = None
+    ancestors = sh("git", "rev-list", "--max-count=400", "HEAD").split()
+    runs = [run for run in finished_runs(repository) if run["head_sha"] in ancestors]
+    rank = {sha: (decide(changed_since(sha))[0], ancestors.index(sha)) for sha in {run["head_sha"] for run in runs}}
+    # Each run is one more question to GitHub, so not without end.
+    for run in sorted(runs, key=lambda run: rank[run["head_sha"]])[:40]:
         jobs = json.loads(sh("gh", "api", f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]
         succeeded = {job["name"] for job in jobs if job["conclusion"] == "success"}
         if needed <= succeeded:
-            tested = tested or run["head_sha"]
-            if not handing_out or DELIVERY_JOB in succeeded:
-                return tested, run["head_sha"] if handing_out else None
-    return tested, None
+            tested = tested or (run["head_sha"], run["id"])
+        if {PASSED_JOB, DELIVERY_JOB} <= succeeded:
+            delivered = delivered or run["head_sha"]
+        if tested and (delivered or not handing_out):
+            break
+    return tested, delivered
 
 
 def changed_since(commit):
@@ -131,11 +138,12 @@ def main():
             android = False
         print("::notice::Linux only: no test of the app ran here. That happens on the owner's Mac before a landing (docs/CI.md, "
               "\"Where a check runs\"). GitHub's Macs run on the trunk, on landing/ and on a branch whose name ends in -ci.")
-        write(mac=False, android=android, release=False, deliver=False)
+        write(mac=False, android=android, release=False, deliver=False, linux_only=True, tested="")
         return 0
     deliver = hands_out(event)
     try:
-        base, delivered = green_ancestors(release, deliver) if event in ("push", "pull_request") else (None, None)
+        tested, delivered = green_ancestors(release, deliver) if event in ("push", "pull_request") else (None, None)
+        base, earlier_run = tested or (None, "")
         paths = changed_since(base) if base else None
         # Handed out already, and only prose since: nothing new to hand out.
         if deliver and delivered and not decide(changed_since(delivered))[0]:
@@ -156,7 +164,8 @@ def main():
               "test and lint failed there (docs/CI.md)")
     print("A build can be handed out from here, so the apps are also built as they are released" if release and mac else
           "No release builds for this push")
-    write(mac=mac, android=android, release=release and mac, deliver=deliver)
+    write(mac=mac, android=android, release=release and mac, deliver=deliver, linux_only=False,
+          tested="" if mac else earlier_run)
     return 0
 
 

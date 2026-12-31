@@ -9,15 +9,19 @@ Scripts/ci/compiler-warnings.json a count per warning. Git merges them as text, 
 test or lengthen a long file conflict although nothing in their code does. These lists are sets: what each side
 added is added, what each side took out is taken out. That is all this does.
 
-It makes no list more lenient than the two branches already were: nothing is kept that both sides dropped, and
-nothing appears that neither side had. Where both sides changed an entry for the same line of code, both entries
-stay, and the lint that runs before a landing decides. When a file can't be read, or the two sides give one
-test two different reasons, it leaves the file alone and ends with 1, and git reports an ordinary conflict.
+No list gets room for a mistake that neither branch had. SwiftLint and compiler_warnings.py count how often a mistake
+is excused, wherever in the file it is, so the counts are merged: when both sides added the same one, or moved it to
+another line, it isn't added twice. When a file can't be read, or the two sides give one test two different reasons,
+git reports an ordinary conflict, with its usual marks in the file.
 
-Without `install`, .gitattributes names a merge that git doesn't know, and git merges as it always did.
+Without `install`, .gitattributes names a merge that git doesn't know, and git merges as it always did. GitHub's own
+merge doesn't know it either. `install` puts a copy of this script beside git's own files, so that a merge runs this
+version and not the one of whatever branch is checked out. Run it again when this file changes.
 """
+import collections
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -29,12 +33,29 @@ def three_way(base, ours, theirs):
     return (ours | theirs) - (base - ours) - (base - theirs)
 
 
+def merged_count(was, mine, yours):
+    """Two changes the same way may well be the same change, so only the larger one counts."""
+    if mine > was and yours > was:
+        return max(mine, yours)
+    if mine < was and yours < was:
+        return min(mine, yours)
+    return max(0, mine + yours - was)
+
+
 def lint_baseline(base, ours, theirs):
     def entries(text):
-        return {json.dumps(e, sort_keys=True): e for e in json.loads(text or "[]")}
+        found = collections.defaultdict(list)
+        for e in json.loads(text or "[]"):
+            violation = e["violation"]
+            found[(violation["location"].get("file"), violation["ruleIdentifier"], violation.get("reason"), e.get("text"))].append(e)
+        return found
     a, b, c = entries(base), entries(ours), entries(theirs)
-    kept = three_way(set(a), set(b), set(c))
-    merged = [({**a, **c, **b})[key] for key in kept]
+    merged = []
+    for key in b.keys() | c.keys():
+        # Which of the entries stay says only where the mistake was once: the count is what excuses it.
+        count = merged_count(len(a.get(key, [])), len(b.get(key, [])), len(c.get(key, [])))
+        both = b.get(key, []) + [e for e in c.get(key, []) if e not in b.get(key, [])]
+        merged += both[:count]
 
     def place(entry):
         where = entry["violation"]["location"]
@@ -58,7 +79,10 @@ def test_list(base, ours, theirs):
                 raise ValueError(f"{name} is there twice")
             tests[name] = why.strip()
         return head, tests
-    (_, a), (head, b), (_, c) = read(base), read(ours), read(theirs)
+    (was_head, a), (head, b), (their_head, c) = read(base), read(ours), read(theirs)
+    if head != their_head and was_head not in (head, their_head):
+        raise ValueError("the comment above the list was changed on both sides")
+    head = their_head if head == was_head else head
     lines = []
     for name in sorted(three_way(set(a), set(b), set(c))):
         mine, yours, was = b.get(name), c.get(name), a.get(name)
@@ -75,9 +99,7 @@ def warning_counts(base, ours, theirs):
     a, b, c = (json.loads(text or "{}") for text in (base, ours, theirs))
     merged = {}
     for key in three_way(set(a), set(b), set(c)):
-        was, mine, yours = a.get(key, 0), b.get(key, 0), c.get(key, 0)
-        # Each side's change to the count is applied once.
-        count = mine + yours - was
+        count = merged_count(a.get(key, 0), b.get(key, 0), c.get(key, 0))
         if count > 0:
             merged[key] = count
     return json.dumps(dict(sorted(merged.items())), indent=0, ensure_ascii=False) + "\n"
@@ -91,8 +113,11 @@ KINDS = {
 
 
 def install():
-    here = pathlib.Path(__file__).resolve()
-    command = f"python3 '{here}' %O %A %B %P"
+    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            check=True, capture_output=True, text=True).stdout.strip()
+    copy = pathlib.Path(common) / "kudos-merge-lists.py"
+    shutil.copyfile(pathlib.Path(__file__).resolve(), copy)
+    command = f"python3 '{copy}' %O %A %B %P"
     subprocess.run(["git", "config", f"merge.{DRIVER}.name", "Kudos lists: sets, not text"], check=True)
     subprocess.run(["git", "config", f"merge.{DRIVER}.driver", command], check=True)
     print(f"git now merges {', '.join(KINDS)} as sets, in this clone and its worktrees.\n"
@@ -112,6 +137,9 @@ def main(arguments):
         merged = KINDS[path](*texts)
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
         print(f"{path}: not merged as a list ({error}); resolve it by hand", file=sys.stderr)
+        # As git does it: the marks go into the file, so nobody takes one side for the whole.
+        subprocess.run(["git", "merge-file", "-L", "ours", "-L", "base", "-L", "theirs", ours, ancestor, theirs],
+                       check=False)
         return 1
     pathlib.Path(ours).write_text(merged)
     return 0
