@@ -393,16 +393,19 @@ struct ReaderOpeningPlaceTests {
                         locations: Locator.Locations(otherLocations: ["cssSelector": .string("#p\(index)")]),
                         text: Locator.Text(highlight: "Marker\(index)x. The rain\n kept on over the harbour.")
                     ))
-                    // The first line comes up as far as it can, the last ones onto the screen. A slow Mac takes a while.
+                    // The first line comes up as far as it can, the last ones onto the screen. A slow Mac takes a while,
+                    // and shows places on the way there: only one that it stays at counts.
+                    let lowest = index == 60 ? 80.0 : 800
                     let end = ContinuousClock.now + .seconds(20)
-                    var top = 0.0
+                    var top = 0.0, before = 0.0
                     repeat {
+                        before = top
                         try await Task.sleep(for: .milliseconds(400))
                         let inChapter = try #require(await navigator.evaluateJavaScript(
                             "document.querySelector('#p\(index)').getBoundingClientRect().top + window.scrollY"
                         ).get() as? Double)
                         top = inChapter - page.scrollView.contentOffset.y
-                    } while top >= (index == 60 ? 80 : 800) && ContinuousClock.now < end
+                    } while (top <= 58 || top >= lowest || abs(top - before) >= 1) && ContinuousClock.now < end
                     tops.append(top)
                 }
                 #expect(tops.allSatisfy { $0 > 58 && $0 < 800 }, "\(tops)")
