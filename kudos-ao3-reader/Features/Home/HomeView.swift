@@ -327,6 +327,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             .padding(.trailing, isShowingAccountInspector ? (accountInspectorGeometry?.foldHalfWidth ?? 0) : 0)
             .background(themeManager.appTheme.contentBackdrop.ignoresSafeArea())
             #if os(iOS)
+                .closesHomeDrawerUnderAnotherPage()
                 // Inline titles are not drawn on this root, so the count stays
                 // the large title. Switching to inline left the bar blank.
                 .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Home")

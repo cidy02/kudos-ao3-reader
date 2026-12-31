@@ -928,7 +928,6 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
 
     @State private var working = false
     @State private var actionError: String?
-    @Environment(HomeDrawerModel.self) private var drawer: HomeDrawerModel?
     @State private var readerWork: SavedWork?
     @State private var queueWork: SavedWork?
     @State private var collectionWork: SavedWork?
@@ -1160,8 +1159,6 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
             if !WorkReaderPreparation.hasReadableEPUB(for: saved) {
                 try await WorkReaderPreparation.restoreReadableEPUB(for: saved, in: context)
             }
-            // The download took its time, and Home's sidebar may be open by now.
-            drawer?.closeAtOnce()
             readerWork = saved
         }
     }

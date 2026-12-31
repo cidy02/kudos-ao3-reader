@@ -72,6 +72,7 @@ struct HomeDrawerStageTests {
                 quiet = now == before ? quiet + 1 : 0
                 before = now
             }
+            #expect(quiet >= 8, "The page is never quiet, before anything has moved")
         }
 
         func wait(_ what: String, until done: () -> Bool) async throws {
@@ -205,6 +206,36 @@ struct HomeDrawerStageTests {
         var body: some View {
             Color.white.frame(height: 200)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { page.frame = $0 }
+        }
+    }
+
+    /// A book that comes late opens over Home while the sidebar is out.
+    @Test func aPageThatOpensOverHomeClosesIt() async throws {
+        let late = Late()
+        let stage = try Stage(front: { page in AnyView(LatePage(page: page, late: late)) })
+        defer { stage.close() }
+        try await stage.settle()
+        stage.model.open()
+        try await stage.wait("open") { stage.model.progress == 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(stage.model.isOpen)
+        late.isThere = true
+        try await stage.wait("closed") { !stage.model.isPresented }
+        #expect(stage.model.progress == 0)
+    }
+
+    @Observable final class Late { var isThere = false }
+
+    private struct LatePage: View {
+        let page: Page
+        @Bindable var late: Late
+
+        var body: some View {
+            NavigationStack {
+                FrontPage(page: page)
+                    .closesHomeDrawerUnderAnotherPage()
+                    .navigationDestination(isPresented: $late.isThere) { Text("Late") }
+            }
         }
     }
 

@@ -6,6 +6,18 @@ extension View {
     /// Puts Home's sidebar underneath the tabs. They move aside as one page, at full size, and stay
     /// the same views throughout.
     func homeDrawerHost() -> some View { modifier(HomeDrawerHost()) }
+
+    /// On Home's first page. A page can open over it while the sidebar is out: a book that was still
+    /// downloading when the sidebar was opened. It is not in Home's path, so the router does not know of it.
+    func closesHomeDrawerUnderAnotherPage() -> some View { modifier(HomeDrawerFirstPage()) }
+}
+
+private struct HomeDrawerFirstPage: ViewModifier {
+    @Environment(HomeDrawerModel.self) private var model: HomeDrawerModel?
+
+    func body(content: Content) -> some View {
+        content.onDisappear { model?.close() }
+    }
 }
 
 /// Decides whether this window has the sidebar and when it must close, and leaves the drawing and
