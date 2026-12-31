@@ -236,3 +236,25 @@ or from another commit, a known vulnerability before handing out, and a key in a
 also showed a mistake in the check itself: it turned down a healthy one. Fixed in fe293c3c, and a healthy package passes.
 
 **Left:** the green run on the last commit, Astra's second look, Yan's choice of repair, Yan's yes.
+
+## Job 4: the Home sidebar and the collection cards
+
+`claude/iphone-motion` carries on the interface work that Codex began on December 29. Base: b8c5a67c, the commit that the
+phone build and `claude/ui-test-build` share, so a merge into either brings only this work. It contains rd-feel1, which the
+owner wants to try first. Test runs live on `claude/iphone-motion-ci`; never merge it.
+
+| Branch | Commit | Compiles | Full tests | Review |
+|---|---|---|---|---|
+| claude/iphone-motion | 43b498fb | yes, iPhone and Mac | 5,410 run, 15 skipped; 5 failed, 4 of them passed when run again; the one left fails on the base too. 9 touch tests pass | six readings; the last found nothing serious or medium |
+
+**What it does:** on a phone held upright, a button on Home or a pull from the leading edge moves the page aside and shows
+Reading Now, Want to Read, Reading Queues and Collections. A collection's card opens into its page and the page closes into
+the same card, from Library's shelf, from the ledger's rows and from the collections list. Works that show twice on a page
+open out of the card that was tapped.
+
+**Readings** (all by claude-opus-5-6, none switched): the first found one serious point, Home was built again for every
+picture while the sidebar moved. It is fixed, with a test. The later ones found nothing serious.
+Two small, rare points are left as they are, both about a finger on the very edge while the sidebar closes.
+
+**Left:** the feel on a real phone, VoiceOver's focus on a real phone, the owner's try and yes. Not in the code: 120
+pictures a second on Pro phones needs one more Info setting, which is a project file change.
