@@ -66,7 +66,9 @@ final class HomeDrawerTouchTests: XCTestCase {
     func testAPageOnHomeKeepsItsOwnBackGesture() {
         let app = openedApp()
         // Home's first card, opened from its menu: a page in Home's own stack.
-        let hero = card(app, "Sodium Lights")
+        let hero = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Reading progress' AND label CONTAINS 'Sodium Lights'")
+        ).firstMatch
         if !hero.waitForExistence(timeout: 20) { tree(app) }
         hero.press(forDuration: 1.2)
         let details = app.buttons["Work Details"].firstMatch
