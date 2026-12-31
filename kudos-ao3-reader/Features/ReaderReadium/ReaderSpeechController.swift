@@ -477,6 +477,24 @@ final class ReaderSpeechController {
         self.status = .stopped
     }
 
+    /// Ends a session that is reading another copy of this work. The two copies name
+    /// their pages differently, so a place in one is nowhere in the other.
+    func endSession(workID: UUID, unlessReading copy: ReaderCopy) {
+        guard sessionWorkID == workID, isSessionActive || isStartPending,
+              let sessionCopy, sessionCopy != copy
+        else { return }
+        tearDown()
+    }
+
+    /// There is a book to read from. Replacing the saved file takes it away.
+    var isPrepared: Bool { ttsService != nil }
+
+    /// The copy the session is reading, by the names of its pages.
+    var sessionCopy: ReaderCopy? {
+        (resumeLocator ?? chapterStartLocators.lazy.compactMap(\.self).first)
+            .map { ReaderCopy(pageHref: $0.href.string) }
+    }
+
     /// Marks reader presentation immediately, before its publication finishes
     /// opening, so the app mini player cannot remain under an open reader.
     func readerDidOpen(workID: UUID) {
@@ -567,7 +585,8 @@ final class ReaderSpeechController {
         let language = publication?.metadata.language ?? Language(code: .bcp47(Locale.current.identifier))
         let voiceID = ReaderSpeechPreferences.resolvedVoiceIdentifier(
             language: language,
-            voices: ttsService.availableVoices
+            voices: ttsService.availableVoices,
+            onlyInLanguage: knowsWorkLanguage
         )
         ttsService.setVoice(id: voiceID ?? "")
         ttsService.setRate(Float(ReaderSpeechPreferences.rateMultiplier))
@@ -579,8 +598,17 @@ final class ReaderSpeechController {
     private func preferredEngineKind() -> ReaderTTSEngineKind {
         ReaderTTSEngineKind.effective(
             requestedRawValue: ReaderSpeechPreferences.engineIdentifier,
-            modelDownloaded: coreMLKokoroIsUsable || resolvedKokoroRuntimeConfiguration() != nil
+            modelDownloaded: kokoroSpeaksWorkLanguage
+                && (coreMLKokoroIsUsable || resolvedKokoroRuntimeConfiguration() != nil)
         )
+    }
+
+    /// An HTML copy names the language its work is in. AO3's EPUBs all say English.
+    private var knowsWorkLanguage: Bool { sessionCopy == .html && publication?.metadata.language != nil }
+
+    /// Kokoro's voices are English ones.
+    private var kokoroSpeaksWorkLanguage: Bool {
+        !knowsWorkLanguage || publication?.metadata.language?.removingRegion().code.bcp47 == "en"
     }
 
     /// Core ML Kokoro is eligible: the OS line is one where it is safe at
@@ -1607,10 +1635,14 @@ final class ReaderSpeechController {
         ) { [weak self] notification in
             // The UUID, not the non-Sendable notification, goes into the main-actor block.
             let changedWorkID = notification.object as? UUID
+            let changedCopy = notification.userInfo?[Notification.Name.changedCopyKey] as? ReaderCopy
             MainActor.assumeIsolated {
                 guard let self,
                       let workID = changedWorkID,
-                      workID == self.sessionWorkID
+                      workID == self.sessionWorkID,
+                      // A new EPUB says nothing about the HTML copy being read aloud, nor a
+                      // new HTML copy about the EPUB. Without a copy named, both are going.
+                      changedCopy == nil || self.sessionCopy == nil || changedCopy == self.sessionCopy
                 else { return }
                 self.detachedWritesSuspended = true
                 self.tearDown()

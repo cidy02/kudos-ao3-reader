@@ -81,7 +81,7 @@ enum HomeSectionKind: String, Identifiable, Hashable, CaseIterable {
     }
 
     private func recency(_ work: SavedWork) -> Date {
-        work.lastReadDate ?? work.dateAdded
+        work.shelfLastReadDate ?? work.dateAdded
     }
 }
 

@@ -53,10 +53,10 @@ enum LocalDataClearing {
     /// scroll fraction. A work resumed only by the legacy reader has an empty
     /// locator and is still very much mid-read. The legacy reader's whole-book
     /// percent (`legacyReaderProgress`) resumes nothing but is cleared with them.
-    /// `SavedWork.hasReadingPosition`, so what this clears is what the cards and
-    /// Start/Resume treat as a saved place.
+    /// An HTML copy's place on this device counts too, also where the EPUB is the copy
+    /// that opens: `SavedWork.hasReadingPosition` asks only about the one that does.
     static func hasReadingPosition(_ work: SavedWork) -> Bool {
-        work.hasReadingPosition
+        work.hasEPUBPlace || AO3HTMLLibraryStore.hasPlace(forWorkID: work.id)
     }
 
     static func selectReadingPositions(from works: [SavedWork]) -> [SavedWork] {
@@ -73,6 +73,9 @@ enum LocalDataClearing {
     static func clearReadingPositions(from works: [SavedWork], in context: ModelContext) -> Int {
         let positioned = selectReadingPositions(from: works)
         for work in positioned {
+            // The HTML reader's place lives on this device only (T-678).
+            AO3HTMLLibraryStore.clearPlace(forWorkID: work.id)
+            guard work.hasEPUBPlace else { continue }
             work.readiumLocator = ""
             work.lastSpineIndex = 0
             work.lastScrollFraction = 0

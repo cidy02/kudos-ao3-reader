@@ -303,13 +303,16 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// started, every posted chapter reached (`>= 99%` of its final spine or `100%`
     /// whole-book progress), and no newer chapter posted since `knownChapterCount`.
     var isCaughtUpOnWIP: Bool {
-        !isComplete
-            && !isFinished
-            && hasStartedReading
-            && postedChapterCount > 0
-            && lastSpineIndex + 1 >= postedChapterCount
+        guard !isComplete, !isFinished, hasStartedReading, postedChapterCount > 0, !hasUpdate else { return false }
+        // Phone test build: an HTML place says how far in by itself.
+        if usesHTMLPlace, let place = AO3HTMLLibraryStore.progress(forWorkID: id) {
+            // Every posted chapter reached, and the last one read to its end (or past
+            // it, in the Afterword), as the EPUB path asks of its last chapter.
+            guard (place.displayChapter ?? 0) >= postedChapterCount else { return false }
+            return place.chapterNumber == nil || place.fraction >= 0.99
+        }
+        return lastSpineIndex + 1 >= postedChapterCount
             && (lastScrollFraction >= 0.99 || publicationProgress == 1)
-            && !hasUpdate
     }
 
     var insightsReadingStatus: InsightsReadingStatus {
@@ -502,7 +505,8 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         // or hidden. A locked or merely failing page leaves it false and retryable,
         // so this never mistakes a network problem for a deletion.
         guard ao3Unavailable else { return .available }
-        return hasEPUB ? .preservedLastCopy : .goneWithNoCopy
+        // An HTML copy (phone test build) is a last copy too.
+        return hasLocalCopy ? .preservedLastCopy : .goneWithNoCopy
     }
 
     /// True once the type-split Work Tags are available (after an AO3 refresh).
@@ -612,7 +616,13 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// AO3 id: it has nowhere else to come from). A copy fetched only so a work
     /// could be read is bookkeeping, and nothing in the UI calls it downloaded.
     var isDownloaded: Bool {
-        hasEPUB && (isSaved || isKeptOffline || ao3WorkID == nil)
+        hasLocalCopy && (isSaved || isKeptOffline || ao3WorkID == nil)
+    }
+
+    /// The EPUB, or on the phone test build an HTML download (`AO3HTMLLibraryStore`,
+    /// which has no schema field). Without the test build this is `hasEPUB`.
+    var hasLocalCopy: Bool {
+        hasEPUB || AO3HTMLLibraryStore.hasCopy(forWorkID: id)
     }
 
     /// T-276: a queue with Keep downloaded on (or never asked, as queues always
@@ -670,7 +680,63 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// AO3 has new chapters the user hasn't seen (live posted count exceeds the
     /// baseline). Drives Home → Recently Updated.
     var hasUpdate: Bool {
-        knownChapterCount > 0 && postedChapterCount > knownChapterCount
+        if let copy = openHTMLCopyChapters { return copy.missing(posted: postedChapterCount) > 0 }
+        guard knownChapterCount > 0, postedChapterCount > knownChapterCount else { return false }
+        // The EPUB opens, and an HTML copy beside it may have those chapters already.
+        return AO3HTMLLibraryStore.copyChapters(forWorkID: id).map { $0.missing(posted: postedChapterCount) > 0 } ?? true
+    }
+
+    /// How many: posted chapters past the baseline, or past the HTML copy that opens here.
+    var newChapterCount: Int {
+        if let copy = openHTMLCopyChapters { return copy.missing(posted: postedChapterCount) }
+        let past = max(0, postedChapterCount - knownChapterCount)
+        return min(past, AO3HTMLLibraryStore.copyChapters(forWorkID: id)?.missing(posted: postedChapterCount) ?? past)
+    }
+
+    /// What "new chapters" counts from.
+    var seenChapterCount: Int {
+        openHTMLCopyChapters?.count
+            ?? max(knownChapterCount, AO3HTMLLibraryStore.copyChapters(forWorkID: id)?.count ?? 0)
+    }
+
+    /// An HTML copy with `count` chapters came to this device. `knownChapterCount` syncs and
+    /// the copy doesn't: raising it would tell another device, whose EPUB still ends earlier,
+    /// that nothing is new there. This device counts from its copy anyway. So it is raised
+    /// only for a work that never had an EPUB, or had no count yet.
+    func noteHTMLChapters(_ count: Int) {
+        let hadEPUB = hasEPUB || !epubDigest.isEmpty || !chapterWordCountsJSON.isEmpty
+        guard knownChapterCount == 0 || !hadEPUB else { return }
+        knownChapterCount = max(knownChapterCount, count)
+    }
+
+    /// Phone test build: the chapters of the HTML copy Read opens here, nil when an EPUB
+    /// opens or there is no copy.
+    private var openHTMLCopyChapters: AO3HTMLLibraryStore.CopyChapters? {
+        opensHTMLCopy ? AO3HTMLLibraryStore.copyChapters(forWorkID: id) : nil
+    }
+
+    /// Phone test build: Read opens this work's HTML copy (no EPUB file, or the reader
+    /// chose HTML). The files are checked only for works with a copy.
+    var opensHTMLCopy: Bool {
+        // As `hasReadableEPUB`: a chosen HTML copy that can't be read gives way to the EPUB.
+        AO3HTMLLibraryStore.hasCopy(forWorkID: id)
+            && (!(hasEPUB && FileManager.default.fileExists(atPath: fileURL.path))
+                || (AO3HTMLLibraryStore.opensHTML(forWorkID: id)
+                    && AO3HTMLLibraryStore.isUsableCopyFile(at: AO3HTMLLibraryStore.htmlURL(forWorkID: id))))
+    }
+
+    /// AO3 now rates this work adult, and the record doesn't say so yet.
+    func isBelowAdult(_ rating: String) -> Bool {
+        !PrivacyGate.isBlankRating(rating) && MatureContentRating.isAdult(rating) && !MatureContentRating.isAdult(self.rating)
+    }
+
+    /// AO3's chapter list shows more chapters than the library knew of: keep the count, so
+    /// Update can fetch them. The planned total stays.
+    func notePostedChapters(_ posted: Int) {
+        guard posted > postedChapterCount else { return }
+        let planned = chapters.split(separator: "/").last
+            .flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        chapters = "\(posted)/" + (planned.flatMap { $0 >= posted ? String($0) : nil } ?? "?")
     }
 
     /// Overall reading fraction (0…1) persisted by the Readium reader, parsed from
@@ -686,12 +752,34 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         legacyReaderProgress ?? readiumProgress
     }
 
+    /// The EPUB's place in one string, to tell whether it has moved.
+    var epubPlaceKey: String { "\(lastSpineIndex)|\(lastScrollFraction)|\(readiumLocator)" }
+
+    /// Phone test build: this work is read in the HTML reader (an HTML copy with a
+    /// place, and no EPUB file), so its place is the HTML one, not an EPUB place left
+    /// from before the EPUB was freed. The file is checked only for such works.
+    /// Until the copy itself is read, a later read of the EPUB counts instead.
+    var usesHTMLPlace: Bool {
+        AO3HTMLLibraryStore.hasCopy(forWorkID: id)
+            && AO3HTMLLibraryStore.placeStands(forWorkID: id, epubPlaceKey: epubPlaceKey) && opensHTMLCopy
+    }
+
+    /// `lastReadDate`, or a later read in the HTML reader on this device (phone test
+    /// build), which never writes the synced date. For shelf order only.
+    var shelfLastReadDate: Date? {
+        guard let html = AO3HTMLLibraryStore.lastRead(forWorkID: id) else { return lastReadDate }
+        guard let synced = lastReadDate else { return html }
+        return max(synced, html)
+    }
+
     /// The user has opened this work in either reader. The Readium reader records a
     /// `readiumLocator`; the legacy reader records a spine index / scroll fraction.
     /// Both stamp `lastReadDate`, which also covers works restored from a backup.
+    /// The HTML reader keeps its own record on this device (phone test build).
     var hasStartedReading: Bool {
         lastReadDate != nil || !readiumLocator.isEmpty
             || lastSpineIndex > 0 || lastScrollFraction > 0
+            || AO3HTMLLibraryStore.hasProgress(forWorkID: id)
     }
 
     /// The single reading-lifecycle state, folding `isFinished` / `hasEPUB` /
@@ -718,8 +806,14 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
 
     var readingState: ReadingState {
         if isFinished { return .finished }
-        if !hasEPUB { return .freedHistory }
+        if !hasLocalCopy { return .freedHistory }
         return hasStartedReading ? .inProgress : .unread
+    }
+
+    /// A record without a copy that never had one: its download didn't finish. A freed work
+    /// has the date of its download.
+    var neverHadCopy: Bool {
+        !hasLocalCopy && downloadedAt == nil && !hasStartedReading && !isFinished
     }
 
     /// Started but not finished, with its EPUB on disk — the in-progress / "Reading
@@ -734,7 +828,19 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// in-chapter scroll fraction, for works not reopened on the Mac since.
     /// `nil` when there's nothing meaningful to show.
     var readingProgress: Double? {
-        if let progress = publicationProgress { return progress }
+        // Phone test build: the HTML copy's place, kept on this device only. It wins
+        // over an EPUB place left from before the EPUB was freed.
+        let htmlPlace = usesHTMLPlace
+        if htmlPlace {
+            // A place outside the chapters (About This Work), or from an earlier build,
+            // has no story fraction; the EPUB fields below would be another copy's.
+            return htmlStoryFraction
+        }
+        // An HTML place from an earlier build has no chapter numbers: skip the EPUB place.
+        if !htmlPlace, let progress = publicationProgress { return progress }
+        // Read as HTML, then switched to an EPUB never opened: it has no place yet.
+        if lastSpineIndex == 0, lastScrollFraction == 0, lastReadDate == nil,
+           AO3HTMLLibraryStore.hasProgress(forWorkID: id) { return nil }
         let parts = chapters.split(separator: "/")
         if parts.count == 2, let total = Int(parts[1].trimmingCharacters(in: .whitespaces)), total > 1 {
             return min(1, Double(lastSpineIndex + 1) / Double(total))
@@ -742,14 +848,20 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         return lastScrollFraction > 0 ? lastScrollFraction : nil
     }
 
-    /// A reader holds a place in this work: Readium's locator, the legacy reader's
-    /// spine index or scroll fraction, or the macOS reader's percent. Not
-    /// `hasStartedReading`: Clear Reading Positions keeps `lastReadDate`. The one rule
-    /// for progress (`startedReadingProgress`), Start versus Resume
-    /// (`QueueUpNextAction`), Work Detail's Continue Reading, and what that clear selects.
-    var hasReadingPosition: Bool {
+    /// The EPUB readers' place in this work: Readium's locator, the legacy reader's
+    /// spine index or scroll fraction, or the macOS reader's percent. These sync.
+    var hasEPUBPlace: Bool {
         !readiumLocator.isEmpty || lastSpineIndex > 0 || lastScrollFraction > 0
             || legacyReaderProgress != nil
+    }
+
+    /// A reader holds a place in the copy that opens here: the HTML copy's own, or the
+    /// EPUB's (`hasEPUBPlace`). Not `hasStartedReading`: Clear Reading Positions keeps
+    /// `lastReadDate`. The one rule for progress (`startedReadingProgress`), Start versus
+    /// Resume (`QueueUpNextAction`) and Work Detail's Continue Reading. That clear takes
+    /// the other copy's place too (`LocalDataClearing.hasReadingPosition`).
+    var hasReadingPosition: Bool {
+        usesHTMLPlace ? AO3HTMLLibraryStore.hasPlace(forWorkID: id) : hasEPUBPlace
     }
 
     /// Reading progress only while a reader holds a place (`hasReadingPosition`).
@@ -760,9 +872,38 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         hasReadingPosition ? readingProgress : nil
     }
 
+    /// Phone test build: how far through the story an HTML place is, counted against
+    /// AO3's chapter count when it has posted more than the copy holds, so the bars and
+    /// labels (which count AO3's chapters) agree with the reader's chapter.
+    var htmlStoryFraction: Double? {
+        guard let place = AO3HTMLLibraryStore.progress(forWorkID: id) else { return nil }
+        let total = max(place.chapterCount ?? 0, postedChapterCount)
+        guard total > 0 else { return place.storyFraction }
+        if let number = place.chapterNumber, number > 0 {
+            return min(1, (Double(number - 1) + min(max(place.fraction, 0), 1)) / Double(total))
+        }
+        if let before = place.chaptersBefore, before > 0 { return min(1, Double(before) / Double(total)) }
+        return nil
+    }
+
+    /// Phone test build: the resume card's chapter for an HTML place, named by its
+    /// number. Working it out from the story fraction would count against AO3's latest
+    /// chapter count, not the chapters in the copy, and drift once a work in progress
+    /// gains chapters.
+    var htmlResumePlace: (chapterName: String, chapterProgress: Double?)? {
+        guard usesHTMLPlace, let place = AO3HTMLLibraryStore.progress(forWorkID: id),
+              let number = place.displayChapter else { return nil }
+        let inChapter = place.chapterNumber != nil ? min(max(place.fraction, 0), 1) : nil
+        return ("Chapter \(number)", inChapter)
+    }
+
     /// Short progress label for the Reading Now / Recently Opened cards: the legacy
     /// reader's chapter, else the Readium reader's overall percent.
     var readingProgressLabel: String? {
+        if usesHTMLPlace {
+            // No EPUB fallback: those fields belong to another copy.
+            return AO3HTMLLibraryStore.progress(forWorkID: id)?.displayChapter.map { "Ch \($0)" }
+        }
         if lastSpineIndex > 0 { return "Ch \(lastSpineIndex + 1)" }
         if let readium = readiumProgress { return "\(Int((readium * 100).rounded()))%" }
         return nil

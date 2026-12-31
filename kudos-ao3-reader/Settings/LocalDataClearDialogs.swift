@@ -25,13 +25,25 @@ struct LocalDataClearDialogs: ViewModifier {
     /// - saved, favourited, imported and AO3-404'd works (`isProtected`);
     /// - works in a queue or collection, whether or not it keeps downloads;
     /// - works never opened (added from a list, so there was never a file to free);
-    /// - works whose file hasn't arrived from another device yet.
+    /// - works whose file hasn't arrived from another device yet;
+    /// - works another device may still be reading as HTML (`mayHaveCopyElsewhere`).
     static func freedHistory(from works: [SavedWork]) -> [SavedWork] {
         works.filter { work in
-            !work.hasEPUB && !work.remoteEPUBPending && !work.isProtected
+            !work.hasLocalCopy && !work.remoteEPUBPending && !work.isProtected && !mayHaveCopyElsewhere(work)
                 && (work.hasStartedReading || work.isFinished)
                 && work.activeQueueMemberships.isEmpty && work.activeCollections.isEmpty
         }
+    }
+
+    /// AO3 stopped sending EPUBs on 2026-12-04. HTML copies date from then, and they and
+    /// their places stay on the device that made them.
+    static let firstHTMLDownloads = Date(timeIntervalSince1970: 1_796_342_400)
+
+    /// A work downloaded since then: another device may be reading its HTML copy, which
+    /// nothing here can see. Clearing it here would sync and take it off that device too.
+    static func mayHaveCopyElsewhere(_ work: SavedWork) -> Bool {
+        guard AO3HTMLLibraryGate.isEnabled, let downloaded = work.downloadedAt else { return false }
+        return downloaded >= firstHTMLDownloads
     }
 
     private var freedHistory: [SavedWork] { Self.freedHistory(from: works) }
@@ -72,8 +84,11 @@ struct LocalDataClearDialogs: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Removes the copies of works you've finished reading and didn't download, "
-                    + "favourite or queue. Kudos gets them again from AO3 if you open them.")
+                Text(AO3HTMLLibraryStore.mentionsHTMLCopies
+                    ? "Removes the EPUB copies of works you've finished reading and didn't download, "
+                        + "favourite or queue. If you open one again, AO3 may send it as HTML. HTML downloads stay."
+                    : "Removes the copies of works you've finished reading and didn't download, "
+                        + "favourite or queue. Kudos gets them again from AO3 if you open them.")
             }
             .confirmationDialog(
                 "Clear Reading Positions?",

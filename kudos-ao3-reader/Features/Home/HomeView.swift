@@ -201,7 +201,9 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             "\(hideMature)",
             "\(matureMode.rawValue)",
             "\(gate.revealAll)",
-            "\(gate.revealedIDs.count)"
+            "\(gate.revealedIDs.count)",
+            // HTML copies and their read times live outside SwiftData.
+            "\(AO3HTMLLibraryActivity.shared.revision)"
         ].joined(separator: "|")
     }
 
@@ -1095,7 +1097,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         // now" — when Kudos knows what changed, the newest updates in Waiting's own rows.
         let candidates = recentSubscriptionUpdates
         let libraryFacts = SubscriptionLibraryFacts.index(
-            works, ids: Set(candidates.compactMap(WaitingListView.libraryID))
+            works, ids: Set(candidates.compactMap(WaitingListView.privacyID))
         )
         let visible = Self.visibleSubscriptionUpdates(
             from: candidates, library: libraryFacts, gate: gate, enabled: hideMature, mode: matureMode
@@ -1160,7 +1162,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             position: index + 1,
                             showsPosition: false,
                             // The saved copy speaks only for a work AO3 pinned.
-                            library: WaitingListView.libraryID(update).flatMap { libraryFacts[$0] },
+                            library: WaitingListView.libraryID(update).flatMap { libraryFacts[$0]?.forRows },
                             opensSubscriptionsForUnroutableUpdates: true,
                             adultRatingsByWork: adultRatings
                         )
@@ -1394,8 +1396,20 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         return works.filter { seen.insert($0.id).inserted }
     }
 
-    private func markUpdateSeen(_ work: SavedWork) {
+    private func markUpdateSeen(_ work: SavedWork) { Self.markUpdateSeen(work, in: context) }
+
+    /// Opening an updated work marks its chapters as seen, unless Update can still fetch them.
+    static func markUpdateSeen(_ work: SavedWork, in context: ModelContext) {
         guard work.hasUpdate else { return }
+        // An HTML copy opens as it is (phone test build): its new chapters stay to
+        // fetch with Update until the copy holds them.
+        if work.opensHTMLCopy {
+            return
+        } else if WorkReaderPreparation.hasReadableEPUB(for: work) {
+            // The same for an EPUB whose chapters are counted: Update can still fetch them.
+            let held = work.chapterWordCounts.count
+            guard held == 0 || held >= work.postedChapterCount else { return }
+        }
         work.knownChapterCount = work.postedChapterCount
         try? context.save()
     }
@@ -1433,9 +1447,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     private func footer(_ kind: HomeSectionKind, _ work: SavedWork) -> String? {
         switch kind {
         case .readingNow:
-            return WorkReadingPosition.cardProgressLabel(progress: work.publicationProgress)
+            return WorkReadingPosition.cardProgressLabel(
+                progress: work.usesHTMLPlace ? work.readingProgress : work.publicationProgress
+            )
         case .recentlyUpdated:
-            let new = work.postedChapterCount - work.knownChapterCount
+            let new = work.newChapterCount
             return new > 0 ? "+\(new) new" : "Updated"
         }
     }

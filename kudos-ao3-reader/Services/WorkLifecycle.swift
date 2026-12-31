@@ -5,6 +5,8 @@ import SwiftData
 #if os(iOS)
 extension Notification.Name {
     static let kudosWorkEPUBWillChange = Notification.Name("kudosWorkEPUBWillChange")
+    /// Set when the file is replaced and the work stays; a delete posts the same name.
+    nonisolated static let changedCopyKey = "changedCopy"
 }
 #endif
 
@@ -338,6 +340,8 @@ enum WorkLifecycle {
         func remove(original: URL?) {
             removeEPUB()
             if let original { try? FileManager.default.removeItem(at: original) }
+            // Phone test build: an HTML download and its reading place go with the work.
+            AO3HTMLLibraryStore.removeCopy(forWorkID: id)
             WorkConversionRecord.delete(for: id)
         }
     }

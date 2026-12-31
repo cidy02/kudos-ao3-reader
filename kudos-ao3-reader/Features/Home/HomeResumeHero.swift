@@ -64,11 +64,21 @@ struct ResumeCardModel {
         // Not `readingProgress` alone: it guesses 1/N for a work never opened, so an
         // Up next card said "Start" beside a filled Chapter 1 and "33 percent read".
         progress = work.startedReadingProgress.map { min(max($0, 0), 1) }
-        chapterProgress = WorkReadingPosition.chapterProgress(from: work.readiumLocator)
-        chapterName = WorkReadingPosition.title(from: work.readiumLocator)
+        if let htmlPlace = work.htmlResumePlace {
+            chapterProgress = htmlPlace.chapterProgress
+            chapterName = htmlPlace.chapterName
+        } else if work.usesHTMLPlace {
+            // An HTML place outside the chapters (About This Work): an EPUB locator
+            // left from before would name a chapter from another copy.
+            chapterProgress = nil
+            chapterName = nil
+        } else {
+            chapterProgress = WorkReadingPosition.chapterProgress(from: work.readiumLocator)
+            chapterName = WorkReadingPosition.title(from: work.readiumLocator)
+        }
         published = work.datePublished
         updated = work.dateUpdated
-        newChapterCount = max(0, work.postedChapterCount - work.knownChapterCount)
+        newChapterCount = work.newChapterCount
         summary = work.summary.strippingHTML()
         language = work.language
         commentCount = work.comments
@@ -76,7 +86,7 @@ struct ResumeCardModel {
         hitCount = work.hits
         statKudos = work.kudos
         isFavorite = work.isFavorite
-        lastReadLabel = work.lastReadDate?.formatted(.relative(presentation: .named))
+        lastReadLabel = work.shelfLastReadDate?.formatted(.relative(presentation: .named))
         let named = work.workFandoms.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         extraFandomCount = max(0, named.count - 1)
         primaryFandomFull = named.first
@@ -558,7 +568,7 @@ struct WorkResumeCard: View {
     private var cardBackground: some View {
         WorkCoverCardBackground(
             recipe: model.coverRecipe,
-            epubURL: localWork?.hasEPUB == true ? localWork?.fileURL : nil,
+            epubURL: localWork?.coverArtURL,
             epubWorkID: localWork?.id,
             coverArtPreference: localWork?.coverArtPreferenceRaw,
             showsArt: showsContent

@@ -21,7 +21,23 @@ enum WorkAvailability {
     /// `ReadingQueueService.preserve` uses for its EPUB download.
     typealias MetadataFetch = @Sendable (Int) async throws -> AO3WorkMetadata
 
+    /// Signed in, the check goes through the user's session: a restricted work
+    /// login-walls (or 404s) an anonymous fetch, so an anonymous check could neither
+    /// clear its flag nor tell it apart from a deleted one. Signed out, it falls back to
+    /// the anonymous fetch the tag refresh already uses.
     private static let liveFetch: MetadataFetch = { workID in
+        if let auth = await MainActor.run(body: { AO3AuthWindows.shared.anySignedIn() }) {
+            return try await WorkMetadataRefresh.remoteMetadata(workID: workID, auth: auth)
+        }
+        return try await AO3Client.shared.workMetadata(workID: workID)
+    }
+
+    /// The user's own session, for a single work they asked about.
+    static var signedInFetch: MetadataFetch { liveFetch }
+
+    /// The check without the user's session, for runs over many works (the
+    /// background sweep), so a long run is never made from their account.
+    static let anonymousFetch: MetadataFetch = { workID in
         try await AO3Client.shared.workMetadata(workID: workID)
     }
 
@@ -31,36 +47,42 @@ enum WorkAvailability {
     /// Costs at most one request. When a tag refresh is due it delegates, because that
     /// refresh already fetches this very page and already handles 404 — fetching twice
     /// per import would be rude to AO3 for no new information.
+    @discardableResult
     static func verify(
         _ work: SavedWork,
         in context: ModelContext,
-        fetchMetadata: MetadataFetch? = nil
-    ) async {
+        fetchMetadata: MetadataFetch? = nil,
+        // Anonymous unless a caller checks one work the user asked about: an import of
+        // many files must not check each from their account.
+        signedIn: Bool = false
+    ) async -> Verdict {
         // The caller fires this as a detached task, so the work can be deleted (or its
         // container torn down in tests) before it runs. Same liveness guard the tag
         // refresh uses.
-        guard work.modelContext != nil, !work.isPendingDeletion else { return }
+        guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
         guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else {
             // No AO3 identity: nothing to ask, and nothing recorded. A community copy
             // from another site stays "unknown", which is the honest answer.
-            return
+            return .unchecked
         }
         work.ao3WorkID = id
 
         if fetchMetadata == nil, work.needsAO3Refresh {
-            await WorkTags.refreshFromAO3(for: work, in: context)
-            return
+            return await WorkTags.refreshFromAO3(for: work, in: context)
         }
 
-        await confirm(work, in: context, fetchMetadata: fetchMetadata)
+        return await confirm(work, in: context, fetchMetadata: fetchMetadata ?? (signedIn ? nil : anonymousFetch))
     }
 
     /// What one work-page fetch said. `inconclusive` covers a timeout, a 429, AO3
     /// maintenance or a parse failure; `unchecked` means no request was made (no AO3
-    /// identity, or the work went away before the answer came back).
+    /// identity, or the work went away before the answer came back). `signInOnly`: AO3
+    /// answered an anonymous check with its sign-in page, so the work is for registered
+    /// users. Nothing is recorded for it either.
     enum Verdict: Equatable {
         case present
         case deleted
+        case signInOnly
         case inconclusive
         case unchecked
     }
@@ -87,11 +109,16 @@ enum WorkAvailability {
             guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
             record(.present, on: work, in: context)
             return .present
+        } catch is CancellationError {
+            // A cancelled check proves nothing either way.
+            return .unchecked
         } catch AO3Error.notFound {
             guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
             Log.library.info("AO3 no longer has work \(id, privacy: .private(mask: .hash)); marking the local copy as the last one")
             record(.deleted, on: work, in: context)
             return .deleted
+        } catch AO3Error.authenticationRequired {
+            return .signInOnly
         } catch {
             // A timeout or a parse failure says nothing about whether the work exists,
             // so nothing is recorded — including the timestamp, so a later pass still
@@ -110,7 +137,9 @@ enum WorkAvailability {
     /// True when this work's page was proven present within `recentCheckWindow`.
     static func wasRecentlyConfirmedPresent(_ work: SavedWork, now: Date = Date()) -> Bool {
         guard !work.ao3Unavailable, let checked = work.lastAvailabilityCheck else { return false }
-        return now.timeIntervalSince(checked) < recentCheckWindow
+        // A stamp from a fast clock (or another device's) is no recent check.
+        let age = now.timeIntervalSince(checked)
+        return age >= 0 && age < recentCheckWindow
     }
 
     enum Outcome {

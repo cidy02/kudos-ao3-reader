@@ -2803,7 +2803,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
         let candidateWork: SavedWork? = askAboutUntouched
             ? works.first { (work: SavedWork) -> Bool in
                 ReadingLogService.isAbandoned(work: work, now: now, threshold: untouchedThreshold)
-                    && work.lastReadDate != nil
+                    && work.shelfLastReadDate != nil
                     && !work.isCaughtUpOnWIP
                     && work.insightsReadingStatus != .stopped
                     && work.insightsReadingStatus != .onHold
@@ -2815,11 +2815,13 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
             var parts: [String] = []
             var discreetParts: [String] = []
             // The reader's convention: "Chapter 4 of 10" names the work's total when AO3 knows it, else just "Chapter 4".
-            let currentChapter: Int = min(w.postedChapterCount, max(1, w.lastSpineIndex + 1))
+            // Phone test build: an HTML place names its own chapter.
+            let htmlChapter: Int? = w.usesHTMLPlace ? AO3HTMLLibraryStore.progress(forWorkID: w.id)?.displayChapter : nil
+            let currentChapter: Int = min(w.postedChapterCount, max(1, htmlChapter ?? (w.lastSpineIndex + 1)))
             let numericChapter: String? = w.postedChapterCount > 0 && w.hasReadingPosition
                 ? (SavedWork.totalChapterCount(from: w.chapters).map { (total: Int) -> String in "Chapter \(currentChapter) of \(total)" } ?? "Chapter \(currentChapter)")
                 : nil
-            if let title = locatorTitle(from: w.readiumLocator) {
+            if htmlChapter == nil, let title = locatorTitle(from: w.readiumLocator) {
                 parts.append(title)
             } else if let numericChapter {
                 parts.append(numericChapter)
@@ -2833,7 +2835,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
             }
             let chapterProgress = parts.isEmpty ? "In progress" : parts.joined(separator: " · ")
             let discreetChapterProgress = discreetParts.isEmpty ? "In progress" : discreetParts.joined(separator: " · ")
-            let days = w.lastReadDate.flatMap { calendar.dateComponents([.day], from: $0, to: now).day } ?? 0
+            let days = w.shelfLastReadDate.flatMap { calendar.dateComponents([.day], from: $0, to: now).day } ?? 0
             return StillReadingCandidate(
                 id: w.id,
                 title: w.title,
@@ -3120,7 +3122,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
                       !ReadingInsights.isExcludedAuthorByline(username) else { return nil }
                 return username
             })
-            let sortDate = work.lastReadDate ?? work.dateAdded
+            let sortDate = work.shelfLastReadDate ?? work.dateAdded
             for name in names {
                 authorEntries[name, default: []].append(AuthorEntry(
                     sortDate: sortDate, item: .saved(work.id), words: wordsByWork[work.id] ?? 0, finished: work.isFinished
@@ -3181,7 +3183,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
         }
 
         var drillDownItems = drillWorks.mapValues { list in
-            list.sorted { ($0.lastReadDate ?? $0.dateAdded) > ($1.lastReadDate ?? $1.dateAdded) }
+            list.sorted { ($0.shelfLastReadDate ?? $0.dateAdded) > ($1.shelfLastReadDate ?? $1.dateAdded) }
                 .map { DrillDownItem.saved($0.id) }
         }
         drillDownItems[.nextPartWaiting] = nextWaitingItems

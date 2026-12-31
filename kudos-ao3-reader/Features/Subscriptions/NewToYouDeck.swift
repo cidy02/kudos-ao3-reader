@@ -125,12 +125,33 @@ enum NewToYouLibrary {
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil
     ) async throws -> SavedWork {
-        let download = downloadEPUB ?? { try await AO3Client.shared.downloadEPUB(workID: $0) }
-        let file = try await download(summary.id)
-        let work = try await importEPUB(
-            file, source: summary.workURL, importSource: .subscription,
-            statsAtSave: WorkStatsAtSave(summary: summary), into: context
-        )
+        let work: SavedWork
+        if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
+            // Phone test build: the EPUB link alone answers /404, so the copy comes from
+            // the work's download menu (one work, signed in), EPUB or HTML.
+            var recordUndo = DownloadRecordUndo(
+                existing: ReadingQueueService.existingWork(for: summary, in: context)
+            )
+            work = try ReadingQueueService.ensureLocalMetadata(
+                for: summary, importSource: .subscription, origin: nil, in: context
+            )
+            recordUndo.begin(work, in: context)
+            do {
+                if !WorkReaderPreparation.hasReadableCopy(for: work) {
+                    try await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context, forReading: false)
+                }
+            } catch {
+                recordUndo.undo(work, in: context)
+                throw error
+            }
+        } else {
+            let download = downloadEPUB ?? { try await AO3Client.shared.downloadEPUB(workID: $0) }
+            let file = try await download(summary.id)
+            work = try await importEPUB(
+                file, source: summary.workURL, importSource: .subscription,
+                statsAtSave: WorkStatsAtSave(summary: summary), into: context
+            )
+        }
         let queue = ReadingQueueService.ensureSavedForLaterQueue(in: context)
         _ = ReadingQueueService.add(
             work,

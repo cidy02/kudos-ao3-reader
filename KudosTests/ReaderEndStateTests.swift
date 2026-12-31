@@ -48,6 +48,20 @@ struct ReaderEndStateTests {
         #expect(second == 3 && state.presented == nil)
     }
 
+    /// A link to the note that is on the card opens the card, wherever the reader is.
+    @Test func aCardOpenedFromALinkIsPutAwayByATurn() throws {
+        var state = ReaderEndState()
+        let chapter = try firstChapter()
+        state.present(chapter)
+        #expect(state.presented == chapter && state.boundary == nil)
+        #expect(ReaderEndState.consumesForwardTurn(
+            boundary: state.boundary, presented: state.presented, chapterCards: true, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false, requireUnpresented: false
+        ))
+        let index = state.handle(.forward, chapterCards: true)
+        #expect(index == nil && state.presented == nil)
+    }
+
     @Test func settingOffSkipsTheChapterCardButItsTabStillWorks() throws {
         var state = ReaderEndState()
         let chapter = try firstChapter()

@@ -11,6 +11,8 @@ struct SettingsDownloadsPage: View {
     @AppStorage("downloadOnSubscribe") private var downloadOnSubscribe = false
     /// Read where a work opens in the reader (`WorkLifecycle.keepIfKeepingWorksYouRead`).
     @AppStorage(WorkLifecycle.keepsWorksYouReadKey) private var keepsWorksYouRead = false
+    /// Read when an HTML copy is saved (`AO3HTMLPictures.isOn`).
+    @AppStorage(AO3HTMLPictures.settingKey) private var savesHTMLPictures = true
 
     // Board 50's other groups. Each is the same key the page that owns it reads:
     // Preserve series -> Reading Queues, the two Library toggles -> Library,
@@ -34,6 +36,13 @@ struct SettingsDownloadsPage: View {
         "Last run \(date.formatted(.dateTime.month(.abbreviated).day()))"
     }
 
+    /// Says which sites are asked, and what they learn: an EPUB from AO3 never asks them.
+    static let picturesFooter = "AO3's HTML downloads leave out a work's pictures, which are usually on other "
+        + "sites. When this is on, Kudos contacts those sites after it saves or updates an HTML copy, so you "
+        + "see the pictures without internet. Those sites see your internet address, as they do when you "
+        + "read the work in a browser. When it's off, Kudos contacts none of them, and new copies show "
+        + "each picture's description. Pictures you already have stay."
+
     var body: some View {
         SettingsPageForm(route: .downloads) {
             Section {
@@ -54,8 +63,20 @@ struct SettingsDownloadsPage: View {
                 Text("When you subscribe to a work already in your Library, Kudos downloads it "
                     + "if no copy is stored. Keep works you read keeps every work you open "
                     + "downloaded; when it's off, finishing a work removes its copy unless you "
-                    + "downloaded, favorited, or queued it.")
+                    + "downloaded, favorited, or queued it."
+                    + (AO3HTMLLibraryStore.mentionsHTMLCopies ? " HTML downloads stay until you delete the work." : ""))
             }
+            #if os(iOS)
+            if AO3HTMLLibraryGate.isEnabled {
+                Section {
+                    Toggle("Save pictures", isOn: $savesHTMLPictures).accentFill()
+                } header: {
+                    Text("HTML copies")
+                } footer: {
+                    Text(Self.picturesFooter)
+                }
+            }
+            #endif
             Section {
                 Toggle("Show zero counts", isOn: $showsZeroStats).accentFill()
                 Toggle("Confirm before deleting", isOn: $confirmBeforeDelete).accentFill()
@@ -499,8 +520,7 @@ struct SettingsReadingQueuesPage: View {
                 in: context
             )
             if work.isInSavedForLaterQueue { added += 1 }
-            if !work.hasEPUB || work.epubPreservationStatus == .failed
-                || work.epubPreservationStatus == .missingFile {
+            if !WorkReaderPreparation.hasReadableCopy(for: work) {
                 unavailableOffline += 1
             }
             savedWorkMigrationCompleted = index + 1

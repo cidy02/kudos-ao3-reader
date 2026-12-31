@@ -403,4 +403,57 @@ struct WorkUpdateCheckerTests {
         #expect(first.lastUpdateCheck == nil)
         #expect(second.lastUpdateCheck == nil)
     }
+
+    /// While AO3's 429 pause runs, every request is refused before it is sent. A check that
+    /// stamped the work then would hide a new chapter for good: the stamp is the date the
+    /// next search looks from.
+    @Test(arguments: [true, false])
+    func aPassUnderAO3sPauseMarksNothingAsChecked(searches: Bool) async throws {
+        let context = try makeContext()
+        let works = [makeWIP(id: 501, in: context), makeWIP(id: 502, in: context)]
+        let asked = FetchCounter()
+        let suite = "work-update-checker-pause-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let search: @Sendable (AO3WorkUpdateSearch.Batch, Int) async throws -> AO3SearchPage = { _, _ in
+            await asked.increment()
+            throw AO3Error.rateLimited(retryAfter: 60)
+        }
+        await WorkUpdateChecker.checkForUpdates(
+            among: works,
+            in: context,
+            searchBatch: searches ? search : nil,
+            seenStoreDefaults: defaults,
+            fetchTags: { _ in
+                await asked.increment()
+                throw AO3Error.rateLimited(retryAfter: 60)
+            }
+        )
+        // The first refusal ends the pass.
+        #expect(await asked.count == 1)
+        #expect(works.allSatisfy { $0.lastUpdateCheck == nil })
+    }
+
+    /// Offline, or AO3 failing: nothing was learned, so nothing is stamped, and the pass
+    /// ends after two in a row. A page that did come and couldn't be read waits its turn.
+    @Test func aPassWithNoAnswersMarksNothingAsChecked() async throws {
+        let context = try makeContext()
+        for error in [URLError(.notConnectedToInternet) as any Error, AO3Error.server(status: 503)] {
+            let works = (601...605).map { makeWIP(id: $0, in: context) }
+            let asked = FetchCounter()
+            await WorkUpdateChecker.checkForUpdates(among: works, in: context, fetchTags: { _ in
+                await asked.increment()
+                throw error
+            })
+            #expect(await asked.count == 2)
+            #expect(works.allSatisfy { $0.lastUpdateCheck == nil })
+        }
+
+        let unreadable = (611...613).map { makeWIP(id: $0, in: context) }
+        await WorkUpdateChecker.checkForUpdates(among: unreadable, in: context, fetchTags: { _ in
+            throw AO3Error.parse
+        })
+        #expect(unreadable.allSatisfy { $0.lastUpdateCheck != nil })
+    }
 }

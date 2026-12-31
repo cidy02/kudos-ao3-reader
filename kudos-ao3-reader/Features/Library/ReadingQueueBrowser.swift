@@ -183,7 +183,7 @@ struct ReadingQueueBrowserView: View {
         // From the visible list: a downloaded visible work that hidden matches
         // pushed past the unfiltered limit is still offline.
         let visible = actionable(unfilteredVisible)
-        let preservedIDs = Set(visible.filter { WorkReaderPreparation.hasReadableEPUB(for: $0) }.map(\.id))
+        let preservedIDs = Set(visible.filter { WorkReaderPreparation.hasReadableCopy(for: $0) }.map(\.id))
         let quick = quickFilter.apply(to: visible, preservedIDs: preservedIDs)
         return filters.hasActiveFilters ? filters.apply(to: quick) : quick
     }
@@ -291,7 +291,7 @@ struct ReadingQueueBrowserView: View {
     private func headerFacts(
         for works: [SavedWork]
     ) -> (population: ReadingQueueFacts.SummaryPopulation, preservedIDs: Set<UUID>) {
-        let offlineIDs = Set(actionable(works).filter { WorkReaderPreparation.hasReadableEPUB(for: $0) }.map(\.id))
+        let offlineIDs = Set(actionable(works).filter { WorkReaderPreparation.hasReadableCopy(for: $0) }.map(\.id))
         return ReadingQueueFacts.headerPopulation(
             works: works, preservedIDs: offlineIDs, gate: gate, hideMature: hideMature, mode: matureMode
         )
@@ -311,7 +311,7 @@ struct ReadingQueueBrowserView: View {
     }
 
     private var preservedWorks: [SavedWork] {
-        actionable(works).filter { WorkReaderPreparation.hasReadableEPUB(for: $0) }
+        actionable(works).filter { WorkReaderPreparation.hasReadableCopy(for: $0) }
     }
 
     /// The Library's active-filter labels, drawn only while `LibraryFilters` is
@@ -486,7 +486,8 @@ struct ReadingQueueBrowserView: View {
         let isBlurred = gate.isBlurred(work, enabled: hideMature, mode: matureMode)
         let offlineLabel: String? = entry.section == .inLine
             ? Self.offlineRowLabel(
-                isDownloaded: work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)
+                isDownloaded: (work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path))
+                    || AO3HTMLLibraryStore.hasCopy(forWorkID: work.id)
             )
             : nil
         let hasFootnote = !isBlurred
@@ -642,6 +643,8 @@ struct ReadingQueueBrowserView: View {
     // MARK: - Body
 
     var body: some View {
+        // HTML places and read times live outside SwiftData; this redraws on a save.
+        let _ = AO3HTMLLibraryActivity.shared.revision
         let snapshot = makeSmartSnapshot()
         let currentWorks = resolvedWorks(snapshot: snapshot)
         let smartUnfilteredVisible = resolvedSmartUnfilteredVisible(
@@ -1966,7 +1969,7 @@ extension ReadingQueueBrowserView {
             openedTagSource: $openedTagSource,
             selectedQueue: selectedQueue,
             works: currentWorks,
-            preservedCount: actionable(currentWorks).count { WorkReaderPreparation.hasReadableEPUB(for: $0) },
+            preservedCount: actionable(currentWorks).count { WorkReaderPreparation.hasReadableCopy(for: $0) },
             isSignedOut: auth.status == .signedOut,
             sourcePages: sourcePages,
             onQueueOpenSource: { pendingSourceToOpen = $0 },

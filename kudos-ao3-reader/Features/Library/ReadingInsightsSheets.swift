@@ -194,17 +194,23 @@ struct InsightsStoppedSheet: View {
     /// chapter counts so custom AO3 titles cannot leak ship or character names.
     static func progressSummary(for work: SavedWork, discreetMode: Bool = false) -> String {
         var parts: [String] = []
-        if !discreetMode, let locatorTitle = WorkReadingPosition.title(from: work.readiumLocator) {
+        // Phone test build: an HTML place names its own chapter; the EPUB fields belong
+        // to another copy.
+        let htmlChapter: Int? = work.usesHTMLPlace
+            ? AO3HTMLLibraryStore.progress(forWorkID: work.id)?.displayChapter : nil
+        if !discreetMode, !work.usesHTMLPlace,
+           let locatorTitle = WorkReadingPosition.title(from: work.readiumLocator) {
             parts.append(locatorTitle)
         } else if work.postedChapterCount > 0, work.hasReadingPosition {
-            let current = min(work.postedChapterCount, max(1, work.lastSpineIndex + 1))
+            let chapter = work.usesHTMLPlace ? (htmlChapter ?? 1) : work.lastSpineIndex + 1
+            let current = min(work.postedChapterCount, max(1, chapter))
             // Same wording as the reader: the work's total when known, else the bare chapter number.
             parts.append(SavedWork.totalChapterCount(from: work.chapters).map { (total: Int) -> String in "Chapter \(current) of \(total)" } ?? "Chapter \(current)")
         }
         if let progress = work.startedReadingProgress {
             parts.append("\(Int((progress * 100).rounded()))%")
         }
-        if let lastRead = work.lastReadDate {
+        if let lastRead = work.shelfLastReadDate {
             parts.append("last read \(lastRead.formatted(.dateTime.month(.abbreviated).day()))")
         }
         return parts.joined(separator: " · ")

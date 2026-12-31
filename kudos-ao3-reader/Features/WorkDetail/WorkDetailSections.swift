@@ -162,10 +162,16 @@ extension WorkDetailView {
     /// 1a's three figures under the sheet's title: how far in, how much is on the
     /// device, and whether it is kept (never freed on finishing).
     private func myCopyStripSection(for work: SavedWork) -> some View {
-        let hasFile = WorkReaderPreparation.hasReadableEPUB(for: work)
-        let progress = work.publicationProgress.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
-        let size = hasFile ? WorkDetailPresentation.fileSizeLabel(forFileAt: work.fileURL) ?? "—" : "—"
-        let kept = hasFile && work.isProtected
+        let copy = WorkDetailPresentation.localCopy(for: work)
+        let hasFile = copy != nil
+        // A work never opened has no progress, whatever its chapter count suggests.
+        let fraction = work.usesHTMLPlace
+            ? work.readingProgress
+            : work.publicationProgress ?? (work.hasEPUB || !work.hasStartedReading ? nil : work.startedReadingProgress)
+        let progress = fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+        let size = copy.flatMap { WorkDetailPresentation.fileSizeLabel(forFileAt: $0.url) } ?? "—"
+        // An HTML copy (phone test build) is never freed on finishing.
+        let kept = hasFile && (work.isProtected || copy?.kind == "HTML")
         return Group {
             SubjectStatStrip(
                 cells: [
@@ -186,8 +192,13 @@ extension WorkDetailView {
             myCopyToggleRow(download.title, isOn: download.isOn, disabled: working || !download.isEnabled,
                             action: toggleSaved)
             savedForLaterRow(for: work)
-            if work.isQueuedForLater,
-               work.epubPreservationStatus == .failed || work.epubPreservationStatus == .missingFile {
+            // No retry for an HTML copy (phone test build): the work is already offline.
+            // A queued or "preserving" work with no live run was stopped (pushback, or the
+            // app was closed), so it gets Retry too, but only where a queue keeps it
+            // offline: a work in a queue that doesn't is "queued" with nothing to fetch.
+            if work.isQueuedForLater, !work.hasLocalCopy, !preservingStatusIsBusy,
+               work.isInSavedForLaterQueue || work.isKeptOffline,
+               [.failed, .missingFile, .queued, .preserving].contains(work.epubPreservationStatus) {
                 Button {
                     retryPreservation(work)
                 } label: {
@@ -281,7 +292,7 @@ extension WorkDetailView {
         return myCopyToggleRow(
             "Want to Read",
             isOn: queued,
-            value: queued ? WorkDetailPresentation.preservationStatusLabel(work.epubPreservationStatus) : nil,
+            value: queued ? WorkDetailPresentation.preservationStatusLabel(for: work) : nil,
             busy: preservingStatusIsBusy,
             disabled: working || preservingStatusIsBusy
         ) {
@@ -359,23 +370,30 @@ extension WorkDetailView {
             if work.isQueuedForLater {
                 myCopyValueRow(
                     "Preservation",
-                    WorkDetailPresentation.preservationStatusLabel(work.epubPreservationStatus)
+                    WorkDetailPresentation.preservationStatusLabel(for: work)
                 )
             }
             myCopyValueRow("Source", work.origin.displayName)
+            // What happens to the copy (kept, waiting, freed after finishing).
+            Text(statusFooter)
+                .font(.footnote)
+                .foregroundStyle(.secondaryInk)
+                .myCopyRow()
         }
     }
 
     private func downloadStatusText(for work: SavedWork) -> String {
         // A copy fetched only to read is not "Downloaded" (owner, 2026-10-01).
-        if work.isDownloaded, WorkReaderPreparation.hasReadableEPUB(for: work) {
-            if let size = WorkDetailPresentation.fileSizeLabel(forFileAt: work.fileURL) {
+        let copy = WorkDetailPresentation.localCopy(for: work)
+        if work.isDownloaded, let copy {
+            if let size = WorkDetailPresentation.fileSizeLabel(forFileAt: copy.url) {
                 return "Downloaded · \(size)"
             }
             return "Downloaded"
         }
         // A copy fetched only to read: here for now, but not kept.
-        if WorkReaderPreparation.hasReadableEPUB(for: work) { return "Not downloaded" }
+        // Or never here at all: its download didn't finish.
+        if copy != nil || (ao3WorkID != nil && work.neverHadCopy) { return "Not downloaded" }
         // Only an AO3-identified work can actually re-download; an imported EPUB
         // with a missing file has no recovery path to promise.
         return ao3WorkID != nil
@@ -409,11 +427,12 @@ extension WorkDetailView {
             .myCopyRow()
             myCopyValueRow(
                 "Last opened",
-                work.lastReadDate.map { WorkStat.displayDate($0, time: .shortened) } ?? "Never"
+                work.shelfLastReadDate.map { WorkStat.displayDate($0, time: .shortened) } ?? "Never"
             )
             // Bar and label share one source: `readingProgress`'s chapter
-            // fallback draws a bar for works never opened.
-            if let progress = work.publicationProgress,
+            // fallback draws a bar for works never opened. An HTML place (phone test
+            // build) has no EPUB progress, so it uses its own.
+            if let progress = work.usesHTMLPlace ? work.readingProgress : work.publicationProgress,
                let progressLabel = WorkReadingPosition.cardProgressLabel(progress: progress) {
                 VStack(spacing: 8) {
                     HStack(spacing: 10) {

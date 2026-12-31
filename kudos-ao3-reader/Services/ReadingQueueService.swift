@@ -19,6 +19,8 @@ enum ReadingQueueService {
         /// Still on AO3 (its page loads) but AO3 served no EPUB. T-684.
         var downloadUnavailable = 0
         var cancelled = 0
+        /// Why the run stopped early (AO3 pushed back), counted with `failed`.
+        var stopReason: String?
 
         var completed: Int {
             preserved + alreadyPreserved + skipped + failed + unavailable + downloadUnavailable + cancelled
@@ -522,16 +524,76 @@ enum ReadingQueueService {
         context.saveBestEffort(reason: "Saving queue source visit failed")
     }
 
+    /// Works whose preservation is running in this launch. A `.preserving` status
+    /// left by a run the app was killed in is not busy (it would lock Work Detail's
+    /// Want to Read toggle for good).
+    private(set) static var preservingNow: Set<UUID> = []
+    /// Works waiting their turn in a run over many works, so Work Details doesn't call
+    /// them stopped. Counted, since two runs can hold the same work.
+    private static var waitingInRun: [UUID: Int] = [:]
+
+    static func isWaitingInRun(_ work: SavedWork) -> Bool { waitingInRun[work.id] != nil }
+
+    private static func noteWaiting(_ ids: [UUID]) {
+        for id in ids { waitingInRun[id, default: 0] += 1 }
+    }
+
+    private static func noteDoneWaiting(_ id: UUID) {
+        guard let count = waitingInRun[id] else { return }
+        waitingInRun[id] = count > 1 ? count - 1 : nil
+    }
+
+    static func isPreservingNow(_ work: SavedWork) -> Bool {
+        work.epubPreservationStatus == .preserving && preservingNow.contains(work.id)
+    }
+
+    /// One run per queue: turning Keep offline on again replaces the run already
+    /// going, so two never fetch side by side.
+    private static var missingWorksRuns: [UUID: Task<Void, Never>] = [:]
+
     /// Keep works offline turned on: fetches the works still missing their
     /// EPUB, one at a time through the paced client. Only that tap starts it:
     /// nothing polls.
     static func preserveMissingWorks(in queue: ReadingQueue, context: ModelContext) {
         guard queue.kind != .smart else { return }
-        let missing = orderedWorks(in: queue).filter { !$0.hasEPUB && !$0.isPendingDeletion }
+        let missing = orderedWorks(in: queue).filter { !$0.hasLocalCopy && !$0.isPendingDeletion }
         guard !missing.isEmpty else { return }
-        Task {
-            for work in missing {
-                try? await preserve(work, in: context)
+        let queueID = queue.id
+        missingWorksRuns[queueID]?.cancel()
+        missingWorksRuns[queueID] = Task {
+            // A gap between works, and a stop when AO3 pushes back, as every run
+            // over many works keeps (DESIGN.md).
+            // `preserve` reports most AO3 errors as a failed outcome, so the 429 hold
+            // is checked here; it throws a cancel when one work is deleted mid-run,
+            // which skips only that work.
+            var waiting = missing.map(\.id)
+            noteWaiting(waiting)
+            defer { waiting.forEach(noteDoneWaiting) }
+            // The ids from before the wait: a work can be deleted for good while it waits, and
+            // reading a deleted model is a crash.
+            for (offset, (work, id)) in zip(missing, missing.map(\.id)).enumerated() {
+                defer {
+                    if let at = waiting.firstIndex(of: id) { noteDoneWaiting(waiting.remove(at: at)) }
+                }
+                if offset > 0 {
+                    do { try await Task.sleep(nanoseconds: preservationRequestPauseNanos) } catch { return }
+                }
+                if await AO3Client.shared.rateLimitHoldRemaining != nil { return }
+                // Keep offline turned off, or the queue deleted: stop.
+                guard !Task.isCancelled, queue.modelContext != nil,
+                      KeepOffline.queueKeeps(queue.keepsWorksOffline) else { return }
+                // Deleted, or copied in another way, while the run waited: skip it.
+                guard work.modelContext != nil, !work.isPendingDeletion, !work.hasLocalCopy else { continue }
+                do {
+                    // Anonymous, like every run over many works (DESIGN.md).
+                    _ = try await preserve(
+                        work, in: context, fetchMetadata: WorkAvailability.anonymousFetch, throwsPushback: true
+                    )
+                } catch is CancellationError {
+                    if Task.isCancelled { return }
+                } catch {
+                    guard WorkDownload.bulkDownloadContinues(after: error) else { return }
+                }
             }
         }
     }
@@ -696,7 +758,9 @@ enum ReadingQueueService {
         state: ReadingQueueMembershipState = .inLine,
         origin: ReadingQueueMembershipOrigin? = nil,
         in context: ModelContext,
-        allowsPreservation: (SavedWork) -> Bool = { _ in true }
+        allowsPreservation: (SavedWork) -> Bool = { _ in true },
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil,
+        signedInDownload: Bool = false
     ) async -> ReadingQueueMembership {
         let membership = add(work, to: queue, state: state, origin: origin, in: context)
         // A smart queue never downloads. `add` already refused the membership.
@@ -704,12 +768,77 @@ enum ReadingQueueService {
         // T-276: a queue with Keep downloaded off is just a list; nothing is fetched.
         guard KeepOffline.queueKeeps(queue.keepsWorksOffline) else { return membership }
         do {
-            try await preserve(work, in: context, allowsWork: allowsPreservation)
+            try await preserve(
+                work, in: context, fetchMetadata: fetchMetadata, allowsWork: allowsPreservation,
+                signedInDownload: signedInDownload
+            )
         } catch {
             // User-facing callers keep the queue membership and surface the
             // preservation state on the work instead of throwing out of the UI.
         }
         return membership
+    }
+
+    /// Adds many works to a queue at once, then, when the queue keeps works offline,
+    /// fetches them as a run over many works does (DESIGN.md): anonymous, a gap
+    /// between works, and a stop when AO3 pushes back or the phone is offline.
+    /// Every membership is added before the first request, so the list shows them all.
+    static func addAndPreserveMany(
+        _ works: [SavedWork],
+        to queue: ReadingQueue,
+        state: ReadingQueueMembershipState = .inLine,
+        origin: ReadingQueueMembershipOrigin? = nil,
+        in context: ModelContext,
+        allowsPreservation: (SavedWork) -> Bool = { _ in true }
+    ) async {
+        let added = works.filter { $0.modelContext != nil && !$0.isPendingDeletion }
+        for work in added {
+            _ = add(work, to: queue, state: state, origin: origin, in: context)
+        }
+        guard queue.kind != .smart, KeepOffline.queueKeeps(queue.keepsWorksOffline) else { return }
+        await preserveMany(added, in: context, allowsWork: allowsPreservation)
+    }
+
+    /// One work at a time with `preservationRequestPauseNanos` between them, the 429
+    /// hold checked before each, and a stop on pushback.
+    static func preserveMany(
+        _ works: [SavedWork], in context: ModelContext, allowsWork: (SavedWork) -> Bool = { _ in true }
+    ) async {
+        // Only works that will go to AO3 wait; one already offline is handled at once.
+        var waiting = works.filter { !WorkReaderPreparation.hasReadableCopy(for: $0) }.map(\.id)
+        noteWaiting(waiting)
+        defer { waiting.forEach(noteDoneWaiting) }
+        // The gap comes only after a work that went to AO3: one already offline sends nothing.
+        var pauses = false
+        // The ids from before the wait, as in `preserveMissingWorks`.
+        for (work, id) in zip(works, works.map(\.id)) {
+            defer {
+                if let at = waiting.firstIndex(of: id) { noteDoneWaiting(waiting.remove(at: at)) }
+            }
+            guard work.modelContext != nil else { continue }
+            if WorkReaderPreparation.hasReadableCopy(for: work) {
+                guard !work.isPendingDeletion, allowsWork(work) else { continue }
+                _ = try? await preserve(work, in: context, allowsWork: allowsWork)
+                continue
+            }
+            if pauses {
+                do { try await Task.sleep(nanoseconds: preservationRequestPauseNanos) } catch { return }
+            }
+            if await AO3Client.shared.rateLimitHoldRemaining != nil { return }
+            guard !Task.isCancelled else { return }
+            guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else { continue }
+            pauses = true
+            do {
+                _ = try await preserve(
+                    work, in: context, fetchMetadata: WorkAvailability.anonymousFetch,
+                    allowsWork: allowsWork, throwsPushback: true
+                )
+            } catch is CancellationError {
+                if Task.isCancelled { return }
+            } catch {
+                guard WorkDownload.bulkDownloadContinues(after: error) else { return }
+            }
+        }
     }
 
     /// Save for Later on, or off — the one toggle every row and menu shares.
@@ -735,8 +864,10 @@ enum ReadingQueueService {
             // Discard membership: Task must not inherit a non-Sendable PersistentModel result.
             Task { @MainActor in
                 guard work.modelContext != nil, allowsWork(work) else { return }
+                // One work the user tapped: their session can see a restricted work.
                 _ = await addToSavedForLater(
-                    work, state: .inLine, origin: origin, in: context, allowsPreservation: allowsWork
+                    work, state: .inLine, origin: origin, in: context, allowsPreservation: allowsWork,
+                    fetchMetadata: WorkAvailability.signedInFetch, signedInDownload: true
                 )
             }
             return nil
@@ -749,11 +880,14 @@ enum ReadingQueueService {
         state: ReadingQueueMembershipState = .inLine,
         origin: ReadingQueueMembershipOrigin? = nil,
         in context: ModelContext,
-        allowsPreservation: (SavedWork) -> Bool = { _ in true }
+        allowsPreservation: (SavedWork) -> Bool = { _ in true },
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil,
+        signedInDownload: Bool = false
     ) async -> ReadingQueueMembership {
         let queue = ensureSavedForLaterQueue(in: context)
         return await addAndPreserve(
-            work, to: queue, state: state, origin: origin, in: context, allowsPreservation: allowsPreservation
+            work, to: queue, state: state, origin: origin, in: context, allowsPreservation: allowsPreservation,
+            fetchMetadata: fetchMetadata, signedInDownload: signedInDownload
         )
     }
 
@@ -763,11 +897,14 @@ enum ReadingQueueService {
         origin: ReadingQueueMembershipOrigin? = nil,
         importSource: WorkImportSource? = nil,
         in context: ModelContext,
-        downloadEPUB: ((Int) async throws -> URL)? = nil
+        downloadEPUB: ((Int) async throws -> URL)? = nil,
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil,
+        signedInDownload: Bool = false
     ) async throws -> SavedWork {
         try await addToSavedForLater(
             summary, state: state, origin: origin, importSource: importSource, in: context,
-            downloadEPUB: downloadEPUB, using: nil
+            downloadEPUB: downloadEPUB, fetchMetadata: fetchMetadata, using: nil,
+            signedInDownload: signedInDownload
         )
     }
 
@@ -778,7 +915,10 @@ enum ReadingQueueService {
         importSource: WorkImportSource? = nil,
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)?,
-        using batch: RemoteSaveForLaterBatch?
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil,
+        using batch: RemoteSaveForLaterBatch?,
+        throwsPushback: Bool = false,
+        signedInDownload: Bool = false
     ) async throws -> SavedWork {
         let saved: SavedWork
         let createdNewWork: Bool
@@ -823,7 +963,10 @@ enum ReadingQueueService {
             _ = add(saved, to: queue, state: state, origin: origin, in: context)
             try context.save()
         }
-        try await preserve(saved, in: context, downloadEPUB: downloadEPUB)
+        try await preserve(
+            saved, in: context, downloadEPUB: downloadEPUB, fetchMetadata: fetchMetadata,
+            throwsPushback: throwsPushback, signedInDownload: signedInDownload
+        )
         return saved
     }
 
@@ -850,7 +993,11 @@ enum ReadingQueueService {
         case .noLongerOnAO3:
             "This work is no longer on AO3."
         case .preserved, .notQueued, .failed:
-            "The EPUB couldn't be preserved right now."
+            AO3HTMLLibraryGate.isEnabled
+                ? (AO3AuthWindows.shared.anySignedIn() == nil
+                    ? "The work couldn't be downloaded right now. If it's for registered users, sign in first."
+                    : "The work couldn't be downloaded right now. Try again later.")
+                : "The EPUB couldn't be preserved right now."
         }
     }
 
@@ -860,7 +1007,9 @@ enum ReadingQueueService {
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil,
         fetchMetadata: WorkAvailability.MetadataFetch? = nil,
-        allowsWork: (SavedWork) -> Bool = { _ in true }
+        allowsWork: (SavedWork) -> Bool = { _ in true },
+        throwsPushback: Bool = false,
+        signedInDownload: Bool = false
     ) async throws -> PreservationOutcome {
         guard allowsWork(work) else { throw CancellationError() }
         normalize(work)
@@ -875,6 +1024,12 @@ enum ReadingQueueService {
             await syncMetadata(for: work, in: context)
             return .preserved
         }
+        // Phone test build: a work with a readable HTML copy is already offline. No EPUB
+        // request (AO3 answers it with /404) and no work-page check; the stored status is
+        // left alone, since it describes the EPUB and syncs to devices without the copy.
+        if !work.hasEPUB, AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+            return .preserved
+        }
 
         guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else {
             work.epubPreservationStatus = .failed
@@ -886,8 +1041,26 @@ enum ReadingQueueService {
         work.ao3WorkID = id
         work.epubPreservationStatus = .preserving
         try context.save()
+        let preservingID = work.id
+        preservingNow.insert(preservingID)
+        defer { preservingNow.remove(preservingID) }
 
         do {
+            // Phone test build: AO3 answers the EPUB link with /404, so go through the
+            // download menu (EPUB, or HTML). Anonymous, as runs over many works are, unless
+            // one work the user asked for passes `signedInDownload`.
+            if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
+                try await WorkReaderPreparation.restoreReadableEPUB(
+                    for: work, in: context, signedIn: signedInDownload, forReading: false, allowsWork: allowsWork
+                )
+                guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
+                // An HTML copy leaves the EPUB status queued: it describes the EPUB.
+                if !(work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)) {
+                    work.epubPreservationStatus = .queued
+                    try context.save()
+                }
+                return .preserved
+            }
             let temp: URL = if let downloadEPUB {
                 try await downloadEPUB(id)
             } else {
@@ -902,6 +1075,11 @@ enum ReadingQueueService {
             work.epubPreservationStatus = .preserved
             work.preservedAt = Date()
             work.lastAvailabilityCheck = Date()
+            // A download that succeeded proves the work is on AO3.
+            if work.ao3Unavailable {
+                work.ao3Unavailable = false
+                work.markModified()
+            }
             await AO3EPUBChapterWordCounter.populate(for: work, force: true)
             try context.save()
             guard work.modelContext != nil, allowsWork(work) else { return .preserved }
@@ -922,9 +1100,20 @@ enum ReadingQueueService {
             let verdict: WorkAvailability.Verdict = if WorkAvailability.wasRecentlyConfirmedPresent(work) {
                 .present
             } else {
-                await WorkAvailability.confirm(work, in: context, fetchMetadata: fetchMetadata)
+                // Anonymous unless the caller passes a fetch: runs over many works must
+                // be anonymous (DESIGN.md). A single work the user asked for passes
+                // `WorkAvailability.signedInFetch`, so a restricted work can still be seen.
+                await WorkAvailability.confirm(
+                    work, in: context, fetchMetadata: fetchMetadata ?? WorkAvailability.anonymousFetch
+                )
             }
             guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
+            if Task.isCancelled {
+                // Same state the cancellation branch above leaves.
+                work.epubPreservationStatus = .queued
+                try context.save()
+                throw CancellationError()
+            }
             work.epubPreservationStatus = .failed
             switch verdict {
             case .deleted:
@@ -935,19 +1124,33 @@ enum ReadingQueueService {
                 Log.library.notice(
                     "AO3 served no EPUB for \(work.id.uuidString, privacy: .public), whose page loads; keeping it available"
                 )
+                // An earlier 404 read as "deleted" marked the metadata failed; the page loads.
+                if work.metadataSyncStatus == .failed { work.metadataSyncStatus = .incomplete }
                 try context.save()
                 return .downloadUnavailable
-            case .inconclusive, .unchecked:
+            case .inconclusive, .unchecked, .signInOnly:
                 try context.save()
                 return .failed
             }
         } catch {
+            guard work.modelContext != nil, !work.isPendingDeletion else {
+                // Deleted meanwhile, but AO3's pushback still stops the run.
+                if throwsPushback, !WorkDownload.bulkDownloadContinues(after: error) { throw error }
+                throw CancellationError()
+            }
             let message = error.localizedDescription
             Log.library.error(
                 "Queue preserve failed for \(work.id.uuidString, privacy: .public): \(message, privacy: .private)"
             )
             work.epubPreservationStatus = .failed
             try context.save()
+            // The work page loaded, but AO3 offers no download for it (phone test build).
+            if let plan = error as? AO3DownloadPlan.PlanError, plan == .downloadsOff || plan == .epubNotOffered {
+                return .downloadUnavailable
+            }
+            // A run over many works asks for AO3's pushback (403, 5xx, maintenance,
+            // offline) so it can stop instead of trying every work that is left.
+            if throwsPushback, !WorkDownload.bulkDownloadContinues(after: error) { throw error }
             return .failed
         }
     }
@@ -1026,6 +1229,11 @@ enum ReadingQueueService {
     ) async -> SeriesPreservationResult {
         var result = SeriesPreservationResult(total: summaries.count)
         let targetQueues = (queues ?? [ensureSavedForLaterQueue(in: context)]).filter { $0.kind != .smart }
+        // Live AO3 (no stubs): the run stops when AO3 pushes back (a 429 hold, 403,
+        // 5xx, maintenance, offline) instead of trying every work that is left.
+        let isLive = preserveWork == nil && downloadEPUB == nil
+        let pendingDeletion = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.isPendingDeletion })
+        let deletedBefore = Set(((try? context.fetch(pendingDeletion)) ?? []).map(\.id))
         progress?(result)
 
         for summary in summaries {
@@ -1034,7 +1242,6 @@ enum ReadingQueueService {
                 progress?(result)
                 break
             }
-
             if targetQueues.isEmpty {
                 result.skipped += 1
                 progress?(result)
@@ -1044,8 +1251,14 @@ enum ReadingQueueService {
             if let existing = existingWork(for: summary, in: context) {
                 // Revive before any branch below can `continue` — a series preserve
                 // that touches a Recently Deleted record must never leave it
-                // scheduled for permanent deletion.
+                // scheduled for permanent deletion. One deleted while the works before it
+                // were added stays deleted: that is the reader's later word.
                 if existing.isPendingDeletion {
+                    guard deletedBefore.contains(existing.id) else {
+                        result.skipped += 1
+                        progress?(result)
+                        continue
+                    }
                     PreservedWorkService.restore(existing, in: context)
                 }
                 // T-684: a flag may have been set by a download 404 alone (AO3 switched
@@ -1054,7 +1267,16 @@ enum ReadingQueueService {
                 // A page that loads clears the flag (`WorkAvailability.record(.present…)`)
                 // and the work is processed as normal; a 404 or no answer keeps the skip.
                 if existing.ao3Unavailable {
-                    let verdict = await WorkAvailability.confirm(existing, in: context, fetchMetadata: fetchMetadata)
+                    // AO3 asked the app to wait: no request until the hold ends.
+                    if isLive, await AO3Client.shared.rateLimitHoldRemaining != nil {
+                        result.failed += max(0, result.total - result.completed)
+                        result.stopReason = WorkDownload.runStopReason(AO3Error.rateLimited(retryAfter: nil))
+                        progress?(result)
+                        break
+                    }
+                    let verdict = await WorkAvailability.confirm(
+                        existing, in: context, fetchMetadata: fetchMetadata ?? WorkAvailability.anonymousFetch
+                    )
                     if verdict != .present {
                         result.unavailable += 1
                         progress?(result)
@@ -1070,7 +1292,10 @@ enum ReadingQueueService {
                         break
                     }
                 }
-                if existing.epubPreservationStatus == .preserved,
+                let existingIsOffline = existing.epubPreservationStatus == .preserved
+                    || (!WorkReaderPreparation.hasReadableEPUB(for: existing)
+                        && AO3HTMLLibraryStore.hasReadableHTML(for: existing))
+                if existingIsOffline,
                    targetQueues.allSatisfy({ queue in
                        existing.queueMemberships.contains { $0.queue?.id == queue.id }
                    }) {
@@ -1078,7 +1303,7 @@ enum ReadingQueueService {
                     progress?(result)
                     continue
                 }
-                if existing.epubPreservationStatus == .preserved {
+                if existingIsOffline {
                     for queue in targetQueues {
                         _ = add(existing, to: queue, state: state, origin: origin, in: context)
                     }
@@ -1086,6 +1311,15 @@ enum ReadingQueueService {
                     progress?(result)
                     continue
                 }
+            }
+
+            // Checked only before a request, so works skipped or already offline
+            // still count as such while AO3's hold runs.
+            if isLive, await AO3Client.shared.rateLimitHoldRemaining != nil {
+                result.failed += max(0, result.total - result.completed)
+                result.stopReason = WorkDownload.runStopReason(AO3Error.rateLimited(retryAfter: nil))
+                progress?(result)
+                break
             }
 
             do {
@@ -1103,28 +1337,43 @@ enum ReadingQueueService {
                         importSource: .series,
                         in: context,
                         downloadEPUB: downloadEPUB,
-                        fetchMetadata: fetchMetadata
+                        fetchMetadata: fetchMetadata,
+                        throwsPushback: isLive
                     )
                     saved = preserved.0
                     outcome = preserved.1
                 }
-                if saved.ao3Unavailable {
+                if saved.modelContext == nil {
+                    result.skipped += 1
+                } else if saved.ao3Unavailable {
                     result.unavailable += 1
                 } else if outcome == .downloadUnavailable {
                     result.downloadUnavailable += 1
-                } else if saved.epubPreservationStatus == .preserved {
+                } else if saved.epubPreservationStatus == .preserved
+                            || (outcome == .preserved && saved.hasLocalCopy) {
+                    // An HTML copy (phone test build) leaves the EPUB status queued.
                     result.preserved += 1
                 } else {
                     result.failed += 1
                 }
             } catch is CancellationError {
-                result.cancelled += max(1, result.total - result.completed)
-                progress?(result)
-                break
+                guard !Task.isCancelled else {
+                    result.cancelled += max(1, result.total - result.completed)
+                    progress?(result)
+                    break
+                }
+                // This work was deleted while its copy was asked for. The rest go on.
+                result.skipped += 1
             } catch AO3Error.notFound {
                 result.unavailable += 1
             } catch {
                 result.failed += 1
+                if isLive, !WorkDownload.bulkDownloadContinues(after: error) {
+                    result.failed += max(0, result.total - result.completed)
+                    result.stopReason = WorkDownload.runStopReason(error)
+                    progress?(result)
+                    break
+                }
             }
             progress?(result)
 
@@ -1159,7 +1408,8 @@ enum ReadingQueueService {
         importSource: WorkImportSource? = nil,
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil,
-        fetchMetadata: WorkAvailability.MetadataFetch? = nil
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil,
+        throwsPushback: Bool = false
     ) async throws -> (SavedWork, PreservationOutcome) {
         let saved: SavedWork
         let createdNewWork: Bool
@@ -1195,7 +1445,10 @@ enum ReadingQueueService {
             _ = add(saved, to: queue, state: state, origin: origin, in: context)
         }
         try context.save()
-        let outcome = try await preserve(saved, in: context, downloadEPUB: downloadEPUB, fetchMetadata: fetchMetadata)
+        let outcome = try await preserve(
+            saved, in: context, downloadEPUB: downloadEPUB, fetchMetadata: fetchMetadata,
+            throwsPushback: throwsPushback
+        )
         return (saved, outcome)
     }
 
@@ -1296,17 +1549,32 @@ enum ReadingQueueService {
     /// the user dismisses Add to Queue without picking anything so search → queue
     /// doesn't leave History ghosts.
     static func discardUnattachedMetadataIfNeeded(_ work: SavedWork, in context: ModelContext) {
+        // Gone already (another view dropped it): reading a deleted model is a crash. While
+        // its copy is downloading, that download decides what happens to the record.
+        // One the reader deleted waits in Recently Deleted like any other.
+        guard work.modelContext != nil, !work.isPendingDeletion,
+              !WorkReaderPreparation.isFetchingCopy(forWorkID: work.id) else { return }
         guard !work.isSaved,
               !work.isFavorite,
               !work.isFinished,
               !work.hasEPUB,
+              !AO3HTMLLibraryStore.hasReadableHTML(for: work),
               work.queueMemberships.isEmpty,
               work.collections.isEmpty,
+              // Added by the user while the first download ran: theirs to keep.
+              work.tags.isEmpty,
+              !work.hasGivenKudos,
+              !work.hasRecordedStatus,
               work.lastReadDate == nil,
+              // Its copy was here, or is on another device: a restored or synced work. An
+              // HTML copy's reading place and date don't travel with the record.
+              work.downloadedAt == nil,
               work.readiumLocator.isEmpty,
               work.lastSpineIndex == 0,
               work.lastScrollFraction == 0
         else { return }
+        // On a screen: when that is gone.
+        guard !WorkRecordHold.postponesDrop(of: work, in: context) else { return }
         context.delete(work)
         context.saveBestEffort(reason: "Discarding unattached metadata stub failed")
     }
@@ -1395,7 +1663,10 @@ enum ReadingQueueService {
             work.verifiedAuthorIdentities = summary.authorIdentities
         }
         if work.workFandoms.isEmpty { work.workFandoms = summary.fandoms }
-        if work.rating.isEmpty { work.rating = summary.rating }
+        // A rating AO3 has since raised replaces the stored one; a lower one doesn't, as a
+        // listing may be older than the record.
+        let rating = AO3LearnedRatings.shared.current(summary.rating, forWorkID: summary.id)
+        if work.rating.isEmpty || work.isBelowAdult(rating) { work.rating = rating }
         if work.workWarnings.isEmpty { work.workWarnings = summary.warnings }
         if work.workCategories.isEmpty { work.workCategories = summary.categories }
         if work.workRelationships.isEmpty { work.workRelationships = summary.relationships }
@@ -1448,7 +1719,10 @@ enum ReadingQueueService {
             withIntermediateDirectories: true
         )
         #if os(iOS)
-        NotificationCenter.default.post(name: .kudosWorkEPUBWillChange, object: work.id)
+        NotificationCenter.default.post(
+            name: .kudosWorkEPUBWillChange, object: work.id,
+            userInfo: [Notification.Name.changedCopyKey: ReaderCopy.epub]
+        )
         #endif
         if FileManager.default.fileExists(atPath: destination.path) {
             _ = try FileManager.default.replaceItemAt(

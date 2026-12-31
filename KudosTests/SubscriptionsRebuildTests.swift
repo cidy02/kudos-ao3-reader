@@ -427,6 +427,41 @@ struct SubscriptionsRebuildTests {
         #expect(WaitingRow.privacyRating(zeroExplicit, library: nil, adultRatingsByWork: adultMap) == "Explicit")
     }
 
+    /// The library knows the work as Explicit, and an older row from its author's (or a
+    /// tag's) updates still says Teen: the row is covered, whoever named the work, with a
+    /// copy on this device or without.
+    @Test func aRowNobodyPinnedIsCoveredByTheLibrarysRating() {
+        let work = SavedWork(title: "Salt", author: "ada", sourceURL: "https://archiveofourown.org/works/130")
+        work.ao3WorkID = 130
+        work.rating = "Explicit"
+        work.hasEPUB = false
+        let tag = SubscriptionUpdate.FollowedTagUpdateSource(
+            tagID: 5, name: "Angst", category: nil, tagURLString: nil,
+            count: 1, isBusy: false, showOnHome: true
+        )
+        let row = mailUpdate(uid: 31, workID: 130, rating: "Teen And Up Audiences", at: now, source: .tag(tag))
+        #expect(WaitingListView.libraryID(row) == nil)
+        let gate = PrivacyGate()
+        for hasCopy in [false, true] {
+            work.hasEPUB = hasCopy
+            let library = SubscriptionLibraryFacts.index(
+                [work], ids: Set([row].compactMap(WaitingListView.privacyID))
+            )
+            for visible in [
+                WaitingListView.visibleUpdates(from: [row], library: library, gate: gate, enabled: true, mode: .hide),
+                HomeView.visibleSubscriptionUpdates(
+                    from: [row], library: library, gate: gate, enabled: true, mode: .hide
+                )
+            ] {
+                #expect(visible.updates.isEmpty)
+                let rating = WaitingRow.privacyRating(
+                    row, library: nil, adultRatingsByWork: visible.adultRatingsByWork
+                )
+                #expect(gate.isBlurred(remoteID: 130, rating: rating, enabled: true, mode: .obscure))
+            }
+        }
+    }
+
     /// T-651: Home's Subscriptions section applies the exact same cross-row rule as Waiting.
     @Test func homeSubscriptionsSectionAppliesSameCrossRowWorkPrivacy() {
         let olderGeneral = mailUpdate(uid: 21, workID: 120, rating: "General Audiences", at: now - 3_600)

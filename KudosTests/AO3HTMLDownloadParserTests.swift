@@ -367,24 +367,26 @@ struct AO3HTMLDownloadParserTests {
             return Array(raw.replacingOccurrences(of: "Riley counted", with: tree).utf8)
         }
         // html/body/chapters/userstuff/p are five open elements.
-        let layout = try AO3HTMLDownloadRegionScanner.scanDocument(nested(67))
+        let limit = AO3HTMLDownloadSanitizer.maxMarkupDepth
+        let layout = try AO3HTMLDownloadRegionScanner.scanDocument(nested(limit + 3))
         #expect(layout.chapterRegions.count == 1)
-        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(depthLimit: 64)) {
-            _ = try AO3HTMLDownloadRegionScanner.scanDocument(nested(68))
+        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(depthLimit: limit)) {
+            _ = try AO3HTMLDownloadRegionScanner.scanDocument(nested(limit + 4))
         }
         let unmatched = try unterminatedChapterPrefix() + "<div class='userstuff'>"
             + String(repeating: "<i>", count: 1_000) + String(repeating: "</b>", count: 1_000)
-        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(depthLimit: 64)) {
+        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(depthLimit: limit)) {
             _ = try AO3HTMLDownloadRegionScanner.scanDocument(Array(unmatched.utf8))
         }
     }
 
     @Test func parserEnforcesTheSmallerRegionDepthIndependently() throws {
         let raw = try rawFixture("ao3_download_one_chapter")
-        let deep = String(repeating: "<i>", count: 63) + "x" + String(repeating: "</i>", count: 63)
+        let limit = AO3HTMLDownloadSanitizer.maxMarkupDepth
+        let deep = String(repeating: "<i>", count: limit - 1) + "x" + String(repeating: "</i>", count: limit - 1)
         let changed = raw.replacingOccurrences(of: "Riley counted", with: deep)
         _ = try AO3HTMLDownloadRegionScanner.scanDocument(Array(changed.utf8))
-        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(depthLimit: 64)) {
+        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(depthLimit: limit)) {
             _ = try AO3HTMLDownloadParser.chapters(in: changed)
         }
     }

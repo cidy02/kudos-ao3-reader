@@ -74,7 +74,7 @@ struct HomeNewChapterRow: View {
 
     private var newCount: Int {
         if let work {
-            return max(0, work.postedChapterCount - work.knownChapterCount)
+            return work.newChapterCount
         }
         if let displayedRemote {
             return SubscriptionWatermarks.newChapterCount(

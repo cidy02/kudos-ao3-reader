@@ -282,7 +282,7 @@ enum WorkUpdateChecker {
                     isTruncated = page1.totalPages > 2
                 } catch is CancellationError {
                     return .stop
-                } catch AO3Error.maintenance, AO3Error.forbidden {
+                } catch AO3Error.maintenance, AO3Error.forbidden, AO3Error.rateLimited {
                     return .stop
                 } catch {
                     isTruncated = true
@@ -291,7 +291,7 @@ enum WorkUpdateChecker {
             return .completed(results: results, isTruncated: isTruncated)
         } catch is CancellationError {
             return .stop
-        } catch AO3Error.maintenance, AO3Error.forbidden {
+        } catch AO3Error.maintenance, AO3Error.forbidden, AO3Error.rateLimited {
             return .stop
         } catch {
             return .failed
@@ -306,6 +306,7 @@ enum WorkUpdateChecker {
         seenStoreDefaults: UserDefaults,
         fetch: @Sendable (Int) async throws -> AO3WorkTagGroups
     ) async -> Bool {
+        var unansweredInARow = 0
         for work in works {
             // Home's `.task` is cancelled on a tab switch; stop rather than stamp
             // every remaining work as checked (T-255, WorkMetadataRefresh pattern).
@@ -314,6 +315,7 @@ enum WorkUpdateChecker {
             if mailCoveredWorkIDs().contains(id) { continue }
             do {
                 let groups = try await fetch(id)
+                unansweredInARow = 0
                 if groups.isEmpty {
                     WorkUpdateSearchSeenStore.recordInvisible(id, defaults: seenStoreDefaults)
                 }
@@ -327,10 +329,18 @@ enum WorkUpdateChecker {
                 )
             } catch is CancellationError {
                 return true
-            } catch AO3Error.maintenance, AO3Error.forbidden {
+            } catch AO3Error.maintenance, AO3Error.forbidden, AO3Error.rateLimited {
+                // Under a 429 hold nothing is even sent, so nothing was checked: a stamp
+                // here would hide a new chapter for good (the date is the next search's floor).
                 return true
+            } catch let error where isUnanswered(error) {
+                // Offline, or AO3 not answering: nothing was checked, so no stamp (as
+                // above). One work's page may fail on its own; two in a row end the pass.
+                unansweredInARow += 1
+                if unansweredInARow >= 2 { return true }
             } catch {
-                // Network / parse / locked page — keep what we have, but still stamp
+                unansweredInARow = 0
+                // Parse / locked page — keep what we have, but still stamp
                 // the check so a failing work waits out `minInterval` instead of
                 // being retried on every Home visit.
                 guard work.modelContext != nil, !work.isPendingDeletion else { continue }
@@ -339,6 +349,14 @@ enum WorkUpdateChecker {
             }
         }
         return false
+    }
+
+    /// No answer about the work itself: no connection, a timeout, AO3 failing.
+    private static func isUnanswered(_ error: Error) -> Bool {
+        switch error {
+        case AO3Error.network, AO3Error.server: true
+        default: error is URLError
+        }
     }
 
     private static func applyChapterUpdate(
@@ -375,7 +393,7 @@ enum WorkUpdateChecker {
 
     private static func isOrderedBefore(_ first: SavedWork, _ second: SavedWork) -> Bool {
         // Matches `LibraryFilters` `.lastRead`: most recently read first, never-read last.
-        switch (first.lastReadDate, second.lastReadDate) {
+        switch (first.shelfLastReadDate, second.shelfLastReadDate) {
         case let (lhs?, rhs?): lhs > rhs
         case (_?, nil): true
         default: false

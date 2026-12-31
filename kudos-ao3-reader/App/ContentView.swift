@@ -135,6 +135,11 @@ struct ContentView: View {
             .environment(inboxModel)
             .environment(downloadQueue)
             .environment(actionToast)
+            // A queue run AO3 or the network stopped says why, once.
+            .onChange(of: downloadQueue.stopNotice) { _, notice in
+                guard notice != nil, let message = downloadQueue.takeStopNotice() else { return }
+                actionToast.showNotice(message)
+            }
             .environment(subscriptionScan)
             .environment(followedTagUpdates)
             #if os(iOS)
@@ -150,6 +155,10 @@ struct ContentView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background {
                     speech.saveDetachedPositionForBackground()
+                }
+                if phase == .active {
+                    // Pictures of HTML copies that were still arriving when the app closed.
+                    Task { await AO3HTMLPictureSaver.shared.resume() }
                 }
             }
             .background {
@@ -211,6 +220,14 @@ struct ContentView: View {
                 // Independent of folder sync — a local Recently Deleted item past its
                 // 90-day window is swept whether or not Auto Sync is even on.
                 PreservedWorkService.sweepExpired(in: modelContext)
+                if BackupImportActivity.shared.takeUnfinished() {
+                    actionToast.showNotice(
+                        "Kudos closed before a backup was fully imported. Import it again for the rest."
+                    )
+                }
+                // Phone test build: HTML copies whose work is gone (see the function).
+                AO3HTMLLibraryStore.removeOrphanedCopies(in: modelContext)
+                DownloadRecordUndo.dropLeftovers(in: modelContext)
                 // Backfills the derived search text for records that predate indexing,
                 // arrived via an older backup, or were indexed under an older schema.
                 await WorkSearchIndex.rebuildIfNeeded(in: modelContext)
@@ -550,7 +567,11 @@ struct ContentView: View {
         // player and shrinking back into it, as Music does (owner audit, 2026-11-30).
         .fullScreenCover(item: $speechReaderWork, onDismiss: { readerCoverOnScreen = false }) { target in
             if let work = target.local {
-                rootSheets(on: NavigationStack { BookReaderView(work: work, remote: target.remote) }, isHost: true)
+                rootSheets(on: NavigationStack {
+                    BookReaderView(work: work, remote: target.remote, preferredCopy: speech.sessionCopy)
+                }, isHost: true)
+                    // The tabs' own is under this cover.
+                    .overlay(alignment: .bottom) { UndoToastOverlay() }
                     .onAppear { readerCoverOnScreen = true }
                     .navigationTransition(.zoom(sourceID: "speechPlayer", in: speechPlayerZoom))
             }
@@ -698,7 +719,7 @@ struct ContentView: View {
                     if let work, !concealed {
                         GeneratedCoverView(
                             recipe: work.generatedCoverRecipe, width: 30,
-                            epubURL: work.fileURL, epubWorkID: work.id, height: 40,
+                            epubURL: work.coverArtURL, epubWorkID: work.id, height: 40,
                             showsWords: false, cornerRadius: 6, coverArtPreference: work.coverArtPreferenceRaw
                         )
                         .accessibilityHidden(true)
@@ -777,9 +798,12 @@ struct ContentView: View {
             guard let works = try? context.fetch(descriptor), let work = works.first else {
                 return .endSession
             }
+            // An HTML copy keeps its place, and the date of it, on this device only.
+            let isHTML = ReaderCopy(locatorString: locatorString) == .html
             switch ReaderSpeechSessionPolicy.detachedSaveDecision(
                 isPendingDeletion: work.isPendingDeletion,
-                workProgressStamp: work.progressModifiedAt,
+                workProgressStamp: isHTML
+                    ? AO3HTMLLibraryStore.placeStamp(forWorkID: workID) : work.progressModifiedAt,
                 sessionProgressStamp: sessionProgressStamp
             ) {
             case .endSession:
@@ -789,12 +813,13 @@ struct ContentView: View {
             case .write:
                 break
             }
-            ReadiumReaderPersistence.writePosition(
+            let wrote = ReadiumReaderPersistence.writePosition(
                 locatorString,
                 to: work,
                 sections: sections,
                 at: date
             )
+            if isHTML { return wrote ? .wrote(progressStamp: date) : .endSession }
             if event.stampsShelf {
                 work.markProgressModified(date)
             }
@@ -1033,7 +1058,7 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
             readerOpen: speech.isReaderOpen && !readerCoverIsUp,
             commentAccessoryTab: router.commentAccessoryTab,
             selectedTab: router.selection,
-            downloadsActive: downloadQueue.isRunning
+            downloadsActive: downloadQueue.showsAccessory
         )
         TabView(selection: tabSelectionBinding()) {
             ForEach(router.mainTabs) { tab in

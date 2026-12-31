@@ -127,6 +127,14 @@ enum SyncFolderDisplayCopy {
     static let footerText =
         "Kudos keeps a copy of your library in this folder. Other devices that use the same folder stay in step."
 
+    /// Phone test build: HTML copies, the place in them and the marks made in them stay on
+    /// this device (`FolderSyncService` leaves those marks out).
+    static var htmlCopiesNote: String {
+        AO3HTMLLibraryGate.isEnabled ? " HTML downloads stay on the device that made them, and so do your place, "
+            + "highlights, notes and bookmarks in them. Works you're part-way through in HTML aren't in "
+            + "Reading Now or History on your other devices. A backup file does include them." : ""
+    }
+
     static func removeDeviceTitle(deviceName: String) -> String {
         "Remove This \(deviceName) from Sync"
     }
@@ -355,7 +363,7 @@ struct FolderSyncSettingsSection: View {
         } header: {
             Text("Sync folder")
         } footer: {
-            Text(SyncFolderDisplayCopy.footerText)
+            Text(SyncFolderDisplayCopy.footerText + SyncFolderDisplayCopy.htmlCopiesNote)
             if folderStatus.isConnected {
                 Text(SyncFolderDisplayCopy.removeDeviceDetail(deviceName: ThisDevice.name))
             }

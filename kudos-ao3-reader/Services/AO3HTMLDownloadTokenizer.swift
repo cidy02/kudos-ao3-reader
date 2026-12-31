@@ -18,6 +18,8 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         case start(Tag, Range<Int>)
         case end(String, Int)
         case text(Range<Int>)
+        /// The `<p>` open at this depth turned out to hold a block: it is written as a `<div>`.
+        case paragraphIsBlock
     }
 
     private static let doctype = Array(
@@ -60,9 +62,13 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         var rubyInScope = false
         var item: String?
         var unwrapAnnotation = false
+        /// A `<p>` that is written as a `<div>`.
+        var isBlock = false
 
         mutating func enter(_ tag: String) {
+            let parent = name
             name = tag
+            isBlock = false
             switch tag {
             case "a": openLinks += 1
             case "p": paragraphOpen = true
@@ -73,7 +79,8 @@ nonisolated struct AO3HTMLDownloadTokenizer {
             }
             // SwiftSoup 2.13.5 ignores stray annotation starts. Remove both
             // tokens ourselves, preserving the contents and the effective parent.
-            unwrapAnnotation = (tag == "rt" || tag == "rp") && !rubyInScope
+            // One inside `<b>` in a `<ruby>` is legal on AO3, and stray to it too.
+            unwrapAnnotation = (tag == "rt" || tag == "rp") && !(rubyInScope && parent == "ruby")
             if !unwrapAnnotation && tag != "font" && tag != "article" {
                 visibleName = tag
             }
@@ -128,7 +135,15 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         var output: [UInt8] = []
         output.reserveCapacity(range.count)
         var skipDepth: Int?
+        // Where the `<p>` open at each depth was written.
+        var paragraphs: [Int: Int] = [:]
         try scanner.walk { event, depth in
+            if case .paragraphIsBlock = event {
+                if depth < skipDepth ?? .max, let start = paragraphs[depth] {
+                    output.replaceSubrange(start..<(start + 2), with: "<div".utf8)
+                }
+                return
+            }
             if let skipped = skipDepth {
                 if case .end = event, depth == skipped { skipDepth = nil }
                 return
@@ -137,7 +152,12 @@ nonisolated struct AO3HTMLDownloadTokenizer {
             case let .start(tag, source):
                 if AO3HTMLDownloadSanitizer.droppedSubtreeTags.contains(tag.name) {
                     skipDepth = depth
+                    // Emptied, so the sanitiser can say that something was here.
+                    if AO3HTMLDownloadSanitizer.mediaTags.contains(tag.name) {
+                        output.append(contentsOf: "<audio></audio>".utf8)
+                    }
                 } else {
+                    if tag.name == "p" { paragraphs[depth] = output.count }
                     output.append(contentsOf: bytes[source])
                 }
             case let .end(name, _):
@@ -146,6 +166,8 @@ nonisolated struct AO3HTMLDownloadTokenizer {
                 }
             case let .text(source):
                 output.append(contentsOf: bytes[source])
+            case .paragraphIsBlock:
+                break
             }
         }
         return String(decoding: output, as: UTF8.self)
@@ -159,7 +181,7 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         // Charge source starts (including void and discarded tags) and text
         // runs before emitting the fragment. End tags do not allocate nodes.
         var budget = NodeBudget()
-        var paramEnd: Int?
+        var voidEnd: (name: String, at: Int)?
         while cursor < limit {
             let start = cursor
             if !consume(60) { // <
@@ -173,8 +195,10 @@ nonisolated struct AO3HTMLDownloadTokenizer {
                 try comment()
             } else if consume(47) { // /
                 let name = try endName()
-                // Some legacy object embeds spell the void tag <param></param>.
-                if name == "param", paramEnd == start { continue }
+                // Texts AO3 has kept since before its HTML5 clean-up can spell a void tag with
+                // an end, as XHTML does: <param></param>, <source></source>. A browser reads
+                // </br> as one more line break, so that one isn't let through.
+                if let last = voidEnd, last.at == start, last.name == name, name != "br" { continue }
                 while let top = stack.last?.name, top != name, Self.canOmit(top, beforeEnd: name) {
                     try pop(at: start, visit)
                 }
@@ -188,8 +212,11 @@ nonisolated struct AO3HTMLDownloadTokenizer {
                     try pop(at: start, visit)
                 }
                 try validateParent(of: name)
+                if Self.closesParagraph.contains(name), stack.last?.paragraphOpen == true {
+                    try writeParagraphAsBlock(visit)
+                }
                 // The document includes html, body and landmark wrappers. Each
-                // actual region is checked independently at exactly 64.
+                // actual region is checked independently at exactly the limit.
                 let maximum = AO3HTMLDownloadSanitizer.maxMarkupDepth
                 guard stack.count < maximum + (document ? 8 : 0) else {
                     throw Failure.markupTooDeep(depthLimit: maximum)
@@ -200,11 +227,11 @@ nonisolated struct AO3HTMLDownloadTokenizer {
                 if document || !level.unwrapAnnotation {
                     try visit(.start(tag, start..<cursor), stack.count)
                 }
-                if name == "param" { paramEnd = cursor }
                 if Self.raw.contains(name) {
                     try consumeRawEnd(name)
                     try pop(at: cursor, visit)
                 } else if Self.void.contains(name) {
+                    voidEnd = (name, cursor)
                     try pop(at: cursor, visit)
                 }
             }
@@ -217,8 +244,21 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         let depth = stack.count
         let level = stack.removeLast()
         if document || !level.unwrapAnnotation {
-            try visit(.end(level.name, end), depth)
+            try visit(.end(level.isBlock && !document ? "div" : level.name, end), depth)
         }
+    }
+
+    /// Older texts can have a block inside formatting inside a paragraph
+    /// (`<p><em><center>***</center></em></p>`). A parser ends the paragraph there and takes
+    /// the formatting apart, which moves text. In a `<div>` the same nesting is legal and
+    /// every element stays where it is, so that is what the paragraph is written as.
+    private mutating func writeParagraphAsBlock(_ visit: (Event, Int) throws -> Void) throws {
+        guard let index = stack.lastIndex(where: { $0.name == "p" && !$0.isBlock }) else {
+            throw Failure.invalidMarkup
+        }
+        stack[index].isBlock = true
+        for level in index..<stack.count { stack[level].paragraphOpen = false }
+        if !document { try visit(.paragraphIsBlock, index + 1) }
     }
 
     private static func canOmit(_ top: String, beforeStart name: String) -> Bool {
@@ -278,7 +318,8 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         // Check both directions, including col and its otherwise implied group.
         switch parent {
         case "table":
-            guard Self.groups.contains(name) || name == "caption" || name == "colgroup" else {
+            // A row right in a table gets its group from every parser, SwiftSoup's too.
+            guard Self.groups.contains(name) || name == "tr" || name == "caption" || name == "colgroup" else {
                 throw Failure.invalidMarkup
             }
         case "colgroup":
@@ -293,20 +334,17 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         let valid: Bool = switch name {
         case "caption", "colgroup", "thead", "tbody", "tfoot": parent == "table"
         case "col": parent == "colgroup"
-        case "tr": Self.groups.contains(parent ?? "")
+        case "tr": parent == "table" || Self.groups.contains(parent ?? "")
         case "td", "th": parent == "tr"
         case "li": scope.item != "li"
         case "dt", "dd": scope.item != "dt" && scope.item != "dd"
         case "option": parent == "datalist"
-        case "rp", "rt": !scope.rubyInScope || parent == "ruby"
         case "a": scope.openLinks == 0
         case "h1", "h2", "h3", "h4", "h5", "h6":
             scope.openHeadings == 0 || !Self.headingTags.contains(scope.visibleName)
         default: true
         }
         guard valid else { throw Failure.invalidMarkup }
-        // A block cannot implicitly unwind formatting inside a paragraph.
-        if Self.closesParagraph.contains(name), scope.paragraphOpen { throw Failure.invalidMarkup }
     }
 }
 

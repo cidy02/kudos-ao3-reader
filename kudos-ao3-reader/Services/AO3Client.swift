@@ -28,7 +28,7 @@ nonisolated struct AO3SubscriptionsIndex: Sendable {
 /// backoff only when transient, coalesced when identical, and status-checked into
 /// typed errors — one place owns the politeness rules.
 actor AO3Client { // swiftlint:disable:this type_body_length
-    static let shared = AO3Client()
+    static let shared = AO3Client(persistsRateLimitHold: true)
     private static let queueSourceCoordinator = AO3RequestCoordinator(limit: 1)
     static let followedTagCoordinator = AO3RequestCoordinator(limit: 1)
 
@@ -44,8 +44,21 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         session: URLSession? = nil,
         nextAllowedRequestAt: Date = .distantPast,
         paceSleep: (@Sendable (TimeInterval) async throws -> Void)? = nil,
-        clock: (@Sendable () -> Date)? = nil
+        clock: (@Sendable () -> Date)? = nil,
+        persistsRateLimitHold: Bool = false
     ) {
+        self.persistsRateLimitHold = persistsRateLimitHold
+        if persistsRateLimitHold {
+            let stored = UserDefaults.standard.double(forKey: Self.rateLimitHoldKey)
+            let left = stored.isFinite ? Date(timeIntervalSince1970: stored).timeIntervalSinceNow : -1
+            if left > 0, left <= Self.maxRateLimitHold {
+                self.rateLimitHoldUntil = Date().addingTimeInterval(left)
+                self.rateLimitHoldUptimeEnd = ProcessInfo.processInfo.systemUptime + left
+            } else if stored != 0 {
+                // Over, or longer than any hold could be (a clock that was wrong): gone.
+                UserDefaults.standard.removeObject(forKey: Self.rateLimitHoldKey)
+            }
+        }
         self.session = session ?? URLSession(
             configuration: Self.makeAnonymousSessionConfiguration()
         )
@@ -56,6 +69,26 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         }
         self.clock = clock ?? { Date() }
     }
+
+    /// For pictures in saved HTML copies (`picture(at:)`, which waits for `pace()` as every
+    /// request does). Nothing of the reader's goes along: no cookies, no saved sign-ins, no
+    /// cache, and no page the request came from.
+    nonisolated static let pictureSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 120
+        configuration.httpAdditionalHeaders = [
+            "User-Agent": AO3RequestDefaults.userAgent,
+            "Accept": "image/avif,image/webp,image/png,image/jpeg,image/gif,image/heic"
+        ]
+        return URLSession(configuration: configuration)
+    }()
 
     /// The configuration for this client's one session (T-100). Cookie handling is
     /// enabled into a **private, in-memory, per-process** jar (`.ephemeral` —
@@ -227,6 +260,22 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// ponytail: one fixed 60 s hold, then the next request probes again; no
     /// backoff or status-page polling until maintenance windows prove to need it.
     static let maintenanceHold: TimeInterval = 60
+    /// T-674 shared 429 hold: after any 429, no request starts until this passes, for
+    /// every caller of this client. Kept separate from the maintenance hold, and not
+    /// cleared by a pull to refresh: AO3 asked us to wait.
+    private var rateLimitHoldUntil: Date?
+    /// The app's own client keeps the 429 hold across a relaunch, so quitting and
+    /// reopening doesn't send AO3 a request it asked us not to send yet.
+    private let persistsRateLimitHold: Bool
+    private static let rateLimitHoldKey = "ao3.rateLimitHoldUntil"
+    /// The hold's end on the device's uptime clock, so a wall clock that is changed
+    /// while it runs can't stretch it past what AO3 asked for.
+    private var rateLimitHoldUptimeEnd: TimeInterval?
+    /// Hold when a 429's Retry-After is missing, unparsable or not positive (DESIGN.md:
+    /// the floor Rank Top 100 already uses), and the most this hold will honour (a
+    /// longer Retry-After is still passed to the caller in the error).
+    static let defaultRateLimitHold: TimeInterval = 120
+    static let maxRateLimitHold: TimeInterval = 3600
     private let minRequestInterval: TimeInterval = 0.6
     /// Rolling budget on top of the 0.6 s gap (arch review #3): at most 40 request starts in any 60 s,
     /// i.e. ≤ 200 per 300 s, under otwarchive's default rack_attack throttle of 300 per 300 s per IP
@@ -249,6 +298,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         try Task.checkCancellation()
         // Before the slot claim too: a held request books no pacer time.
         try throwIfHeldForMaintenance()
+        try throwIfHeldForRateLimit()
         let now = clock()
         let expireBefore = now.addingTimeInterval(-Self.requestBudgetWindow)
         completedRequestStarts.removeAll { $0 <= expireBefore }
@@ -310,8 +360,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             try await paceSleep(wait)
             try Task.checkCancellation()
             // A request that waited here must not go out after another one met
-            // the maintenance page meanwhile.
+            // the maintenance page or a 429 meanwhile.
             try throwIfHeldForMaintenance()
+            try throwIfHeldForRateLimit()
         } catch {
             reservedRequestStarts.removeValue(forKey: reservationID)
             let latestStart = (completedRequestStarts + reservedRequestStarts.values).max()
@@ -334,10 +385,72 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         return false
     }
 
+    /// While true every request is refused before it is sent, so a background check that
+    /// runs now must not mark anything as checked.
+    var isHeldForAnyReason: Bool { isHeldForMaintenance || rateLimitHoldRemaining != nil }
+
     func throwIfHeldForMaintenance() throws {
         if isHeldForMaintenance {
             throw AO3Error.maintenance
         }
+    }
+
+    /// A redirect URLSession followed inside one paced GET is a second request to
+    /// AO3. DESIGN.md: every hop is counted. Book it as a start now, so the next
+    /// request waits its gap and the 40-per-60 s budget sees it.
+    func countFollowedRedirect() {
+        let now = clock()
+        completedRequestStarts.append(now)
+        nextAllowedRequestAt = max(nextAllowedRequestAt, now.addingTimeInterval(minRequestInterval))
+    }
+
+    /// True when the final URL is not the one asked for, so a redirect was followed.
+    nonisolated static func wasRedirected(from requested: URL, to final: URL?) -> Bool {
+        guard let final else { return false }
+        return final.host?.lowercased() != requested.host?.lowercased()
+            || final.path != requested.path
+    }
+
+    /// Seconds left on the shared 429 hold, or nil when there is none.
+    var rateLimitHoldRemaining: TimeInterval? {
+        guard let until = rateLimitHoldUntil else { return nil }
+        var remaining = until.timeIntervalSince(clock())
+        if let uptimeEnd = rateLimitHoldUptimeEnd {
+            remaining = min(remaining, uptimeEnd - ProcessInfo.processInfo.systemUptime)
+        }
+        return remaining > 0 ? remaining : nil
+    }
+
+    /// Sleeps until the shared 429 hold ends. A long run (the download queue) waits
+    /// here instead of failing every item that is left while the hold runs.
+    func waitOutRateLimitHold() async throws {
+        while let remaining = rateLimitHoldRemaining {
+            try await Task.sleep(nanoseconds: UInt64(min(remaining, Self.maxRateLimitHold) * 1_000_000_000) + 1)
+        }
+    }
+
+    func throwIfHeldForRateLimit() throws {
+        if let remaining = rateLimitHoldRemaining {
+            throw AO3Error.rateLimited(retryAfter: remaining)
+        }
+    }
+
+    /// Starts or lengthens the shared 429 hold. A shorter deadline never cuts a longer
+    /// one that is already running.
+    func holdForRateLimit(retryAfter: TimeInterval?) {
+        // DESIGN.md: a missing or non-positive value holds for the default.
+        let asked = retryAfter.flatMap { $0 > 0 ? $0 : nil } ?? Self.defaultRateLimitHold
+        let seconds = min(asked, Self.maxRateLimitHold)
+        let until = clock().addingTimeInterval(seconds)
+        // By time left, not by date: a wall clock moved back can leave an old date
+        // ahead of a new hold that is still running for less.
+        if let remaining = rateLimitHoldRemaining, remaining >= seconds { return }
+        rateLimitHoldUntil = until
+        rateLimitHoldUptimeEnd = ProcessInfo.processInfo.systemUptime + seconds
+        if persistsRateLimitHold {
+            UserDefaults.standard.set(until.timeIntervalSince1970, forKey: Self.rateLimitHoldKey)
+        }
+        Log.network.notice("AO3 answered 429; holding requests for \(seconds, privacy: .public)s")
     }
 
     /// Rank Top 100's stricter start-to-start floor. This runs after the normal
@@ -355,6 +468,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         if step.wait > 0 {
             try await paceSleep(step.wait)
         }
+        try throwIfHeldForRateLimit()
     }
 
     private func paceQueueSource() async throws {
@@ -366,6 +480,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         nextAllowedQueueSourceRequestAt = step.nextAllowed
         if step.wait > 0 { try await paceSleep(step.wait) }
         try throwIfHeldForMaintenance()
+        try throwIfHeldForRateLimit()
     }
 
     func paceFollowedTag() async throws {
@@ -377,6 +492,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         nextAllowedFollowedTagRequestAt = step.nextAllowed
         if step.wait > 0 { try await paceSleep(step.wait) }
         try throwIfHeldForMaintenance()
+        try throwIfHeldForRateLimit()
     }
 
     func paceUpdateCheck() async throws {
@@ -388,6 +504,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         nextAllowedUpdateCheckRequestAt = step.nextAllowed
         if step.wait > 0 { try await paceSleep(step.wait) }
         try throwIfHeldForMaintenance()
+        try throwIfHeldForRateLimit()
     }
 
     /// The slot-claiming computation behind `pace()`, pure so the politeness math
@@ -510,6 +627,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             // round-trip and may have set a cookie, so the purge must run
             // regardless of whether the status throws.
             defer { Self.purgeSessionCookie(from: session.configuration.httpCookieStorage, url: url) }
+            // A redirect followed inside this GET (a chaptered work's page goes to
+            // chapter 1) was one more request to AO3; book it like the downloads do.
+            if Self.wasRedirected(from: url, to: response.url) { countFollowedRedirect() }
             try checkStatus(response) { data }
             return (data, response.url)
         }
@@ -523,6 +643,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         } catch AO3Error.maintenance {
             holdForMaintenance()
             throw AO3Error.maintenance
+        } catch let AO3Error.rateLimited(retryAfter) {
+            holdForRateLimit(retryAfter: retryAfter)
+            throw AO3Error.rateLimited(retryAfter: retryAfter)
         }
     }
 
@@ -596,7 +719,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     private static func retryAfter(from http: HTTPURLResponse) -> TimeInterval? {
         guard let value = http.value(forHTTPHeaderField: "Retry-After")?
             .trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
-        if let seconds = TimeInterval(value) { return seconds }
+        if let seconds = TimeInterval(value) {
+            // `Double("nan")` and `"inf"` parse; a wait built from them traps.
+            return seconds.isFinite ? min(max(seconds, 0), 86_400) : nil
+        }
         if let date = retryAfterDateFormatter.date(from: value) { return max(0, date.timeIntervalSinceNow) }
         return nil
     }
@@ -634,6 +760,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
                 throw CancellationError()
             } catch {
                 attempt += 1
+                // While the shared 429 hold runs, surface the 429 at once: sleeping it
+                // out here would leave the reader on a spinner for minutes, and every
+                // waiting caller would wake together and spend the budget in a burst.
+                if case AO3Error.rateLimited = error, rateLimitHoldRemaining != nil { throw error }
                 guard attempt <= maxRetries,
                       let delay = Self.retryDelay(for: error, attempt: attempt)
                 else { throw error }
@@ -1324,6 +1454,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             // a body `URLCache` may have stored, so the eviction runs regardless of
             // status — same reasoning as `purgeSessionCookie` on the anonymous path.
             defer { evictFromSharedCache(request, responseURL: response.url) }
+            // A followed redirect was one more request to AO3; book it.
+            if let requested = request.url, Self.wasRedirected(from: requested, to: response.url) {
+                countFollowedRedirect()
+            }
             try checkStatus(response) { data }
             return (data, response.url)
         }
@@ -1448,7 +1582,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             throw AO3Error.maintenance
         }
         if http.statusCode == 429 {
-            throw AO3Error.rateLimited(retryAfter: Self.retryAfter(from: http))
+            let retryAfter = Self.retryAfter(from: http)
+            holdForRateLimit(retryAfter: retryAfter)
+            throw AO3Error.rateLimited(retryAfter: retryAfter)
         }
         // AO3 asked for the write to be sent again elsewhere; the relay did not
         // (T-417). Never a success: the write may or may not have landed.
@@ -1984,13 +2120,90 @@ actor AO3Client { // swiftlint:disable:this type_body_length
                 from: url, delegate: onProgress.map(DownloadProgressDelegate.init)
             )
             defer { Self.purgeSessionCookie(from: session.configuration.httpCookieStorage, url: url) }
-            try checkStatus(response) { try? Data(contentsOf: tempURL) }
+            // While AO3 has EPUB downloads off this redirects to /404: a second request.
+            if Self.wasRedirected(from: url, to: response.url) { countFollowedRedirect() }
+            do {
+                // A restricted work sends an anonymous request to the sign-in page,
+                // which answers 200; it must never be taken for the EPUB.
+                if Self.isLoginRedirect(path: response.url?.path) { throw AO3Error.authenticationRequired }
+                try checkStatus(response) { try? Data(contentsOf: tempURL) }
+            } catch {
+                // An error page (e.g. the /404 while EPUB is off) isn't kept.
+                try? FileManager.default.removeItem(at: tempURL)
+                throw error
+            }
             return tempURL
         }
         let destination = Storage.tempDownloadURL(suggestedName: "\(workID).epub")
         try? FileManager.default.removeItem(at: destination)
         try FileManager.default.moveItem(at: tempURL, to: destination)
         return destination
+    }
+
+    /// T-674 (phone test build). One paced GET of a work page (or one of its chapter
+    /// pages) for its download menu. `AO3DownloadPlan` builds the URL: `view_adult=true`
+    /// and never `view_full_work` (DESIGN.md). A chaptered work redirects to its first
+    /// chapter and the menu is read there. `request` carries the signed-in session (a
+    /// restricted work); nil is the anonymous client.
+    func workPageForDownload(
+        url: URL, request: URLRequest? = nil
+    ) async throws -> (html: String, finalURL: URL?) {
+        try Self.rejectIfUntrusted(url)
+        let page: (html: String, finalURL: URL?)
+        if var request {
+            request.url = url
+            page = try await authenticatedHTMLWithURL(for: request)
+        } else {
+            page = try await fetchHTMLWithURL(from: url)
+        }
+        // A chaptered work answers with a redirect to chapter 1, followed in the
+        // same paced GET; the fetch itself books that hop.
+        return page
+    }
+
+    /// T-674 (phone test build). One paced, retried GET of an HTML download link,
+    /// judged by `AO3DownloadGuard` here, where the response is still in hand. The link
+    /// must be an AO3 address (M6). `request` carries the signed-in session; nil
+    /// downloads anonymously. A login page is `authenticationRequired`.
+    func downloadHTML(
+        from url: URL, workID: Int, request: URLRequest? = nil
+    ) async throws -> (data: Data, assessment: AO3DownloadGuard.Assessment) {
+        try Self.rejectIfUntrusted(url)
+        let archiveHost = URL(string: base)?.host ?? "archiveofourown.org"
+        Log.network.info("Downloading HTML for work \(workID, privacy: .private(mask: .hash))")
+        return try await withRetry {
+            try await pace()
+            let data: Data
+            let response: URLResponse
+            if var authenticated = request {
+                authenticated.url = url
+                authenticated.httpShouldHandleCookies = false
+                // Each hop counted, capped and kept on https AO3, as signed out; the
+                // relay keeps the cookie current on AO3 only.
+                let hops = AO3SignedInDownloadHopGuard(relay: redirectCookieRelay)
+                defer { for _ in 0..<hops.hops { countFollowedRedirect() } }
+                (data, response) = try await session.data(for: authenticated, delegate: hops)
+                evictFromSharedCache(authenticated, responseURL: response.url)
+            } else {
+                // Counts each hop as a request start, also when the GET then fails,
+                // and refuses any hop off https AO3 or past three hops.
+                let hops = AO3DownloadHopGuard()
+                defer { for _ in 0..<hops.hops { countFollowedRedirect() } }
+                (data, response) = try await session.data(for: URLRequest(url: url), delegate: hops)
+                Self.purgeSessionCookie(from: session.configuration.httpCookieStorage, url: url)
+            }
+            try checkStatus(response) { data }
+            guard let http = response as? HTTPURLResponse else {
+                throw AO3Error.network("No HTTP response.")
+            }
+            if Self.isLoginRedirect(path: http.url?.path) {
+                throw AO3Error.authenticationRequired
+            }
+            let assessment = AO3DownloadGuard.assess(
+                body: data, response: http, format: .html, workID: workID, archiveHost: archiveHost
+            )
+            return (data, assessment)
+        }
     }
 
     /// Fetches a work's canonical tags from its AO3 page (fandoms, relationships,
@@ -2026,7 +2239,20 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         } else {
             html = try await getHTML(url)
         }
-        return try Self.parseWorkMetadata(from: html, workID: workID, currentUsername: currentUsername)
+        do {
+            return try Self.parseWorkMetadata(from: html, workID: workID, currentUsername: currentUsername)
+        } catch AO3Error.parse where request == nil && Self.isSignInPage(html) {
+            // A work for registered users: AO3 answered, and its page didn't change.
+            throw AO3Error.authenticationRequired
+        }
+    }
+
+    /// AO3's sign-in page, where a work for registered users sends an anonymous visitor (the
+    /// anonymous GET drops the final URL). The page's own form, not the small one in the
+    /// header of every signed-out page.
+    static func isSignInPage(_ html: String) -> Bool {
+        guard let form = try? SwiftSoup.parse(html).select("#main form#new_user").first() else { return false }
+        return (try? form.select("#user_login, input[name='user[login]']").first()) != nil
     }
 
     /// Parses a work page's canonical tag groups + stats from its HTML. Split out

@@ -193,6 +193,8 @@ struct LibrarySectionListView: View {
     static let usesBottomBarInSelectMode = false
 
     var body: some View {
+        // HTML places and read times live outside SwiftData (phone test build).
+        let _ = AO3HTMLLibraryActivity.shared.revision
         let snapshot = makeBodySnapshot()
         content(snapshot)
             .background((themeManager.appTheme.appBaseBackground ?? Color.clear).ignoresSafeArea())

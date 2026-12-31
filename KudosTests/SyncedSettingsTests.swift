@@ -280,6 +280,7 @@ struct SyncedSettingsTests {
 
     @Test func theKeysWrittenByNameAreTheKeysTheirOwnersUse() {
         #expect(WorkLifecycle.keepsWorksYouReadKey == "keepsWorksYouRead")
+        #expect(AO3HTMLPictures.settingKey == "savesHTMLPictures")
         #expect(WorkListKeys.searchShowSummaries == "search.showSummaries")
         #expect(WorkListKeys.fandomWorksShowSummaries == "browse.fandomWorks.showSummaries")
         #expect(WorkListKeys.tagWorksShowSummaries == "browse.tagWorks.showSummaries")

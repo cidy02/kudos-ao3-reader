@@ -1,7 +1,7 @@
 import Foundation
 
 /// Publication labels already stored in a Readium locator, shared by resume surfaces.
-enum WorkReadingPosition {
+nonisolated enum WorkReadingPosition {
     /// Readium already persists the publication's own label in its locator.
     /// Keep front matter labels verbatim; never infer a chapter from a spine index.
     static func title(from locatorJSON: String) -> String? {

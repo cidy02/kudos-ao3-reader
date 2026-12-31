@@ -23,7 +23,10 @@ nonisolated enum AO3HTMLDownloadParser {
         let title: String
         let contentHash: String
         let proseText: String
+        /// What the chapter's pictures show, in order, whether or not the picture is kept.
         let missingImageAltTexts: [String]
+        /// A picture kept beside the copy: a chapter can be nothing else.
+        let hasPicture: Bool
 
         var indexEntry: ChapterIndexEntry {
             ChapterIndexEntry(position: position, title: title, contentHash: contentHash)
@@ -33,7 +36,7 @@ nonisolated enum AO3HTMLDownloadParser {
             if !proseText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return true
             }
-            return missingImageAltTexts.contains {
+            return hasPicture || missingImageAltTexts.contains {
                 !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
         }
@@ -85,7 +88,8 @@ nonisolated enum AO3HTMLDownloadParser {
                     title: title,
                     contentHash: sha256Hex(of: bodyContent.proseText),
                     proseText: bodyContent.proseText,
-                    missingImageAltTexts: bodyContent.missingImageAltTexts
+                    missingImageAltTexts: bodyContent.missingImageAltTexts,
+                    hasPicture: bodyContent.hasPicture
                 ))
             case let .singleChapter(heading, body):
                 let position = parsed.count + 1
@@ -96,7 +100,8 @@ nonisolated enum AO3HTMLDownloadParser {
                     title: title,
                     contentHash: sha256Hex(of: bodyContent.proseText),
                     proseText: bodyContent.proseText,
-                    missingImageAltTexts: bodyContent.missingImageAltTexts
+                    missingImageAltTexts: bodyContent.missingImageAltTexts,
+                    hasPicture: bodyContent.hasPicture
                 ))
             case .auxiliary:
                 continue
@@ -168,6 +173,7 @@ nonisolated enum AO3HTMLDownloadParser {
     private struct BodyExtraction {
         let proseText: String
         let missingImageAltTexts: [String]
+        let hasPicture: Bool
     }
 
     private static func parseChapterBody(
@@ -176,33 +182,32 @@ nonisolated enum AO3HTMLDownloadParser {
     ) throws -> BodyExtraction {
         let doc = try parseRegionFragment(bytes, range: range)
         guard let userstuff = doc.body()?.children().first() else {
-            return BodyExtraction(proseText: "", missingImageAltTexts: [])
+            return BodyExtraction(proseText: "", missingImageAltTexts: [], hasPicture: false)
         }
 
         // Only the text-only span the sanitiser emits for an image alt. An
         // authored `p.kudos-missing-image` (or a span that wraps elements) is prose.
-        let missingImageSpans = try userstuff
-            .select("span.\(AO3HTMLDownloadSanitizer.missingImageClass)")
-            .array()
-            .filter { span in
-                !span.getChildNodes().contains { !($0 is TextNode) }
-            }
+        // A saved picture's description counts the same, in the same place.
+        let images = try userstuff.select("span.\(AO3HTMLDownloadSanitizer.missingImageClass), img").array()
         var altTexts: [String] = []
-        for span in missingImageSpans {
-            let text = (try span.text()).trimmingCharacters(in: .whitespacesAndNewlines)
+        var hasPicture = false
+        for image in images {
+            if image.tagName() == "img" {
+                hasPicture = true
+                let alt = (try image.attr("alt")).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !alt.isEmpty { altTexts.append(alt) }
+                continue
+            }
+            guard !image.getChildNodes().contains(where: { !($0 is TextNode) }) else { continue }
+            let text = (try image.text()).trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty { altTexts.append(text) }
             // Empty inline elements contribute no text. Removing siblings one
             // at a time makes SwiftSoup reindex the remaining suffix each time.
-            span.empty()
-        }
-
-        for image in try userstuff.select("img[alt]").array() {
-            let alt = (try image.attr("alt")).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !alt.isEmpty { altTexts.append(alt) }
+            image.empty()
         }
 
         let proseText = (try userstuff.text()).trimmingCharacters(in: .whitespacesAndNewlines)
-        return BodyExtraction(proseText: proseText, missingImageAltTexts: altTexts)
+        return BodyExtraction(proseText: proseText, missingImageAltTexts: altTexts, hasPicture: hasPicture)
     }
 
     private static func parseRegionFragment(_ bytes: [UInt8], range: Range<Int>) throws -> Document {

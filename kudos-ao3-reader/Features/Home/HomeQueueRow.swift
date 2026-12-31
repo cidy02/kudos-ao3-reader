@@ -127,7 +127,7 @@ struct HomeQueueRow: View {
                     parts.append(estimate)
                 }
             }
-            if !work.hasEPUB {
+            if !work.hasLocalCopy {
                 parts.append("not downloaded")
             }
         }

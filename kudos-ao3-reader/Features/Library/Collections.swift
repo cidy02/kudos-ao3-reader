@@ -315,9 +315,9 @@ struct CollectionDetailView: View {
                 // T-276: on fetches the works still missing their EPUB,
                 // through the paced download queue. Only this tap starts it.
                 if newValue {
+                    let id = collection.id
                     WorkDownload.enqueue(collection.works, in: context, queue: downloadQueue) { work in
-                        allows(work) && KeepOffline.collectionKeeps(collection.keepsWorksOffline)
-                            && work.activeCollections.contains { $0.id == collection.id }
+                        allows(work) && KeepOffline.collection(id, keeps: work)
                     }
                 }
             }
@@ -720,7 +720,10 @@ struct CollectionDetailView: View {
                         CollectionWorkPicker.add(targets, to: collection, in: context)
                         // T-276: a Keep-downloads collection fetches what it just gained.
                         if KeepOffline.collectionKeeps(collection.keepsWorksOffline) {
-                            WorkDownload.enqueue(targets, in: context, queue: downloadQueue, allowsWork: allows)
+                            let id = collection.id
+                            WorkDownload.enqueue(targets, in: context, queue: downloadQueue) { work in
+                                allows(work) && KeepOffline.collection(id, keeps: work)
+                            }
                         }
                     }
                 )
@@ -955,6 +958,7 @@ struct AddToCollectionView: View {
                 }
         }
         .workPrivacyBoundary(privacyTarget)
+        .holdsWorkRecords(works, isSheet: true)
         .presentationDragIndicator(.visible)
         .onDisappear {
             // A metadata-only work opened for this picker may never join a queue or collection.
@@ -985,8 +989,9 @@ struct AddToCollectionView: View {
             }
             // T-276: a Keep-downloads collection fetches what it just gained.
             if KeepOffline.collectionKeeps(collection.keepsWorksOffline) {
+                let id = collection.id
                 WorkDownload.enqueue(works, in: context, queue: downloadQueue) { work in
-                    privacy.allows(.works([work], twins: remoteWorks))
+                    privacy.allows(.works([work], twins: remoteWorks)) && KeepOffline.collection(id, keeps: work)
                 }
             }
         }

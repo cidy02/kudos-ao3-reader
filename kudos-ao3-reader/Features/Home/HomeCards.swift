@@ -113,7 +113,7 @@ struct WorkCoverCard: View {
     var body: some View {
         WorkSummaryCardSurface(
             recipe: work.generatedCoverRecipe,
-            epubURL: work.hasEPUB ? work.fileURL : nil,
+            epubURL: work.coverArtURL,
             epubWorkID: work.id,
             coverArtPreference: work.coverArtPreferenceRaw,
             showsInitial: showsInitial,
@@ -238,7 +238,8 @@ struct WorkCoverCard: View {
     private var metaLine: String? {
         if metadataStyle == .downloaded {
             let date = work.downloadedAt?.formatted(.dateTime.month(.abbreviated).day())
-            let values = try? work.fileURL.resourceValues(forKeys: [.fileSizeKey])
+            let copyURL = WorkDetailPresentation.localCopy(for: work)?.url ?? work.fileURL
+            let values = try? copyURL.resourceValues(forKeys: [.fileSizeKey])
             let size = values?.fileSize.map { LocalStorageFootprint.formatted(bytes: Int64($0)) }
             return WorkCoverMetadata.line(
                 style: .downloaded,
@@ -541,9 +542,8 @@ struct HomeWorkDestination: View {
             .onAppear {
                 // Opening an updated work marks its current chapters as seen — clears
                 // it from Recently Updated.
-                if work.hasUpdate, privacy.allows(.work(CanonicalWork(local: work, remote: nil))) {
-                    work.knownChapterCount = work.postedChapterCount
-                    try? context.save()
+                if privacy.allows(.work(CanonicalWork(local: work, remote: nil))) {
+                    HomeView.markUpdateSeen(work, in: context)
                 }
             }
     }

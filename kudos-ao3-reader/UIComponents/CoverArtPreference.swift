@@ -53,7 +53,27 @@ enum CoverArtPreference: String, CaseIterable {
     }
 }
 
+/// What to look for a cover's art in, and again when it can have changed: an EPUB is whole
+/// when it appears, but an HTML copy's pictures arrive after it.
+nonisolated struct ArtSource: Equatable {
+    let url: URL
+    private let pictures: Int
+
+    @MainActor
+    init(url: URL) {
+        self.url = url
+        pictures = url.pathExtension == "pictures" ? AO3HTMLLibraryActivity.shared.picturesRevision : 0
+    }
+}
+
 extension SavedWork {
+    /// Where this work's own art is on this device: its EPUB, else its HTML copy's pictures.
+    var coverArtURL: URL? {
+        if hasEPUB { return fileURL }
+        guard AO3HTMLLibraryStore.hasCopy(forWorkID: id) else { return nil }
+        return AO3HTMLPictures.folder(besideCopy: AO3HTMLLibraryStore.htmlURL(forWorkID: id))
+    }
+
     /// A reader's edit: stamps `coverArtPreferenceChangedAt` (the merge clock for this field) and wakes
     /// Folder Sync. It never touches `lastModifiedAt`, so a cover tap cannot override another device's
     /// concurrent edits to the work. The stamp is max(now, previous + 2 ms), capped at now + the

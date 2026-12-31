@@ -124,12 +124,19 @@ extension ReadingQueueFacts {
         let returnedFromWaiting = membershipState == .new
             && work.hasStartedReading
             && work.hasUpdate
-            && work.knownChapterCount > 0
-            && work.lastSpineIndex + 1 >= work.knownChapterCount
+            && work.seenChapterCount > 0
+            && Self.chaptersReached(work) >= work.seenChapterCount
         if membershipState == .inLine || returnedFromWaiting {
             return .inLine
         }
         return .new
+    }
+
+    /// The chapters read so far: the HTML place's chapter (phone test build), else
+    /// the EPUB reader's spine.
+    private static func chaptersReached(_ work: SavedWork) -> Int {
+        if work.usesHTMLPlace { return AO3HTMLLibraryStore.progress(forWorkID: work.id)?.displayChapter ?? 0 }
+        return work.lastSpineIndex + 1
     }
 
     /// Derived `"New chapter"` mark: shown on unfinished works whose posted

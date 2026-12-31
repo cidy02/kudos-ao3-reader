@@ -306,7 +306,7 @@ enum WorkActionUndo {
             : "Removed \(removedWorkCount) works from \(target)."
         guard !softDeletedWorks.isEmpty else { return prefix }
         if softDeletedWorks.count == 1, let only = softDeletedWorks.first {
-            return only.hasEPUB
+            return only.hasLocalCopy
                 ? "\(prefix) The offline copy is in Recently Deleted."
                 : "\(prefix) Moved to Recently Deleted."
         }

@@ -579,8 +579,8 @@ struct LibraryFilters: Equatable {
         case .dateDownloaded:
             (first.downloadedAt ?? first.dateAdded) > (second.downloadedAt ?? second.dateAdded)
         case .lastRead:
-            // Most recently read first; never-read works last.
-            switch (first.lastReadDate, second.lastReadDate) {
+            // Most recently read first; never-read works last. An HTML read counts.
+            switch (first.shelfLastReadDate, second.shelfLastReadDate) {
             case let (lhs?, rhs?): lhs > rhs
             case (_?, nil): true
             default: false

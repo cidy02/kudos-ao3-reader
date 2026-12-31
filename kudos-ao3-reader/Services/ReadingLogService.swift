@@ -9,6 +9,21 @@ import SwiftData
 /// not invent a second progress writer.
 @MainActor
 enum ReadingLogService {
+    /// The chapter a sitting is at. The EPUB reader keeps it in `lastSpineIndex`; the
+    /// HTML reader (phone test build) keeps its place on the device instead, and reports
+    /// the same section index to `noteActivity`.
+    static func spineIndex(for work: SavedWork) -> Int {
+        guard work.usesHTMLPlace, let place = AO3HTMLLibraryStore.progress(forWorkID: work.id) else {
+            return work.lastSpineIndex
+        }
+        return place.chapter
+    }
+
+    /// Where a sitting ended: the saved place, as for the EPUB reader. A chapter link's
+    /// glance, which leaves the saved place where it was, doesn't stretch the sitting.
+    private static func endSpineIndex(for work: SavedWork, session _: OpenSession) -> Int {
+        spineIndex(for: work)
+    }
     /// Accidental opens (tap-and-back) are not history.
     static let minimumPersistableDuration: TimeInterval = 15
     static let currentRulesVersion = 1
@@ -153,11 +168,8 @@ enum ReadingLogService {
             isPaused: false,
             tzOffsetSeconds: timeZone.secondsFromGMT(for: now),
             // A stored overall fraction is trustworthy; chapter-count fallbacks are not.
-            startProgress: work.publicationProgress ?? (
-                work.readiumLocator.isEmpty && work.lastSpineIndex == 0
-                    && work.lastScrollFraction == 0 ? 0 : nil
-            ),
-            startSpineIndex: work.lastSpineIndex,
+            startProgress: startProgress(for: work),
+            startSpineIndex: spineIndex(for: work),
             mode: mode,
             playbackRate: mode == .listen ? playbackRate : nil,
             activeSeconds: 0,
@@ -240,11 +252,8 @@ enum ReadingLogService {
             accumulatedSeconds: 0,
             isPaused: session.isPaused,
             tzOffsetSeconds: session.tzOffsetSeconds,
-            startProgress: work.publicationProgress ?? (
-                work.readiumLocator.isEmpty && work.lastSpineIndex == 0
-                    && work.lastScrollFraction == 0 ? 0 : nil
-            ),
-            startSpineIndex: work.lastSpineIndex,
+            startProgress: startProgress(for: work),
+            startSpineIndex: spineIndex(for: work),
             mode: mode,
             playbackRate: mode == .listen ? playbackRate : nil,
             activeSeconds: 0,
@@ -334,7 +343,8 @@ enum ReadingLogService {
         guard durationSeconds >= minimumPersistableDuration else { return }
         guard let context = work.modelContext else { return }
 
-        let chapterTitle = WorkReadingPosition.title(from: work.readiumLocator) ?? ""
+        let chapterTitle = work.htmlResumePlace?.chapterName
+            ?? (work.usesHTMLPlace ? "" : WorkReadingPosition.title(from: work.readiumLocator) ?? "")
         // Only a place the reader holds: `readingProgress` guesses 50% for an unopened "2/2" work.
         let endingProgress = min(1, max(0, work.startedReadingProgress ?? 0))
         let recordID = session.recordID
@@ -349,7 +359,7 @@ enum ReadingLogService {
             existing.activeSeconds = session.activeSeconds
             existing.modeRaw = session.mode.rawValue
             existing.playbackRate = session.playbackRate
-            existing.lastSpineIndex = work.lastSpineIndex
+            existing.lastSpineIndex = endSpineIndex(for: work, session: session)
             existing.chapterTitle = chapterTitle
             existing.endingProgress = endingProgress
             existing.wordCount = work.wordCount
@@ -377,7 +387,7 @@ enum ReadingLogService {
                 activeSeconds: session.activeSeconds,
                 deviceID: session.deviceID,
                 rulesVersion: currentRulesVersion,
-                lastSpineIndex: work.lastSpineIndex,
+                lastSpineIndex: endSpineIndex(for: work, session: session),
                 chapterTitle: chapterTitle,
                 endingProgress: endingProgress,
                 wordCount: work.wordCount,
@@ -466,6 +476,7 @@ enum ReadingLogService {
     /// How far through its chapter the work's saved position is: Readium's fraction of the
     /// current resource, or the legacy reader's scroll fraction; nil when neither exists.
     private static func finalChapterFraction(of work: SavedWork) -> Double? {
+        if work.usesHTMLPlace { return work.htmlResumePlace?.chapterProgress }
         if let fraction = WorkReadingPosition.chapterProgress(from: work.readiumLocator) { return fraction }
         guard work.readiumLocator.isEmpty, work.lastSpineIndex > 0 || work.lastScrollFraction > 0
         else { return nil }
@@ -606,7 +617,7 @@ enum ReadingLogService {
             let lookup = FetchDescriptor<SavedWork>(predicate: #Predicate { $0.id == workID })
             if let work = try? context.fetch(lookup).first {
                 session.startProgress = startProgress(for: work)
-                session.startSpineIndex = work.lastSpineIndex
+                session.startSpineIndex = spineIndex(for: work)
                 session.wasFinishedAtStart = work.isFinished
             }
             session.chapterSeconds = [:]
@@ -624,7 +635,9 @@ enum ReadingLogService {
     /// A sitting's starting point: a stored overall fraction is trustworthy;
     /// chapter-count fallbacks are not.
     private static func startProgress(for work: SavedWork) -> Double? {
-        work.publicationProgress ?? (
+        // Phone test build: an HTML place is its own record of how far in.
+        if work.usesHTMLPlace { return work.readingProgress ?? 0 }
+        return work.publicationProgress ?? (
             work.readiumLocator.isEmpty && work.lastSpineIndex == 0
                 && work.lastScrollFraction == 0 ? 0 : nil
         )
@@ -925,9 +938,12 @@ extension ReadingLogService {
             let counts = work?.chapterWordCounts ?? []
             if let work, canUseChapterWordCounts(counts, for: work, sessions: sorted) {
                 chapterPathSessions.formUnion(sorted.map { $0.id })
+                let newer = chaptersOnlyInHTMLCopy(of: work, after: counts, sessions: sorted)
                 chapterWordsRead(
                     sortedSessions: sorted,
-                    chapterCounts: counts,
+                    chapterCounts: counts + newer.words,
+                    epubChapterCount: counts.count,
+                    htmlSince: newer.since,
                     into: &read
                 )
             } else {
@@ -977,6 +993,24 @@ extension ReadingLogService {
         return true
     }
 
+    /// Phone test build: an HTML copy (Update, while AO3 sends no EPUBs) can hold chapters
+    /// the EPUB the counts came from doesn't. Without them, what is read there is squeezed
+    /// into chapters already read and counts for nothing. Their words are what AO3's total
+    /// has beyond the EPUB's, shared evenly.
+    private nonisolated static func chaptersOnlyInHTMLCopy(
+        of work: SavedWork, after counts: [Int], sessions: [ReadingSession]
+    ) -> (words: [Int], since: Date?) {
+        guard let since = AO3HTMLLibraryStore.copyChapters(forWorkID: work.id)?.since,
+              let latest = sessions.last(where: {
+                  $0.startedAt >= since && $0.chapterCountAtVisit > counts.count && $0.wordCount > 0
+              }) else { return ([], nil) }
+        let chapters = latest.chapterCountAtVisit - counts.count
+        let words = latest.wordCount - counts.reduce(0, +)
+        guard words > 0 else { return ([], nil) }
+        let each = words / chapters
+        return (Array(repeating: each, count: chapters - 1) + [words - each * (chapters - 1)], since)
+    }
+
     private nonisolated static func inferredChapterCount(
         forWordCount wordCount: Int,
         in chapterCounts: [Int]
@@ -1002,6 +1036,8 @@ extension ReadingLogService {
     private nonisolated static func chapterWordsRead(
         sortedSessions: [ReadingSession],
         chapterCounts: [Int],
+        epubChapterCount: Int,
+        htmlSince: Date?,
         into read: inout [UUID: Int]
     ) {
         var chapterHighWater = Array(repeating: 0.0, count: chapterCounts.count)
@@ -1016,12 +1052,17 @@ extension ReadingLogService {
         var pendingFinish: FinishMark?
 
         for session in sortedSessions {
-            let hasChapterMismatch = session.chapterCountAtVisit > chapterCounts.count
+            // A sitting in an EPUB has the EPUB's chapters, however many AO3 had by then.
+            let mayBeHTML = htmlSince.map { session.startedAt >= $0 } ?? false
+            let copyChapterCount = mayBeHTML ? chapterCounts.count : epubChapterCount
+            let hasChapterMismatch = session.chapterCountAtVisit > copyChapterCount
             let activeCount: Int
             if session.chapterCountAtVisit > 0 {
-                activeCount = min(session.chapterCountAtVisit, chapterCounts.count)
+                activeCount = min(session.chapterCountAtVisit, copyChapterCount)
             } else {
-                activeCount = inferredChapterCount(forWordCount: session.wordCount, in: chapterCounts)
+                activeCount = inferredChapterCount(
+                    forWordCount: session.wordCount, in: Array(chapterCounts.prefix(copyChapterCount))
+                )
             }
             let skipped = Set(session.skimmedStoryChapters.map { $0 - 1 })
             let activeCounts = Array(chapterCounts.prefix(activeCount))
@@ -1077,6 +1118,21 @@ extension ReadingLogService {
 
             guard prefixSum > 0, endFraction > startFraction else {
                 read[session.id] = 0
+                previousEndFraction = endFraction
+                previousWords = session.wordCount
+                previousChapterCount = activeCount
+                previousFinished = session.didFinish
+                continue
+            }
+
+            if hasChapterMismatch, session.wordCount > 0,
+               ChapterTiming.decodeList(session.reachedStoryChaptersJSON).contains(where: { $0 > chapterCounts.count }) {
+                // It read chapters these counts don't have: an HTML copy that Update brought
+                // beside a shorter EPUB. Laid over the EPUB's chapters it would earn nothing.
+                let recordedWords = session.chapterWords
+                let skimmedWords = session.skimmedChapters.reduce(0) { $0 + (recordedWords[$1] ?? 0) }
+                let words = Int(((endFraction - startFraction) * Double(session.wordCount)).rounded())
+                read[session.id] = max(0, words - skimmedWords)
                 previousEndFraction = endFraction
                 previousWords = session.wordCount
                 previousChapterCount = activeCount
@@ -1572,7 +1628,7 @@ extension ReadingLogService {
         guard work.isInProgress else { return false }
         let progress = work.startedReadingProgress ?? 0
         guard progress > 0.05, progress < 0.95 else { return false }
-        guard let lastRead = work.lastReadDate else { return false }
+        guard let lastRead = work.shelfLastReadDate else { return false }
         return now.timeIntervalSince(lastRead) > threshold
     }
 

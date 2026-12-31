@@ -12,14 +12,19 @@ import UniformTypeIdentifiers
 nonisolated struct KudosBackupExportPlan: Sendable {
     struct Asset: Sendable {
         let entryName: String
-        let fileURL: URL
+        /// Nil for an entry made for the archive, which is `data`.
+        let fileURL: URL?
+        var data: Data?
         var originalWorkTitle: String? = nil
-        var requiresOriginalEntry: String? = nil
+        /// Left out when this entry is: a sidecar says nothing without its file.
+        var requiresEntry: String? = nil
     }
 
     let manifestData: Data
     let assets: [Asset]
     var missingOriginalTitles: [String] = []
+    /// Made by a build that puts HTML copies in, also when this library has none.
+    var carriesHTMLCopies = false
 }
 
 nonisolated struct KudosBackupArchiveExportResult: Sendable {
@@ -132,7 +137,7 @@ extension KudosBackupService {
             .filter { $0.kind != .smart }
             .flatMap(\.memberships)
             .compactMap(KudosBackupReadingQueueMembership.init)
-        let manifest = KudosBackupManifest(
+        var manifest = KudosBackupManifest(
             works: works.map(KudosBackupWork.init),
             bookmarks: bookmarks.map(KudosBackupBookmark.init),
             fonts: fonts.map(KudosBackupFont.init),
@@ -152,6 +157,11 @@ extension KudosBackupService {
             pronunciations: .capture(),
             tombstones: tombstones.map(KudosBackupTombstone.init)
         )
+        // As `makeContents`: a backup is a complete snapshot, unsaved writing included.
+        let recovery = KudosBackupRecoveryCopy.capture()
+        manifest.writingRecovery = recovery.isEmpty ? nil : recovery
+        let documents = KudosBackupDocument.capture()
+        manifest.documents = documents.isEmpty ? nil : documents
 
         var assets: [KudosBackupExportPlan.Asset] = []
         var seenNames = Set<String>()
@@ -209,15 +219,18 @@ extension KudosBackupService {
             if let record = source.record {
                 assets.append(.init(
                     entryName: "Originals/\(record.lastPathComponent)", fileURL: record,
-                    requiresOriginalEntry: entryName
+                    requiresEntry: entryName
                 ))
             }
         }
 
+        try assets.append(contentsOf: KudosBackupHTMLCopies.assets(for: orderedWorks))
+
         return KudosBackupExportPlan(
             manifestData: try KudosBackupContents(manifest: manifest).manifestData(),
             assets: assets,
-            missingOriginalTitles: missingOriginalTitles
+            missingOriginalTitles: missingOriginalTitles,
+            carriesHTMLCopies: AO3HTMLLibraryGate.isEnabled
         )
     }
 
@@ -261,8 +274,8 @@ extension KudosBackupService {
         }
         var total = UInt64(plan.manifestData.count)
         for asset in plan.assets {
-            if let required = asset.requiresOriginalEntry, skipped.contains(required) { continue }
-            guard let size = readableArchiveAssetSize(at: asset.fileURL) else {
+            if let required = asset.requiresEntry, skipped.contains(required) { continue }
+            guard let size = readableSize(of: asset) else {
                 skip(asset)
                 continue
             }
@@ -292,14 +305,21 @@ extension KudosBackupService {
             let writer = MiniZip.ArchiveWriter { try handle.write(contentsOf: $0) }
             try writer.append(name: "manifest.json", data: plan.manifestData)
             for asset in includedAssets {
-                if let required = asset.requiresOriginalEntry, skipped.contains(required) { continue }
+                if let required = asset.requiresEntry, skipped.contains(required) { continue }
                 // Re-probed just before appending: a file that vanished since
                 // the preflight is still a skip, not a failed export.
-                guard readableArchiveAssetSize(at: asset.fileURL) != nil else {
+                guard readableSize(of: asset) != nil else {
                     skip(asset)
                     continue
                 }
-                try writer.append(name: asset.entryName, contentsOf: asset.fileURL)
+                if let data = asset.data {
+                    try writer.append(name: asset.entryName, data: data)
+                } else if let fileURL = asset.fileURL {
+                    try writer.append(name: asset.entryName, contentsOf: fileURL)
+                }
+            }
+            if plan.carriesHTMLCopies {
+                try writer.append(name: KudosBackupHTMLCopies.markerName, data: Data("{}".utf8))
             }
             try writer.finish()
             try handle.close()
@@ -311,6 +331,10 @@ extension KudosBackupService {
         return KudosBackupArchiveExportResult(
             skippedEntries: skipped.sorted(), omittedOriginalTitles: omittedTitles.sorted()
         )
+    }
+
+    private nonisolated static func readableSize(of asset: KudosBackupExportPlan.Asset) -> UInt64? {
+        asset.data.map { UInt64($0.count) } ?? asset.fileURL.flatMap { readableArchiveAssetSize(at: $0) }
     }
 
     private nonisolated static func readableArchiveAssetSize(at url: URL) -> UInt64? {

@@ -65,6 +65,11 @@ struct ReaderEndState: Equatable {
         if !scrubbing { settle() }
     }
 
+    /// Opens a card away from its page: the author's note in it was asked for.
+    mutating func present(_ end: Boundary) {
+        presented = end
+    }
+
     mutating func settle() {
         if presented != boundary { dismiss() }
     }
@@ -87,7 +92,11 @@ struct ReaderEndState: Equatable {
 
     /// Returns a spine index only when the gesture should leave this chapter.
     mutating func handle(_ input: Input, chapterCards: Bool) -> Int? {
-        guard let boundary else { return nil }
+        guard let boundary else {
+            // Opened from a link, on a page that isn't an end: a turn puts it away.
+            dismiss()
+            return nil
+        }
         if input == .forward, case let .chapter(end) = boundary, presented != nil || !chapterCards {
             dismiss()
             return end.nextSpineIndex
@@ -130,7 +139,7 @@ struct ReaderEndState: Equatable {
         editingSlider: Bool,
         requireUnpresented: Bool
     ) -> Bool {
-        guard hasPresentedFirstPage, let boundary, allowsCard,
+        guard hasPresentedFirstPage, let boundary = boundary ?? presented, allowsCard,
               !chromeBlocks, !editingSlider else { return false }
         if presented != nil { return !requireUnpresented }
         if boundary == .publication { return true }

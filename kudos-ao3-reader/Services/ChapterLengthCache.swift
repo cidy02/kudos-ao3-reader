@@ -5,7 +5,8 @@ import SwiftData
 /// backups. The Caches directory is not in a device backup and is not part of
 /// `.kudosbackup` or folder sync. A record is the work's id plus the file's
 /// size and modification date; either change drops it, and the next read
-/// measures the EPUB again. Missing lengths mean equal bars.
+/// measures the file again. The EPUB is measured when there is one, otherwise the
+/// HTML download. Missing lengths mean equal bars.
 nonisolated enum ChapterLengthCache {
     struct Record: Codable, Equatable {
         var byteCount: Int64
@@ -21,6 +22,20 @@ nonisolated enum ChapterLengthCache {
     }
 
     private static let lock = NSLock()
+    /// The decoded store per directory, read from disk once: a long list asks for
+    /// many works' lengths, and decoding the whole file for each row cost O(N²).
+    /// Guarded by `lock`.
+    nonisolated(unsafe) private static var stores: [URL: Store] = [:]
+    /// Directories with a write waiting, so a burst of new measurements writes once.
+    nonisolated(unsafe) private static var pendingWrites: Set<URL> = []
+    /// Files that couldn't be measured, by key and stamp, so a row that keeps
+    /// reappearing doesn't parse the same file again until it changes.
+    nonisolated(unsafe) private static var failures: [String: Stamp] = [:]
+
+    private struct Stamp: Equatable {
+        var bytes: Int64
+        var modified: TimeInterval
+    }
 
     /// Weights still true for this file, or nil when there is no record or the
     /// file has changed. An empty list is a real measurement (no story chapters
@@ -49,8 +64,39 @@ nonisolated enum ChapterLengthCache {
     /// Positions and word counts still true for this file, otherwise a fresh measurement
     /// stored under the file's current stamp. A record without word counts measures again.
     static func lengths(workID: UUID, fileURL: URL, directory: URL = defaultDirectory) -> ChapterLengths? {
+        lengths(key: workID.uuidString, fileURL: fileURL, directory: directory) {
+            try EPUBDocument.storyChapterLengths(ofEPUBAt: $0)
+        }
+    }
+
+    /// An HTML download's lengths, kept under its own key so a work with both files
+    /// never reads one file's record against the other's stamp. Same rules as the
+    /// EPUB: cached until the file changes, nil when it can't be measured.
+    /// The key carries a version, so records from an earlier way of counting are not reused.
+    static func htmlLengths(workID: UUID, fileURL: URL, directory: URL = defaultDirectory) -> ChapterLengths? {
+        lengths(key: workID.uuidString + ".html.v2", fileURL: fileURL, directory: directory) {
+            try htmlChapterLengths(ofHTMLAt: $0)
+        }
+    }
+
+    /// Words per chapter of an HTML download, counted from the chapter text the
+    /// download parser already separates. Local only: no request. The words draw the
+    /// bars' heights only: an HTML work's reading progress counts each chapter as an
+    /// equal share (`SavedWork.readingProgress`), so its progress weights stay equal,
+    /// or the read and current bars would disagree with the reader.
+    static func htmlChapterLengths(ofHTMLAt url: URL) throws -> ChapterLengths {
+        let chapters = try AO3HTMLDownloadParser.chapters(in: Data(contentsOf: url))
+        // The heading counts too, as it does for an EPUB chapter, so a chapter that is
+        // only art still has a length; one zero would leave every bar one height.
+        let words = chapters.map { "\($0.title) \($0.proseText)".split(whereSeparator: \.isWhitespace).count }
+        guard !words.isEmpty else { throw EPUBError.noReadableContent }
+        return ChapterLengths(positions: words.map { _ in 1 }, words: words)
+    }
+
+    private static func lengths(
+        key: String, fileURL: URL, directory: URL, measure: (URL) throws -> ChapterLengths
+    ) -> ChapterLengths? {
         guard let fileStamp = stamp(of: fileURL) else { return nil }
-        let key = workID.uuidString
         lock.lock()
         let record = load(directory).works[key]
         lock.unlock()
@@ -59,7 +105,18 @@ nonisolated enum ChapterLengthCache {
             return ChapterLengths(positions: positions, words: words)
         }
 
-        guard let measured = try? EPUBDocument.storyChapterLengths(ofEPUBAt: fileURL) else { return nil }
+        let failureKey = directory.path + "|" + key
+        let thisStamp = Stamp(bytes: fileStamp.bytes, modified: fileStamp.modified)
+        lock.lock()
+        let failedBefore = failures[failureKey] == thisStamp
+        lock.unlock()
+        if failedBefore { return nil }
+        guard let measured = try? measure(fileURL) else {
+            lock.lock()
+            failures[failureKey] = thisStamp
+            lock.unlock()
+            return nil
+        }
 
         lock.lock()
         defer { lock.unlock() }
@@ -77,10 +134,10 @@ nonisolated enum ChapterLengthCache {
     }
 
     /// The `.task(id:)` key for a work's lengths: changes when its file is replaced.
-    /// "none" without a download, whose bars stay equal.
+    /// "none" without a download (EPUB or HTML), whose bars stay equal.
     @MainActor static func taskKey(for work: SavedWork?) -> String {
-        guard let work, work.hasEPUB else { return "none" }
-        let values = try? work.fileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        guard let work, let file = measuredFile(for: work) else { return "none" }
+        let values = try? file.url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
         let size = values?.fileSize ?? -1
         let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? -1
         return "\(work.id.uuidString)-\(size)-\(modified)"
@@ -89,13 +146,23 @@ nonisolated enum ChapterLengthCache {
     /// A downloaded work's lengths, measured off the main thread (cached after the first
     /// time). Nil without a file, or when the work was deleted while it was measured.
     @MainActor static func lengths(for work: SavedWork) async -> ChapterLengths? {
-        guard work.hasEPUB else { return nil }
+        guard let file = measuredFile(for: work) else { return nil }
         let id = work.id
-        let url = work.fileURL
         let measured = await Task.detached(priority: .utility) {
-            ChapterLengthCache.lengths(workID: id, fileURL: url)
+            file.isHTML
+                ? ChapterLengthCache.htmlLengths(workID: id, fileURL: file.url)
+                : ChapterLengthCache.lengths(workID: id, fileURL: file.url)
         }.value
         return work.modelContext == nil ? nil : measured
+    }
+
+    /// The file the bars measure: the EPUB when there is one, otherwise the HTML
+    /// download. Since AO3 stopped serving EPUBs (T-684), most new downloads are
+    /// HTML only, and before this their bars were always one height.
+    @MainActor static func measuredFile(for work: SavedWork) -> (url: URL, isHTML: Bool)? {
+        if WorkReaderPreparation.hasReadableEPUB(for: work) { return (work.fileURL, false) }
+        guard AO3HTMLLibraryStore.hasCopy(forWorkID: work.id) else { return nil }
+        return (AO3HTMLLibraryStore.htmlURL(forWorkID: work.id), true)
     }
 
     /// Writes a record for the file's stamp as it is now. Tests use this to
@@ -133,17 +200,34 @@ nonisolated enum ChapterLengthCache {
         directory.appendingPathComponent("lengths.json")
     }
 
+    /// Call with `lock` held.
     private static func load(_ directory: URL) -> Store {
-        guard let data = try? Data(contentsOf: file(in: directory)),
-              let store = try? JSONDecoder().decode(Store.self, from: data)
-        else { return Store(works: [:]) }
+        if let cached = stores[directory] { return cached }
+        let store: Store
+        if let data = try? Data(contentsOf: file(in: directory)),
+           let decoded = try? JSONDecoder().decode(Store.self, from: data) {
+            store = decoded
+        } else {
+            store = Store(works: [:])
+        }
+        stores[directory] = store
         return store
     }
 
+    /// Call with `lock` held. Updates the store at once and writes it to disk shortly
+    /// after, once for a burst of measurements rather than once per work.
     private static func save(_ store: Store, directory: URL) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        guard let data = try? JSONEncoder().encode(store) else { return }
-        try? data.write(to: file(in: directory), options: .atomic)
+        stores[directory] = store
+        guard pendingWrites.insert(directory).inserted else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+            lock.lock()
+            defer { lock.unlock() }
+            pendingWrites.remove(directory)
+            guard let latest = stores[directory] else { return }
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            guard let data = try? JSONEncoder().encode(latest) else { return }
+            try? data.write(to: file(in: directory), options: .atomic)
+        }
     }
 }
 

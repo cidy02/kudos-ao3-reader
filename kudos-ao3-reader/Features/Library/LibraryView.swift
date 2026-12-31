@@ -416,7 +416,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             if work.isSaved { partial += 2 }
             if work.isFinished { partial += 4 }
             if work.isFavorite { partial += 8 }
-            if work.hasEPUB { partial += 16 }
+            if work.hasLocalCopy { partial += 16 }
         }
         return [
             "\(works.count)",
@@ -430,7 +430,14 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             "\(gate.revealAll)",
             "\(gate.revealedIDs.count)",
             "\(gate.revealedRemoteIDs.count)",
+            // HTML copies and their read times live outside SwiftData.
+            "\(AO3HTMLLibraryActivity.shared.revision)",
         ].joined(separator: "|")
+    }
+
+    /// The copy the size counts: the EPUB, or an HTML download (phone test build).
+    static func copyURL(_ work: SavedWork) -> URL {
+        WorkDetailPresentation.localCopy(for: work)?.url ?? work.fileURL
     }
 
     private func rebuildSectionCache() {
@@ -455,9 +462,9 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         libraryHeader = LibraryHeaderFacts(
             workCount: libraryWorks.count,
             downloadedCount: downloadedWorks.count,
-            downloadedBytes: downloadedWorks.reduce(0) { $0 + queueWorkFileSize($1.fileURL) }
+            downloadedBytes: downloadedWorks.reduce(0) { $0 + queueWorkFileSize(Self.copyURL($1)) }
         )
-        filteredDownloadedBytes = (next[.downloaded] ?? []).reduce(0) { $0 + queueWorkFileSize($1.fileURL) }
+        filteredDownloadedBytes = (next[.downloaded] ?? []).reduce(0) { $0 + queueWorkFileSize(Self.copyURL($1)) }
 
         // One chip per fandom family. Concealed rows don't supply named filters.
         let counts: [String: Int] = gate.worksExposingMetadata(in: libraryWorks, enabled: hideMature)
@@ -1203,7 +1210,9 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
 
     private func footer(_ kind: LibrarySectionKind, _ work: SavedWork) -> String? {
         switch kind {
-        case .readingNow: WorkReadingPosition.cardProgressLabel(progress: work.publicationProgress)
+        case .readingNow: WorkReadingPosition.cardProgressLabel(
+            progress: work.usesHTMLPlace ? work.readingProgress : work.publicationProgress
+        )
         case .finished: "Finished"
         case .favorites: rereadFooter(work)
         default: nil
@@ -1391,12 +1400,15 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     /// Sequential, so it never bursts requests; each step is guarded and skips works that
     /// are already complete, have no EPUB, or no AO3 source.
     private func backfillFilterMetadata() async {
-        for work in works where !work.isQueueOnlyWork {
+        // A record can go while the ones before it load: a download that got no copy drops it.
+        for work in works where work.modelContext != nil && !work.isQueueOnlyWork {
             // A cancelled `.task` must stop here, not spin through every remaining
             // work stamping attempts it never made (T-255).
             if Task.isCancelled { break }
             await WorkTags.backfillFromEPUB(for: work, in: context)
             if work.needsAO3Refresh {
+                // Nothing would be sent during a pause that AO3 asked for: next visit.
+                if await AO3Client.shared.isHeldForAnyReason { continue }
                 await WorkTags.refreshFromAO3(for: work, in: context)
             }
         }

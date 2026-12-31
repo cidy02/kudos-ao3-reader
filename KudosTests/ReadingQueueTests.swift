@@ -1145,6 +1145,52 @@ struct ReadingQueueTests {
         #expect(result.completed == 3)
     }
 
+    /// The reader deletes two works while a series is added: the one being fetched and one
+    /// still to come. Both stay deleted, and the works after them are added.
+    @Test func aWorkDeletedDuringASeriesRunStaysDeletedAndTheRunGoesOn() async throws {
+        let context = try makeContext()
+        let queue = ReadingQueueService.ensureSavedForLaterQueue(in: context)
+        func record(_ id: Int) -> SavedWork {
+            let work = SavedWork(
+                title: "Series Work \(id)", author: "Writer",
+                sourceURL: "https://archiveofourown.org/works/\(id)"
+            )
+            work.ao3WorkID = id
+            context.insert(work)
+            return work
+        }
+        let waiting = record(72), before = record(73)
+        PreservedWorkService.softDelete(before, in: context)
+        try context.save()
+        var asked: [Int] = []
+
+        let result = await ReadingQueueService.preserveSeries(
+            [summary(71), summary(72), summary(73), summary(74)],
+            to: [queue],
+            in: context,
+            preserveWork: { summary, _, context in
+                asked.append(summary.id)
+                if summary.id == 71 {
+                    PreservedWorkService.softDelete(waiting, in: context)
+                    throw CancellationError()
+                }
+                let work = summary.id == 73 ? before : record(summary.id)
+                work.hasEPUB = true
+                work.epubPreservationStatus = .preserved
+                return work
+            },
+            pauseNanos: 0
+        )
+
+        #expect(asked == [71, 73, 74])
+        #expect(waiting.isPendingDeletion)
+        // Already in Recently Deleted when the series was asked for: it comes back.
+        #expect(!before.isPendingDeletion)
+        #expect(result.skipped == 2)
+        #expect(result.preserved == 2)
+        #expect(result.cancelled == 0)
+    }
+
     @Test func customQueueSeriesOptionAddsSeriesWhenEnabled() async throws {
         let context = try makeContext()
         let firstQueue = ReadingQueueService.createQueue(named: "Weeknight", in: context)
@@ -1265,6 +1311,19 @@ struct ReadingQueueTests {
         ReadingQueueService.discardUnattachedMetadataIfNeeded(kept, in: context)
         #expect(try context.fetch(FetchDescriptor<SavedWork>()).count == 1)
         #expect(kept.isQueuedForLater)
+
+        // A reading status set while its download ran is the reader's, too.
+        let stopped = try ReadingQueueService.ensureLocalMetadata(for: summary(8804), in: context)
+        stopped.setReadingStatus(.stopped)
+        ReadingQueueService.discardUnattachedMetadataIfNeeded(stopped, in: context)
+        #expect(stopped.modelContext != nil)
+
+        // Read as HTML before a restore, or on another device: neither the copy nor its
+        // reading date came along, and the work still isn't the picker's to drop.
+        let restored = try ReadingQueueService.ensureLocalMetadata(for: summary(8805), in: context)
+        restored.downloadedAt = Date()
+        ReadingQueueService.discardUnattachedMetadataIfNeeded(restored, in: context)
+        #expect(restored.modelContext != nil)
     }
 
     @Test func createQueueAppendsChosenWorksAfterTheSavedForLaterCopy() throws {

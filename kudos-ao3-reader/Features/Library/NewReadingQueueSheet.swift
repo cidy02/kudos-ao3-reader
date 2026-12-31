@@ -820,9 +820,12 @@ extension NewReadingQueueSheet {
             coverWorks, gate: gate, hideMature: hideMature, mode: matureMode
         )
         let offlineWorks = population.uncovered.filter {
-            $0.hasEPUB && FileManager.default.fileExists(atPath: $0.fileURL.path)
+            ($0.hasEPUB && FileManager.default.fileExists(atPath: $0.fileURL.path))
+                || AO3HTMLLibraryStore.hasCopy(forWorkID: $0.id)
         }
-        let offlineBytes = offlineWorks.reduce(Int64(0)) { $0 + queueWorkFileSize($1.fileURL) }
+        let offlineBytes = offlineWorks.reduce(Int64(0)) {
+            $0 + queueWorkFileSize(WorkDetailPresentation.localCopy(for: $1)?.url ?? $1.fileURL)
+        }
 
         Section {
             QueueContextCard(

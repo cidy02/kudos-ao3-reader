@@ -218,7 +218,8 @@ struct ScopedRemovalBulkActionBar: View {
             Button {
                 Task {
                     await WorkDownload.performBulk(
-                        download, on: works, in: context, queue: downloadQueue, allowsWork: allows
+                        download, on: works, in: context, queue: downloadQueue, report: toastCenter,
+                        allowsWork: allows
                     )
                 }
             } label: {
@@ -269,21 +270,23 @@ struct ScopedRemovalBulkActionBar: View {
     /// Re-fetching a work that already has one would reset its reading position
     /// for no gain.
     private var missingCopies: [SavedWork] {
-        works.filter { !WorkReaderPreparation.hasReadableEPUB(for: $0) }
+        works.filter { !WorkReaderPreparation.hasReadableCopy(for: $0) }
     }
 
     /// Sequential, not concurrent: this is the same AO3 endpoint per work, and a
     /// parallel burst over a large selection is the kind of thing that gets an
     /// app rate-limited. A failure on one work does not stop the rest — the work
-    /// simply still has no copy, which is the state it was already in.
+    /// simply still has no copy, which is the state it was already in — except AO3
+    /// asking us to wait (429) or being down: then the rest are not asked for.
     private func bulkDownload() async {
         guard !isDownloading else { return }
         isDownloading = true
         defer { isDownloading = false }
-        for work in missingCopies {
-            guard allows(work) else { continue }
-            try? await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context, allowsWork: allows)
-        }
+        // Anonymous, spaced and stopping on AO3 pushback (`WorkDownload.downloadCopies`).
+        await WorkDownload.downloadCopies(
+            missingCopies, in: context, queue: downloadQueue, marksSaved: false, report: toastCenter,
+            allowsWork: allows
+        )
     }
 
     private func bulkFavorite() {
@@ -302,16 +305,16 @@ struct ScopedRemovalBulkActionBar: View {
         if shouldSave {
             let targets = works
             Task { @MainActor in
-                for work in targets {
-                    guard allows(work), !work.isInSavedForLaterQueue else { continue }
-                    _ = await ReadingQueueService.addToSavedForLater(
-                        work,
-                        state: .new,
-                        origin: ReadingQueueMembershipOrigin(kind: .manual),
-                        in: context,
-                        allowsPreservation: allows
-                    )
-                }
+                // One run over many works: a gap between works and a stop on pushback.
+                let queue = ReadingQueueService.ensureSavedForLaterQueue(in: context)
+                await ReadingQueueService.addAndPreserveMany(
+                    targets.filter { allows($0) && !$0.isInSavedForLaterQueue },
+                    to: queue,
+                    state: .new,
+                    origin: ReadingQueueMembershipOrigin(kind: .manual),
+                    in: context,
+                    allowsPreservation: allows
+                )
             }
         } else {
             let queued = works.filter(\.isInSavedForLaterQueue)

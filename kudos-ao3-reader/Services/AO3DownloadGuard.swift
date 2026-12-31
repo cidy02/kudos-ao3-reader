@@ -124,13 +124,13 @@ nonisolated enum AO3DownloadGuard {
     /// The session host, compared as `URL.host`. https only, no user, and no
     /// port other than 443. A path that merely contains the host name is not
     /// the archive. An empty `archiveHost` fails the host compare. `:pw@` has
-    /// an empty user, so `url.user == nil` already rejects it.
+    /// an empty user; the password is checked too, not to depend on that.
     private static func hostFailure(url: URL?, archiveHost: String) -> Failure? {
         guard let url,
               url.scheme?.lowercased() == "https",
               url.host?.lowercased() == archiveHost.lowercased(),
               url.port == nil || url.port == 443,
-              url.user == nil
+              url.user == nil, url.password == nil
         else { return .host }
         return nil
     }

@@ -9,21 +9,33 @@ struct WorkDownloadButton: View {
     var allowsAction: () -> Bool = { true }
     @Environment(\.modelContext) private var context
     @Environment(DownloadQueue.self) private var downloadQueue
+    /// Phone test build: the gate skips the queue's banner, and this button often
+    /// sits in a menu that is gone by the time a download fails, so a failure is
+    /// shown as an app-wide notice.
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
 
     var body: some View {
         if let action = WorkDownload.action(for: work) {
             let label = WorkDownload.label(action)
+            let toastCenter = toastCenter
             Button {
                 guard work.modelContext != nil, !work.isPendingDeletion, allowsAction() else { return }
                 Haptics.selection()
                 // Through the queue, so the download banner shows it — and a failure.
                 Task {
                     guard work.modelContext != nil, !work.isPendingDeletion else { return }
-                    try? await WorkDownload.perform(
-                        action, on: work, in: context, queue: downloadQueue, allowsWork: {
-                            $0.modelContext != nil && !$0.isPendingDeletion && allowsAction()
-                        }
-                    )
+                    do {
+                        try await WorkDownload.perform(
+                            action, on: work, in: context, queue: downloadQueue, allowsWork: {
+                                $0.modelContext != nil && !$0.isPendingDeletion && allowsAction()
+                            }
+                        )
+                    } catch is CancellationError {
+                    } catch {
+                        let reason = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
+                        // No title: the work may be hidden again by the time this shows.
+                        toastCenter?.showNotice("Couldn't download this work. \(reason)")
+                    }
                 }
             } label: {
                 Label(label.title, systemImage: label.systemImage)

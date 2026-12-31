@@ -208,7 +208,8 @@ struct ReadingQueueStorageView: View {
 
     private var preservedWorks: [SavedWork] {
         queuedWorks.filter { work in
-            work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)
+            (work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path))
+                || AO3HTMLLibraryStore.hasCopy(forWorkID: work.id)
         }
     }
 
@@ -218,7 +219,7 @@ struct ReadingQueueStorageView: View {
 
     private var preservedByteCount: Int64 {
         preservedWorks.reduce(0) { total, work in
-            total + fileSize(for: work.fileURL)
+            total + fileSize(for: WorkDetailPresentation.localCopy(for: work)?.url ?? work.fileURL)
         }
     }
 
@@ -228,7 +229,7 @@ struct ReadingQueueStorageView: View {
                 Section("Summary") {
                     LabeledContent("Queued Works", value: queuedWorks.count.formatted())
                     LabeledContent("Queue-only Works", value: queueOnlyWorks.count.formatted())
-                    LabeledContent("Preserved EPUBs", value: preservedWorks.count.formatted())
+                    LabeledContent("Offline Copies", value: preservedWorks.count.formatted())
                     LabeledContent("Preserved Storage", value: byteString(preservedByteCount))
                 }
 
@@ -246,7 +247,7 @@ struct ReadingQueueStorageView: View {
                         }
                     }
                 } header: {
-                    Text("Preserved EPUBs")
+                    Text("Offline Copies")
                 } footer: {
                     Text("Removing a work here takes it out of its queues. It stays in Kudos if you saved "
                         + "or favorited it, but a work kept only by queues is removed when its last queue is gone.")
@@ -329,7 +330,7 @@ struct ReadingQueueStorageView: View {
                         compact: true
                     )
                 }
-                Text(byteString(fileSize(for: work.fileURL)))
+                Text(byteString(fileSize(for: WorkDetailPresentation.localCopy(for: work)?.url ?? work.fileURL)))
                     .font(.caption2)
                     .foregroundStyle(.secondaryInk)
             }
@@ -564,6 +565,7 @@ struct AddToQueueView: View {
                 }
         }
         .workPrivacyBoundary(privacyTarget, onConceal: cancelSeriesPreservation)
+        .holdsWorkRecords(works, isSheet: true)
         .presentationDragIndicator(.visible)
         .onDisappear {
             // A metadata-only work opened for this picker may never join a queue or collection.
@@ -688,14 +690,11 @@ struct AddToQueueView: View {
             onMoved(result.moved)
             if KeepOffline.queueKeeps(queue.keepsWorksOffline) {
                 Task {
-                    for work in result.added {
-                        guard work.modelContext != nil, !work.isPendingDeletion,
-                              work.activeQueueMemberships.contains(where: { $0.queue?.id == queue.id })
-                        else { continue }
-                        try? await ReadingQueueService.preserve(work, in: context, allowsWork: {
-                            privacy.allows(.works([$0], twins: remoteWorks))
-                        })
-                    }
+                    // One run over many works: a gap between works and a stop on pushback.
+                    await ReadingQueueService.preserveMany(result.added, in: context, allowsWork: { work in
+                        work.activeQueueMemberships.contains(where: { $0.queue?.id == queue.id })
+                            && privacy.allows(.works([work], twins: remoteWorks))
+                    })
                 }
             }
             UserDefaults.standard.set(queue.id.uuidString, forKey: "lastAddedReadingQueueID")
@@ -718,13 +717,22 @@ struct AddToQueueView: View {
             ReadingQueueService.append(works, to: queue, state: entryState, origin: origin, in: context)
             return
         }
-        for work in works {
-            guard work.modelContext != nil, privacy.allows(privacyTarget) else { return }
+        // One work the reader picked downloads signed in, so a work for registered
+        // users is kept too; more than one is a run, anonymous, with a gap and a stop.
+        if works.count == 1, let work = works.first {
             _ = await ReadingQueueService.addAndPreserve(
                 work, to: queue, state: entryState, origin: origin, in: context,
-                allowsPreservation: { _ in privacy.allows(privacyTarget) }
+                allowsPreservation: { _ in privacy.allows(privacyTarget) },
+                fetchMetadata: WorkAvailability.signedInFetch, signedInDownload: true
             )
+            return
         }
+        // One run over many works: a gap between works and a stop on pushback.
+        await ReadingQueueService.addAndPreserveMany(
+            works, to: queue, state: entryState, origin: origin, in: context,
+            // Each work for itself: one that AO3 has rated up is skipped, not the rest.
+            allowsPreservation: { work in privacy.allows(.works([work], twins: remoteWorks)) }
+        )
     }
 
     private func move(to queue: ReadingQueue, from source: ReadingQueue) {

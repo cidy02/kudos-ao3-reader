@@ -459,6 +459,34 @@ nonisolated struct KudosBackupContents {
         return nil
     }
 
+    /// Works whose HTML copy is in this file (`KudosBackupHTMLCopies`). Found by the entry
+    /// names, as originals are. Only a ZIP has them: the older directory form and the sync
+    /// folder never do.
+    nonisolated var htmlCopyIDs: [UUID] {
+        guard let zip else { return [] }
+        return Set(zip.names.compactMap(KudosBackupHTMLCopies.workID(ofCopy:))).sorted { $0.uuidString < $1.uuidString }
+    }
+
+    /// Whether a work without an HTML copy in this file had none, or came from a build (or the
+    /// sync folder) that doesn't say.
+    nonisolated var carriesHTMLCopies: Bool {
+        zip?.uncompressedSize(named: KudosBackupHTMLCopies.markerName) != nil
+    }
+
+    /// The pictures in this file, by the work whose copy shows them.
+    nonisolated var htmlPictureNames: [UUID: Set<String>] {
+        (zip?.names ?? []).reduce(into: [:]) { pictures, entry in
+            guard let (id, name) = KudosBackupHTMLCopies.picture(entry) else { return }
+            pictures[id, default: []].insert(name)
+        }
+    }
+
+    /// One entry under `HTML/`. A larger one than `maxBytes` isn't unpacked at all.
+    nonisolated func htmlEntry(named name: String, maxBytes: Int) -> Data? {
+        guard let size = zip?.uncompressedSize(named: name), size <= maxBytes else { return nil }
+        return zipSource?.data(named: name)
+    }
+
     nonisolated func fontData(for fileName: String) -> Data? {
         guard Self.isSafeFileName(fileName) else { return nil }
         if let data = fontFiles[fileName] { return data }
@@ -531,7 +559,7 @@ nonisolated struct KudosBackupContents {
         return formatter
     }()
 
-    private nonisolated static func makeEncoder() -> JSONEncoder {
+    nonisolated static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
@@ -564,7 +592,7 @@ nonisolated struct KudosBackupContents {
         min(date, now.addingTimeInterval(maxFutureTimestampSkew))
     }
 
-    private nonisolated static func makeDecoder() -> JSONDecoder {
+    nonisolated static func makeDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
@@ -2463,6 +2491,7 @@ nonisolated struct KudosBackupSettings: Codable, Equatable {
         "showsZeroStats": .bool,
         "downloadOnSubscribe": .bool,
         "keepsWorksYouRead": .bool,
+        "savesHTMLPictures": .bool,
         "browse.fandoms.groupsVariants": .bool,
         "search.showSummaries": .bool,
         "browse.fandomWorks.showSummaries": .bool,
@@ -3262,6 +3291,14 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
 
     var failedOriginals: Int { failedOriginalIDs.count }
 
+    /// Phone test build: HTML copies put back from a backup file, and ones that weren't.
+    var restoredHTMLCopies: Int = 0
+    var failedHTMLCopies: Int = 0
+    /// Pictures of HTML copies that are here and that the backup has, which couldn't be saved.
+    var failedHTMLPictures: Int = 0
+    /// Places in HTML copies that the backup has and that couldn't be read.
+    var failedHTMLPlaces: Int = 0
+
     static func originalRestoreWarning(_ count: Int) -> String? {
         guard count > 0 else { return nil }
         let subject = count == 1 ? "original" : "originals"
@@ -3292,6 +3329,9 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
         if restoredOriginals > 0 {
             parts.append(line(restoredOriginals, "imported original", "imported originals"))
         }
+        if restoredHTMLCopies > 0 {
+            parts.append(line(restoredHTMLCopies, "HTML download", "HTML downloads"))
+        }
         if revivedQueues > 0 {
             parts.append(line(revivedQueues, "restored Reading Queue", "restored Reading Queues"))
         }
@@ -3318,6 +3358,20 @@ nonisolated struct KudosBackupRestoreSummary: Equatable {
     var conflictMessage: String {
         var parts: [String] = []
         if let warning = Self.originalRestoreWarning(failedOriginals) { parts.append(warning) }
+        if failedHTMLCopies > 0 {
+            parts.append("\(failedHTMLCopies.formatted()) HTML download\(failedHTMLCopies == 1 ? "" : "s") "
+                + "couldn't be restored. Check that there's free space, then import this backup again "
+                + "or download \(failedHTMLCopies == 1 ? "it" : "them") from AO3."
+                + (failedHTMLPlaces == 0 ? " Your place is kept." : ""))
+        }
+        if failedHTMLPlaces > 0 {
+            parts.append("Your place in \(failedHTMLPlaces.formatted()) HTML "
+                + "download\(failedHTMLPlaces == 1 ? "" : "s") couldn't be read from the backup.")
+        }
+        if failedHTMLPictures > 0 {
+            parts.append("\(failedHTMLPictures.formatted()) picture\(failedHTMLPictures == 1 ? "" : "s") in HTML "
+                + "downloads couldn't be saved. Check that there's free space, then import this backup again.")
+        }
         if skippedInvalidEPUBs > 0 {
             parts.append("Skipped \(skippedInvalidEPUBs) invalid EPUB file"
                 + "\(skippedInvalidEPUBs == 1 ? "" : "s") to protect your existing copy.")
@@ -3512,12 +3566,15 @@ enum KudosBackupService {
     /// belonging to the rest of the app — true, and answered by flushing that work first.
     /// After the pre-flush, the only uncommitted changes are restore's own, so rolling back
     /// discards exactly them and nothing else.
+    ///
+    /// `onWorksMatched` tells which work here each of the archive's works became.
     static func restore(
         _ contents: KudosBackupContents,
         into context: ModelContext,
         defaults: UserDefaults = .standard,
         mode: BackupImportMode = .reconcile,
-        fromSync: Bool = false
+        fromSync: Bool = false,
+        onWorksMatched: ([UUID: UUID]) -> Void = { _ in }
     ) throws -> KudosBackupRestoreSummary {
         // Flush anything the caller had pending, so the rollback below can only ever
         // discard changes this restore made.
@@ -3537,7 +3594,7 @@ enum KudosBackupService {
         do {
             let summary = try restoreIsolatedContents(
                 contents, into: context, defaults: defaults, mode: mode, fromSync: fromSync,
-                journal: journal
+                journal: journal, onWorksMatched: onWorksMatched
             )
             journal.discard()
             // Replace can move works to Recently Deleted without changing a row count or a stamp.
@@ -3803,7 +3860,8 @@ enum KudosBackupService {
         defaults: UserDefaults,
         mode: BackupImportMode,
         fromSync: Bool,
-        journal: EPUBDisplacementJournal
+        journal: EPUBDisplacementJournal,
+        onWorksMatched: ([UUID: UUID]) -> Void
     ) throws -> KudosBackupRestoreSummary {
         let existingWorks = try context.fetch(FetchDescriptor<SavedWork>())
         var workIndex = WorkRestoreIndex(existingWorks)
@@ -3963,10 +4021,12 @@ enum KudosBackupService {
                            let epub = contents.epubData(for: archived.id) {
                             let staged = FileManager.default.temporaryDirectory
                                 .appendingPathComponent("\(UUID().uuidString).epub")
+                            let readsHTML = AO3HTMLLibraryStore.readsHTMLWithoutEPUB(existing)
                             do {
                                 try epub.write(to: staged, options: .atomic)
                                 try ReadingQueueService.replaceEPUB(for: existing, with: staged)
                                 existing.hasEPUB = true
+                                AO3HTMLLibraryStore.keepOpeningHTML(existing, if: readsHTML)
                                 markPreservedIfFileRestored(existing)
                                 recoveredMissingEPUBs += 1
                             } catch {
@@ -4068,6 +4128,7 @@ enum KudosBackupService {
                 // state; the rest of the restore transaction still completes.
                 let staged = FileManager.default.temporaryDirectory
                     .appendingPathComponent("\(UUID().uuidString).epub")
+                let readsHTML = AO3HTMLLibraryStore.readsHTMLWithoutEPUB(work)
                 do {
                     try epub.write(to: staged, options: .atomic)
                     // Park the copy this is about to replace. `replaceEPUB`
@@ -4076,6 +4137,7 @@ enum KudosBackupService {
                     try journal.displace(work.fileURL)
                     try ReadingQueueService.replaceEPUB(for: work, with: staged)
                     work.hasEPUB = true
+                    AO3HTMLLibraryStore.keepOpeningHTML(work, if: readsHTML)
                     markPreservedIfFileRestored(work)
                     // `replaceEPUB` clears derived chapter counts when EPUB bytes change;
                     // re-apply any validated D3 fields from the matching incoming record.
@@ -5199,6 +5261,7 @@ enum KudosBackupService {
         // content, and each only ever adds or replaces with something newer.
         KudosBackupRecoveryCopy.apply(contents.manifest.writingRecovery ?? [])
         KudosBackupDocument.apply(contents.manifest.documents ?? [])
+        onWorksMatched(restoredWorksByArchivedID.mapValues(\.id))
         return KudosBackupRestoreSummary(
             // Count what was actually applied — tombstone-suppressed works are skipped
             // and must not inflate the user-facing "N works restored" confirmation.
@@ -6840,7 +6903,10 @@ enum KudosBackupService {
         mergeProvenance(archived, into: work, mode: mode)
         let coverPinReconciled = work.reconcileCoverMetadata(notifySync: false)
         work.workTagsFetched = work.workTagsFetched || archived.workTagsFetched
-        work.ao3Unavailable = work.ao3Unavailable || archived.ao3Unavailable
+        work.ao3Unavailable = mergedAvailabilityFlag(
+            local: work.ao3Unavailable, localCheck: work.lastAvailabilityCheck,
+            incoming: archived.ao3Unavailable, incomingCheck: archived.lastAvailabilityCheck
+        )
         work.isQueuedForLater = work.isQueuedForLater || archived.isQueuedForLater
 
         // Preservation is monotonic under merge: an archive may promote a work to
@@ -6874,6 +6940,30 @@ enum KudosBackupService {
         )
         work.lastAvailabilityCheck = newest(work.lastAvailabilityCheck, archived.lastAvailabilityCheck)
         return coverPinReconciled
+    }
+
+    /// T-684: the Last Copy flag follows the newer availability check, so a device that
+    /// saw a work come back clears the flag on every device. A plain OR re-set a flag
+    /// that a newer check had cleared. When only one side has a check, that side knows
+    /// more. Records from builds that flagged without stamping a check (neither side has
+    /// one) keep the old OR rule, so nothing those builds flagged is lost.
+    static func mergedAvailabilityFlag(
+        local: Bool, localCheck: Date?, incoming: Bool, incomingCheck: Date?, now: Date = Date()
+    ) -> Bool {
+        let localStamp = localCheck.map { KudosBackupContents.clampedArchiveDate($0, now: now) }
+        let incomingStamp = incomingCheck.map { KudosBackupContents.clampedArchiveDate($0, now: now) }
+        switch (localStamp, incomingStamp) {
+        case let (localDate?, incomingDate?):
+            if localDate > incomingDate { return local }
+            if incomingDate > localDate { return incoming }
+            return local || incoming
+        case (.some, nil):
+            return local
+        case (nil, .some):
+            return incoming
+        case (nil, nil):
+            return local || incoming
+        }
     }
 
     private static func applyArchivedProgress(

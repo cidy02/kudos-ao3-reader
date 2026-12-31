@@ -207,4 +207,86 @@ struct DownloadQueueSpacingTests {
         #expect(sleeps.isEmpty)
         #expect(queue.items.map(\.status) == [.skipped, .done])
     }
+
+    /// A 429 hold as a test sets it: `end()` lets the wait finish.
+    private actor FakeHold {
+        private var remaining: TimeInterval?
+        private(set) var waits = 0
+
+        init(_ remaining: TimeInterval?) { self.remaining = remaining }
+
+        func left() -> TimeInterval? { remaining }
+        func end() { remaining = nil }
+        func waitOut() async throws {
+            waits += 1
+            while remaining != nil { try await Task.sleep(for: .milliseconds(10)) }
+        }
+
+        nonisolated var hold: DownloadQueue.RateLimitHold {
+            DownloadQueue.RateLimitHold(
+                remaining: { await self.left() }, waitOut: { try await self.waitOut() }
+            )
+        }
+    }
+
+    private func waitUntil(_ condition: () async -> Bool) async {
+        for _ in 0..<300 {
+            if await condition() { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    @Test func aQueueWaitsForAO3sPauseBeforeItStarts() async throws {
+        let context = try context()
+        defer { cleanupImportedEPUBs(in: context) }
+        let fake = FakeHold(3_000)
+        var starts: [Int] = []
+        let queue = DownloadQueue(
+            downloadEPUB: { id, _ in
+                starts.append(id)
+                return try self.copySampleEPUB()
+            },
+            verifyAvailability: { _, _ in },
+            rateLimitHold: fake.hold
+        )
+
+        queue.enqueue([item(65541)], into: context)
+        await waitUntil { await fake.waits == 1 && queue.holdingUntil != nil }
+        #expect(queue.holdingUntil != nil)
+        #expect(starts.isEmpty)
+        #expect(queue.isRunning)
+
+        await fake.end()
+        await waitUntilFinished(queue)
+        #expect(starts == [65541])
+        #expect(queue.holdingUntil == nil)
+        #expect(queue.items.map(\.status) == [.done])
+    }
+
+    @Test func cancelEndsTheWaitForAO3sPauseAtOnce() async throws {
+        let context = try context()
+        defer { cleanupImportedEPUBs(in: context) }
+        let fake = FakeHold(3_000)
+        var starts: [Int] = []
+        let queue = DownloadQueue(
+            downloadEPUB: { id, _ in
+                starts.append(id)
+                return try self.copySampleEPUB()
+            },
+            verifyAvailability: { _, _ in },
+            rateLimitHold: fake.hold
+        )
+
+        queue.enqueue([item(65551), item(65552)], into: context)
+        await waitUntil { await fake.waits == 1 && queue.holdingUntil != nil }
+        #expect(queue.isRunning)
+
+        queue.cancel()
+        await waitUntilFinished(queue)
+        #expect(starts.isEmpty)
+        #expect(queue.items.isEmpty)
+        #expect(queue.holdingUntil == nil)
+        // The hold itself is still on: only the wait ended.
+        #expect(await fake.left() != nil)
+    }
 }

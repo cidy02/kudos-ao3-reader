@@ -407,6 +407,9 @@ struct GeneratedCoverRecipeTests {
         #expect(!EmbeddedWorkCoverImage.accepts(width: 319, height: 800))
         #expect(!EmbeddedWorkCoverImage.accepts(width: 800, height: 320))
         #expect(!EmbeddedWorkCoverImage.accepts(width: 0, height: 500))
+        // Small in a file, over a gigabyte once decoded.
+        #expect(EmbeddedWorkCoverImage.accepts(width: 5_000, height: 8_000))
+        #expect(!EmbeddedWorkCoverImage.accepts(width: 20_000, height: 20_000))
         let images = [
             EmbeddedWorkCoverImage.Candidate(data: Data([1]), frontMatter: false, pixelArea: 3_000_000),
             EmbeddedWorkCoverImage.Candidate(data: Data([2]), frontMatter: true, pixelArea: 500_000),

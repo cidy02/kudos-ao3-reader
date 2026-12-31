@@ -216,7 +216,7 @@ struct StackedWorkCover<Face: View>: View {
     /// the shelf cover uses, with the hairline the old mosaic's cells had.
     private func backCover(_ work: SavedWork, width: CGFloat, height: CGFloat, dimming: Double) -> some View {
         return GeneratedCoverView(recipe: work.generatedCoverRecipe, width: width,
-                                  epubURL: work.hasEPUB ? work.fileURL : nil,
+                                  epubURL: work.coverArtURL,
                                   epubWorkID: work.id, height: height, showsWords: false,
                                   coverArtPreference: work.coverArtPreferenceRaw)
             .brightness(-dimming)

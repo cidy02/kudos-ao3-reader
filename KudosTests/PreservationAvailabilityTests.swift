@@ -14,7 +14,7 @@ struct PreservationAvailabilityTests {
     final class BundleAnchor {}
 
     /// Counts calls from the `@Sendable` stubs, which don't run on the main actor.
-    final class Calls: @unchecked Sendable {
+    nonisolated final class Calls: @unchecked Sendable {
         private let lock = NSLock()
         private var value = 0
         var count: Int { lock.withLock { value } }
@@ -151,6 +151,27 @@ struct PreservationAvailabilityTests {
         #expect(outcome == .failed)
     }
 
+    /// Deleted for good while its copy was asked for: the record can't be read any more.
+    /// AO3's refusal still reaches the run, so it stops.
+    @Test func aWorkDeletedForGoodDuringItsDownloadIsNotReadAgain() async throws {
+        let context = try makeContext()
+        let first = queuedWork(68_411, in: context), second = queuedWork(68_412, in: context)
+        await #expect(throws: CancellationError.self) {
+            _ = try await ReadingQueueService.preserve(first, in: context, downloadEPUB: { _ in
+                context.delete(first)
+                try context.save()
+                throw AO3Error.parse
+            })
+        }
+        await #expect(throws: AO3Error.self) {
+            _ = try await ReadingQueueService.preserve(second, in: context, downloadEPUB: { _ in
+                context.delete(second)
+                try context.save()
+                throw AO3Error.forbidden
+            }, throwsPushback: true)
+        }
+    }
+
     // MARK: - Repairing works already flagged
 
     @Test func aFlaggedWorkWhosePageLoadsIsUnflaggedAndPreservedInTheSeriesRun() async throws {
@@ -249,5 +270,55 @@ struct PreservationAvailabilityTests {
         #expect(result.unavailable == 0)
         #expect(result.summaryParts(verb: "preserved") == ["1 not downloadable from AO3"])
         #expect(pageFetches.count == 1)
+    }
+
+    // MARK: Phone-build review round 1 (added unrun)
+
+    @Test func syncKeepsTheNewerAvailabilityCheck() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let older = now.addingTimeInterval(-3600)
+        // A newer "present" check on this device clears a flag an older device set.
+        #expect(!KudosBackupService.mergedAvailabilityFlag(
+            local: false, localCheck: now, incoming: true, incomingCheck: older, now: now
+        ))
+        // A newer "deleted" check from another device sets it.
+        #expect(KudosBackupService.mergedAvailabilityFlag(
+            local: false, localCheck: older, incoming: true, incomingCheck: now, now: now
+        ))
+        // Only one side has a check: that side wins.
+        #expect(!KudosBackupService.mergedAvailabilityFlag(
+            local: true, localCheck: nil, incoming: false, incomingCheck: older, now: now
+        ))
+        // Old builds flagged without stamping: keep the old OR rule.
+        #expect(KudosBackupService.mergedAvailabilityFlag(
+            local: false, localCheck: nil, incoming: true, incomingCheck: nil, now: now
+        ))
+    }
+
+    @Test func aFutureCheckStampIsNotARecentCheck() {
+        let work = SavedWork(title: "Clock", author: "Writer", sourceURL: "https://archiveofourown.org/works/68499")
+        let now = Date()
+        work.lastAvailabilityCheck = now.addingTimeInterval(3600)
+        #expect(!WorkAvailability.wasRecentlyConfirmedPresent(work, now: now))
+        work.lastAvailabilityCheck = now.addingTimeInterval(-60)
+        #expect(WorkAvailability.wasRecentlyConfirmedPresent(work, now: now))
+    }
+
+    @Test func aSuccessfulDownloadClearsTheLastCopyFlag() async throws {
+        let context = try makeContext()
+        let work = queuedWork(68_498, in: context)
+        fullyPopulated(work)
+        work.ao3Unavailable = true
+        let temp = try copySampleEPUB()
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
+
+        let outcome = try await ReadingQueueService.preserve(
+            work, in: context,
+            downloadEPUB: { _ in temp },
+            fetchMetadata: { _ in throw AO3Error.rateLimited(retryAfter: nil) }
+        )
+
+        #expect(outcome == .preserved)
+        #expect(!work.ao3Unavailable)
     }
 }

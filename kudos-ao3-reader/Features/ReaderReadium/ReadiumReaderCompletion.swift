@@ -37,6 +37,12 @@ enum ReadiumReaderCompletion {
     /// (for example 0.999667); the publication's auto-finish keeps the exact rule above.
     static let chapterEndTolerance = 0.0005
 
+    /// Never more than a part of the page on screen: in a chapter of thousands of pages, the
+    /// share above is several whole pages, and the last ones would be skipped.
+    static func chapterEndTolerance(forPage page: ClosedRange<Double>) -> Double {
+        min(chapterEndTolerance, (page.upperBound - page.lowerBound) / 4)
+    }
+
     /// The reading-order index of the visible resource whose trailing edge rests at its own
     /// end (within `chapterEndTolerance`), or nil. The chapter-end card's trigger.
     static func endingSpineIndex(viewport: NavigatorViewport?, readingOrder: [ReadiumShared.Link]) -> Int? {
@@ -45,14 +51,18 @@ enum ReadiumReaderCompletion {
               last.progression.upperBound >= 1.0 - chapterEndTolerance else { return nil }
         return endingSpineIndex(
             visible: viewport.resources.map { ($0.href.normalized.string, $0.progression.upperBound) },
-            readingOrderHrefs: readingOrder.map { $0.url().normalized.string }
+            readingOrderHrefs: readingOrder.map { $0.url().normalized.string },
+            tolerance: chapterEndTolerance(forPage: last.progression)
         )
     }
 
     /// Pure core of the above: `visible` is the viewport's resources in order as (href, trailing
     /// progression); the last one decides.
-    static func endingSpineIndex(visible: [(href: String, upperBound: Double)], readingOrderHrefs: [String]) -> Int? {
-        guard let last = visible.last, last.upperBound >= 1.0 - chapterEndTolerance else { return nil }
+    static func endingSpineIndex(
+        visible: [(href: String, upperBound: Double)], readingOrderHrefs: [String],
+        tolerance: Double = chapterEndTolerance
+    ) -> Int? {
+        guard let last = visible.last, last.upperBound >= 1.0 - tolerance else { return nil }
         return readingOrderHrefs.firstIndex(of: last.href)
     }
 }

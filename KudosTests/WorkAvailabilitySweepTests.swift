@@ -43,7 +43,11 @@ struct WorkAvailabilitySweepTests {
             in: context,
             limit: limit,
             spacing: .zero,
-            verify: verify
+            verify: { work in
+                await verify(work)
+                return .inconclusive
+            },
+            isHeld: { false }
         )
     }
 
@@ -135,7 +139,10 @@ struct WorkAvailabilitySweepTests {
             await WorkAvailabilitySweep.run(
                 in: context,
                 spacing: .milliseconds(50),
-                verify: { work in work.lastAvailabilityCheck = Date() }
+                verify: { work in
+                    work.lastAvailabilityCheck = Date()
+                    return .present
+                }
             )
         }
         // Let a couple through, then stop it.
@@ -174,8 +181,173 @@ struct WorkAvailabilitySweepTests {
         ao3Work(context, id: 1)
 
         let summary = await run(context) { _ in }
-        #expect(summary.checked == 1)
+        #expect(summary.checked == 0)
+        #expect(summary.unanswered == 1)
+        #expect(summary.remaining == 1)
         #expect(summary.stillAvailable == 0)
         #expect(summary.nowUnavailable == 0)
     }
+
+    @Test func anOldAnswerIsNotANewOne() async throws {
+        // Checked last month, no answer today: still nothing learned today.
+        let context = try makeContext()
+        ao3Work(context, id: 1, checked: Date().addingTimeInterval(-30 * 24 * 3600))
+
+        let summary = await run(context) { _ in }
+        #expect(summary.checked == 0)
+        #expect(summary.unanswered == 1)
+        #expect(summary.stillAvailable == 0)
+    }
+
+    @Test func theRunStopsWhenAO3StopsAnswering() async throws {
+        let context = try makeContext()
+        for id in 1...20 { ao3Work(context, id: id) }
+
+        var asked = 0
+        let summary = await run(context) { work in
+            asked += 1
+            if asked <= 2 { WorkAvailability.record(.present, on: work, in: context) }
+        }
+        #expect(asked == 2 + WorkAvailabilitySweep.unansweredInARowLimit)
+        #expect(summary.checked == 2)
+        #expect(summary.stoppedByNoAnswer)
+        // Everything not answered is still to check.
+        #expect(summary.remaining == 18)
+    }
+
+    @Test func aHoldStopsTheRunAtOnce() async throws {
+        // Under AO3's pause every check fails before it is sent.
+        let context = try makeContext()
+        for id in 1...5 { ao3Work(context, id: id) }
+
+        var asked = 0
+        let summary = await WorkAvailabilitySweep.run(
+            in: context, spacing: .zero,
+            verify: { _ in
+                asked += 1
+                return .inconclusive
+            },
+            isHeld: { true }
+        )
+        #expect(asked == 1)
+        #expect(summary.checked == 0)
+        #expect(summary.stoppedByNoAnswer)
+        #expect(summary.remaining == 5)
+    }
+
+    /// Works for registered users answer with AO3's sign-in page. Three in a row are not AO3
+    /// going quiet, and they don't come first again in the next run.
+    @Test func worksForRegisteredUsersDontStopTheRun() async throws {
+        let context = try makeContext()
+        for id in 1...6 { ao3Work(context, id: id) }
+        // The first four are never checked, so they are asked about first.
+        for work in try context.fetch(FetchDescriptor<SavedWork>()) where (work.ao3WorkID ?? 0) > 4 {
+            work.lastAvailabilityCheck = Date().addingTimeInterval(-30 * 24 * 3600)
+        }
+
+        var asked: [Int] = []
+        let summary = await WorkAvailabilitySweep.run(
+            in: context, spacing: .zero,
+            verify: { work in
+                asked.append(work.ao3WorkID ?? 0)
+                guard (work.ao3WorkID ?? 0) > 4 else { return .signInOnly }
+                WorkAvailability.record(.present, on: work, in: context)
+                return .present
+            },
+            isHeld: { false }
+        )
+        #expect(asked.count == 6)
+        #expect(summary.checked == 2)
+        #expect(summary.signInOnly == 4)
+        #expect(!summary.stoppedByNoAnswer)
+        #expect(summary.unanswered == 0)
+        // Running it again would only show the same page.
+        #expect(summary.remaining == 0)
+
+        let new = ao3Work(context, id: 7, checked: Date().addingTimeInterval(-30 * 24 * 3600))
+        #expect(WorkAvailabilitySweep.pending(in: context).first?.id == new.id)
+    }
+
+    /// AO3's own sign-in page says "registered users"; a page that isn't AO3's (a check for
+    /// robots) and every signed-out page's small sign-in form don't.
+    @Test func onlyAO3sSignInPageMeansRegisteredUsers() async throws {
+        let page = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appending(path: "Fixtures/ao3_download_restricted_signed_out.html"),
+            encoding: .utf8
+        )
+        #expect(AO3Client.isSignInPage(page))
+        #expect(!AO3Client.isSignInPage("<html><body><h1>Just a moment...</h1></body></html>"))
+        #expect(!AO3Client.isSignInPage(
+            "<html><body><div id=\"header\"><form id=\"new_user_session_small\"><input id=\"user_login\"></form></div>"
+                + "<div id=\"main\"><h2>The Lighthouse Almanac</h2></div></body></html>"
+        ))
+
+        let context = try makeContext()
+        let work = ao3Work(context, id: 8)
+        let verdict = await WorkAvailability.confirm(work, in: context) { _ in throw AO3Error.authenticationRequired }
+        #expect(verdict == .signInOnly)
+        #expect(work.lastAvailabilityCheck == nil)
+        #expect(!work.ao3Unavailable)
+    }
+
+    /// A work whose tags were never fetched is asked about through them.
+    @Test func aWorkThatStillNeedsItsTagsAnswersTheSame() async throws {
+        let context = try makeContext()
+        let work = ao3Work(context, id: 10)
+        #expect(work.needsAO3Refresh)
+        var verdict = await WorkTags.refreshFromAO3(for: work, in: context) { _ in
+            throw AO3Error.authenticationRequired
+        }
+        #expect(verdict == .signInOnly)
+
+        // AO3 asked for a pause: not this work's try, so its tags don't wait a day.
+        let paused = ao3Work(context, id: 11)
+        verdict = await WorkTags.refreshFromAO3(for: paused, in: context) { _ in
+            throw AO3Error.rateLimited(retryAfter: 600)
+        }
+        #expect(verdict == .inconclusive)
+        #expect(paused.lastTagRefreshAttemptAt == nil)
+        #expect(paused.needsAO3Refresh)
+    }
+
+    /// The same page as AO3's answer to an anonymous request for a work's page.
+    @Test func aWorkPageThatIsAO3sSignInPageAsksForASignIn() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SignInPageProbe.self]
+        let client = AO3Client(session: URLSession(configuration: configuration))
+        await #expect(throws: AO3Error.authenticationRequired) {
+            _ = try await client.workMetadata(workID: 9)
+        }
+        let signedOut = WorkMetadataRefresh.message(for: AO3Error.authenticationRequired, signedIn: false)
+        #expect(signedOut.contains("registered users"))
+        #expect(WorkMetadataRefresh.message(for: AO3Error.authenticationRequired) != signedOut)
+    }
+}
+
+/// Answers every request with AO3's sign-in page.
+private final class SignInPageProbe: URLProtocol, @unchecked Sendable {
+    // swiftlint:disable:next static_over_final_class
+    override class func canInit(with request: URLRequest) -> Bool { true }
+
+    // swiftlint:disable:next static_over_final_class
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let page = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "Fixtures/ao3_download_restricted_signed_out.html")
+        guard let url = request.url, let body = try? Data(contentsOf: page),
+              let response = HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/html"]
+              )
+        else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

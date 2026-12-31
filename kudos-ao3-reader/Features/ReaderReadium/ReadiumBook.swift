@@ -691,7 +691,9 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         else { return live }
         if hides, let publication, ReadiumPublicationLoader.hidesTrailingEndNote(at: live.href, in: publication),
            let chapter = try? await publication.get(live.href)?.read().asString().get(),
-           ReaderChapterEndFacts.trailingEndNoteHolds(textAt: page.offset, chapterXHTML: chapter) {
+           ReaderChapterEndFacts.trailingEndNoteHolds(
+               textAt: page.offset, chapterXHTML: chapter, copy: ReaderCopy(pageHref: live.href.string)
+           ) {
             // Reading the note that is about to go: the end of the chapter's own text.
             return live.copy(locations: {
                 $0 = Locator.Locations(
@@ -716,9 +718,12 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// `fallbackSpineIndex` migrates legacy progress: when there's no saved Readium
     /// `Locator`, resume at the start of that reading-order item (the work's last
     /// chapter from the old WKWebView reader). Intra-chapter offset isn't recovered.
+    /// `makePublication` builds the book when `fileURL` isn't an EPUB (an HTML copy,
+    /// `ReadiumHTMLPublication`); everything after it is the same reader.
     func open(fileURL: URL, initialLocator: Locator?, fallbackSpineIndex: Int? = nil,
               config: EPUBNavigatorViewController.Configuration,
-              hideTrailingEndNotes: Bool = false) async {
+              hideTrailingEndNotes: Bool = false,
+              makePublication: (() async throws -> Publication)? = nil) async {
         if Task.isCancelled { return }
         var initialLocator = initialLocator
         // Read while the page is still there: everything below takes it down.
@@ -771,17 +776,21 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         #endif
         if stopOpenIfSupersededOrCancelled(snapshot) { return }
         do {
-            let publication = try await ReadiumPublicationLoader.openEPUB(
-                at: fileURL, hideTrailingEndNotes: hideTrailingEndNotes
-            )
+            let publication = if let makePublication {
+                try await makePublication()
+            } else {
+                try await ReadiumPublicationLoader.openEPUB(
+                    at: fileURL, hideTrailingEndNotes: hideTrailingEndNotes
+                )
+            }
             if stopOpenIfSupersededOrCancelled(snapshot) { return }
             // A saved locator is already in this chapter's coordinates. Do not scale it:
             // the native card is not part of the resource, and positions written while the
             // old in-book card was showing were normalised before they were stored.
-            var initial = initialLocator
+            var initial = initialLocator?.withSafeAnchors
             if initial == nil, let index = fallbackSpineIndex,
                publication.readingOrder.indices.contains(index) {
-                initial = await publication.locate(publication.readingOrder[index])
+                initial = await publication.locate(publication.readingOrder[index])?.withSafeAnchors
                 if stopOpenIfSupersededOrCancelled(snapshot) { return }
             }
             let navigator = try EPUBNavigatorViewController(
@@ -841,7 +850,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
                 goToPublicationEndForDebug()
             }
             #endif
-            Log.epub.info("Opened EPUB (Readium): \(self.toc.count) TOC entries")
+            Log.epub.info("Opened book (Readium): \(self.toc.count) TOC entries")
         } catch {
             // A cancelled recreate is not a broken book. Setting the page presented
             // here, with no locator, is what lets the next toggle treat the deep
@@ -852,7 +861,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             // Nothing to wait for — drop the skeleton so the failure UI can show.
             hasPresentedFirstPage = true
             phase = .failed(error.localizedDescription)
-            Log.epub.error("Couldn't open EPUB (Readium): \(error.localizedDescription, privacy: .public)")
+            Log.epub.error("Couldn't open book (Readium): \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -949,7 +958,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
 
     func go(to link: ReadiumShared.Link) {
         speechNavigation.noteUserNavigation()
-        jump { [weak self] in _ = await self?.navigator?.go(to: link) }
+        jump { [weak self] in _ = await self?.navigator?.go(to: link.withSafeAnchor) }
     }
 
     /// Navigates directly to a `Locator` — the position card, search, and
@@ -1483,11 +1492,31 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         }
     }
 
-    /// An internal EPUB link is about to move the reader: its settles are not turns.
-    func navigator(_: VisualNavigator, shouldNavigateToLink _: ReadiumShared.Link) -> Bool {
+    /// A link in the work is about to move the reader: its settles are not turns.
+    func navigator(_: VisualNavigator, shouldNavigateToLink link: ReadiumShared.Link) -> Bool {
+        if let end = hiddenEndNote(for: link) {
+            // The note is on the chapter's end card, not on the page.
+            endCard.present(end)
+            return false
+        }
+        if link.hasUnsafeAnchor {
+            // Another page opens at its start; on this one there is nowhere to go.
+            let page = link.withSafeAnchor
+            if let here = currentLocator?.href, !here.isEquivalentTo(page.url()) { go(to: page) }
+            return false
+        }
         speechNavigation.noteUserNavigation()
         invalidatePendingTurnAttribution()
         return true
+    }
+
+    /// The chapter end whose card shows the note this link leads to, when the page hides it.
+    private func hiddenEndNote(for link: ReadiumShared.Link) -> ReaderEndState.Boundary? {
+        guard hidesTrailingEndNotes, endCardAllowed, let name = link.url().fragment, ReaderAnchor.isEndNote(name)
+        else { return nil }
+        return ReaderChapterEndFacts.chapterEnd(
+            endingSpineIndex: readingOrder.firstIndexWithHREF(link.url().removingFragment()), sections: sections
+        ).map(ReaderEndState.Boundary.chapter)
     }
 
     /// Readium finished an explicit jump (internal link, `go`).
@@ -2280,7 +2309,9 @@ extension ReadiumBook {
             return await testGoToLocator(locator)
         }
         #endif
-        return await navigator?.go(to: locator, options: NavigatorGoOptions(animated: false)) ?? false
+        return await navigator?.go(
+            to: locator.withSafeAnchors, options: NavigatorGoOptions(animated: false)
+        ) ?? false
     }
 
     /// Shows or hides the controls with the shared fade (T-562b). Every path goes

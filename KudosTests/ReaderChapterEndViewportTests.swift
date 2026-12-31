@@ -28,6 +28,20 @@ struct ReaderChapterEndViewportTests {
             visible: [("a.xhtml", 0.3), ("b.xhtml", 1.0)], readingOrderHrefs: order) == 1)
     }
 
+    /// In a chapter of 8,000 pages, the usual tolerance is four of them.
+    @Test func theLastPagesOfAVeryLongChapterAreNotItsEnd() {
+        let page = 1.0 / 8_000
+        func ending(_ upperBound: Double) -> Int? {
+            ReadiumReaderCompletion.endingSpineIndex(
+                visible: [("a.xhtml", upperBound)], readingOrderHrefs: order,
+                tolerance: ReadiumReaderCompletion.chapterEndTolerance(forPage: (upperBound - page) ... upperBound)
+            )
+        }
+        #expect(ending(1 - page) == nil)
+        #expect(ending(1) == 0)
+        #expect(ReadiumReaderCompletion.chapterEndTolerance(forPage: 0.9 ... 1) == ReadiumReaderCompletion.chapterEndTolerance)
+    }
+
     @Test func anUnknownResourceIsNeverAChapterEnd() {
         #expect(ReadiumReaderCompletion.endingSpineIndex(
             visible: [("z.xhtml", 1.0)], readingOrderHrefs: order) == nil)

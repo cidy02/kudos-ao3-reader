@@ -28,6 +28,57 @@ private struct PendingBackupImport: Identifiable {
     let identity: KudosBackupContents.SourceIdentity
 }
 
+/// The import that is running, and what came of it. Kept outside the page: putting HTML copies
+/// back takes a while, and the reader can leave the page or look at it in another window.
+@MainActor
+@Observable
+final class BackupImportActivity {
+    static let shared = BackupImportActivity()
+
+    private(set) var isRunning = false
+    /// Shown by the Backup page, now or when it is next opened.
+    var notice: SettingsNotice?
+
+    private static let unfinishedKey = "backup.importUnfinished"
+
+    #if os(iOS)
+    @ObservationIgnored private var assertion = UIBackgroundTaskIdentifier.invalid
+    #endif
+
+    /// Whether the app was closed during an import. Said once, at the next launch.
+    func takeUnfinished(defaults: UserDefaults = .standard) -> Bool {
+        guard !isRunning, defaults.bool(forKey: Self.unfinishedKey) else { return false }
+        defaults.removeObject(forKey: Self.unfinishedKey)
+        return true
+    }
+
+    func begin() {
+        isRunning = true
+        UserDefaults.standard.set(true, forKey: Self.unfinishedKey)
+        #if os(iOS)
+        // Time to go on when the reader locks the phone or leaves the app.
+        assertion = UIApplication.shared.beginBackgroundTask(withName: "Backup import") { [weak self] in
+            self?.endAssertion()
+        }
+        #endif
+    }
+
+    func end() {
+        isRunning = false
+        UserDefaults.standard.removeObject(forKey: Self.unfinishedKey)
+        #if os(iOS)
+        endAssertion()
+        #endif
+    }
+
+    #if os(iOS)
+    private func endAssertion() {
+        if assertion != .invalid { UIApplication.shared.endBackgroundTask(assertion) }
+        assertion = .invalid
+    }
+    #endif
+}
+
 /// Settings › Library & Sync › Backup: export and import of `.kudosbackup`
 /// archives, moved as-is from the old single Settings page.
 struct SettingsBackupPage: View {
@@ -54,7 +105,9 @@ struct SettingsBackupPage: View {
     @State private var exportingBackup = false
     @State private var backupExportURL: URL?
     @State private var isPreparingBackupExport = false
-    @State private var isImportingBackup = false
+    private let importActivity = BackupImportActivity.shared
+    /// The copy made before a Replace, for the one made when Replace is opened again.
+    @State private var undoCopy: (importID: UUID?, writing: Task<Result<URL, any Error>, Never>)?
     /// Pre-confirm holds the scoped URL + manifest only. Full contents are
     /// read at execute inside `restorePendingBackup` (M4). The identity
     /// snapshot refuses a swapped file between confirm and restore (FIX-5).
@@ -101,7 +154,7 @@ struct SettingsBackupPage: View {
             }
             BackupSettingsSection(
                 isPreparingExport: isPreparingBackupExport,
-                isImporting: isImportingBackup,
+                isImporting: importActivity.isRunning,
                 onExport: exportBackup,
                 onImport: { isChoosingBackup = true }
             )
@@ -153,7 +206,12 @@ struct SettingsBackupPage: View {
         }
         // An `.alert`, not a `.confirmationDialog`, and only one: see
         // `settingsNoticeAlert`.
-        .settingsNoticeAlert($backupNotice)
+        .settingsNoticeAlert(Binding(
+            get: { importActivity.notice ?? backupNotice },
+            set: { notice in
+                if importActivity.notice != nil { importActivity.notice = notice } else { backupNotice = notice }
+            }
+        ))
         // One sheet for the whole import decision. It replaces an alert on an
         // empty library, a confirmation dialog on a non-empty one, and the
         // separate sheet Replace used to open on top of that. Presenting is
@@ -366,7 +424,7 @@ struct SettingsBackupPage: View {
             )
             return
         }
-        isImportingBackup = true
+        importActivity.begin()
         Task { @MainActor in
             // Hold the security scope open for the duration of the read+restore.
             // Clearing `@State` above would otherwise drop the last reference
@@ -375,7 +433,7 @@ struct SettingsBackupPage: View {
             defer {
                 _ = scopedURL
                 PersistenceOperationGate.end(.backupImport)
-                isImportingBackup = false
+                importActivity.end()
             }
             do {
                 let backup = try KudosBackupContents.readForConfirmedImport(
@@ -383,7 +441,7 @@ struct SettingsBackupPage: View {
                     expectedIdentity: pending.identity,
                     manifest: pending.manifest
                 )
-                let summary = try KudosBackupService.restore(
+                let summary = try await KudosBackupService.restoreFile(
                     backup, into: context, mode: mode
                 )
                 if mode != .replaceLibrary {
@@ -392,13 +450,13 @@ struct SettingsBackupPage: View {
                 let verb = mode == .replaceLibrary ? "Replaced" : "Merged"
                 let title = mode == .replaceLibrary ? "Library Replaced" : "Backup Imported"
                 let conflictMessage = summary.conflictMessage
-                backupNotice = SettingsNotice(
+                importActivity.notice = SettingsNotice(
                     title: title,
                     message: "\(verb) into your library.\n\(summary.changeMessage)"
                         + (conflictMessage.isEmpty ? "" : "\n\n\(conflictMessage)")
                 )
             } catch {
-                backupNotice = SettingsNotice(
+                importActivity.notice = SettingsNotice(
                     title: "Couldn't Import Backup",
                     message: error.localizedDescription
                 )
@@ -422,11 +480,30 @@ struct SettingsBackupPage: View {
     ///
     /// `PreReplaceBackupNaming` owns the naming so it can be tested without a
     /// SwiftUI view.
-    private func makePreReplaceBackup() -> Result<String, Error> {
-        var lastError: Error?
+    /// The file is written off the main actor: it holds every EPUB, HTML copy and picture. Each
+    /// opening of Replace makes a new one, since the library can have changed, and then takes
+    /// away the one made for the same import before: nothing has been replaced in between.
+    private func makePreReplaceBackup() async -> Result<String, any Error> {
+        let earlier = undoCopy
+        let importID = pendingImport?.id
+        let writing = Task { @MainActor in
+            let old = await earlier?.writing.value
+            let new = await writePreReplaceBackup()
+            guard earlier?.importID == importID, case let .success(url)? = old else { return new }
+            // No room for a second one, say: the first still undoes the Replace.
+            guard case .success = new else { return .success(url) }
+            try? FileManager.default.removeItem(at: url)
+            return new
+        }
+        undoCopy = (importID, writing)
+        return await writing.value.map(\.lastPathComponent)
+    }
+
+    private func writePreReplaceBackup() async -> Result<URL, any Error> {
+        var lastError: (any Error)?
         for attempt in 0 ..< PreReplaceBackupNaming.attemptLimit {
             do {
-                let contents = try KudosBackupService.makeContents(
+                let plan = try KudosBackupService.makeExportPlan(
                     works: works,
                     bookmarks: bookmarks,
                     fonts: customFonts,
@@ -454,21 +531,23 @@ struct SettingsBackupPage: View {
                 // protect the only undo a Replace has would have taken the app down
                 // instead of writing a copy.
                 //
-                // An atomic write to a scratch name cannot leave a partial file, and
-                // `moveItem` refuses an existing destination, so even two attempts
-                // inside the same second cannot clobber each other.
+                // `writeArchive` streams to a scratch name, as Export does, and removes what it
+                // has written when it fails. `moveItem` refuses an existing destination, so even
+                // two attempts inside the same second cannot clobber each other.
                 let staged = FileManager.default.temporaryDirectory
                     .appendingPathComponent(
                         "\(UUID().uuidString).\(PreReplaceBackupNaming.fileExtension)"
                     )
-                try contents.zipData().write(to: staged, options: .atomic)
+                try await Task.detached(priority: .userInitiated) {
+                    _ = try KudosBackupService.writeArchive(plan, to: staged)
+                }.value
                 do {
                     try FileManager.default.moveItem(at: staged, to: url)
                 } catch {
                     try? FileManager.default.removeItem(at: staged)
                     throw error
                 }
-                return .success(url.lastPathComponent)
+                return .success(url)
             } catch {
                 lastError = error
             }
@@ -540,6 +619,12 @@ struct BackupSettingsSection: View {
         + "Importing merges by default; you can replace your library instead, after a preview "
         + "and an undo copy. Your AO3 sign-in is never included."
 
+    /// The rest of what is in the file, for whoever passes it on.
+    static var alsoHeld: String {
+        " The file also has your unsaved writing and mail updates"
+            + (AO3HTMLLibraryGate.isEnabled ? ", and HTML downloads with their pictures." : ".")
+    }
+
     private var isBusy: Bool {
         isPreparingExport || isImporting
     }
@@ -593,7 +678,7 @@ struct BackupSettingsSection: View {
         } header: {
             Text("Backup file")
         } footer: {
-            Text(Self.footerText)
+            Text(Self.footerText + Self.alsoHeld)
         }
     }
 }

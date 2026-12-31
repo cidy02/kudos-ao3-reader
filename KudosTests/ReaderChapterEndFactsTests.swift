@@ -174,6 +174,27 @@ struct ReaderChapterEndFactsTests {
         #expect(!ReaderChapterEndFacts.trailingEndNoteHolds(textAt: 0, chapterXHTML: "<html><body><p>Story</p></body></html>"))
     }
 
+    /// In an HTML copy the note is AO3's own block. An author's "endnotes" inside the story stays
+    /// on the page, so a place in it is still there when the note is hidden.
+    @Test func anHTMLCopysNoteIsOnlyTheArchivesOwn() {
+        let page = """
+        <html><head><title>One</title></head><body><div class="userstuff"><p>Story text.</p>
+        <div class="endnotes"><p>A letter.</p></div></div>
+        <div class="meta" id="endnotes1"><p>End Notes</p><blockquote class="userstuff"><p>Thanks.</p></blockquote></div>
+        </body></html>
+        """
+        func holds(_ offset: Int, _ copy: ReaderCopy) -> Bool {
+            ReaderChapterEndFacts.trailingEndNoteHolds(textAt: offset, chapterXHTML: page, copy: copy)
+        }
+        // "Storytext." is 10 characters, "Aletter." 8, "EndNotes" 8.
+        #expect(!holds(0, .html))
+        #expect(!holds(10, .html))
+        #expect(!holds(17, .html))
+        #expect(holds(18, .html))
+        #expect(holds(26, .html))
+        #expect(holds(10, .epub))
+    }
+
     @Test func anOversizedChapterIsNotParsedForANote() {
         let big = "<div id=\"endnotes\"><p>Note</p></div>" + String(repeating: "x", count: ReaderChapterEndFacts.maxNoteSourceBytes)
         #expect(ReaderChapterEndFacts.endNote(fromChapterXHTML: big) == nil)

@@ -66,7 +66,9 @@ enum ReadingQueueFacts {
         }
 
         func planFacts(fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }) -> String {
-            planDetail(offlineCount: uncovered.count { $0.hasEPUB && fileExists($0.fileURL) })
+            planDetail(offlineCount: uncovered.count {
+                ($0.hasEPUB && fileExists($0.fileURL)) || AO3HTMLLibraryStore.hasCopy(forWorkID: $0.id)
+            })
         }
 
         func headerDetail(offlineCount: Int) -> String {
@@ -120,7 +122,7 @@ enum ReadingQueueFacts {
         fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
     ) -> String {
         let offlineCount = works.filter {
-            $0.hasEPUB && fileExists($0.fileURL)
+            ($0.hasEPUB && fileExists($0.fileURL)) || AO3HTMLLibraryStore.hasCopy(forWorkID: $0.id)
         }.count
         return planDetail(for: works, offlineCount: offlineCount, showsReadingTime: true)
     }

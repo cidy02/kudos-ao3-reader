@@ -95,6 +95,9 @@ struct SubscriptionLibraryFacts: Equatable {
     /// An adult rating from any saved copy of this work: privacy's, kept apart from the
     /// symbols, which describe the copy read last.
     var adultRating: String?
+    /// The library knows only the work's rating here (its copy is on another device, say):
+    /// it covers the row, and says nothing about the reader. Rows take `forRows`.
+    var isPrivacyOnly = false
     var categories: [String]
     var warnings: [String]
     var completion: WorkCompletionStatus
@@ -106,8 +109,9 @@ struct SubscriptionLibraryFacts: Equatable {
         isFinished = work.isFinished
         // The line follows the reader's own position even once finished: Finished can be
         // marked at 30%, and a longer download replaces the book under the flag.
-        readFraction = started ? work.publicationProgress.map { min(max($0, 0), 1) } : 0
-        knownChapters = work.knownChapterCount
+        let place = work.usesHTMLPlace ? work.readingProgress : work.publicationProgress
+        readFraction = started ? place.map { min(max($0, 0), 1) } : 0
+        knownChapters = work.seenChapterCount
         rating = work.rating
         categories = work.workCategories
         warnings = work.workWarnings
@@ -131,6 +135,9 @@ struct SubscriptionLibraryFacts: Equatable {
         self.fandom = fandom
     }
 
+    /// What a row may say about the reader's copy: nothing when there is none.
+    var forRows: SubscriptionLibraryFacts? { isPrivacyOnly ? nil : self }
+
     /// One saved copy per AO3 work, for `ids` only: the one read most recently, then
     /// a finished one, then one with any reading at all, then a fixed order, so the
     /// pick never depends on fetch order.
@@ -139,22 +146,34 @@ struct SubscriptionLibraryFacts: Equatable {
         var best: [Int: SavedWork] = [:]
         var adult: [Int: String] = [:]
         for work in works where !work.isPendingDeletion {
-            guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL), ids.contains(id),
-                  work.hasEPUB || work.hasStartedReading || work.isFinished else { continue }
+            guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL), ids.contains(id)
+            else { continue }
+            // Privacy from every saved copy, read or not: an unopened download (an HTML
+            // copy has no EPUB) may hold the rating AO3 raised since the mail.
             if !work.rating.isEmpty, MatureContentRating.isAdult(work.rating) { adult[id] = work.rating }
+            guard work.hasLocalCopy || work.hasStartedReading || work.isFinished else { continue }
             if let kept = best[id], !isBetter(work, than: kept) { continue }
             best[id] = work
         }
-        // Progress from the copy read last; privacy from any copy that is adult.
-        return best.reduce(into: [:]) { result, entry in
-            var facts = SubscriptionLibraryFacts(work: entry.value)
-            facts.adultRating = adult[entry.key]
-            result[entry.key] = facts
+        // Progress from the copy read last; privacy from any record that is adult, one
+        // with no copy here included.
+        var result: [Int: SubscriptionLibraryFacts] = [:]
+        for (id, work) in best {
+            var facts = SubscriptionLibraryFacts(work: work)
+            facts.adultRating = adult[id]
+            result[id] = facts
         }
+        for (id, rating) in adult where result[id] == nil {
+            var facts = SubscriptionLibraryFacts(hasStarted: false, readFraction: nil)
+            facts.adultRating = rating
+            facts.isPrivacyOnly = true
+            result[id] = facts
+        }
+        return result
     }
 
     @MainActor private static func isBetter(_ work: SavedWork, than kept: SavedWork) -> Bool {
-        let read = work.lastReadDate ?? .distantPast, keptRead = kept.lastReadDate ?? .distantPast
+        let read = work.shelfLastReadDate ?? .distantPast, keptRead = kept.shelfLastReadDate ?? .distantPast
         if read != keptRead { return read > keptRead }
         if work.isFinished != kept.isFinished { return work.isFinished }
         if work.hasStartedReading != kept.hasStartedReading { return work.hasStartedReading }

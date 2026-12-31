@@ -33,10 +33,13 @@ enum WorkMetadataRefresh {
         }
     }
 
-    static func refresh(_ works: [SavedWork], in context: ModelContext, auth: AO3AuthService) async -> Summary {
+    static func refresh(
+        _ works: [SavedWork], in context: ModelContext, auth: AO3AuthService, fetchMetadata: MetadataFetch? = nil
+    ) async -> Summary {
         var seen = Set<UUID>()
         var summary = Summary()
-        for work in works where seen.insert(work.id).inserted {
+        // Deleted while the ones before it loaded: skipped, unread.
+        for work in works where work.modelContext != nil && seen.insert(work.id).inserted {
             // Check *before* starting the next fetch — a cancelled URLSession request
             // throws URLError(.cancelled), not CancellationError, so relying solely on
             // the catch clause below to stop the loop is unreliable. This keeps a pull
@@ -46,8 +49,10 @@ enum WorkMetadataRefresh {
                 summary.failed += 1
                 break
             }
+            // Before the wait: the work can be deleted during it.
+            let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) ?? -1
             do {
-                try await refresh(work, in: context, auth: auth)
+                try await refresh(work, in: context, auth: auth, fetchMetadata: fetchMetadata)
                 summary.refreshed += 1
             } catch RefreshError.missingAO3ID {
                 summary.skipped += 1
@@ -59,10 +64,11 @@ enum WorkMetadataRefresh {
                 break
             } catch {
                 summary.failed += 1
-                let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) ?? -1
                 Log.network.notice(
                     "Metadata refresh failed for work \(id, privacy: .private(mask: .hash)): \(message(for: error), privacy: .public)"
                 )
+                // AO3 refusing, being down or out of reach stops the run, as it does downloads.
+                if !WorkDownload.bulkDownloadContinues(after: error) { break }
             }
         }
         return summary
@@ -138,15 +144,22 @@ enum WorkMetadataRefresh {
         return try? auth.authenticatedRequest(for: url)
     }
 
-    static func message(for error: Error) -> String {
-        UserFacingError.message(for: error)
+    /// `signedIn`: someone who never signed in has no session that could have expired.
+    static func message(for error: Error, signedIn: Bool = true) -> String {
+        if !signedIn, (error as? AO3Error) == .authenticationRequired {
+            return "This work is for registered users. Sign in to AO3 to see it."
+        }
+        return UserFacingError.message(for: error)
     }
 
     // Field-level merge guards are deliberately explicit for refresh safety.
     // swiftlint:disable:next cyclomatic_complexity
     private static func apply(_ metadata: AO3WorkMetadata, to work: SavedWork) {
         work.ao3WorkID = metadata.id
+        // The page loaded, so the work is there. Stamped, or a sync with a device that
+        // holds the older "deleted" answer would bring the flag back.
         work.ao3Unavailable = false
+        work.lastAvailabilityCheck = Date()
 
         if !metadata.title.isEmpty { work.title = metadata.title }
         if !metadata.authors.isEmpty { work.author = metadata.authorText }

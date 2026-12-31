@@ -63,6 +63,13 @@ enum OrphanSubmissionFlow {
         }
     }
 
+    /// True while copies of several works are being saved: a run over many works is
+    /// anonymous (DESIGN.md), so `saveLocalCopy` leaves the session out then.
+    private(set) static var isCopyingSeveralWorks = false
+    /// The title of the work being copied, for the record `saveLocalCopy` makes: the
+    /// downloaded copy doesn't carry it, and the page that does may not load.
+    private static var titleBeingCopied = ""
+
     private static func copyAllWorks(
         form: AO3OrphanForm,
         resolveWorks: @MainActor () async throws -> [WorkCopyItem],
@@ -87,8 +94,19 @@ enum OrphanSubmissionFlow {
             )
         }
         guard !Task.isCancelled else { return .cancelled }
-        for item in items {
+        isCopyingSeveralWorks = items.count > 1
+        defer {
+            isCopyingSeveralWorks = false
+            titleBeingCopied = ""
+        }
+        for (offset, item) in items.enumerated() {
             guard !Task.isCancelled else { return .cancelled }
+            // Copies of several works keep the gap every run over many works keeps.
+            if offset > 0, AO3HTMLLibraryGate.isEnabled {
+                try? await Task.sleep(nanoseconds: ReadingQueueService.preservationRequestPauseNanos)
+                guard !Task.isCancelled else { return .cancelled }
+            }
+            titleBeingCopied = item.title
             do {
                 try await copyWork(item.workID)
             } catch is CancellationError {
@@ -112,19 +130,49 @@ enum OrphanSubmissionFlow {
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil
     ) async throws {
+        let signedIn = !isCopyingSeveralWorks
         let sourceURL = AO3Client.workURL(workID: workID)
         if let existing = existingWork(forSource: sourceURL, in: context) {
             if existing.isPendingDeletion {
                 PreservedWorkService.restore(existing, in: context)
             }
-            if !WorkReaderPreparation.hasReadableEPUB(for: existing) {
+            if !WorkReaderPreparation.hasReadableCopy(for: existing) {
                 try await WorkReaderPreparation.restoreReadableEPUB(
                     for: existing,
                     in: context,
-                    downloadEPUB: downloadEPUB
+                    downloadEPUB: downloadEPUB,
+                    signedIn: signedIn,
+                    forReading: false
                 )
             }
             WorkLifecycle.setSaved(existing, true, in: context)
+            return
+        }
+        if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
+            // Phone test build: a new record, then its copy from the download menu.
+            let stub = SavedWork(title: titleBeingCopied, author: "", sourceURL: sourceURL.absoluteString)
+            stub.ao3WorkID = workID
+            stub.hasEPUB = false
+            context.insert(stub)
+            var recordUndo = DownloadRecordUndo(existing: nil)
+            recordUndo.begin(stub, in: context)
+            do {
+                try await WorkReaderPreparation.restoreReadableEPUB(
+                    for: stub, in: context, signedIn: signedIn, forReading: false
+                )
+            } catch {
+                recordUndo.undo(stub, in: context)
+                throw error
+            }
+            WorkLifecycle.setSaved(stub, true, in: context)
+            // Title, author and tags from the work's page (one work, the owner's own:
+            // signed in when they are), which the copy itself doesn't fill in.
+            // Several works: anonymous, like every run over many works.
+            if signedIn, let auth = AO3AuthWindows.shared.anySignedIn() {
+                _ = try? await WorkMetadataRefresh.refresh(stub, in: context, auth: auth)
+            } else {
+                await WorkAvailability.verify(stub, in: context)
+            }
             return
         }
         let tempURL = if let downloadEPUB {

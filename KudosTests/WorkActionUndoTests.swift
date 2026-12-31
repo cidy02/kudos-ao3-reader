@@ -206,6 +206,43 @@ struct WorkActionUndoTests {
         #expect(queue.memberships.count == 1)
     }
 
+    /// A download that fails in the background says so after the Undo the reader still has.
+    @Test func aNoticeWaitsForUndo() async throws {
+        var said: [String] = []
+        let center = ActionToastCenter(
+            defaultDuration: .milliseconds(50), isVoiceOverRunning: { false }, announce: { said.append($0) }
+        )
+        var didUndo = false
+        center.showUndo(message: "Removed from Want to Read.") { didUndo = true }
+        center.showNotice("Couldn't download the work.")
+        #expect(center.current?.offersUndo == true)
+        #expect(!said.contains("Couldn't download the work."))
+        center.performUndo()
+        #expect(didUndo)
+        #expect(center.current?.message == "Couldn't download the work.")
+        #expect(said.last == "Couldn't download the work.")
+
+        center.dismiss()
+        #expect(center.current == nil)
+
+        // Two of them come one after the other.
+        center.showUndo(message: "Removed from Want to Read.") {}
+        center.showNotice("Couldn't download the work.")
+        center.showNotice("Couldn't download 2 works.")
+        center.performUndo()
+        #expect(center.current?.message == "Couldn't download the work.")
+        center.dismiss()
+        #expect(center.current?.message == "Couldn't download 2 works.")
+
+        // The same when the Undo runs out by itself.
+        center.dismiss()
+        #expect(center.current == nil)
+        center.showUndo(message: "Removed from Want to Read.") {}
+        center.showNotice("Downloads stopped.")
+        for _ in 0 ..< 100 where said.last != "Downloads stopped." { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(said.last == "Downloads stopped.")
+    }
+
     @Test func toastCenterAnnouncesPerformsUndoAndRespectsVoiceOverTimeout() async throws {
         var announcements: [String] = []
         var voiceOverOn = false

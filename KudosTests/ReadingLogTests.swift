@@ -480,6 +480,20 @@ struct ReadingLogTests {
         #expect(ReadingLogService.wordsPerHour(sessions: [a, b], works: []) == 20_000)
     }
 
+    /// Update brought two chapters as an HTML copy; the counts are still the EPUB's three.
+    @Test func chaptersTheEPUBLacksCountTheWordsReadInThem() {
+        let work = SavedWork(title: "Two Nights", author: "Riley")
+        work.wordCount = 10_000
+        work.chapterWordCounts = [2_000, 2_000, 2_000]
+        let session = ReadingSession(
+            workID: work.id, startedAt: Date(timeIntervalSince1970: 86_400),
+            endedAt: Date(timeIntervalSince1970: 86_400 + 1_800), durationSeconds: 1_800,
+            startProgress: 0.6, endingProgress: 1, wordCount: 10_000, chapterCountAtVisit: 5, didFinish: false
+        )
+        session.reachedStoryChaptersJSON = "[4,5]"
+        #expect(ReadingLogService.wordsRead(sessions: [session], works: [work])[session.id] == 4_000)
+    }
+
     @Test func wipGrowthCreditsOnlyTheNewWordsAfterCatchingUp() {
         let work = UUID()
         let caughtUp = ReadingSession(

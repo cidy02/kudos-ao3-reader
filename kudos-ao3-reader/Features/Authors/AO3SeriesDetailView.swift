@@ -405,11 +405,18 @@ struct AO3SeriesDetailView: View {
                 progress: { preserveStatus = "Preserving series \($0.completed) of \($0.total)…" }
             )
             let parts = result.summaryParts(verb: "preserved")
+            if let reason = result.stopReason {
+                preserveStatus = "Series preservation stopped: " + parts.joined(separator: ", ") + ". " + reason
+                return
+            }
             preserveStatus = result.cancelled > 0
                 ? "Series preservation cancelled. Preserved \(result.preserved)."
                 : result.total == 0 ? "No series works were found."
                 : parts.isEmpty ? "Series works are already preserved."
                 : "Series preservation complete: " + parts.joined(separator: ", ") + "."
+                    // A series runs anonymously, so works for registered users fail here.
+                    + (auth.isLoggedIn && result.failed > 0
+                        ? " If any are for registered users, download those one at a time from Work Details." : "")
         }
     }
 

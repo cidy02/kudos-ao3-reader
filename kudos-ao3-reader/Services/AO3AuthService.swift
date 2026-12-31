@@ -126,6 +126,11 @@ struct LiveAO3SessionValidator: AO3SessionValidating {
         guard let cookieHeader = storedSession.cookieHeader(for: url) else {
             return .expired
         }
+        // AO3 asked the app to wait (a 429 hold, kept across a relaunch): no request
+        // now. A throw reads as "couldn't verify", which keeps the session.
+        if url.host == AO3DownloadPlan.archiveHost, await AO3Client.shared.rateLimitHoldRemaining != nil {
+            throw AO3Error.rateLimited(retryAfter: nil)
+        }
         var request = URLRequest(url: url)
         request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
 
@@ -1301,6 +1306,12 @@ final class AO3AuthWindows {
     func add(_ auth: AO3AuthService) {
         windows.removeAll { $0.auth == nil }
         windows.append(Window(auth: auth))
+    }
+
+    /// Any window's signed-in service, so a background check can see a restricted
+    /// work the way the user does. `nil` when no window is signed in.
+    func anySignedIn() -> AO3AuthService? {
+        windows.lazy.compactMap(\.auth).first { $0.isLoggedIn }
     }
 
     func signedInWindows(besides auth: AO3AuthService) -> [AO3AuthService] {

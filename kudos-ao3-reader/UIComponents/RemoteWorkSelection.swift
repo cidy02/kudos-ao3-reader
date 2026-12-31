@@ -186,10 +186,11 @@ struct RevivedWorkBaseline: Equatable {
             return true
         }
         if let downloadedAt {
-            if work.downloadedAt != downloadedAt { return true }
-        } else if work.downloadedAt != nil, !work.hasEPUB {
-            // `importEPUB` sets `downloadedAt` only alongside `hasEPUB = true`;
-            // a date appearing without an EPUB came from a user edit or sync.
+            // A first HTML copy moves the date (`restoreReadableEPUB`): the download's doing.
+            if work.downloadedAt != downloadedAt, !AO3HTMLLibraryStore.hasCopy(forWorkID: work.id) { return true }
+        } else if work.downloadedAt != nil, !work.hasLocalCopy {
+            // A download sets `downloadedAt` only alongside its copy (an EPUB, or HTML);
+            // a date appearing without one came from a user edit or sync.
             return true
         }
         return false
@@ -309,7 +310,7 @@ final class RemoteWorkSelectionController {
     /// Nil stays nil: `sweepExpired` treats a missing date as not due
     /// (`scheduledAt.map { $0 <= now } ?? false`), so a legacy row is never purged.
     /// A date that is already due is lifted to now + 7 days; a later date is kept.
-    private static func revivedUndoSchedule(_ prior: Date?, now: Date = Date()) -> Date? {
+    static func revivedUndoSchedule(_ prior: Date?, now: Date = Date()) -> Date? {
         guard let prior else { return nil }
         return max(prior, now.addingTimeInterval(7 * 86_400))
     }
@@ -488,11 +489,60 @@ final class RemoteWorkSelectionController {
         isProcessingBatch = true
         defer { isProcessingBatch = false }
         // "Download" fetches each EPUB (owner, 2026-09-28), not just the flag.
+        if AO3HTMLLibraryGate.isEnabled {
+            batchActionError = await bulkDownloadFromMenus(selected, in: context)
+            return
+        }
         batchActionError = await resolveSelectedRemoteWorks(selected, in: context, mode: .withEPUB, origin: origin) { works in
             for work in works {
                 WorkLifecycle.setSaved(work, true, in: context)
             }
         }
+    }
+
+    /// Phone test build: each work's copy from its download menu (EPUB or HTML), as
+    /// the library's bulk Download does: anonymous, 2 s apart, stopping when AO3
+    /// pushes back. A record this made that got no copy is removed again, and one from
+    /// Recently Deleted goes back there.
+    private func bulkDownloadFromMenus(_ selected: [AO3WorkSummary], in context: ModelContext) async -> String? {
+        guard !WorkDownload.isRunningBulkDownloads else {
+            return "Downloads are already running. They go one work at a time, so try again when they finish."
+        }
+        var works: [SavedWork] = []
+        var undos: [(work: SavedWork, undo: DownloadRecordUndo)] = []
+        for summary in selected {
+            var undo = DownloadRecordUndo(existing: ReadingQueueService.existingWork(for: summary, in: context))
+            guard let work = try? ReadingQueueService.ensureLocalMetadata(
+                for: summary, importSource: WorkImportSource(origin: origin), origin: origin, in: context
+            ) else { continue }
+            works.append(work)
+            undo.begin(work, in: context)
+            undos.append((work, undo))
+        }
+        let alreadyHave = works.filter { WorkReaderPreparation.hasReadableCopy(for: $0) }
+        for work in alreadyHave { WorkLifecycle.setSaved(work, true, in: context) }
+        let toFetch = works.filter { !WorkReaderPreparation.hasReadableCopy(for: $0) }
+        let outcome = await WorkDownload.downloadCopies(
+            toFetch, in: context, queue: nil, marksSaved: true, allowsWork: { _ in true }
+        )
+        // Works with no copy at the end, however the others got theirs.
+        let missed = toFetch.count(where: { $0.modelContext == nil || !WorkReaderPreparation.hasReadableCopy(for: $0) })
+            + (selected.count - works.count)
+        for (work, undo) in undos { undo.undo(work, in: context) }
+        if let stop = outcome.stoppedBy, !(stop is CancellationError) {
+            return WorkDownload.stoppedNotice(
+                saved: outcome.saved, total: toFetch.count, reason: WorkDownload.runStopReason(stop)
+            )
+        }
+        guard missed > 0 else { return nil }
+        // Leaving this screen stops the run: that, not AO3, is why the rest didn't come.
+        if outcome.stoppedBy is CancellationError {
+            return "Downloads stopped when you left this screen. \(selected.count - missed) of "
+                + "\(selected.count) works were downloaded."
+        }
+        return missed == selected.count
+            ? "Couldn't download the selected works. They may be for registered users, or have downloads off."
+            : "Couldn't download \(missed) of \(selected.count) works."
     }
 
     fileprivate func bulkSaveForLater(_ selected: [AO3WorkSummary], in context: ModelContext) async {

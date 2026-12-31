@@ -49,7 +49,7 @@ nonisolated struct ReadingStatistics: Equatable, Sendable {
         wordsRead = finished.filter { $0.wordUnit == .words }.reduce(0) { total, work in
             total + max(0, work.wordCount)
         }
-        latestReadDate = works.compactMap { $0.lastReadDate }.max()
+        latestReadDate = works.compactMap { $0.shelfLastReadDate }.max()
 
         let startOfToday = calendar.startOfDay(for: now)
         let sevenDayStart = calendar.date(byAdding: .day, value: -6, to: startOfToday)
@@ -75,7 +75,7 @@ nonisolated struct ReadingStatistics: Equatable, Sendable {
         through end: Date
     ) -> Int {
         works.reduce(into: 0) { count, work in
-            guard let date = work.lastReadDate, date >= start, date <= end else { return }
+            guard let date = work.shelfLastReadDate, date >= start, date <= end else { return }
             count += 1
         }
     }
