@@ -79,7 +79,10 @@ class Lists(unittest.TestCase):
             self.assertEqual(merge_lists.main([*names, "README.md"]), 64)
 
     def test_in_a_real_merge(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as outer:
+            folder = pathlib.Path(outer, "before")
+            folder.mkdir()
+
             def git(*arguments):
                 return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *arguments], cwd=folder,
                                       check=True, capture_output=True, text=True).stdout
@@ -93,14 +96,17 @@ class Lists(unittest.TestCase):
             git("init", "-q", "-b", "a")
             script = path.with_name("merge_lists.py")
             shutil.copy(merge_lists.__file__, script)
-            pathlib.Path(folder, ".gitattributes").write_text("Scripts/ci/tests.txt merge=kudos-lists\n")
             commit("T/A/a()\n")
-            subprocess.run([sys.executable, script, "install"], cwd=folder, check=True, capture_output=True)
+            for _ in range(2):
+                subprocess.run([sys.executable, script, "install"], cwd=folder, check=True, capture_output=True)
+            self.assertEqual(len((folder / ".git/info/attributes").read_text().split("merge=kudos-lists")), 4)
             git("checkout", "-qb", "b")
             commit("T/A/a()\nT/A/b()\n")
             git("checkout", "-q", "a")
             script.write_text("raise SystemExit('the branch that is checked out has another one')")
             commit("T/A/a()\nT/A/c()\n")
+            folder = folder.rename(pathlib.Path(outer, "moved"))
+            path = folder / "Scripts/ci/tests.txt"
             git("merge", "-q", "--no-edit", "b")
             self.assertEqual(path.read_text(), "T/A/a()\nT/A/b()\nT/A/c()\n")
 

@@ -17,6 +17,7 @@ builds: GitHub gives an account a handful of hosted Macs at once, and every bran
 ancestor counts only when its run made them too. A feature branch that passed didn't, and merging it must.
 """
 
+import functools
 import json
 import os
 import re
@@ -66,12 +67,13 @@ def is_release(event):
     return branch in RELEASE or bool(CANDIDATE.match(branch))
 
 
-def hosted_macs(event):
-    """Whether this run may ask GitHub for Macs at all."""
-    if event != "push":
-        return True  # a pull request, a schedule, a run started by hand
-    branch = os.environ["GITHUB_REF"].removeprefix("refs/heads/")
+def gets_macs(branch):
     return branch in RELEASE or bool(CANDIDATE.match(branch) or ASKS_FOR_MACS.search(branch))
+
+
+def hosted_macs(event):
+    """Whether this run may ask GitHub for Macs at all: a pull request, a schedule and a run started by hand always do."""
+    return event != "push" or gets_macs(os.environ["GITHUB_REF"].removeprefix("refs/heads/"))
 
 
 def hands_out(event):
@@ -94,27 +96,35 @@ def finished_runs(repository):
 
 
 def green_ancestors(release, handing_out):
-    """An earlier commit whose run did, and passed, every test this one would have to do again, with that run's number, and
-    one whose run handed out a build: if there is one that only prose tells from this commit, then that one. Two questions: a build that was refused (a new advisory,
-    no Mac) says nothing against the tests, and must not send every later note through all of them again. And a run
-    that handed out a build may have left its tests to an earlier one."""
+    """An earlier commit whose run did, and passed, every test this one would have to do again, with that run's number,
+    and the last commit before this one whose run handed out a build. Two questions: a build that was refused (a new
+    advisory, no Mac) says nothing against the tests, and must not send every later note through all of them again.
+    And a run that handed out a build may have left its tests to an earlier one.
+
+    For the tests any commit will do that only prose tells from this one. For the build only the last one counts: after a
+    change was taken back, the code is that of an earlier build, but the newest one to be had still holds the change."""
     repository = os.environ["GITHUB_REPOSITORY"]
     needed = {PASSED_JOB, BUILD_JOB, RELEASED_JOB} if release else {PASSED_JOB, BUILD_JOB}
-    tested = delivered = None
     ancestors = sh("git", "rev-list", "--max-count=400", "HEAD").split()
-    runs = [run for run in finished_runs(repository) if run["head_sha"] in ancestors]
-    rank = {sha: (decide(changed_since(sha))[0], ancestors.index(sha)) for sha in {run["head_sha"] for run in runs}}
-    # Each run is one more question to GitHub, so not without end.
-    for run in sorted(runs, key=lambda run: rank[run["head_sha"]])[:40]:
-        jobs = json.loads(sh("gh", "api", f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]
-        succeeded = {job["name"] for job in jobs if job["conclusion"] == "success"}
-        if needed <= succeeded:
-            tested = tested or (run["head_sha"], run["id"])
-        if {PASSED_JOB, DELIVERY_JOB} <= succeeded:
-            delivered = delivered or run["head_sha"]
-        if tested and (delivered or not handing_out):
-            break
-    return tested, delivered
+    runs = [run for run in finished_runs(repository)
+            if run["head_sha"] in ancestors and gets_macs(run.get("head_branch") or "main")]
+    place = {sha: (decide(changed_since(sha))[0], ancestors.index(sha)) for sha in {run["head_sha"] for run in runs}}
+
+    @functools.cache
+    def succeeded(run):
+        jobs = json.loads(sh("gh", "api", f"repos/{repository}/actions/runs/{run}/jobs?per_page=100"))["jobs"]
+        return {job["name"] for job in jobs if job["conclusion"] == "success"}
+
+    def first(jobs, order):
+        # Each run is one more question to GitHub, so not without end.
+        for run in sorted(runs, key=lambda run: order(place[run["head_sha"]]))[:40]:
+            if jobs <= succeeded(run["id"]):
+                return run["head_sha"], run["id"]
+        return None
+
+    tested = first(needed, lambda place: place)
+    delivered = first({PASSED_JOB, DELIVERY_JOB}, lambda place: place[1]) if handing_out else None
+    return tested, delivered and delivered[0]
 
 
 def changed_since(commit):

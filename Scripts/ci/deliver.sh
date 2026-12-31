@@ -39,7 +39,7 @@ products="$PWD/.build/ipa-derived/Build/Products/Release-iphoneos"
 ( cd "$products" && zip -qry "$OUT/${ipa%.ipa}.dSYM.zip" ./*.dSYM )
 jq -n --arg version "$version" --arg build "$build" --arg commit "$commit" --arg branch "${GITHUB_REF_NAME:-}" \
   --arg file "$ipa" --arg sha256 "$(cut -d' ' -f1 "$OUT/SHA256SUMS")" --arg xcode "$(xcodebuild -version | tr '\n' ' ')" \
-  --arg runs "${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/" --arg built "${GITHUB_RUN_ID:-}" \
+  --arg runs "${GITHUB_SERVER_URL:+$GITHUB_SERVER_URL/${GITHUB_REPOSITORY:-}/actions/runs/}" --arg built "${GITHUB_RUN_ID:-}" \
   --arg tested "${KUDOS_TESTED_BY:-${GITHUB_RUN_ID:-}}" \
   '{version: $version, build: $build, commit: $commit, branch: $branch, file: $file, sha256: $sha256,
     xcode: ($xcode | rtrimstr(" ")), tested_by: ($runs + $tested), built_by: ($runs + $built), signed: false}' | tee "$OUT/build.json"

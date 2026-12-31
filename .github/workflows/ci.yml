@@ -91,7 +91,10 @@ jobs:
           # On the trunk itself, compare with its tip before this push. A push whose run was replaced by a newer one isn't
           # in that: a landing/ branch tells it before the landing.
           if [ "$base" = "$(git rev-parse HEAD)" ]; then
-            base="$(git rev-parse --verify --quiet "$BEFORE^{commit}" || git rev-parse 'HEAD^1')"
+            base="$(git rev-parse --verify --quiet "$BEFORE^{commit}")" || {
+              base="$(git rev-parse 'HEAD^1')"
+              echo "::warning::The tip before this push isn't in the history, so this compares with ${base:0:9} only"
+            }
           fi
           python3 Scripts/ci/asks_less.py "$base"
       - name: Repeat mistakes (Scripts/checks)

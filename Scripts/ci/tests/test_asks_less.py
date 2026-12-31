@@ -69,7 +69,7 @@ class AsksLess(unittest.TestCase):
         self.assertIn("1 more known compiler warnings: A.swift: new", self.ask()[1])
 
     def test_a_setting_is_named(self):
-        for name in ("osv-scanner.toml", "kudos-mail-core/deny.toml", "kudos-mail-core/.cargo/config.toml", ".gitleaksignore",
+        for name in ("osv-scanner.toml", "kudos-mail-core/ffi/Cargo.toml", "kudos-mail-core/deny.toml", "kudos-mail-core/.cargo/config.toml", ".gitleaksignore",
                      "editor-core/package.json", "KudosTests/.swiftlint.yml", ".shellcheckrc", "Scripts/check-invariants.sh",
                      "Scripts/ci/gate.py", ".github/workflows/ci.yml"):
             self.write(name, "x")
@@ -79,11 +79,27 @@ class AsksLess(unittest.TestCase):
             self.assertIn(name, said)
             self.git("rm", "-q", "--cached", name)
             (self.folder / name).unlink()
-        self.write("K.xcodeproj/project.pbxproj", "A = 1;\nSWIFT_SUPPRESS_WARNINGS = YES;\n")
-        self.assertIn("SWIFT_SUPPRESS_WARNINGS = YES", self.ask()[1])
+        for setting in ("SWIFT_SUPPRESS_WARNINGS = YES", "SWIFT_STRICT_CONCURRENCY = minimal", "CLANG_WARN_X = NO"):
+            self.write("K.xcodeproj/project.pbxproj", f"A = 1;\n{setting};\n")
+            self.assertIn(setting, self.ask()[1])
         self.write("K.xcodeproj/project.pbxproj", "A = 2;\n")
         self.write("App.swift", "x")
         self.assertEqual(self.ask()[0], 0)
+
+    def test_a_check_is_told_to_look_away(self):
+        self.write("A.swift", "// swiftlint:disable:next force_cast\nlet a = 1\n")
+        self.write("kudos-mail-core/tests/a.rs", "#[test]\nfn a() {}\n")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "more")
+        self.write("A.swift", "let a = 1\n// swiftlint:disable:next force_cast\n")  # it only moved
+        self.assertEqual(self.ask()[0], 0)
+        self.write("A.swift", "// swiftlint:disable:next force_cast\nlet a = 1\n// swiftlint:disable file_length\n")
+        self.assertIn("1 more places in the code tell a check to look away: // swiftlint:disable file_length (A.swift)", self.ask()[1])
+        self.write("A.swift", "// swiftlint:disable:next force_cast\nlet a = 1\n")
+        self.write("kudos-mail-core/tests/a.rs", "#[test]\n#[ignore]\nfn a() {}\n")
+        self.assertIn("#[ignore] (kudos-mail-core/tests/a.rs)", self.ask()[1])
+        (self.folder / "kudos-mail-core/tests/a.rs").unlink()
+        self.assertIn("1 test files of the editor or the mail core are gone", self.ask()[1])
 
     def test_nothing_to_compare_with(self):
         done = subprocess.run([sys.executable, SCRIPT, "0" * 40], cwd=self.folder, capture_output=True, text=True)

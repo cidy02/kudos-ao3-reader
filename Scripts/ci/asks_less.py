@@ -3,8 +3,8 @@
 
 Every list that excuses something is a file in the same change as the thing it excuses. This compares them with the
 earlier commit and says each loosening in plain words, in the log and in the run's summary. A changed setting or script
-is only named: whether it asks for less, somebody has to read. With --fail it ends with 1. It can't see a test whose
-body was emptied.
+is only named: whether it asks for less, somebody has to read. With --fail it ends with 1. It doesn't tell of a test
+whose body was emptied, or of an excused file that grew: a person sees those in the change itself.
 """
 
 import collections
@@ -17,12 +17,15 @@ import sys
 # Whatever tells a check what to look at, wherever it is in the tree. The three lists are compared line by line.
 SETTINGS = re.compile(
     r"^\.github/|^Scripts/|(^|/)\.swiftlint\.yml$|(^|/)\.shellcheckrc$|^\.gitleaks|^osv-scanner\.toml$|^\.gitattributes$"
-    r"|(^|/)(deny|clippy|rust-toolchain|rustfmt)\.toml$|(^|/)rust-toolchain$|(^|/)\.cargo/|^editor-core/(package\.json|[^/]*config[^/]*)$"
+    r"|(^|/)(Cargo|deny|clippy|rust-toolchain|rustfmt)\.toml$|(^|/)rust-toolchain$|(^|/)\.cargo/|^editor-core/(package\.json|[^/]*config[^/]*)$"
     r"|\.xctestplan$|\.xcscheme$")
 LISTS = {"Scripts/ci/tests.txt", "Scripts/ci/skips-allowed.txt", "Scripts/ci/compiler-warnings.json"}
 # Build settings that quiet the compiler or leave code out.
-QUIET = re.compile(r"SUPPRESS_WARNINGS|INHIBIT_ALL_WARNINGS|WARNINGS_AS_ERRORS|OTHER_SWIFT_FLAGS|EXCLUDED_SOURCE_FILE_NAMES"
+QUIET = re.compile(r"WARN|SWIFT_VERSION|SWIFT_STRICT_|SWIFT_UPCOMING_|OTHER_SWIFT_FLAGS|EXCLUDED_SOURCE_FILE_NAMES"
                    r"|membershipExceptions|SWIFT_ACTIVE_COMPILATION_CONDITIONS")
+# In the code itself: "don't look here".
+LOOK_AWAY = re.compile(r"swiftlint:disable|shellcheck disable|#!?\[(?:allow|ignore|expect)\b|eslint-disable|@ts-ignore|"
+                       r"\b(?:it|test|describe)\.(?:skip|todo)\b|\bzizmor: ignore")
 
 
 def git(*arguments):
@@ -92,6 +95,18 @@ def loosened(base):
              if line[:1] in "+-" and QUIET.search(line)]
     if quiet:
         yield f"build settings that can quiet the compiler or leave code out changed: {some({line[1:].strip()[:90] for line in quiet}, 4)}"
+    # What only moved is there on both sides, so the lines are counted.
+    away, path = collections.Counter(), ""
+    for line in git("diff", "-U0", "--no-renames", base, "--", ".", ":!android", ":!docs", ":!*.md").stdout.splitlines():
+        if line.startswith(("+++ b/", "--- a/")):
+            path = line[6:]
+        elif line[:1] in "+-" and LOOK_AWAY.search(line) and not path.startswith("Scripts/ci/"):
+            away[f"{line[1:].strip()[:90]} ({path})"] += 1 if line[0] == "+" else -1
+    if more := +away:
+        yield f"{sum(more.values())} more places in the code tell a check to look away: {some(more, 5)}"
+    if gone := [path for path in git("diff", "--name-only", "--no-renames", "--diff-filter=D", base, "--", "editor-core",
+                                     "kudos-mail-core").stdout.splitlines() if "test" in path.lower()]:
+        yield f"{len(gone)} test files of the editor or the mail core are gone: {some(gone)}"
 
 
 def main(arguments):
@@ -100,7 +115,7 @@ def main(arguments):
         return 64
     said = list(loosened(arguments[0]))
     if not said:
-        print(f"CI asks for as much as it did at {arguments[0][:9]}")
+        print(f"Nothing found that makes CI ask for less than at {arguments[0][:9]}")
         return 0
     text = f"### Where CI may ask for less than at {arguments[0][:9]}\n\n" + "".join(f"- {s}\n" for s in said)
     print(text)

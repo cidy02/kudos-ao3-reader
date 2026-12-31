@@ -37,7 +37,7 @@ The scripts that judge a run (`Scripts/ci/results.py`, `Scripts/ci/tests.txt`, `
 
 | Where | When | What |
 |---|---|---|
-| The owner's Mac | before every landing, on the merged result | everything: build, every test but the case-sensitive ones and those with the made-up AO3, the Mac app. About 8 minutes. |
+| The owner's Mac | before every landing, on the merged result | the build, every test but those with the made-up AO3 and, without `Scripts/test-casefold-fonts.sh`, the case-sensitive ones, and the Mac app. About 8 minutes. |
 | GitHub, Linux | every push to every branch | the checks that need no Mac. About a minute. |
 | GitHub's Macs | the trunk after each landing, `landing/` branches, a branch whose name ends in `-ci`, pull requests, and once a night | everything again on a clean machine; on the trunk, on `landing/` branches and at night also the release builds |
 
@@ -48,8 +48,8 @@ GitHub shows first (Settings, General, Default branch), and starts only once thi
 
 **Three lists merge as sets.** `.swiftlint-baseline.json`, `Scripts/ci/tests.txt` and `Scripts/ci/compiler-warnings.json`
 get a line from every branch. Run `python3 Scripts/ci/merge_lists.py install` once per clone, and again when that script changes,
-and git there stops reporting conflicts in them. GitHub's own merge of a pull request still does. `Scripts/ci/asks_less.py <earlier commit>` says what a change lets CI ask less: a test that went,
-one more allowed skip, a longer lint baseline. It names a changed setting or script of the checks, for somebody to read.
+and git there merges them by itself. GitHub's own merge of a pull request still reports conflicts in them. `Scripts/ci/asks_less.py <earlier commit>` says what a change lets CI ask less: a test that went,
+one more allowed skip, one more excused mistake, one more `swiftlint:disable`. It names a changed setting or script of the checks, for somebody to read.
 
 ## The jobs
 
@@ -85,8 +85,10 @@ cheerful. Failed tests aren't tried again.
   as it has what it waits for and give up after 30 seconds, not 2 or 3. Never fix it by trying the test again.
 - **A Mac job "cancelled" with no log:** GitHub had no Mac to give within 15 minutes ("not acquired by Runner"), or the job ran out of time.
   Use "Re-run failed jobs", within a week: until then the build is kept.
-- **Green, and the summary says "Failed in an earlier attempt":** a test failed and passed when it was run again. It isn't
-  repaired. Look at it as if it were red.
+- **Green, and the summary says "Failed in an earlier attempt":** a job failed or was stopped, and passed when it was run again.
+  If that was a test, it isn't repaired. Look at it as if it were red.
+- **SwiftLint, right after a merge:** both sides made the same long file longer, so neither side's entry fits any more. Shorten it, or
+  make the baseline again on the merged code: `swiftlint lint kudos-ao3-reader --write-baseline .swiftlint-baseline.json`.
 - **A run "cancelled" on the trunk, after several landings in a row:** GitHub keeps one run going and one waiting, and a newer push
   takes the waiting one's place. Its code is tested in the newer run. A `landing/` branch with a name of its own gets a run of its own.
 - **"GitHub's Mac no longer has Xcode …":** the version is named in `.github/actions/mac-setup/action.yml`. Name the new one in a

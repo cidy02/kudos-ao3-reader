@@ -434,7 +434,7 @@ class Planning(Folder):
     def setUp(self):
         super().setUp()
         self.count = 0
-        self.asked, self.newest, self.on_branch = [], 100, False
+        self.asked, self.newest, self.on_branch, self.their_branch = [], 100, False, None
         self.git("init", "-q", "-b", "main")
 
     def plan(self, green, event="push", ref="refs/heads/claude/work-ci", base=""):
@@ -448,7 +448,8 @@ class Planning(Folder):
             if "/workflows/" in command[2]:
                 only = command[2].split("per_page=100")[1]
                 return json.dumps({"workflow_runs": [
-                    {"id": i, "head_sha": sha} for i, (sha, _) in enumerate(green)
+                    {"id": i, "head_sha": sha, **({"head_branch": self.their_branch} if self.their_branch else {})}
+                    for i, (sha, _) in enumerate(green)
                     if not only or only == f"&head_sha={sha}" or (self.on_branch and only.startswith("&branch="))
                 ][:None if only else self.newest]})
             jobs = green[int(command[2].split("/runs/")[1].split("/")[0])][1]
@@ -543,6 +544,22 @@ class Planning(Folder):
         self.asked.clear()
         self.plan([(passed, ["CI passed!"])] * 90)
         self.assertEqual(sum("/jobs?" in question for question in self.asked), 40)
+        self.asked.clear()
+        self.their_branch = "claude/work"  # its runs never had a Mac
+        self.plan([(passed, ["CI passed (Linux only)"])] * 90)
+        self.assertEqual(sum("/jobs?" in question for question in self.asked), 0)
+
+    def test_a_change_that_is_taken_back_gets_a_build(self):
+        first = self.commit("App.swift")
+        self.commit("App2.swift")
+        bad = self.git("rev-parse", "HEAD")
+        self.git("revert", "--no-edit", "HEAD")
+        both = [(bad, self.HANDED_OUT), (first, self.HANDED_OUT)]
+        for green in (both, both[::-1]):
+            self.assertEqual(self.plan(green, ref=self.REDESIGN),
+                             {"mac": "false", "android": "false", "release": "false", "deliver": "true"})
+        self.commit("TASKS.md")
+        self.assertEqual(self.plan(both, ref=self.REDESIGN)["deliver"], "true")
 
     def test_after_a_candidate_landed_one_build_is_made_and_not_one_for_every_note(self):
         candidate = self.commit("App.swift")
