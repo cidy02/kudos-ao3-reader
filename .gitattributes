@@ -1,0 +1,7 @@
+# These three lists are sets, and every branch adds to them. Merged as text they conflict although no code does
+# (33 of the 59 conflicting pairs among December's waiting branches met only in the lint baseline).
+# `python3 Scripts/ci/merge_lists.py install`, once per clone, makes git merge them as sets. Without it git merges
+# them as text, as before.
+.swiftlint-baseline.json merge=kudos-lists
+Scripts/ci/tests.txt merge=kudos-lists
+Scripts/ci/compiler-warnings.json merge=kudos-lists
