@@ -50,6 +50,30 @@ failures() { # <xcresult> <json out>: names and reasons
   jq -r '.testFailures[]? | "FAILED \(.testIdentifierString): \(.failureText)"' "$2" | cut -c1-900 | head -150
 }
 
+watch_log() { # <log> <pid of xcodebuild>: a test that says nothing for a while is hung. Says which, where, and ends it.
+  local log="$1" pid="$2" quiet last=0 same=0 size app
+  quiet="$(get .quiet)"; quiet="${quiet:-6}"
+  while kill -0 "$pid" 2> /dev/null; do
+    sleep 20
+    size="$(stat -f %z "$log" 2> /dev/null || echo 0)"
+    if [ "$size" != "$last" ]; then last="$size"; same=0; continue; fi
+    same=$((same + 20))
+    [ "$same" -ge $((quiet * 60)) ] || continue
+    same=0
+    app="$(pgrep -x Kudos | head -1)"
+    [ -n "$app" ] || continue
+    step "nothing said for $quiet minutes; started and not finished:"
+    comm -23 <(grep -oE "◇ Test .* started" "$log" | sed -E 's/^◇ Test //; s/ started$//; s/ with [0-9]+ .*//' | sort -u) \
+      <(grep -oE "[✔✘] Test .* (passed|failed) after" "$log" | sed -E 's/^. Test //; s/ (passed|failed) after$//; s/ with [0-9]+ .*//' | sort -u) | head -12
+    tail -5 "$log" | cut -c1-300
+    ps -o %cpu=,rss=,etime= -p "$app"
+    sample "$app" 3 -mayDie -file "$OUT/sample.txt" > /dev/null 2>&1
+    grep -A150 -m1 "main-thread" "$OUT/sample.txt" | cut -c1-240
+    step "ending the app; the tests after it go on"
+    kill -9 "$app"
+  done
+}
+
 run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only the failed ones once more
   local udid="$1" label="$2"; shift 2
   local bundle="$OUT/$label.xcresult" log="$OUT/$label.log" json="$OUT/$label.json" status=0
@@ -57,7 +81,10 @@ run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only
   xcodebuild test-without-building -destination "$DEST" -derivedDataPath "$DERIVED" "${common[@]}" \
     "${minimum[@]+"${minimum[@]}"}" \
     -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 900 \
-    -resultBundlePath "$bundle" "$@" > "$log" 2>&1 || status=$?
+    -resultBundlePath "$bundle" "$@" > "$log" 2>&1 &
+  local build=$!
+  watch_log "$log" "$build"
+  wait "$build" || status=$?
   failures "$bundle" "$json" || { echo "no result bundle ($status)"; tail -40 "$log"; return 1; }
   grep -E "Test run with|Restarting after|crashed|Fatal error" "$log" | cut -c1-300 | sort -u | head -20
   # The arguments of a failing case and the test's own comment are only in the log.

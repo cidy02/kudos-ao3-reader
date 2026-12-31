@@ -1,19 +1,14 @@
 [
   {
-    "kind": "touch",
-    "name": "motion",
-    "ref": "1e2e4b1af2788cebe5c696681d60ba854fa3c84e",
-    "record": true
-  },
-  {
     "kind": "ios",
-    "name": "everything",
-    "ref": "1e2e4b1af2788cebe5c696681d60ba854fa3c84e"
-  },
-  {
-    "kind": "mac",
-    "name": "motion",
+    "name": "sidebar",
     "ref": "1e2e4b1af2788cebe5c696681d60ba854fa3c84e",
-    "lint": false
+    "lint": false,
+    "quiet": "3",
+    "suites": [
+      "LibraryShelfShortcutTests",
+      "HomeDrawerStageTests",
+      "HomeDrawerModelTests"
+    ]
   }
 ]
