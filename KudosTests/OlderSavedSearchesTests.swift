@@ -39,9 +39,11 @@ struct OlderSavedSearchesTests {
     @Test(arguments: olderLibraries)
     func changesStillInTheJournalComeAlong(_ name: String) throws {
         let source = try OlderLibrary(name)
-        defer { source.remove() }
         let library = try OlderLibrary(name)
-        defer { library.remove() } // the later one first: each gives back the signing key it found
+        defer {
+            source.remove()
+            library.remove()
+        }
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
         let opened = sqlite3_open(source.store.path, &database)
