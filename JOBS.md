@@ -5,12 +5,12 @@ for a Mac, you may go on with the next one. Skip a job that doesn't
 fit your limits and say so. Report in `STATUS.md` on `claude/second-duet-status`, one section per job: when you start, and at the
 end the branch, the commit, the test run and what is left. A job counts as done once the main Duet has checked it.
 
-Updated 31 December 2026, 2:10 PM ET.
+Updated 31 December 2026, 3:25 PM ET.
 
 | Job | Branch | State |
 |---|---|---|
 | 1. The four screen branches together | `claude/w2-rehearsal` | started 1:56 PM |
-| 2. The privacy manifest the App Store asks for | `claude/w2-privacy-manifest` | open |
+| 2. The privacy manifest the App Store asks for | `claude/w2-privacy-manifest` | started 2:15 PM |
 | 3. The HTML reader on top of the four | `claude/w2-rehearsal-html` | open once job 1 compiles |
 | 4. Tests that fail now and then on a slow Mac | `claude/w2-steady-tests` | open once job 1 is done |
 
@@ -83,8 +83,8 @@ settled conflict, and `STATUS.md` says for each one what each side wanted and wh
 - Start with the ones already seen: in `ConcealedWorkSweepTests` `concealedAndRelocked`, `queuesInHideMode` and
   `ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`, and also `aLineReadInScrollModeIsBelowTheTop`,
   `openWiresProductionDirectionalInputPath…` and `theRealNavigatorReportsOnlyTheUserTurnsItLands`. Add those that job 1 shows.
-- `claude/ci-pipeline` has already changed the waits in `ConcealedWorkSweepTests`, `ReaderChromeAutoHideTests`,
-  `ReaderOpeningPlaceTests` and `T620DuoFollowUpTests`. Read its version first and start from it where it fits.
+- `claude/ci-pipeline-next` has already changed the waits in `ConcealedWorkSweepTests`, `ReaderChromeAutoHideTests`,
+  `ReaderOpeningPlaceTests` (`aLineReadInScrollModeIsBelowTheTop` among them) and `T620DuoFollowUpTests`. Read its version first and start from it where it fits.
 - Find out for each what it really waits for, and wait for that. A longer timeout alone is a last resort, with the reason beside it.
 - If the app is what is slow or wrong, don't cover it up in the test: report it.
 
