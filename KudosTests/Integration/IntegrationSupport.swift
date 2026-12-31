@@ -124,7 +124,7 @@ enum FakeAO3 {
 
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
-        // As long as the app waits for AO3. GitHub's Mac has stood still for ten seconds before.
+        // GitHub's Mac can stand still for longer than ten seconds.
         configuration.timeoutIntervalForRequest = 60
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
