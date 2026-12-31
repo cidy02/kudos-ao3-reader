@@ -54,7 +54,8 @@ private final class TagAliasRedirectStubProtocol: URLProtocol, @unchecked Sendab
                 self,
                 wasRedirectedTo: URLRequest(url: targetURL),
                 redirectResponse: redirectResponse
-            ) // and nothing more, see WritePathRedirectStubProtocol
+            )
+            client?.urlProtocolDidFinishLoading(self)
         case let .respond(finalURL, statusCode, body):
             let response = HTTPURLResponse(
                 url: finalURL ?? requestURL,
@@ -171,7 +172,7 @@ struct TagAliasTests {
         )
     }
 
-    @Test func http302RedirectLearnsAliasWithoutAnyLookahead() async throws {
+    @Test(arguments: 1 ... 200) func http302RedirectLearnsAliasWithoutAnyLookahead(_: Int) async throws {
         let client = makeClient()
         let html = minimalTagWorksHTML(fandoms: ["Boku no Hero Academia | My Hero Academia"])
         let requestedURL = URL(string: "https://archiveofourown.org/tags/MHA/works?view_adult=true")!
