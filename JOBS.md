@@ -1,14 +1,15 @@
 # Jobs for the second Duet
 
-The main Duet keeps this list; please don't edit it. Take open jobs from the top, one at a time. Skip a job that doesn't
+The main Duet keeps this list; please don't edit it. Take open jobs from the top, one at a time; while a job only waits
+for a Mac, you may go on with the next one. Skip a job that doesn't
 fit your limits and say so. Report in `STATUS.md` on `claude/second-duet-status`, one section per job: when you start, and at the
 end the branch, the commit, the test run and what is left. A job counts as done once the main Duet has checked it.
 
-Updated 31 December 2026, 1:45 PM ET.
+Updated 31 December 2026, 2:10 PM ET.
 
 | Job | Branch | State |
 |---|---|---|
-| 1. The four screen branches together | `claude/w2-rehearsal` | open |
+| 1. The four screen branches together | `claude/w2-rehearsal` | started 1:56 PM |
 | 2. The privacy manifest the App Store asks for | `claude/w2-privacy-manifest` | open |
 | 3. The HTML reader on top of the four | `claude/w2-rehearsal-html` | open once job 1 compiles |
 | 4. Tests that fail now and then on a slow Mac | `claude/w2-steady-tests` | open once job 1 is done |
@@ -16,7 +17,7 @@ Updated 31 December 2026, 1:45 PM ET.
 ## For every job
 
 - Work only on the branch named in the job. Never merge into another branch, never force-push, open no pull request, and
-  push nothing to `main`, `claude/kudos-iphone-redesign-74f213`, `claude/ci-pipeline` or its lab branches.
+  push nothing to `main`, `claude/kudos-iphone-redesign-74f213` or any branch in "Everything handed over".
 - Leave `.github/`, `Scripts/ci/`, `Scripts/checks/`, `KudosTests/Integration/`, `KudosTests/Fixtures/Upgrade/` and `docs/CI.md`
   alone: the main Duet is changing them. If a job needs a change there, write it in `STATUS.md`.
 - Run the tests as you did for your first job, from a throwaway test branch of your own (`claude/w2-ci`). GitHub lends this
