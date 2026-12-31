@@ -1304,7 +1304,6 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         // on apply; this was the one left open after running the search.
         router.panel = .none
         phase = .loading
-        results = []
         loadedFilters = nil
         lastAppendError = nil
         currentPage = 1
