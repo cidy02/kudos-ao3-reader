@@ -1,30 +1,5 @@
 [
   {
-    "kind": "ios",
-    "name": "motion",
-    "ref": "af5a314965342c8b5c2f315765e5358d0f44a4b0",
-    "suites": [
-      "HomeDrawerModelTests",
-      "HomeDrawerStageTests",
-      "LibraryShelfShortcutTests",
-      "WorkZoomKeyTests",
-      "AppMotionTests",
-      "ShellSheetOriginTests",
-      "HomeTabHandoffTests",
-      "LibraryShelfSeeAllTests",
-      "T652CollectionCountPrivacyTests",
-      "AppRouterM19Tests"
-    ]
-  },
-  {
-    "kind": "touch",
-    "name": "motion",
-    "ref": "af5a314965342c8b5c2f315765e5358d0f44a4b0",
-    "record": true,
-    "lint": false,
-    "debug": true
-  },
-  {
     "kind": "touch",
     "name": "base",
     "pinned": true,
@@ -35,9 +10,15 @@
     ]
   },
   {
-    "kind": "mac",
+    "kind": "touch",
     "name": "motion",
     "ref": "af5a314965342c8b5c2f315765e5358d0f44a4b0",
-    "lint": false
+    "record": false,
+    "lint": false,
+    "debug": true,
+    "touches": [
+      "testWhatTheEdgeDoesOnAPushedPage",
+      "testAPageOnHomeKeepsItsOwnBackGesture"
+    ]
   }
 ]

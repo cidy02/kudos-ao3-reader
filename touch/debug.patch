@@ -1,21 +1,33 @@
 diff --git a/kudos-ao3-reader/Features/Home/HomeDrawerHost.swift b/kudos-ao3-reader/Features/Home/HomeDrawerHost.swift
-index f36e4ef9..f411daaa 100644
+index f36e4ef9..1f84f77e 100644
 --- a/kudos-ao3-reader/Features/Home/HomeDrawerHost.swift
 +++ b/kudos-ao3-reader/Features/Home/HomeDrawerHost.swift
-@@ -38,6 +38,7 @@ private struct HomeDrawerHost: ViewModifier {
+@@ -1,6 +1,11 @@
+ #if os(iOS)
+ import SwiftUI
+ import UIKit
++import os
++
++private func drawerLog(_ format: String, _ values: CVarArg...) {
++    os_log("%{public}@", String(format: format, arguments: values))
++}
+ 
+ extension View {
+     /// Puts Home's sidebar underneath the tabs. They move aside as one page, at full size, and stay
+@@ -38,6 +43,7 @@ private struct HomeDrawerHost: ViewModifier {
              .onChange(of: isOffered, initial: true) { _, offered in model.setOffered(offered) }
              // A link or a notification took the reader elsewhere.
              .onChange(of: router.isHomeAtRest) { _, atRest in
-+                NSLog("DRAWER home at rest %d", atRest ? 1 : 0)
++                drawerLog("DRAWER home at rest %d", atRest ? 1 : 0)
                  if !atRest { model.closeAtOnce() }
              }
              .onChange(of: scenePhase) { _, phase in
-@@ -384,8 +385,11 @@ struct HomeDrawerPan: UIGestureRecognizerRepresentable {
+@@ -384,8 +390,11 @@ struct HomeDrawerPan: UIGestureRecognizerRepresentable {
  
      final class Coordinator: NSObject, UIGestureRecognizerDelegate {
          func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
 +            let first = HomeDrawerPan.isOnFirstPage(touch.view)
-+            NSLog("DRAWER receive edge=%d at %@ first=%d", gestureRecognizer is UIScreenEdgePanGestureRecognizer ? 1 : 0,
++            drawerLog("DRAWER receive edge=%d at %@ first=%d", gestureRecognizer is UIScreenEdgePanGestureRecognizer ? 1 : 0,
 +                  NSCoder.string(for: touch.location(in: nil)), first ? 1 : 0)
              guard gestureRecognizer is UIScreenEdgePanGestureRecognizer else { return true }
 -            return HomeDrawerPan.isOnFirstPage(touch.view)
@@ -23,14 +35,14 @@ index f36e4ef9..f411daaa 100644
          }
  
          func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-@@ -418,13 +422,20 @@ struct HomeDrawerPan: UIGestureRecognizerRepresentable {
+@@ -418,13 +427,20 @@ struct HomeDrawerPan: UIGestureRecognizerRepresentable {
      func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context _: Context) { update(pan) }
  
      private func update(_ pan: UIPanGestureRecognizer) {
 -        if pan.isEnabled != isEnabled { pan.isEnabled = isEnabled }
 +        if pan.isEnabled != isEnabled {
 +            pan.isEnabled = isEnabled
-+            NSLog("DRAWER enabled edge=%d %d rtl=%d delegate=%@", pan is UIScreenEdgePanGestureRecognizer ? 1 : 0,
++            drawerLog("DRAWER enabled edge=%d %d rtl=%d delegate=%@", pan is UIScreenEdgePanGestureRecognizer ? 1 : 0,
 +                  isEnabled ? 1 : 0, isRightToLeft ? 1 : 0, String(describing: pan.delegate.map { type(of: $0) }))
 +        }
          if let edgePan = pan as? UIScreenEdgePanGestureRecognizer {
@@ -39,7 +51,7 @@ index f36e4ef9..f411daaa 100644
      }
  
      func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context _: Context) {
-+        NSLog("DRAWER pan edge=%d state=%ld x=%.1f view=%@ edges=%ld", pan is UIScreenEdgePanGestureRecognizer ? 1 : 0,
++        drawerLog("DRAWER pan edge=%d state=%ld x=%.1f view=%@ edges=%ld", pan is UIScreenEdgePanGestureRecognizer ? 1 : 0,
 +              pan.state.rawValue, pan.translation(in: nil).x, String(describing: pan.view.map { type(of: $0) }),
 +              (pan as? UIScreenEdgePanGestureRecognizer)?.edges.rawValue ?? 0)
          // In the window: the page itself moves under the finger.
