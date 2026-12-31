@@ -22,7 +22,7 @@ final class LibraryAtLaunch {
             container = try open()
             problem = nil
         } catch {
-            fatalError("planted: \(error)")
+            problem = error.localizedDescription
             Log.library.error("The library didn't open: \(String(describing: error), privacy: .public)")
         }
     }

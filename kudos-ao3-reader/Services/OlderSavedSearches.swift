@@ -25,7 +25,7 @@ nonisolated enum OlderSavedSearches {
 
     /// Beside the store, until the searches are back. Each store has its own.
     static func file(beside store: URL) -> URL {
-        store.deletingLastPathComponent().appendingPathComponent("default.store.SavedSearchesFromOlderVersion.json")
+        store.appendingPathExtension("SavedSearchesFromOlderVersion.json")
     }
 
     // MARK: Before the store is opened
@@ -49,7 +49,7 @@ nonisolated enum OlderSavedSearches {
         // Until the end nobody else can write to the store: a search saved after the copy and before the removal would
         // be lost. Closing the store without the `COMMIT` leaves everything in it.
         sqlite3_busy_timeout(database, 2000)
-        _ = try rows(of: "SELECT 1", in: database)
+        _ = try rows(of: "BEGIN IMMEDIATE", in: database)
         let searches = try rows(of: "SELECT * FROM ZSAVEDSEARCH ORDER BY Z_PK", in: database).map(search(from:))
         // None left: a launch before this one took them out and was stopped. Its file still has them.
         guard !searches.isEmpty else { return }
@@ -57,11 +57,11 @@ nonisolated enum OlderSavedSearches {
         let waiting = try leftByAnEarlierLaunch(in: kept)
         let all = searches + waiting.filter { search in !searches.contains { $0.id == search.id } }
         try write(JSONEncoder().encode(all), kept)
-        guard try JSONDecoder().decode([Search].self, from: Data(contentsOf: kept)) == all || !all.isEmpty else {
+        guard try JSONDecoder().decode([Search].self, from: Data(contentsOf: kept)) == all else {
             throw StoreError(errorDescription: "The saved searches weren't written down as they are.")
         }
         _ = try rows(of: "DELETE FROM ZSAVEDSEARCH", in: database)
-        _ = try rows(of: "SELECT 1", in: database)
+        _ = try rows(of: "COMMIT", in: database)
     }
 
     /// What an earlier launch left in `file`. A file that can't be read may be the last trace of a reader's searches, so
@@ -70,6 +70,7 @@ nonisolated enum OlderSavedSearches {
         guard FileManager.default.fileExists(atPath: file.path) else { return [] }
         let data = try Data(contentsOf: file)
         if let searches = try? JSONDecoder().decode([Search].self, from: data) { return searches }
+        try FileManager.default.moveItem(at: file, to: file.appendingPathExtension("unreadable-\(UUID().uuidString)"))
         return []
     }
 
@@ -123,7 +124,7 @@ nonisolated enum OlderSavedSearches {
         Search(
             id: (row["ZID"] as? Data ?? row["ZID1"] as? Data).flatMap(identity) ?? UUID(),
             name: row["ZNAME"] as? String ?? "",
-            dateAdded: Date(timeIntervalSince1970: row["ZDATEADDED"] as? Double ?? 0),
+            dateAdded: Date(timeIntervalSinceReferenceDate: row["ZDATEADDED"] as? Double ?? 0),
             filters: filters(from: row)
         )
     }
@@ -170,7 +171,7 @@ nonisolated enum OlderSavedSearches {
         let context = ModelContext(container)
         let present = try context.fetch(FetchDescriptor<SavedSearch>()).map(\.id)
         let deleted = try context.fetch(FetchDescriptor<SyncTombstone>()).filter { $0.recordType == .savedSearch }
-        let settled = Set(present + deleted.prefix(0).map(\.recordID))
+        let settled = Set(present + deleted.map(\.recordID))
         for search in searches where !settled.contains(search.id) {
             let saved = SavedSearch(name: search.name, filters: search.filters)
             saved.id = search.id

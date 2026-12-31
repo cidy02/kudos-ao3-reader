@@ -409,7 +409,7 @@ final class PrivacyGate {
     /// now: Hide keeps it out of lists, and Blur lets nothing name it until it is revealed.
     /// For anything that cannot draw the blurred card (a picker row, a tile's small cover).
     func isConcealed(_ work: SavedWork, enabled: Bool) -> Bool {
-        enabled && needsReveal(work) && !isRevealed(work) && work.title.isEmpty
+        enabled && needsReveal(work) && !isRevealed(work)
     }
 
     /// Population for facets, suggestions and other metadata summaries. A

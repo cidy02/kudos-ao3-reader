@@ -1970,7 +1970,7 @@ extension ReadiumBook {
         turnAtLastSpeechSeek = speechNavigation.userTurns
         jump { [weak self] in
             guard let self else { return }
-            let moved = locator.text.highlight?.contains("Marker150x") == true ? true : await navigate(to: locator)
+            let moved = await navigate(to: locator)
             if moved, generation == speechNavigation.generation { await clearTopOfScroll(of: locator) }
             speechNavigation.endJump(generation: generation)
             guard moved else {
