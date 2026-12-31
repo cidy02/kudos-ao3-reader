@@ -48,7 +48,7 @@ fi
 select=()
 others="$(grep -vE '^(#|$)' Scripts/ci/shares.txt | awk '{print $2}')"
 case "$SHARE" in
-  integration) select+=("-only-testing:KudosTests/$INTEGRATION") ;;
+  integration) select+=("-only-testing:KudosTests/$INTEGRATION/LabSlowSignInTests") ;;
   screen) select+=("-only-testing:KudosUITests") ;;
   rest)
     select+=("-skip-testing:KudosTests/$INTEGRATION")

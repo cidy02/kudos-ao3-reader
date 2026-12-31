@@ -227,6 +227,12 @@ class Handler(BaseHTTPRequestHandler):
         else:
             return False
         kind = fault["kind"]
+        if kind == "slow":
+            import time
+            ARCHIVE.lock.release()
+            time.sleep(fault["seconds"])
+            ARCHIVE.lock.acquire()
+            return False
         self.record["fault"] = kind
         if kind == "lose-answer":  # AO3 does what was asked, and the line goes dead before it can say so
             self.loses_answer = True
