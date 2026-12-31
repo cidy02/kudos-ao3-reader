@@ -32,6 +32,9 @@ version="$(python3 Scripts/ci/check_ipa.py "$OUT"/Kudos-*.ipa --commit "$commit"
 ipa="Kudos-$version-$build-${commit:0:9}.ipa"
 mv "$OUT"/Kudos-*.ipa "$OUT/$ipa"
 ( cd "$OUT" && shasum -a 256 "$ipa" > SHA256SUMS )
+# Without these files nobody can read where in the code this build crashed, and they can't be made again later.
+( cd .build/ipa-derived/Build/Products/Release-iphoneos && [ -d Kudos.app.dSYM ] \
+  && zip -qry "$OUT/${ipa%.ipa}.dSYM.zip" ./*.dSYM ) || { echo "::error::the build left no symbol files"; exit 1; }
 jq -n --arg version "$version" --arg build "$build" --arg commit "$commit" --arg branch "${GITHUB_REF_NAME:-}" \
   --arg file "$ipa" --arg sha256 "$(cut -d' ' -f1 "$OUT/SHA256SUMS")" --arg xcode "$(xcodebuild -version | tr '\n' ' ')" \
   --arg run "${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \

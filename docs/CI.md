@@ -84,7 +84,13 @@ cheerful. Failed tests aren't tried again.
 - **A test that "timed out waiting", and only here:** GitHub's Macs can be many times slower than yours. A wait should end as soon
   as it has what it waits for and give up after 30 seconds, not 2 or 3. Never fix it by trying the test again.
 - **A Mac job "cancelled" with no log:** GitHub had no Mac to give within 15 minutes ("not acquired by Runner"), or the job ran out of time.
-  Use "Re-run failed jobs", within three days: until then the build is kept.
+  Use "Re-run failed jobs", within a week: until then the build is kept.
+- **Green, and the summary says "Failed in an earlier attempt":** a test failed and passed when it was run again. It isn't
+  repaired. Look at it as if it were red.
+- **A run "cancelled" on the trunk, after several landings in a row:** GitHub keeps one run going and one waiting, and a newer push
+  takes the waiting one's place. Its code is tested in the newer run. On a `landing/` branch each one gets a run of its own.
+- **"GitHub's Mac no longer has Xcode …":** the version is named in `.github/actions/mac-setup/action.yml`. Name the new one in a
+  commit of its own, with what its new warnings need.
 - **Nothing ran at all:** the message of the last commit says `[skip ci]`. GitHub then starts no run, for a pull request
   either, and "CI passed" never comes. Keep those words out of a squash merge's message.
 - **New compiler warning:** the job Build for iPhone lists it. Fix it. If it has to stay, download `build-log` from the run, run `Scripts/ci/compiler_warnings.py write build.log /Users/runner/work/kudos-ao3-reader/kudos-ao3-reader`, and say why.
@@ -104,7 +110,9 @@ A mistake that was made twice becomes a small check with a sample of the mistake
 ## Handing out a build
 
 "Installable build" leaves `Kudos-<version>-<build>-<commit>.ipa`, `build.json` and `SHA256SUMS` under the run for 90
-days. The workflow "Publish a build", started by hand with the number of that run, puts it on the releases page. It
+days, and beside them "Symbols", without which nobody can tell where in the code that build crashed: keep that file for as long as
+someone uses the build. The number is the count of commits on the redesign branch; a build from anywhere else has a dot and the
+commits since (`Scripts/ci/build_number.py`). The workflow "Publish a build", started by hand with the number of that run, puts it on the releases page. It
 refuses a run that didn't pass. GitHub shows the button for it only once the workflow is on `main`.
 
 ## Security

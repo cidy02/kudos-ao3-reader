@@ -20,7 +20,13 @@ runs:
       id: xcode
       shell: bash
       run: |
-        xcode="$(ls -d /Applications/Xcode_27.?.app | sort -V | tail -1)"
+        # By name, so that a new Xcode on GitHub's Macs doesn't change every branch overnight. Another one is a commit of its
+        # own: its new warnings go with it, or into compiler-warnings.json.
+        xcode=/Applications/Xcode_27.3.app
+        if [ ! -d "$xcode" ]; then
+          echo "::error::GitHub's Mac no longer has $xcode. It has: $(ls -d /Applications/Xcode*.app | tr '\n' ' ')"
+          exit 1
+        fi
         sudo xcode-select -s "$xcode"
         xcodebuild -version
         echo "version=$(xcodebuild -version | tr '\n' ' ' | tr -c 'A-Za-z0-9.' -)" >> "$GITHUB_OUTPUT"

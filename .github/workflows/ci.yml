@@ -172,7 +172,7 @@ jobs:
             ~/.cargo/registry/cache
             kudos-mail-core/target
           key: ci-mail-core-${{ steps.rust.outputs.version }}-${{ hashFiles('kudos-mail-core/Cargo.lock') }}
-      - run: cargo clippy --locked --workspace
+      - run: cargo clippy --locked --workspace -- -D warnings
       - run: cargo test --locked --workspace
 
   editor-core:
@@ -225,7 +225,7 @@ jobs:
           path: out/products.tar.zst
           compression-level: 0
           overwrite: true
-          retention-days: 3 # so long the tests can be run again without a new build
+          retention-days: 7 # so long the tests can be run again without a new build
       # Always: the warnings in it don't make this job fail (see the next one).
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -392,6 +392,9 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # what earlier attempts of this run failed at
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -406,6 +409,13 @@ jobs:
         run: |
           python3 Scripts/ci/results.py verify --reports results --jobs 1 rest integration screen \
             --commit "$(git rev-parse HEAD)" --summary "$GITHUB_STEP_SUMMARY"
+      # "Re-run failed jobs" is meant for a job that got no Mac. It also turns a test green that fails now and then, and the
+      # last attempt alone wouldn't show it.
+      - name: What earlier attempts of this run failed at
+        if: always() && github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 Scripts/ci/attempts.py
       - name: Every job that had to run did, and succeeded
         if: always()
         env:
@@ -449,5 +459,13 @@ jobs:
             out/build.json
             out/SHA256SUMS
           overwrite: true # when the job is run again
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Symbols-${{ github.sha }}
+          path: out/*.dSYM.zip
+          if-no-files-found: error
+          overwrite: true
           compression-level: 0
           retention-days: 90

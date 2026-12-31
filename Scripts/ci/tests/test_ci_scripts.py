@@ -21,6 +21,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.dont_write_bytecode = True
 
+import attempts  # noqa: E402
 import check_ipa  # noqa: E402
 import compiler_warnings  # noqa: E402
 import gate  # noqa: E402
@@ -383,6 +384,16 @@ class Judging(unittest.TestCase):
         self.assertEqual(jobs - {"passed", "deliver"}, set(self.JOBS))
         waited = gate.re.search(r"(?ms)^  passed:\n.*?^    needs: \[(.*?)\]", body)[1]
         self.assertEqual({name.strip() for name in waited.replace("\n", " ").split(",")}, set(self.JOBS))
+
+
+class EarlierAttempts(unittest.TestCase):
+    def test_only_a_job_that_ran_and_failed_counts(self):
+        def job(name, conclusion, *steps):
+            return {"name": name, "conclusion": conclusion, "run_attempt": 1,
+                    "steps": [{"name": step, "conclusion": "failure"} for step in steps]}
+        jobs = [job("Tests (1)", "cancelled"), job("Tests (rest)", "failure", "Run the tests", "Keep"), job("Build", "success"),
+                job("CI passed", "failure", "Every job that had to run did"), {**job("Android", "skipped"), "steps": None}]
+        self.assertEqual(list(attempts.failures(jobs)), ['attempt 1: Tests (rest) failed at "Run the tests"'])
 
 
 class Planning(Folder):
