@@ -74,18 +74,35 @@ struct LibraryShelfShortcutTests {
 
         // Something was opened from it: both stay.
         stack.append(ReadingInsightsDestination())
+        let underneath = stack
         router.openLibraryShelf(.collections)
         router.consumeLibraryShelf(into: &stack)
         #expect(stack.count == 4)
-        stack.removeLast(2)
-        #expect(stack.count == 2)
+        stack.removeLast()
+        #expect(stack == underneath)
+    }
 
-        // A section that Library itself opened is the reader's own, and stays too.
-        let other = AppRouter()
-        var own = path(LibrarySectionRoute(kind: .readingNow, originKicker: "Library"))
-        other.openLibraryShelf(.wantToRead)
-        other.consumeLibraryShelf(into: &own)
+    /// A section that the reader opened in Library is their own, and stays.
+    @Test func aShortcutLeavesTheReadersOwnPageAlone() {
+        let section = LibrarySectionRoute(kind: .readingNow, originKicker: "Library")
+        let router = AppRouter()
+        var own = path(section)
+        router.openLibraryShelf(.wantToRead)
+        router.consumeLibraryShelf(into: &own)
         #expect(own.count == 2)
+
+        // Back past the shortcut's page, and the same section again from its "See All", at the same depth.
+        own = NavigationPath()
+        router.libraryPathChanged(to: own.count)
+        router.openLibraryShelf(.wantToRead)
+        router.consumeLibraryShelf(into: &own)
+        own.removeLast()
+        router.libraryPathChanged(to: own.count)
+        own.append(section)
+        router.libraryPathChanged(to: own.count)
+        router.openLibraryShelf(.wantToRead)
+        router.consumeLibraryShelf(into: &own)
+        #expect(own == path(section, LibraryShelfDestination.destination(for: .wantToRead)))
     }
 
     @Test func aShortcutNobodyCollectedIsForgottenOnAnotherTab() {
@@ -211,6 +228,47 @@ struct LibraryShelfShortcutTests {
         // A deep link still starts Library's stack over.
         fixture.router.showLibrarySection(.finished)
         #expect(try await depth(of: host, becomes: 2))
+    }
+
+    /// As in the app: Library's tab is off screen whenever a shortcut is chosen.
+    private struct TwoTabs: View {
+        @Bindable var router: AppRouter
+
+        var body: some View {
+            TabView(selection: $router.selection) {
+                Tab("Home", systemImage: "house", value: AppTab.home) { Text("The page before") }
+                Tab("Library", systemImage: "books.vertical", value: AppTab.library) { LibraryView() }
+            }
+        }
+    }
+
+    @Test func aShortcutTakesTheOthersPlaceWhileLibraryIsOffScreen() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .home)
+        defer { fixture.cleanUp() }
+        fixture.router.selection = .home
+        let host = try SweepWindow(
+            root: AnyView(fixture.root(hosting: TwoTabs(router: fixture.router))), size: CGSize(width: 393, height: 852)
+        )
+        defer { host.close() }
+        func choose(_ shelf: LibraryShelfID, showing title: String, depth expected: Int) async throws {
+            fixture.router.selection = .home
+            let home = try await host.read(until: "The page before", attempts: 40)
+            #expect(home.contains("The page before"))
+            fixture.router.openLibraryShelf(shelf)
+            #expect(try await depth(of: host, becomes: expected), "\(shelf)")
+            let page = try await host.read(until: title, attempts: 40)
+            #expect(page.contains(title), "\(shelf): \(page.accessibility.sorted())")
+        }
+        try await choose(.wantToRead, showing: "Want to Read", depth: 2)
+        try await choose(.readingNow, showing: "Reading Now", depth: 2)
+        try await choose(.queues, showing: "What Fits", depth: 2)
+
+        // A page opened from the queues keeps them, and the same shortcut leads to the queues, not to it.
+        let tapped = try await host.activate("What Fits", matchSubstring: true)
+        try #require(tapped)
+        #expect(try await depth(of: host, becomes: 3))
+        try await choose(.queues, showing: "Search queues", depth: 4)
+        try await choose(.collections, showing: fixture.collection.name, depth: 4)
     }
 
     /// A tap on the real card opens the collection itself, and not a page nobody registered: from the
@@ -348,6 +406,8 @@ struct LibraryShelfShortcutTests {
             turned = try await host.read()
         }
         #expect(!turned.contains("Close Sidebar") && !turned.contains("Open Sidebar"))
+        let whole = try await host.read(until: "Home", attempts: 40)
+        #expect(whole.contains("Home"), "It shows \(whole.accessibility.sorted())")
     }
 
     /// The number of pages, once it is the expected one and the last push is over.

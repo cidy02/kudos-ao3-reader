@@ -1153,6 +1153,11 @@ final class AppRouter {
         return true
     }
 
+    /// The reader went back past the last shortcut's page. What lies there from now on they opened themselves.
+    func libraryPathChanged(to count: Int) {
+        if let depth = shortcutDepth, count < depth { shortcutDepth = nil }
+    }
+
     /// A path does not name its elements, but two paths can be compared.
     private static func isOnTop(_ page: any Hashable, of path: NavigationPath) -> Bool {
         guard !path.isEmpty else { return false }

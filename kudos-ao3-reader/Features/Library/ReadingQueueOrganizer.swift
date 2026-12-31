@@ -370,6 +370,7 @@ struct AllReadingQueuesGridView: View {
         }
         .cardList()
         .navigationTitle(isSelecting ? "\(selection.count) selected" : "Reading Queues")
+        .navigationDestination(for: WhatFitsDestination.self) { _ in WhatFitsView() }
         .subjectScreenWash(palette: organizerPalette, role: .grouped)
         .toolbar { toolbarContent(visibleQueues: visible) }
         #if os(iOS)

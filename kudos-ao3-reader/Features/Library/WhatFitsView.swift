@@ -237,6 +237,10 @@ struct WhatFitsView: View {
 
 /// Entry row at the top of the Queues organizer (`AllReadingQueuesGridView`)
 /// pushing `WhatFitsView`.
+/// A value, and not a view of its own: only then is the page in the stack's path, where a shortcut from
+/// Home's sidebar finds it. `AllReadingQueuesGridView`, which shows the row, says what it opens.
+struct WhatFitsDestination: Hashable {}
+
 struct WhatFitsOrganizerRow: View {
     var body: some View {
         HStack(spacing: 10) {
@@ -265,8 +269,8 @@ struct WhatFitsOrganizerRow: View {
         .subjectPanel()
         .contentShape(Rectangle())
         .accessibilityHidden(true)
-        .subjectRowNavigation(accessibilityLabel: "What Fits, see what you can finish across your queues") {
-            WhatFitsView()
-        }
+        .subjectRowNavigation(
+            to: WhatFitsDestination(), accessibilityLabel: "What Fits, see what you can finish across your queues"
+        )
     }
 }

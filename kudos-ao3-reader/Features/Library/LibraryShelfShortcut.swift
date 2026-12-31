@@ -16,6 +16,7 @@ private struct LibraryShelfShortcuts: ViewModifier {
                 if router.consumeLibraryShelf(into: &path) { onOpen() }
             }
         }
+        .onChange(of: path.count) { _, count in router.libraryPathChanged(to: count) }
     }
 }
 
