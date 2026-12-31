@@ -168,29 +168,26 @@ struct LibraryShelfShortcutTests {
         #expect(try await depth(of: host, becomes: 2))
     }
 
-    /// A tap on the real card opens the collection itself, and not a page nobody registered.
-    @Test func aCollectionsCardOpensItsPage() async throws {
+    /// A tap on the real card opens the collection itself, and not a page nobody registered: from the
+    /// shelf, and from the index, which lies over the page that shows it too.
+    @Test(arguments: [false, true])
+    func aCollectionsCardOpensItsPage(fromTheIndex: Bool) async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: .home)
         defer { fixture.cleanUp() }
+        if fromTheIndex { fixture.router.openLibraryShelf(.collections) }
         let host = try SweepWindow(
             root: AnyView(fixture.root(hosting: LibraryView())), size: CGSize(width: 393, height: 852)
         )
         defer { host.close() }
         let name = fixture.collection.name
-        #expect(try await depth(of: host, becomes: 1))
+        #expect(try await depth(of: host, becomes: fromTheIndex ? 2 : 1))
+        let before = try await host.read(until: name, attempts: 40)
         let tapped = try await host.activate(name, matchSubstring: true)
-        try #require(tapped, "No card for the collection")
-        #expect(try await depth(of: host, becomes: 2))
-        #expect(navigation(in: host.window.rootViewController)?.topViewController?.navigationItem.title == name)
-        #expect(host.popNavigation())
-
-        // The same collection from the index, over the page that shows it too.
-        fixture.router.openLibraryShelf(.collections)
-        #expect(try await depth(of: host, becomes: 2))
-        let tappedRow = try await host.activate(name, matchSubstring: true)
-        try #require(tappedRow, "No row for the collection")
-        #expect(try await depth(of: host, becomes: 3))
-        #expect(navigation(in: host.window.rootViewController)?.topViewController?.navigationItem.title == name)
+        try #require(tapped, "No card for the collection in \(before.buttons.keys.sorted())")
+        #expect(try await depth(of: host, becomes: fromTheIndex ? 3 : 2))
+        // The switch that only a collection's own page has.
+        let page = try await host.read(until: "Show on Home", attempts: 40)
+        #expect(page.contains("Show on Home"), "It shows \(page.accessibility.sorted())")
     }
 
     /// The app's own Home page with its sidebar: the button, a shortcut and what the router is told.
@@ -234,13 +231,21 @@ struct LibraryShelfShortcutTests {
         #expect(!left.contains("Close Sidebar"))
     }
 
+    /// The number of pages, once it is the expected one and the last push is over.
     private func depth(of host: SweepWindow, becomes expected: Int, andStays stays: Bool = false) async throws -> Bool {
         if stays { try await Task.sleep(for: .milliseconds(600)) }
         for _ in 0..<200 {
-            if navigation(in: host.window.rootViewController)?.viewControllers.count == expected { return true }
-            if stays { return false }
+            let stack = navigation(in: host.window.rootViewController)
+            if stack?.viewControllers.count == expected, stack?.transitionCoordinator == nil {
+                try await Task.sleep(for: .milliseconds(400))
+                return navigation(in: host.window.rootViewController)?.viewControllers.count == expected
+            }
+            if stays { break }
             try await Task.sleep(for: .milliseconds(50))
         }
+        let stack = navigation(in: host.window.rootViewController)
+        print("DEPTH \(stack?.viewControllers.count ?? -1), expected \(expected):",
+              stack?.viewControllers.map { String(describing: type(of: $0)).prefix(80) } ?? [])
         return false
     }
 

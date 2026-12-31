@@ -16,7 +16,7 @@ private struct HomeDrawerHost: ViewModifier {
     @Environment(\.duoLayout) private var duoLayout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @State private var model = HomeDrawerModel()
+    @State private var model = HomeDrawerModel(clock: HomeDrawerDisplayClock())
     @State private var width: CGFloat = 0
 
     private var isOffered: Bool {
@@ -75,8 +75,6 @@ struct HomeDrawerStage<Front: View>: View {
             ZStack(alignment: .topLeading) {
                 if model.isPresented {
                     HomeDrawerPanel(model: model, width: drawerWidth, coversPage: reduceMotion)
-                        // It is there at once, under the page. Only Reduce Motion fades it, below.
-                        .transition(.identity)
                 }
             }
             .modifier(HomeDrawerPanelFade(model: model, isOn: reduceMotion))
@@ -93,8 +91,8 @@ struct HomeDrawerStage<Front: View>: View {
                 .gesture(pan(.fromEdge, isEnabled: canPull, width: drawerWidth))
                 .zIndex(0.5)
         }
-        // A shortcut opens while the spring's last point or two are still to go. What shows beside the
-        // page then is this, and not the bare window.
+        // A flick can carry the page a few points past the sidebar. What shows there is this, and not the
+        // bare window.
         .background { theme.appTheme.contentBackdrop.ignoresSafeArea() }
         .gesture(pan(.anywhere, isEnabled: model.isPresented, width: drawerWidth))
         .onChange(of: reduceMotion, initial: true) { _, reduce in model.reduceMotion = reduce }
@@ -132,40 +130,29 @@ private struct HomeDrawerFront: ViewModifier {
             .modifier(HomeDrawerShift(
                 progress: model.progress,
                 distance: isRightToLeft ? -distance : distance,
-                ground: theme.appTheme.contentBackdrop,
-                live: model.live
+                ground: theme.appTheme.contentBackdrop
             ))
     }
 }
 
-/// Moves the page. Animatable, so that every frame of a spring passes through here and `live` knows
-/// where the page really is.
-private struct HomeDrawerShift: ViewModifier, Animatable {
-    var progress: CGFloat
+/// Moves the page.
+private struct HomeDrawerShift: ViewModifier {
+    let progress: CGFloat
     let distance: CGFloat
     let ground: Color
-    let live: HomeDrawerLiveProgress
     @Environment(\.layoutDirection) private var layoutDirection
 
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
     func body(content: Content) -> some View {
-        live.record(progress)
-        // A spring may go a hair past its end. The page never leaves its own trailing edge.
-        let shown = max(0, progress)
-        return content
+        content
             .overlay {
-                HomeDrawerEdge(progress: shown, ground: distance == 0 ? nil : ground)
+                HomeDrawerEdge(progress: progress, ground: distance == 0 ? nil : ground)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
             // `distance` has its sign already. Whether `offset` mirrors it once more is not something
             // to depend on, so it is applied left to right and the page keeps its own direction.
             .environment(\.layoutDirection, layoutDirection)
-            .offset(x: distance * shown)
+            .offset(x: distance * progress)
             .environment(\.layoutDirection, .leftToRight)
     }
 }
@@ -251,7 +238,7 @@ private struct HomeDrawerPanelFade: ViewModifier {
     let isOn: Bool
 
     func body(content: Content) -> some View {
-        content.opacity(isOn ? max(0, Double(model.progress)) : 1)
+        content.opacity(isOn ? Double(model.progress) : 1)
     }
 }
 
@@ -447,9 +434,8 @@ struct HomeDrawerPan: UIGestureRecognizerRepresentable {
         case .changed:
             model.drag(reach, by: pan.translation(in: nil).x * share)
         case .ended:
-            model.endDrag(
-                reach, at: pan.translation(in: nil).x * share, velocity: pan.velocity(in: nil).x * share
-            )
+            model.drag(reach, by: pan.translation(in: nil).x * share)
+            model.endDrag(reach, velocity: pan.velocity(in: nil).x * share)
         case .cancelled, .failed:
             model.cancelDrag(reach)
         default:

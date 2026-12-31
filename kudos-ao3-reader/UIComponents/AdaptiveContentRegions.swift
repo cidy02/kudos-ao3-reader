@@ -245,7 +245,7 @@ private final class DashboardPlace {
     func read(_ proxy: GeometryProxy, whileAsideOf drawer: HomeDrawerModel?) -> Reading {
         // First and always, so that the page is read once more when it is back in its place.
         let minX = proxy.frame(in: .global).minX
-        if let last, let drawer, drawer.isPageAside, last.size == proxy.size { return last }
+        if let last, let drawer, drawer.isPresented, last.size == proxy.size { return last }
         let regions = AdaptiveContentRegions(viewport: proxy)
         let reading = Reading(size: proxy.size, regions: regions, globalMinX: minX + regions.viewport.minX)
         last = reading

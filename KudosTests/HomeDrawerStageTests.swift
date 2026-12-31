@@ -40,10 +40,9 @@ struct HomeDrawerStageTests {
 
         init(
             direction: LayoutDirection = .leftToRight, reduceMotion: Bool = false,
-            size: DynamicTypeSize = .large, width: CGFloat = 393,
-            animate: HomeDrawerModel.Animate? = nil, front: ((Page) -> AnyView)? = nil
+            width: CGFloat = 393, clock: (any HomeDrawerClock)? = nil, front: ((Page) -> AnyView)? = nil
         ) throws {
-            model = HomeDrawerModel(animate: animate)
+            model = HomeDrawerModel(clock: clock ?? HomeDrawerDisplayClock())
             model.setOffered(true)
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             window = UIWindow(windowScene: scene)
@@ -53,13 +52,10 @@ struct HomeDrawerStageTests {
                 model: model, windowWidth: width, canPull: true, reduceMotion: reduceMotion
             ) { shown }
                 .environment(ThemeManager())
-                .environment(\.layoutDirection, direction)
-                .dynamicTypeSize(size))
+                .environment(\.layoutDirection, direction))
             window.isHidden = false
             window.layoutIfNeeded()
         }
-
-        var view: UIView { window }
 
         func close() {
             window.isHidden = true
@@ -68,7 +64,7 @@ struct HomeDrawerStageTests {
 
         func wait(_ what: String, until done: () -> Bool) async throws {
             for _ in 0..<600 where !done() { try await Task.sleep(for: .milliseconds(10)) }
-            #expect(done(), "\(what): progress \(model.live.value), page \(page.frame)")
+            #expect(done(), "\(what): progress \(model.progress), page \(page.frame)")
         }
     }
 
@@ -84,7 +80,7 @@ struct HomeDrawerStageTests {
 
         stage.model.open()
         try await stage.wait("open") {
-            abs(stage.page.frame.minX - atRest.minX) >= drawer - 0.5 && stage.model.live.value == 1
+            abs(stage.page.frame.minX - atRest.minX) >= drawer - 0.5 && stage.model.progress == 1
         }
         // Away from the leading edge: right in English, left in Arabic.
         let away: CGFloat = direction == .rightToLeft ? -drawer : drawer
@@ -102,69 +98,57 @@ struct HomeDrawerStageTests {
         #expect(stage.page.lives.count == 1, "The page was replaced")
     }
 
-    @Test func aFingerCanTakeTheSpringOverHalfWay() async throws {
-        // Slow and even, so a busy Mac still sees the middle of it.
-        let stage = try Stage(animate: { _, changes, end in
-            withAnimation(.linear(duration: 3), completionCriteria: .logicallyComplete, changes, completion: end)
-        })
+    /// On the screen, and not only in the model: what is drawn stops with the clock.
+    @Test func aFingerCanTakeThePageHalfWay() async throws {
+        let clock = HandClock()
+        let stage = try Stage(clock: clock)
         defer { stage.close() }
         try await stage.wait("first layout") { stage.page.frame.width > 0 }
         stage.model.open()
-        try await stage.wait("under way") { stage.model.live.value > 0.1 }
-        let taken = stage.model.live.value
-        stage.model.beginDrag()
-        try #require(taken < 0.95, "The spring was over before it could be taken")
-        #expect(abs(stage.model.progress - taken) < 0.1)
+        clock.show(0.1)
+        let halfWay = drawer * stage.model.progress
+        #expect(halfWay > 40 && halfWay < drawer - 40)
+        try await stage.wait("half way") { abs(stage.page.frame.minX - halfWay) < 0.5 }
 
-        // It stays under the finger: the old spring does not go on.
-        let held = stage.model.progress
-        try await Task.sleep(for: .milliseconds(500))
-        #expect(abs(stage.model.live.value - held) < 0.001)
-        stage.model.drag(by: 0.02)
-        try await stage.wait("follows") { abs(stage.model.live.value - held - 0.02) < 0.001 }
-        #expect(abs(stage.page.frame.minX - drawer * (held + 0.02)) < 1)
+        stage.model.beginDrag()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(abs(stage.page.frame.minX - halfWay) < 0.5, "It went on without the finger")
+        stage.model.drag(by: 0.1)
+        try await stage.wait("follows") { abs(stage.page.frame.minX - halfWay - drawer * 0.1) < 0.5 }
         stage.model.endDrag(velocity: -3)
-        try await stage.wait("closed") { !stage.model.isPresented }
-    }
-
-    private static let slowly: HomeDrawerModel.Animate = { _, changes, end in
-        withAnimation(.linear(duration: 3), completionCriteria: .logicallyComplete, changes, completion: end)
-    }
-
-    @Test func aReleaseGoesOnFromTheFingerAndDoesNotJump() async throws {
-        let stage = try Stage(animate: Self.slowly)
-        defer { stage.close() }
-        try await stage.wait("first layout") { stage.page.frame.width > 0 }
-        stage.model.beginDrag()
-        stage.model.drag(by: 0.3)
-        try await stage.wait("follows") { abs(stage.model.live.value - 0.3) < 0.001 }
-        // The finger's last step and its release reach the app together.
-        stage.model.drag(by: 0.35)
-        stage.model.endDrag(at: 0.4, velocity: 2)
-        var seen: [CGFloat] = []
-        while seen.last ?? 0 < 1, seen.count < 600 {
-            try await Task.sleep(for: .milliseconds(10))
-            seen.append(stage.model.live.value)
-        }
-        #expect(seen.last == 1)
-        #expect(seen.contains { $0 > 0.4 && $0 < 0.95 }, "It jumped to its end: \(seen.prefix(5))")
+        clock.finish()
+        try await stage.wait("closed") { !stage.model.isPresented && stage.page.frame.minX == 0 }
     }
 
     @Test func aLinkThatArrivesWhileItClosesPutsThePageBackAtOnce() async throws {
-        let stage = try Stage(animate: Self.slowly)
+        let clock = HandClock()
+        let stage = try Stage(clock: clock)
         defer { stage.close() }
         try await stage.wait("first layout") { stage.page.frame.width > 0 }
         let atRest = stage.page.frame
-        stage.model.beginDrag()
-        stage.model.drag(by: 1)
-        stage.model.endDrag(velocity: 0)
-        try await stage.wait("open") { stage.page.frame.minX > drawer - 0.5 }
+        stage.model.open()
+        clock.finish()
         stage.model.close()
-        try await stage.wait("closing") { stage.model.live.value < 0.95 }
-        try #require(stage.model.live.value > 0.3, "It had closed already")
+        clock.show(0.1)
+        try await stage.wait("closing") { stage.page.frame.minX > 40 && stage.page.frame.minX < drawer - 40 }
         stage.model.closeAtOnce()
+        try await stage.wait("back in place") { stage.page.frame == atRest }
+        #expect(!clock.isRunning)
+    }
+
+    /// The screen's own beat drives it there, and then leaves it alone.
+    @Test func theScreensClockRunsOnlyWhileThePageMoves() async throws {
+        let clock = HomeDrawerDisplayClock()
+        var frames: [TimeInterval] = []
+        clock.run { frames.append($0) }
+        for _ in 0..<500 where frames.count < 5 { try await Task.sleep(for: .milliseconds(10)) }
+        clock.stop()
+        try #require(frames.count >= 5)
+        #expect(frames[0] >= 0 && frames[0] < 0.1)
+        #expect(zip(frames, frames.dropFirst()).allSatisfy { $0 < $1 })
+        let stopped = frames.count
         try await Task.sleep(for: .milliseconds(200))
-        #expect(stage.page.frame == atRest, "The page is still on its way at \(stage.page.frame.minX)")
+        #expect(frames.count == stopped)
     }
 
     /// Home's own layout measures where it is in the window. Moving it must not gather its works again.
@@ -195,7 +179,7 @@ struct HomeDrawerStageTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         try await stage.wait("moved") { stage.page.frame.minX > drawer - 0.5 }
-        stage.model.endDrag(velocity: -4)
+        stage.model.endDrag(velocity: -6)
         try await stage.wait("closed") { !stage.model.isPresented && stage.page.frame.minX < 0.5 }
         let more = stage.page.gathered - gathered
         if knowsOfTheSidebar {
@@ -236,7 +220,7 @@ struct HomeDrawerStageTests {
         try await stage.wait("first layout") { stage.page.frame.width > 0 }
         let atRest = stage.page.frame
         stage.model.open()
-        try await stage.wait("open") { stage.model.live.value == 1 }
+        try await stage.wait("open") { stage.model.progress == 1 }
         #expect(stage.page.frame == atRest)
         #expect(stage.model.isPresented)
         stage.model.close()

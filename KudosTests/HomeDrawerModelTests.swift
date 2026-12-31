@@ -2,132 +2,186 @@ import SwiftUI
 import Testing
 @testable import Kudos
 
-/// Home's sidebar without its views: what each finger, tap and finished spring does.
+/// The sidebar's clock in a test's hand.
 @MainActor
-struct HomeDrawerModelTests {
-    /// Applies every change at once and keeps the ends, so a test decides when a spring is over.
-    private final class HeldAnimations {
-        private(set) var animations: [Animation] = []
-        private(set) var ends: [() -> Void] = []
+final class HandClock: HomeDrawerClock {
+    private var frame: ((TimeInterval) -> Void)?
+    private(set) var runs = 0
+    var isRunning: Bool { frame != nil }
 
-        func run(_ animation: Animation, _ changes: () -> Void, _ end: @escaping () -> Void) {
-            animations.append(animation)
-            changes()
-            ends.append(end)
-        }
+    func run(_ frame: @escaping (TimeInterval) -> Void) {
+        runs += 1
+        self.frame = frame
     }
 
+    func stop() { frame = nil }
+
+    /// Shows the frame `seconds` after the start.
+    func show(_ seconds: TimeInterval) { frame?(seconds) }
+
+    /// Long enough for any way to be over.
+    func finish() { frame?(10) }
+}
+
+/// Home's sidebar without its views: what each finger, tap and finished movement does.
+@MainActor
+struct HomeDrawerModelTests {
     private final class Outcome {
         var shortcuts: [HomeDrawerShortcut] = []
+        var opened = 0
         var cancels = 0
     }
 
-    private func made() -> (model: HomeDrawerModel, held: HeldAnimations, outcome: Outcome) {
-        let held = HeldAnimations()
+    private func made() -> (model: HomeDrawerModel, clock: HandClock, outcome: Outcome) {
+        let clock = HandClock()
         let outcome = Outcome()
-        let model = HomeDrawerModel(animate: held.run)
+        let model = HomeDrawerModel(clock: clock)
+        model.onOpen = { outcome.opened += 1 }
         model.onShortcut = { outcome.shortcuts.append($0) }
         model.onCancel = { outcome.cancels += 1 }
         model.setOffered(true)
-        return (model, held, outcome)
+        return (model, clock, outcome)
     }
 
     // MARK: Buttons
 
     @Test func itIsInTheTreeUntilItHasClosed() {
-        let (model, held, outcome) = made()
+        let (model, clock, outcome) = made()
         #expect(!model.isPresented)
         model.open()
-        #expect(model.isPresented && model.isOpen && model.progress == 1)
-        held.ends[0]()
-        #expect(model.isPresented)
+        #expect(model.isPresented && model.isOpen)
+        #expect(model.progress == 0, "It starts where the page is")
+        clock.show(0.1)
+        #expect(model.progress > 0.1 && model.progress < 0.9)
+        #expect(outcome.opened == 0)
+        clock.finish()
+        #expect(model.isPresented && model.progress == 1 && !clock.isRunning)
+        #expect(outcome.opened == 1)
 
         model.close()
+        clock.show(0.1)
         #expect(model.isPresented, "It must stay until the page is back over it")
-        #expect(!model.isOpen && model.progress == 0)
-        held.ends[1]()
-        #expect(!model.isPresented)
-        #expect(outcome.cancels == 1 && outcome.shortcuts.isEmpty)
+        #expect(!model.isOpen && model.progress > 0)
+        clock.finish()
+        #expect(!model.isPresented && model.progress == 0 && !clock.isRunning)
+        #expect(outcome.cancels == 1 && outcome.shortcuts.isEmpty && outcome.opened == 1)
     }
 
     @Test(arguments: HomeDrawerShortcut.allCases)
     func aShortcutOpensOnceAndOnlyAfterTheSidebarHasClosed(shortcut: HomeDrawerShortcut) {
-        let (model, held, outcome) = made()
+        let (model, clock, outcome) = made()
         model.open()
-        held.ends[0]()
+        clock.finish()
         model.choose(shortcut)
+        clock.show(0.1)
         // A second tap on this row or another one, and one on the page, while it closes.
         model.choose(shortcut)
         model.choose(.collections)
         model.close()
-        #expect(held.ends.count == 2)
+        #expect(clock.runs == 2)
         #expect(outcome.shortcuts.isEmpty)
-        held.ends[1]()
+        clock.finish()
         #expect(outcome.shortcuts == [shortcut])
-        #expect(outcome.cancels == 0)
-        held.ends[1]()
+        #expect(outcome.cancels == 0 && !model.isPresented)
+        clock.finish()
         #expect(outcome.shortcuts == [shortcut])
     }
 
     @Test func openingAgainBeforeItHasClosedDropsTheShortcut() {
-        let (model, held, outcome) = made()
+        let (model, clock, outcome) = made()
         model.open()
+        clock.finish()
         model.choose(.wantToRead)
+        clock.show(0.1)
+        let halfWay = model.progress
         model.open()
-        held.ends.forEach { $0() }
-        #expect(model.isPresented && model.isOpen)
+        #expect(model.progress == halfWay, "It turns round where it is")
+        clock.finish()
+        #expect(model.isPresented && model.isOpen && model.progress == 1)
         #expect(outcome.shortcuts.isEmpty)
     }
 
     // MARK: The finger
 
     @Test func aGrabTakesThePageWhereItIsAndNotWhereItWasGoing() {
-        let (model, _, _) = made()
+        let (model, clock, _) = made()
         model.open()
-        model.live.record(0.4)
+        clock.show(0.1)
+        let halfWay = model.progress
         model.beginDrag()
-        #expect(model.progress == 0.4)
-        model.drag(by: 0.25)
-        #expect(abs(model.progress - 0.65) < 0.0001)
+        #expect(model.progress == halfWay && !clock.isRunning)
+        model.drag(by: 0.1)
+        #expect(abs(model.progress - halfWay - 0.1) < 0.0001)
         model.drag(by: 5)
         #expect(model.progress == 1)
         model.drag(by: -5)
         #expect(model.progress == 0)
     }
 
-    @Test func aGrabWhileItClosesCancelsTheShortcutAndTheOldEnd() {
-        let (model, held, outcome) = made()
+    @Test func aGrabWhileItClosesCancelsTheShortcut() {
+        let (model, clock, outcome) = made()
         model.open()
-        held.ends[0]()
+        clock.finish()
         model.choose(.readingNow)
-        model.live.record(0.5)
+        clock.show(0.05)
         model.beginDrag()
-        held.ends[1]()
-        #expect(model.isPresented, "A spring that was taken over is not an end")
+        clock.finish()
+        #expect(model.isPresented, "A movement that was taken over has no end")
         #expect(outcome.shortcuts.isEmpty && outcome.cancels == 0)
 
         model.drag(by: 0.3)
         model.endDrag(velocity: 0)
-        held.ends[2]()
+        clock.finish()
         #expect(model.isPresented && model.isOpen && model.progress == 1)
         #expect(outcome.shortcuts.isEmpty)
     }
 
+    @Test func aReleaseGoesOnFromTheFinger() {
+        let (model, clock, _) = made()
+        model.beginDrag()
+        model.drag(by: 0.4)
+        model.endDrag(velocity: 2)
+        #expect(model.isOpen && model.progress == 0.4)
+        clock.show(0.016)
+        #expect(model.progress > 0.4 && model.progress < 0.5, "One frame on, and not at its end")
+    }
+
     @Test func aCancelledDragGoesBackToWhereItCameFrom() {
-        let (model, held, outcome) = made()
+        let (model, clock, outcome) = made()
         model.beginDrag()
         model.drag(by: 0.9)
         model.cancelDrag()
-        #expect(!model.isOpen && model.progress == 0)
-        held.ends[0]()
+        #expect(!model.isOpen && model.progress == 0.9)
+        clock.finish()
         #expect(!model.isPresented && outcome.cancels == 1)
 
         model.open()
-        model.live.record(1)
+        clock.finish()
         model.beginDrag()
         model.drag(by: -0.9)
         model.cancelDrag()
+        clock.finish()
         #expect(model.isOpen && model.progress == 1)
+    }
+
+    @Test func aSecondFingerNeitherMovesThePageNorLetsGoOfIt() {
+        let (model, clock, _) = made()
+        model.beginDrag(.fromEdge)
+        model.drag(.fromEdge, by: 0.3)
+        model.beginDrag(.anywhere)
+        model.drag(.anywhere, by: 0.9)
+        model.endDrag(.anywhere, velocity: 9)
+        model.cancelDrag(.anywhere)
+        #expect(model.progress == 0.3)
+        #expect(clock.runs == 0)
+        model.endDrag(.fromEdge, velocity: 9)
+        clock.finish()
+        #expect(model.isOpen)
+        // And the next pull is anyone's.
+        model.beginDrag(.anywhere)
+        model.drag(.anywhere, by: -0.8)
+        model.endDrag(.anywhere, velocity: 0)
+        #expect(!model.isOpen)
     }
 
     /// The place counts at rest, and a flick counts more than the place.
@@ -138,82 +192,55 @@ struct HomeDrawerModelTests {
         #expect(HomeDrawerMotion.settlesOpen(at: position, velocity: velocity) == opens)
     }
 
-    @Test func aSpringCarriesTheReleaseSpeedButNeverPastItsEnd() {
-        #expect(HomeDrawerMotion.settle(from: 0.3, to: 1, velocity: 0) == AppMotion.grow.full)
-        // Towards the end, as a share of what is left.
-        #expect(abs(HomeDrawerMotion.relativeVelocity(from: 0.5, to: 1, velocity: 2) - 4) < 0.0001)
-        #expect(abs(HomeDrawerMotion.relativeVelocity(from: 0.5, to: 0, velocity: -2) - 4) < 0.0001)
-        // Let go while moving the other way.
-        #expect(HomeDrawerMotion.relativeVelocity(from: 0.5, to: 1, velocity: -2) < 0)
-        // A hard flick just short of the end.
-        let most = HomeDrawerMotion.relativeVelocity(from: 0.98, to: 1, velocity: 12)
-        #expect(most < 13)
-        let peak = stride(from: 0.0, through: 1.0, by: 0.005)
-            .map { AppMotion.growSpring.value(target: 1.0, initialVelocity: most, time: $0) }.max() ?? 0
-        #expect(peak < 1.06, "Overshoots to \(peak) of the way that was left")
-        #expect(HomeDrawerMotion.relativeVelocity(from: 1, to: 1, velocity: 12) == 0)
-    }
+    // MARK: The way there
 
-    /// The page may be drawn once for the release and the spring together. Then a last step without an
-    /// animation would take the whole way with it, and the page would jump.
-    @Test func aReleaseLeavesTheLastStepToTheSpring() {
-        var drawn: [CGFloat] = []
-        var model: HomeDrawerModel!
-        model = HomeDrawerModel { _, changes, _ in
-            drawn.append(model.progress)
-            changes()
+    /// Sixty frames a second until it has arrived.
+    private func way(from start: CGFloat, to target: CGFloat, velocity: CGFloat = 0) -> [CGFloat] {
+        var places: [CGFloat] = []
+        for frame in 1...200 {
+            let time = Double(frame) / 60
+            guard let place = HomeDrawerMotion.position(from: start, to: target, velocity: velocity, after: time)
+            else { return places }
+            places.append(place)
         }
-        model.setOffered(true)
-        model.beginDrag()
-        model.drag(by: 0.4)
-        model.endDrag(at: 0.6, velocity: 0)
-        #expect(drawn == [0.4])
-        #expect(model.isOpen && model.progress == 1, "Where the finger let go still decides")
+        return places
     }
 
-    @Test func aSecondFingerNeitherMovesThePageNorLetsGoOfIt() {
-        let (model, held, _) = made()
-        model.beginDrag(.fromEdge)
-        model.drag(.fromEdge, by: 0.3)
-        model.beginDrag(.anywhere)
-        model.drag(.anywhere, by: 0.9)
-        model.endDrag(.anywhere, velocity: 9)
-        model.cancelDrag(.anywhere)
-        #expect(model.progress == 0.3)
-        #expect(held.ends.isEmpty)
-        model.endDrag(.fromEdge, velocity: 9)
-        #expect(model.isOpen)
-        // And the next pull is anyone's.
-        model.live.record(1)
-        model.beginDrag(.anywhere)
-        model.endDrag(.anywhere, at: -0.8, velocity: 0)
-        #expect(!model.isOpen)
+    @Test func itArrivesSoonAndWithoutAJump() {
+        for (start, target, velocity) in [(0.0, 1.0, 0.0), (1, 0, 0), (0.4, 1, 2), (0.6, 0, -4), (0.98, 1, 12)] {
+            let places = way(from: start, to: target, velocity: velocity)
+            #expect(places.count > 3 && places.count < 60, "\(places.count) frames from \(start) to \(target)")
+            #expect(abs((places.last ?? 9) - target) < 0.02, "It jumps the last bit from \(places.last ?? 9)")
+            let steps = zip([start] + places, places).map { abs($1 - $0) }
+            #expect((steps.max() ?? 1) < 0.2, "A step of \(steps.max() ?? 1)")
+        }
     }
 
-    @Test func voiceOverHearsOfItOnceItRestsOpen() {
-        let (model, held, _) = made()
-        var opened = 0
-        model.onOpen = { opened += 1 }
-        model.open()
-        #expect(opened == 0)
-        held.ends[0]()
-        #expect(opened == 1)
-        model.close()
-        held.ends[1]()
-        #expect(opened == 1)
+    @Test func itCarriesTheReleaseSpeedButNeverFarPastItsEnd() {
+        // The first frame moves as fast as the finger did.
+        let first = way(from: 0.4, to: 1, velocity: 2)[0]
+        #expect(abs(first - 0.4 - 2.0 / 60) < 0.02)
+        // Let go while moving the other way: it follows for a moment and turns round.
+        #expect(way(from: 0.5, to: 1, velocity: -2)[0] < 0.5)
+        // A hard flick just short of the end.
+        #expect((way(from: 0.98, to: 1, velocity: 40).max() ?? 9) < 1.002)
+        #expect((way(from: 0.1, to: 1, velocity: 40).max() ?? 9) < 1.06)
+        // It never goes past its own place on the way home.
+        #expect((way(from: 0.9, to: 0, velocity: -40).min() ?? -1) >= 0)
     }
 
     // MARK: Leaving
 
     @Test func leavingHomeClosesItAtOnceAndForgetsTheShortcut() {
-        let (model, held, outcome) = made()
+        let (model, clock, outcome) = made()
         model.open()
-        held.ends[0]()
+        clock.finish()
         model.choose(.collections)
+        clock.show(0.1)
+        #expect(model.progress > 0.1)
         model.closeAtOnce()
-        #expect(!model.isPresented && !model.isOpen && model.progress <= 0)
-        #expect(model.progress != 0, "Nothing new for the page: the spring it was in goes on")
-        held.ends[1]()
+        #expect(!model.isPresented && !model.isOpen && model.progress == 0)
+        clock.finish()
         #expect(outcome.shortcuts.isEmpty && outcome.cancels == 0)
 
         // The finger was still down.
@@ -222,7 +249,7 @@ struct HomeDrawerModelTests {
         model.closeAtOnce()
         model.drag(by: 0.8)
         model.endDrag(velocity: 5)
-        #expect(!model.isPresented && model.progress <= 0)
+        #expect(!model.isPresented && model.progress == 0 && !clock.isRunning)
     }
 
     @Test func aWindowWithoutOneNeverOpensIt() {
@@ -238,14 +265,16 @@ struct HomeDrawerModelTests {
     // MARK: Reduce Motion
 
     @Test func underReduceMotionNothingFollowsTheFingerAndTheReleaseFades() {
-        let (model, held, _) = made()
+        let (model, clock, _) = made()
         model.reduceMotion = true
         model.beginDrag()
         model.drag(by: 0.8)
         #expect(model.progress == 0)
         model.endDrag(velocity: 4)
-        #expect(model.isOpen && model.progress == 1)
-        #expect(held.animations == [AppMotion.reducedFade])
+        clock.show(SkeletonHandoffTiming.reduceMotionCrossFade / 2)
+        #expect(abs(model.progress - 0.5) < 0.0001)
+        clock.show(SkeletonHandoffTiming.reduceMotionCrossFade)
+        #expect(model.isOpen && model.progress == 1 && !clock.isRunning)
     }
 
     // MARK: Which windows, and how wide
