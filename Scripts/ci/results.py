@@ -32,6 +32,8 @@ CRASHED = re.compile(
     r"Restarting after unexpected exit|crashed with signal|Test crashed|"
     r"The test runner (?:crashed|exited|hung|timed out)|Failed to open the store"
 )
+# What a Swift program or the system says just before it stops. The Mac's own report often leaves it out.
+LAST_WORDS = re.compile(r"\bFatal error\b|Terminating app due to")
 
 
 def fail(message):
@@ -115,12 +117,19 @@ def crash_story(text):
     return "\n".join([". ".join(str(part) for part in why if part)] + [place(frame) for frame in frames[:30]])
 
 
-def tell_crashes(folder):
-    for path in sorted(folder.glob("Kudos*.ips"))[:3]:
+def tell_crashes(folder, log):
+    """For whoever reads the log: the app's own last words, and the newest three reports of the Mac."""
+    said = [line.strip()[:500] for line in log.splitlines() if LAST_WORDS.search(line)]
+    told = list(dict.fromkeys(said))[:10]
+    newest = sorted(((path.stat().st_mtime, path) for path in folder.glob("Kudos*.ips") if path.is_file()), reverse=True)
+    for _, path in newest[:3]:
         try:
-            print(f"{path.name}: {crash_story(path.read_text(errors='replace'))}")
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
-            print(f"{path.name} can't be read: {error!r}")
+            told.append(f"{path.name}: {crash_story(path.read_text(errors='replace'))}")
+        except Exception as error:  # whatever is odd about a report, the rest of the results still has to be told
+            told.append(f"{path.name} can't be read: {type(error).__name__}")
+    for text in told:
+        # GitHub takes a line that begins with one of these for a command.
+        print(re.sub(r"(?m)^\s*::|##\[", " ", text))
 
 
 def collect(args):
@@ -148,7 +157,7 @@ def collect(args):
     for line in crashes:
         fail(f"the test process stopped: {line}")
     if crashes:
-        tell_crashes(pathlib.Path(args.crash_reports))
+        tell_crashes(pathlib.Path(args.crash_reports), log)
     if not tests:
         fail(f"{args.job} ran no tests at all")
     if args.exit != 0 and not bad:

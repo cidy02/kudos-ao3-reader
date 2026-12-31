@@ -18,8 +18,10 @@ ARM64, IPHONE, BUILD_VERSION, OLDER_IPHONE = 0x0100000C, 2, 0x32, 0x25
 WHOLE = ("PlugIns/KudosWidgets.appex/Info.plist", "Assets.car", "editor.html", "editor.css", "editor.js",
          "LICENSE.txt", "ThirdPartyNotices.txt", "THIRD-PARTY-NOTICES.txt")
 # A program begins with the first of these. One in a wrapper, which has room for several processors, with the others:
-# the wrapper's list has entries in this shape, and the third thing in each is where that program begins.
+# the wrapper's list has entries in this shape, and the third and fourth things in each are where that program begins and
+# how long it is. A 32-bit program is none for a phone of today, and `platform` turns it down.
 PROGRAM, WRAPPERS = b"\xcf\xfa\xed\xfe", {b"\xca\xfe\xba\xbe": ">iiIII", b"\xca\xfe\xba\xbf": ">iiQQII"}
+PROGRAMS = (PROGRAM, b"\xce\xfa\xed\xfe")
 
 
 def platform(binary):
@@ -30,6 +32,8 @@ def platform(binary):
     at = 32
     for _ in range(commands):
         command, size = struct.unpack_from("<II", binary, at)
+        if size < 8:
+            raise ValueError("a command without a size")
         if command == BUILD_VERSION:
             return processor, struct.unpack_from("<I", binary, at + 8)[0]
         if command == OLDER_IPHONE:
@@ -41,8 +45,13 @@ def platform(binary):
 def platforms(binary):
     """The same for each program in a wrapper. Some libraries come in one even when they are for one processor alone."""
     entry = WRAPPERS[binary[:4]]
-    return {platform(binary[struct.unpack_from(entry, binary, 8 + number * struct.calcsize(entry))[2]:])
-            for number in range(struct.unpack_from(">I", binary, 4)[0])}
+    found = set()
+    for number in range(struct.unpack_from(">I", binary, 4)[0]):
+        start, size = struct.unpack_from(entry, binary, 8 + number * struct.calcsize(entry))[2:4]
+        if start + size > len(binary):
+            raise ValueError("cut short")
+        found.add(platform(binary[start:start + size]))
+    return found
 
 
 def programs(ipa):
@@ -50,11 +59,11 @@ def programs(ipa):
     for name in ipa.namelist():
         with ipa.open(name) as file:
             start = file.read(4)
-            if start != PROGRAM and start not in WRAPPERS:
+            if start not in PROGRAMS and start not in WRAPPERS:
                 continue
             binary = start + file.read()
         try:
-            yield name, {platform(binary)} if start == PROGRAM else platforms(binary)
+            yield name, {platform(binary)} if start in PROGRAMS else platforms(binary)
         except (ValueError, struct.error):
             yield name, {"unreadable"}
 

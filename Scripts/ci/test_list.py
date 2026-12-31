@@ -105,9 +105,10 @@ NAME = r"(?:`[^`\n]+`|\w+)"
 TOKEN = re.compile(
     r"(?P<open>\{)|(?P<close>\})|(?P<test>@(?:Testing\.)?Test\b)"
     r"|(?m:^[ \t]*\#(?P<if>if|elseif|else|endif)\b)"
-    r"|(?<!\.)(?<!\bimport )\b(?P<kind>struct|class|actor|enum|extension)\s+(?!(?:func|var|let|subscript)\b)"
+    r"|\bimport\s+(?:struct|class|actor|enum)\b"  # opens nothing
+    r"|(?<!\.)\b(?P<kind>struct|class|actor|enum|extension)\s+(?!(?:func|var|let|subscript)\b)"
     rf"(?P<type>{NAME}(?:\.{NAME})*)(?P<rest>[^{{;}}]*)(?=\{{)"
-    rf"|\bfunc\s+(?P<func>{NAME})"
+    rf"|(?P<own>\b(?:private|fileprivate|static|class)\s+(?:(?:@\w+|override|final|nonisolated|static|class)\s+)*)?\bfunc\s+(?P<func>{NAME})"
 )
 # A parameter begins with its name for the caller, after any attributes, and has a colon. What follows a comma inside
 # `<…>` has none, so it isn't taken for a parameter.
@@ -144,13 +145,19 @@ def xctest_classes(sources):
     """Every class that is an XCTestCase, also by way of a class between, with the classes that it comes from."""
     parents = {}
     for code in sources:
-        for name, rest in re.findall(r"\bclass\s+(\w+)(?:<[^{]*?>)?\s*:\s*([^{]*)\{", code):
-            parents.setdefault(name, set()).update(re.findall(r"\w+", rest))
+        for name, rest in re.findall(rf"\bclass\s+({NAME})(?:<[^{{]*?>)?\s*:\s*([^{{]*)\{{", code):
+            # The class above comes first; what stands in `<…>` behind it isn't one.
+            above = re.match(rf"{NAME}(?:\.{NAME})*", rest)
+            parents.setdefault(plain(name), set()).update([plain(re.findall(NAME, above[0])[-1])] if above else [])
     found = {"XCTestCase": set()}
     while more := {name for name, of in parents.items() if name not in found and of & found.keys()}:
-        for name in more:
-            above = parents[name] & found.keys()
-            found[name] = above.union(*(found[parent] for parent in above))
+        found.update((name, set()) for name in more)
+    for name in found:  # once all are known, so that the answer doesn't hang on their order
+        ahead = [name]
+        while ahead:
+            new = parents.get(ahead.pop(), set()) & found.keys() - found[name] - {name}
+            found[name] |= new
+            ahead += new
     return found
 
 
@@ -183,7 +190,7 @@ def tests_in(code, older):
             waiting = len(scopes)
         elif token["type"]:
             upcoming = path_of(token["type"])
-        else:
+        elif token["func"]:  # not after an `import`, which opens nothing
             upcoming = None
             marked = waiting == len(scopes)
             if marked:
@@ -193,7 +200,7 @@ def tests_in(code, older):
             name = plain(token["func"])
             whole = name + signature(code, token.end())
             in_older = bool(scopes) and scopes[-1].split("/")[-1] in older
-            if marked or (in_older and name.startswith("test") and whole.endswith("()")):
+            if marked or (in_older and not token["own"] and name.startswith("test") and whole.endswith("()")):
                 yield "/".join([*scopes, whole]), code.count("\n", 0, token.start()) + 1, [c[:2] for c in conditions]
     if scopes:
         raise Unreadable("it opens more braces than it closes")

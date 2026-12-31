@@ -69,6 +69,9 @@ export KUDOS_CI_UDID="$udid"
 TEST_RUNNER_KUDOS_FAKE_AO3="$marker" Scripts/ci/run-tests.sh "$PRODUCTS" "$OUT" integration || status=$?
 TEST_RUNNER_KUDOS_MADE_UP_AO3=1 Scripts/ci/run-tests.sh "$PRODUCTS" "$OUT" screen || status=$?
 
+# Another try at signing in is for a slow Mac (IntegrationSupport.swift). It doesn't fail the run, but it is told.
+grep -h 'SLOW SIGN-IN' "$OUT"/test-*.log || true
+
 echo "What the app asked the made-up AO3 (times, method, address, answer):"
 ask summary | tee "$OUT/fake-ao3-requests.txt" || status=1
 if [ ! -s "$OUT/fake-ao3-requests.txt" ]; then

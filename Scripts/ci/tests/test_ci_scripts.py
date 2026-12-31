@@ -102,12 +102,23 @@ class Collecting(Folder):
                       {"imageIndex": 0, "symbol": "a()"}, {"imageIndex": 1, "imageOffset": 255}, {"imageIndex": 9}]}]}
         self.write("Kudos-1.ips", '{"app_name": "Kudos"}\n' + json.dumps(report))
         self.write("Kudos-2.ips", "cut short")
+        self.write("Kudos-3.ips", "{}\n" + "[" * 100_000)
         self.write("Other-1.ips", "{}\n{}")
-        answer, said = self.collect(bundle(case("S/a()")), log)
+        (self.folder / "Kudos-4.ips").mkdir()
+        (self.folder / "Kudos-5.ips").symlink_to(self.folder / "gone")
+        answer, said = self.collect(bundle(case("S/a()")), log + "\n::warning::Fatal error: planted ##[debug] by B::b()")
         self.assertEqual(answer, 1)
         self.assertIn("Kudos-1.ips: EXC_BREAKPOINT. Kudos/A.swift:7: Fatal error\n    Kudos  a()\n    ?  0xff\n    ?  0x0\n", said)
         self.assertIn("Kudos-2.ips can't be read", said)
+        self.assertIn("Kudos-3.ips can't be read", said)
+        self.assertIn("\n warning::Fatal error: planted  debug] by B::b()\n", said)
         self.assertNotIn("Other", said)
+
+    def test_the_newest_crashes_are_told(self):
+        for age in range(5):
+            os.utime(self.write(f"Kudos-{age}.ips", "cut short"), (1e9 - age, 1e9 - age))
+        said = self.collect(bundle(case("S/a()")), "Test crashed")[1]
+        self.assertEqual([age for age in range(5) if f"Kudos-{age}.ips" in said], [0, 1, 2])
 
     def test_xcodebuild_failed_and_no_test_did(self):
         self.assertEqual(self.collect(bundle(case("S/a()")), exit_code=70)[0], 1)
@@ -288,6 +299,7 @@ struct NotOlder { func testNothing() {} }
             ("struct S {\n#if X\n @Test func a() { if a {\n#else\n @Test func a() { if b {\n#endif\n} } }", "S/a()"),
             ("#if X\nstruct S: P {\n#elseif Y\nstruct S: Q {\n#else\nstruct S {\n#endif\n@Test func a() {} }", "S/a()"),
             ("import struct Foundation.URL\nstruct S { @Test func a() {} }", "S/a()"),
+            ("import  struct Foundation.URL\nimport\tclass B.C\nstruct S { @Test func a() {} }", "S/a()"),
             ("struct S { static let k = Kind.class\n static let n = 1\n @Test func a() {} }", "S/a()"),
             ("struct S { @Test func `says \"hi\" // {`() {} }", "S/`says \"hi\" // {`()"),
             ("extension A { struct `v1.2 import` { @Test func a() {} } }", "A/`v1.2 import`/a()"),
@@ -298,7 +310,16 @@ struct NotOlder { func testNothing() {} }
         for source in ("class C: XCTestCase { func testA() {} }", "final class C: Between { func testA() {} }",
                        "class C: Between {}\nextension C { func testA() async throws {}; func testHelper(_ a: Int) {} }"):
             self.assertEqual(self.find(source), ["C/testA()"], source)
-        self.assertEqual(self.find("class C: Other { func testA() {} }"), [])
+        for source in ("class C: Other { func testA() {} }", "class C: Other<Base> { func testA() {} }",
+                       "class C: Base { private func testA() {}; static func testB() {}; class func testC() {} }",
+                       "class C: Base { fileprivate final func testA() {} }"):
+            self.assertEqual(self.find(source), [], source)
+        self.assertEqual(self.find("class `My tests`: Base { private var a: Int?\n func testA() {} }"), ["`My tests`/testA()"])
+        self.assertEqual(self.find("class C: Outer.Base { func testA() {} }", "extension Outer { class Base: XCTestCase {} }"),
+                         ["C/testA()"])
+        self.assertEqual(self.find("#if X\nclass C: Between {\n#else\nclass C: Other {\n#endif\n}",
+                                   "class Base: XCTestCase { func testA() {} }\nclass Between: Base {}\nclass Other: Base {}"),
+                         ["Base/testA()", "Between/testA()", "C/testA()", "Other/testA()"])
         self.assertEqual(self.find("class C: Between { func testB() {} }\nextension Base { func testA() {} }"),
                          ["Base/testA()", "Between/testA()", "C/testA()", "C/testB()"])
 
@@ -603,6 +624,10 @@ class TheFinishedApp(Folder):
             for programs in ([phone, simulator], [phone, self.program(0x01000007, 7)], [], [phone[:20]], [b"x" * 60]):
                 self.assertEqual(len(self.look(extra={library: self.wrapped(wide, *programs)})), 1, programs)
         self.assertEqual(len(self.look(extra={library: phone[:40]})), 1)
+        endless = struct.pack("<IiiIIIII", 0xFEEDFACF, check_ipa.ARM64, 0, 2, 2**32 - 1, 24, 0, 0) + bytes(64)
+        older = struct.pack("<IiiIIII", 0xFEEDFACE, 12, 9, 2, 0, 0, 0)
+        for odd in (self.wrapped(False, phone + bytes(100))[:-50], endless, older):
+            self.assertEqual(len(self.look(extra={library: odd})), 1, odd)
         old = plistlib.dumps({**versions, "CFBundleVersion": "1"})
         self.assertEqual(len(self.look(extra={**good, widgets + "Info.plist": old})), 1)
         self.assertEqual(len(self.look(extra={"Payload/Kudos.app/Kudos.debug.dylib": phone})), 1)

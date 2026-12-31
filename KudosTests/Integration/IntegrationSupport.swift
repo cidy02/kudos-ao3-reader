@@ -294,6 +294,7 @@ final class Phone {
             await auth.login(username: reader.name, password: reader.password)
             tries.append(ContinuousClock.now - start)
         } while auth.status == .usingFallback && tries.last! > .seconds(24) && tries.count < 3
+        if tries.count > 1 { print("SLOW SIGN-IN: \(tries.count) tries, \(tries)") }
         if auth.status != .signedIn(username: reader.name) {
             let asked = try await FakeAO3.requests().suffix(12).map {
                 "\($0.method) \($0.path) \($0.status) \($0.signedInAs ?? "signed out") with \($0.cookies)"
