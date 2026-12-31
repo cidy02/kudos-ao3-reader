@@ -19,7 +19,7 @@ permissions:
 concurrency:
   # A newer push stops the run it replaces, so the few hosted Macs work on what matters. A pull request has a group
   # of its own, by number: a branch name chosen in a fork can't stop a run in this repository.
-  group: ci-${{ github.sha }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   # Not on the branches a build is handed out from: a note pushed after a change would stop that change's build, and
   # need none itself.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/claude/kudos-iphone-redesign-74f213' }}
@@ -52,9 +52,7 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 Scripts/ci/plan.py
-          printf 'mac=false\nandroid=false\nrelease=true\n' >> "$GITHUB_OUTPUT" # LAB: Linux jobs only
+        run: python3 Scripts/ci/plan.py
 
   checks:
     name: Checks
@@ -331,7 +329,7 @@ jobs:
   mac-app:
     name: Release builds
     needs: plan
-    if: needs.plan.outputs.release == 'never'
+    if: needs.plan.outputs.release == 'true'
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
@@ -411,7 +409,8 @@ jobs:
     # `!cancelled()` because without a function like it GitHub skips a job when any job before it was skipped, and
     # Android is on most pushes. So the result that counts is named.
     if: >-
-      !cancelled() && github.event_name == 'push' && needs.plan.outputs.release == 'true'
+      !cancelled() && needs.passed.result == 'success'
+      && github.event_name == 'push' && needs.plan.outputs.release == 'true'
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
