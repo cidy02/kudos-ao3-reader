@@ -81,7 +81,7 @@ enum FakeAO3 {
     }
 
     enum Trouble: String {
-        case maintenance, slow
+        case maintenance
         case rateLimit = "rate-limit"
         case error
         /// The answer breaks off halfway.

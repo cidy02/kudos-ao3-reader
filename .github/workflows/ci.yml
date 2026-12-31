@@ -19,7 +19,7 @@ permissions:
 concurrency:
   # A newer push stops the run it replaces, so the few hosted Macs work on what matters. A pull request has a group
   # of its own, by number: a branch name chosen in a fork can't stop a run in this repository.
-  group: ci-${{ github.sha }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   # Not on the branches a build is handed out from: a note pushed after a change would stop that change's build, and
   # need none itself.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/claude/kudos-iphone-redesign-74f213' }}
@@ -240,7 +240,7 @@ jobs:
   test:
     name: Tests (${{ matrix.share }})
     needs: [plan, build]
-    if: needs.plan.outputs.mac == 'never'
+    if: needs.plan.outputs.mac == 'true'
     runs-on: xcode-27
     timeout-minutes: 60
     strategy:
