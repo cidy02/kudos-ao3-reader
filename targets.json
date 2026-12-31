@@ -1,3 +1,4 @@
 [
- {"kind": "ios", "name": "ui-lists", "ref": "91a945e6096f2574699a7722899de83bd3464712", "suites": ["WorkDetailSheetOriginTests"]}
+ {"kind": "ios", "name": "w2-rehearsal", "ref": "284a7771bd34ec1c41a22aa2a314eb696d6be6df", "runtime": "27.3"},
+ {"kind": "mactest", "name": "w2-rehearsal", "ref": "284a7771bd34ec1c41a22aa2a314eb696d6be6df", "suites": ["ReaderControllerSkeletonTests", "ReaderControllerM8Tests", "ReaderOpeningFadeTests"]}
 ]

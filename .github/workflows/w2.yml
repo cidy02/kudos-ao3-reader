@@ -1,10 +1,14 @@
-name: Job 1
+name: W2
 
 # Builds and tests the commits named in targets.json on GitHub's hosted Macs. Reads the repository, publishes
 # nothing but its log, signs nothing. AO3's names point at the runner itself, so it is never contacted.
 on:
   push:
-    branches: ['claude/job1-ci']
+    branches: ['claude/w2-ci']
+
+concurrency:
+  group: w2
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -59,7 +63,7 @@ jobs:
     timeout-minutes: 240
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1 # one Mac at a time
       matrix:
         target: ${{ fromJSON(needs.plan.outputs.mac) }}
     env:

@@ -64,6 +64,10 @@ run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only
   xcrun xcresulttool get test-results tests --path "$bundle" --format json > "$OUT/$label-tests.json"
   jq -r '.. | objects | select(.nodeType? == "Test Case" and .result? == "Skipped") | "SKIPPED " + (.nodeIdentifier // .name)' \
     "$OUT/$label-tests.json" | sort -u | head -40
+  echo "TESTS-START"
+  jq -r '.. | objects | select(.nodeType? == "Test Case") | (.result // "?") + " " + (.nodeIdentifier // .name)' \
+    "$OUT/$label-tests.json" | sort -u | gzip -9 -c | base64 -b 4000
+  echo "TESTS-END"
   local again=()
   while IFS= read -r t; do [ -n "$t" ] && again+=("-only-testing:KudosTests/$t"); done \
     < <(jq -r '.testFailures[]?.testIdentifierString' "$json" | sort -u | head -60)
