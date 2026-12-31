@@ -285,7 +285,7 @@ extension WorkDetailView {
             busy: preservingStatusIsBusy,
             disabled: working || preservingStatusIsBusy
         ) {
-            if queued { removeFromSavedForLater() } else { saveForLater() }
+            if queued { removeFromSavedForLater() } else { saveForLater(from: nil) }
         }
     }
 
@@ -297,7 +297,7 @@ extension WorkDetailView {
                 myCopyValueRow(line.name, line.position ?? "")
             }
             Button {
-                withLocalWork { _ in showingAddToQueue = true }
+                showAddToQueue(from: nil)
             } label: {
                 myCopyAddLabel("Add to queue")
             }
@@ -342,7 +342,7 @@ extension WorkDetailView {
                     .myCopyRow()
             }
             Button {
-                withLocalWork { _ in showingAddToCollection = true }
+                showAddToCollection(from: nil)
             } label: {
                 myCopyAddLabel("Add to collection")
             }
@@ -403,6 +403,7 @@ extension WorkDetailView {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .sheetOrigin(WorkDetailSheetOrigin.downloaded.rawValue)
             .accessibilityLabel("Edit downloaded date")
             .accessibilityValue(downloadedText)
             .myCopyRow()
@@ -572,6 +573,7 @@ struct DownloadedDateEditor: View {
                         dismiss()
                     }
                     .buttonStyle(.kudosPrimary)
+                    .onGlassPanel()
                 }
             }
         }

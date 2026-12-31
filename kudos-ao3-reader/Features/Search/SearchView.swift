@@ -46,6 +46,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// Name-entry alert for saving the current search.
     @State private var showingSaveDialog = false
     @State private var showingResultsSaveDialog = false
+    /// The results' Save Search sheet grows out of its toolbar button.
+    @Namespace private var saveSearchZoomSpace
     @State private var saveName = ""
     @State var results: [AO3WorkSummary] = []
     @State var rankTop100 = RankTop100Controller()
@@ -56,19 +58,27 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// The page the latest load asked for, until it lands — so Try Again after a
     /// failed next-page request retries that page instead of `runSearch`'s page 1.
     @State var requestedPage: Int?
-    @State private var failedPage: Int?
+    @State private(set) var failedPage: Int?
+    /// The phase on screen when the latest load started as a pull to refresh; nil
+    /// after any other load. See `SearchLoading.firstPage` and `shownPhase`.
+    @State var refreshKept: Phase?
     /// The filters the results on screen were loaded with; nil while a new
     /// search has none yet. The panel edits the live `filters` before Apply, so
     /// they can differ from what is showing.
-    @State private var loadedFilters: AO3SearchFilters?
+    @State private(set) var loadedFilters: AO3SearchFilters?
     /// The filters of the last request sent, set before its answer. `loadedFilters` is only
     /// set by an answer, so during the very first search there was nothing to put back when
     /// the filter panel was closed without Apply (audit A30-8).
     @State private(set) var requestedFilters: AO3SearchFilters?
     @State var totalPages = 1
     /// AO3's own result-count heading for the current results, when it sent one.
-    @State private var resultSummary: AO3ResultSummary?
+    @State private(set) var resultSummary: AO3ResultSummary?
     @State var phase: Phase = .idle
+    /// The skeleton handoffs of the "On AO3" section and of a following page.
+    @State var ao3Section = LoadingHandoffModel()
+    @State var nextPage = LoadingHandoffModel()
+    @State var pacingWait = AO3PacingWaitToken()
+    @ScaledMetric var resultRowHeight = SearchLoading.rowHeight
     @State var lastAppendError: String?
     @State private var path = NavigationPath()
     /// Drives the toolbar "expand/collapse all" toggle for the result cards.
@@ -169,6 +179,11 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         /// verbatim, and a hero card left over from the level we're leaving would
         /// state a total that belongs to a different search.
         let summary: AO3ResultSummary?
+        /// What Back has to show here: a tag can be tapped on a library match before
+        /// this level's own search was sent, or before AO3 answered it.
+        let answer: SearchLoading.LevelAnswer
+        /// The saved search AO3 had yet to answer here: sent again, it still counts as opened.
+        let savedSearch: (id: UUID, filters: AO3SearchFilters)?
     }
 
     // Multi-select / bulk actions over AO3 search results — the same shared
@@ -368,7 +383,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                         // Save and Filter sit directly visible after the search field —
                         // everything else (Select, Expand/Collapse) lives behind "...".
                         ActionToolbar(items: [
-                            (!results.isEmpty && (phase == .loaded || phase == .loading))
+                            savesFromToolbar
                                 ? AnyView(ToolbarIconButton(
                                     title: "Save Search",
                                     // Board 18's bookmark glyph. ("bookmark.badge.plus" is not an SF
@@ -418,7 +433,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                                         }
                                     })
                                     : nil
-                        ].compactMap { $0 })
+                        ].compactMap { $0 }, firstItemZoom: savesFromToolbar
+                            ? (FilterResultsBar.saveOrigin, saveSearchZoomSpace) : nil)
                     }
                 }
             #if os(iOS)
@@ -485,7 +501,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                             // 1ax: a part-height sheet with its grabber.
                             .presentationDetents([.medium, .large])
                             .presentationDragIndicator(.visible)
+                            .sheetOriginDestination(FilterResultsBar.saveOrigin)
                         }
+                        .sheetOriginScope()
                 }
                 .sheet(isPresented: $showingResultsSaveDialog, onDismiss: { saveName = "" }) {
                     SaveSearchSheet(
@@ -496,13 +514,15 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     )
                         .presentationDetents([.medium, .large])
                         .presentationDragIndicator(.visible)
+                        .workCardZoomDestination(FilterResultsBar.saveOrigin, in: saveSearchZoomSpace)
                 }
                 .environment(\.queueMembershipOrigin, bulkSelection.origin)
-                .onChange(of: router.selection) { _, selection in
+                .onChange(of: router.selection) { old, selection in
                     if selection != .search {
                         rankTop100.cancel()
                         if router.panel == .searchFilters { router.panel = .none }
                     }
+                    resumeCancelledSearch(from: old, to: selection)
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase != .active { rankTop100.cancel() }
@@ -532,13 +552,22 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             idleScreen
         } else if phase == .idle {
             localResultsList
-        } else if phase == .loading, results.isEmpty, !hasLibrarySections {
-            // First load of an AO3 search without library matches: show the shape of the incoming results.
-            AO3WorkRowSkeletonList(count: 7)
-        } else if usesUprightTwoColumnResults {
+        } else {
+            resultsPage
+        }
+    }
+
+    /// Library matches, then "On AO3". Its loading states are in SearchLoading.swift.
+    @ViewBuilder
+    var resultsList: some View {
+        if usesUprightTwoColumnResults {
             uprightCombinedResultsView
         } else {
             List {
+                if lastAppendError != nil {
+                    Section { refreshFailedNotice.bareListRow() }
+                }
+
                 if hasLibrarySections {
                     libraryMatchesSections
                 }
@@ -551,35 +580,20 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                             // card insets on top of them pushed it 26pt right of the cards.
                             .pageBodyRow(top: 8, gutter: 0)
                     }
-                } else if phase == .loading && hasLibrarySections {
-                    Section("On AO3") {
-                        ForEach(0 ..< 5, id: \.self) { _ in AO3WorkRowSkeleton() }
-                            .cardRow(chrome: .plain)
-                    }
+                } else if ao3SectionPhase == .loading {
+                    Section { SearchOnAO3LoadingHeader().pageBodyRow(top: 8, gutter: 0) }
                 }
 
-                if phase == .loading && results.isEmpty {
-                    if heroSummary != nil {
-                        Section {
-                            ForEach(0 ..< 5, id: \.self) { _ in AO3WorkRowSkeleton() }
-                                .cardRow(chrome: .plain)
-                        }
-                    }
-                } else if phase == .loaded && results.isEmpty && hasLibrarySections {
+                if results.isEmpty {
                     Section {
-                        ContentUnavailableView.search(text: filters.query)
-                            .bareListRow()
-                    }
-                } else if case let .failed(message) = phase, hasLibrarySections {
-                    Section {
-                        ContentUnavailableView {
-                            Label("Search failed", systemImage: "exclamationmark.triangle")
-                        } description: {
-                            Text(message)
-                        } actions: {
-                            Button("Try Again", action: retryFailedLoad)
+                        if phase == .loaded && hasLibrarySections {
+                            resultRow(ContentUnavailableView.search(text: filters.query), at: 0)
+                                .bareListRow()
+                        } else if case let .failed(message) = phase, hasLibrarySections {
+                            resultRow(searchFailedMessage(message), at: 0)
+                                .bareListRow()
                         }
-                        .bareListRow()
+                        ao3SkeletonRows.skeletonListRows()
                     }
                 } else {
                     if rankTop100.showsStatusLine {
@@ -609,66 +623,26 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
                     Section {
                         // Ranked from whatever is loaded, so it re-ranks as `results` changes.
-                        ForEach(partition.ranked) { entry in
-                            SelectableAO3WorkRow(
-                                work: entry.work,
-                                expandAll: expandAllCards,
-                                controller: bulkSelection,
-                                presentation: .fandomTop,
-                                signal: ranking.signal(for: entry),
-                                qualitySignal: ranking.qualitySignal(for: entry),
-                                rankedContext: entry,
-                                badgeTitle: AO3WorkRow.localStatus(
-                                    for: libraryIndex.existingWork(for: entry.work)
-                                ),
-                                showsSummary: showSummaries,
-                                wide: true
-                            )
-                            .cardRow(
-                                isSelected: bulkSelection.isSelecting && bulkSelection.selection.contains(entry.id),
-                                chrome: .plain
-                            )
+                        ForEach(Array(partition.ranked.enumerated()), id: \.element.id) { index, entry in
+                            combinedResultRow(entry, at: index)
                         }
+                        ao3SkeletonRows.skeletonListRows()
                     }
 
                     if !partition.unranked.isEmpty {
                         Section {
-                            ForEach(partition.unranked) { entry in
-                                SelectableAO3WorkRow(
-                                    work: entry.work,
-                                    expandAll: expandAllCards,
-                                    controller: bulkSelection,
-                                    presentation: .fandomTop,
-                                    signal: ranking.signal(for: entry),
-                                    qualitySignal: ranking.qualitySignal(for: entry),
-                                    rankedContext: entry,
-                                    badgeTitle: AO3WorkRow.localStatus(
-                                        for: libraryIndex.existingWork(for: entry.work)
-                                    ),
-                                    showsSummary: showSummaries,
-                                    wide: true
-                                )
-                                .cardRow(
-                                    isSelected: bulkSelection.isSelecting && bulkSelection.selection.contains(entry.id),
-                                    chrome: .plain
-                                )
+                            ForEach(Array(partition.unranked.enumerated()), id: \.element.id) { index, entry in
+                                combinedResultRow(entry, at: partition.ranked.count + index)
                             }
                         } header: {
                             combinedHeader("Not ranked", count: partition.unranked.count)
                         }
                     }
 
-                    if (phase == .loading && !results.isEmpty) || lastAppendError != nil {
-                        Section {
-                            AO3ResultListEndFooter(
-                                currentPage: currentPage,
-                                totalPages: totalPages,
-                                isLoading: phase == .loading,
-                                targetPage: requestedPage,
-                                errorMessage: lastAppendError,
-                                loadNextPage: retryFailedPage
-                            )
-                            .bareListRow()
+                    Section {
+                        nextPageSkeletonRows.skeletonListRows()
+                        if let nextPageError {
+                            nextPageFailedFooter(nextPageError).bareListRow()
                         }
                     }
                 }
@@ -683,9 +657,38 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             // user switches away, so SwiftUI never cancels it and the handler
             // in `refreshCurrentResults` never fires. Search is a tab root, so
             // this is the likeliest way a refresh gets abandoned.
-            .cancelRefreshOnTabChange($loadTask)
+            .cancelRefreshOnTabChange($loadTask, owningTab: .search)
             .overlay { statusOverlay }
             .libraryWorkRemovalConfirmations(pendingDelete: $pendingDelete, pendingRemoval: $pendingRemoval)
+        }
+    }
+
+    private func combinedResultRow(_ entry: RankedWork, at index: Int) -> some View {
+        resultRow(SelectableAO3WorkRow(
+            work: entry.work,
+            expandAll: expandAllCards,
+            controller: bulkSelection,
+            presentation: .fandomTop,
+            signal: ranking.signal(for: entry),
+            qualitySignal: ranking.qualitySignal(for: entry),
+            rankedContext: entry,
+            badgeTitle: AO3WorkRow.localStatus(for: libraryIndex.existingWork(for: entry.work)),
+            showsSummary: showSummaries,
+            wide: true
+        ), at: index)
+        .cardRow(
+            isSelected: bulkSelection.isSelecting && bulkSelection.selection.contains(entry.id),
+            chrome: .plain
+        )
+    }
+
+    func searchFailedMessage(_ message: String) -> some View {
+        ContentUnavailableView {
+            Label("Search failed", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Try Again", action: retryFailedLoad)
         }
     }
 
@@ -1074,15 +1077,19 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
 
     /// Clears the query, falling back to the Media Browser if nothing's left to search.
-    private func clearQuery() {
+    func clearQuery() {
         resetRankTop100()
         isLibraryExpanded = false
         filters.query = ""
         dockedDraftFilters.query = ""
         if !filters.hasActiveFilters {
+            // Discard any in-flight load so it can't put the results back, as `returnToBrowse` does.
+            loadToken += 1
+            loadTask?.cancel()
             filterHistory.removeAll()
             results = []
             phase = .idle
+            startFreshHandoffs()
             forgetSearch()
         }
     }
@@ -1098,7 +1105,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     /// Resets every filter (keeping the query) and refreshes — shared by the
     /// long-press confirmation and mirroring the sidebar's "Reset Filters".
-    private func clearAllFilters() {
+    func clearAllFilters() {
         filterHistory.removeAll()
         isLibraryExpanded = false
         filters = AO3SearchFilters(query: filters.query)
@@ -1106,8 +1113,11 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         if filters.isSearchable {
             runSearch()
         } else {
+            loadToken += 1
+            loadTask?.cancel()
             results = []
             phase = .idle
+            startFreshHandoffs()
             forgetSearch()
             router.panel = .none
         }
@@ -1158,17 +1168,12 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     var statusOverlay: some View {
         // First-load (loading + empty) is handled upstream by the skeleton list, so it
         // never reaches this overlay; only the empty/failed result states do.
-        switch phase {
+        // During a pull to refresh, the empty or failed page it kept stays up.
+        switch shownPhase {
         case .loaded where results.isEmpty && !hasLibrarySections:
             ContentUnavailableView.search(text: filters.query)
-        case let .failed(message) where !hasLibrarySections:
-            ContentUnavailableView {
-                Label("Search failed", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(message)
-            } actions: {
-                Button("Try Again", action: retryFailedLoad)
-            }
+        case let .failed(message) where results.isEmpty && !hasLibrarySections:
+            searchFailedMessage(message)
         default:
             EmptyView()
         }
@@ -1224,16 +1229,33 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             // it can't overwrite what we just restored. Selection is cleared because
             // the works (and their IDs) change wholesale, mirroring loadPage.
             loadToken += 1
+            loadTask?.cancel()
             resetRankTop100()
             bulkSelection.selection.removeAll()
             filters = previous.filters
             dockedDraftFilters = previous.filters
-            loadedFilters = previous.filters
+            loadedFilters = previous.answer == .landed ? previous.filters : nil
             results = previous.results
             currentPage = previous.page
             totalPages = previous.totalPages
             resultSummary = previous.summary
-            phase = .loaded
+            // The level left behind takes its page error and the page it asked for.
+            lastAppendError = nil
+            failedPage = nil
+            requestedPage = nil
+            startFreshHandoffs()
+            switch previous.answer {
+            case .landed:
+                phase = .loaded
+                refreshBulkSelectionOrigin(for: previous.filters)
+            case .unsent:
+                // Typed, never sent: its library matches and "Search AO3" again.
+                requestedFilters = nil
+                phase = .idle
+            case .unanswered:
+                pendingSavedSearchOpen = previous.savedSearch
+                runSearch(recordingOpenOf: pendingSavedSearchID)
+            }
         } else if phase == .idle {
             router.exitSearch()
         } else {
@@ -1256,6 +1278,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         resultSummary = nil
         expandAllCards = false
         phase = .idle
+        startFreshHandoffs()
         forgetSearch()
     }
 
@@ -1270,22 +1293,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         dockedDraftFilters = filters
     }
 
-    /// The failed overlay's Try Again: the page that failed when results are on
-    /// screen, a fresh search when the first load itself failed.
-    func retryFailedLoad() {
-        if let page = SearchRetry.page(
-            requested: requestedPage,
-            current: currentPage,
-            hasResults: !results.isEmpty
-        ) {
-            load(page: page, recordingOpenOf: pendingSavedSearchID)
-        } else {
-            runSearch(recordingOpenOf: pendingSavedSearchID)
-        }
-    }
-
     /// The pending saved search's ID while the filters on screen are still its own.
-    private var pendingSavedSearchID: UUID? {
+    var pendingSavedSearchID: UUID? {
         guard let pending = pendingSavedSearchOpen, pending.filters == filters else { return nil }
         return pending.id
     }
@@ -1304,6 +1313,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         // on apply; this was the one left open after running the search.
         router.panel = .none
         phase = .loading
+        startFreshHandoffs()
         results = []
         loadedFilters = nil
         lastAppendError = nil
@@ -1361,7 +1371,11 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 page: currentPage,
                 results: results,
                 totalPages: totalPages,
-                summary: resultSummary
+                summary: resultSummary,
+                answer: SearchLoading.levelAnswer(
+                    phase: phase, hasLoaded: loadedFilters != nil, edited: filters != requestedFilters
+                ),
+                savedSearch: pendingSavedSearchOpen
             ))
         }
         filters = new
@@ -1376,6 +1390,11 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     private func presentSaveDialog() {
         saveName = Self.defaultSavedSearchName(for: panelFiltersForSave)
         showingSaveDialog = true
+    }
+
+    /// Save Search is in the toolbar, as its first button.
+    private var savesFromToolbar: Bool {
+        !results.isEmpty && (phase == .loaded || phase == .loading)
     }
 
     private func presentResultsSaveDialog() {
@@ -1483,6 +1502,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             failedPage = nil
             lastAppendError = nil
             phase = .loaded
+            startFreshHandoffs()
         } else {
             pendingSavedSearchOpen = (saved.id, saved.filters)
             runSearch(recordingOpenOf: saved.id)
@@ -1514,21 +1534,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
     #endif
 
-    func retryFailedPage() {
-        let page = failedPage ?? (currentPage + 1)
-        guard phase != .loading, page <= totalPages else { return }
-        lastAppendError = nil
-        load(page: page)
-    }
-
-    private func loadPage(_ page: Int) {
-        guard phase != .loading, page >= 1, page <= totalPages, page != currentPage else { return }
-        bulkSelection.selection.removeAll()
-        lastAppendError = nil
-        load(page: page)
-    }
-
-    private func load(page: Int, recordingOpenOf savedSearchID: UUID? = nil) {
+    func load(page: Int, recordingOpenOf savedSearchID: UUID? = nil, refreshing: Bool = false) {
         rankTop100.cancel()
         // A next-page load, refresh or Try Again after an un-applied filter edit
         // would otherwise ask for page N of a query whose page 1 never loaded.
@@ -1537,6 +1543,12 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             runSearch()
             return
         }
+        // Read before `phase` changes: it is what the screen shows now. A cancel
+        // puts back its notice too (`retryFailedPage` clears it only after this),
+        // and whether that notice's Try Again refreshes.
+        let before = shownPhase
+        let failedBefore = failedPage, keptBefore = refreshKept, errorBefore = lastAppendError
+        refreshKept = refreshing ? before : nil
         phase = .loading
         failedPage = nil
         requestedPage = page
@@ -1549,7 +1561,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         loadTask?.cancel()
         loadTask = Task {
             do {
-                let result = try await fetchSearchPage(current, page, authenticatedRequest)
+                let result = try await pacingWait.scoped {
+                    try await fetchSearchPage(current, page, authenticatedRequest)
+                }
                 // Backed out to Browse (or a newer search started) while this was in
                 // flight — drop the result so it can't yank the user back to results.
                 // Cancellation is cooperative, so this token check still matters as a
@@ -1591,8 +1605,23 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 }
                 #endif
             } catch is CancellationError {
-                // Superseded on purpose — the newer load owns the UI now.
-                return
+                // Superseded on purpose — the newer load owns the UI now. With no
+                // newer load (a tab change), put back what was on screen: left
+                // `.loading`, the page is blank, or its skeleton rows stay up.
+                guard token == loadToken,
+                      let restored = SearchLoading.afterCancel(before, hasResults: !results.isEmpty)
+                else { return }
+                phase = restored
+                requestedPage = nil
+                // Fresh handoffs drop the rows that were loading without announcing
+                // an arrival that did not happen. They clear `refreshKept`; a failure
+                // notice that was up goes back, with whether its Try Again refreshes.
+                startFreshHandoffs()
+                if failedBefore != nil {
+                    failedPage = failedBefore
+                    refreshKept = keptBefore
+                    lastAppendError = errorBefore
+                }
             } catch let error as AO3Error {
                 guard token == loadToken else { return }
                 if results.isEmpty {
@@ -1696,13 +1725,13 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         // AO3 serves search results `max-age=600, public`, so without this the
         // pull would re-render the cached page and visibly do nothing.
         await AO3Client.shared.invalidateCachedResponses()
-        phase = .loading
+        // `load` sets `phase` to `.loading`, once it has kept the phase on screen.
         // Reuses `load(page:)` rather than repeating it: that keeps the refresh in
         // the *same* `loadTask` slot, so paging mid-refresh cancels the
         // refresh instead of leaving it to finish and spend a paced request slot
         // ahead of the page the user is actually waiting for. Awaiting the task
         // holds the pull-to-refresh spinner until the load it started is done.
-        load(page: 1, recordingOpenOf: pendingSavedSearchID)
+        load(page: 1, recordingOpenOf: pendingSavedSearchID, refreshing: true)
         // `loadTask` is unstructured, so awaiting it plainly would drop the
         // cancellation edge this function used to get for free when it awaited the
         // AO3 request directly: SwiftUI cancels the `.refreshable` task when the
@@ -1722,11 +1751,6 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
 }
 
-/// Which page Try Again reloads after a failed search load. With results on
-/// screen the failure was a next-page load or refresh, so the page asked for (or,
-/// failing that, the one showing) is retried; `runSearch` would drop the reader
-/// back on page 1. With nothing on screen the first load failed, and nil tells
-/// the caller to run the search again from the top.
 /// What closing the filter panel without Apply puts back: the filters of the results on
 /// screen or, during a search's first load, of the request on its way. The typed query is
 /// not the panel's, and stays. In Browse there is no search to go back to, so the panel's
@@ -1739,13 +1763,6 @@ enum SearchPanelClose {
         guard !isIdle, var restored = loaded ?? requested else { return nil }
         restored.query = live.query
         return restored
-    }
-}
-
-enum SearchRetry {
-    static func page(requested: Int?, current: Int, hasResults: Bool) -> Int? {
-        guard hasResults else { return nil }
-        return requested ?? current
     }
 }
 

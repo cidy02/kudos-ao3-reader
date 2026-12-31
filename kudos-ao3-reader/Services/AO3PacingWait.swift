@@ -26,19 +26,24 @@ nonisolated final class AO3PacingWaitHub: @unchecked Sendable {
     private var nextID: UInt64 = 0
     private var holdCounts: [UInt64: Int] = [:]
     /// Screens waiting on a coalesced fetch, keyed by that fetch's coalescer key.
-    private var watchers: [String: Set<UInt64>] = [:]
+    private var watchers: [String: Set<Watch>] = [:]
     /// Generation of the `pace()` sleep currently in progress for a key.
     private var activeSleep: [String: UInt64] = [:]
     /// Holds `beginJoinedHolds` took and will release. A watcher who leaves early
     /// is removed from here so the release does not run twice.
-    private var paceOwned: [UInt64: Set<UInt64>] = [:]
+    private var paceOwned: [UInt64: Set<Watch>] = [:]
     /// Watchers who arrived during the sleep and took their own hold.
-    private var selfHeld: Set<WatchID> = []
+    private var selfHeld: Set<Watch> = []
     private var nextSleep: UInt64 = 0
+    private var nextWatch: UInt64 = 0
 
-    private struct WatchID: Hashable {
-        var key: String
-        var token: UInt64
+    /// One call waiting on a fetch. A screen that asks for the same page again, in place of
+    /// the load it just cancelled, has two for a moment: the old one leaving must not take
+    /// the new one's with it.
+    struct Watch: Hashable, Sendable {
+        fileprivate let key: String
+        fileprivate let token: UInt64
+        fileprivate let call: UInt64
     }
 
     func allocate() -> UInt64 {
@@ -64,50 +69,52 @@ nonisolated final class AO3PacingWaitHub: @unchecked Sendable {
     }
 
     /// Registers `token` against an in-flight fetch. If that fetch is already
-    /// inside `pace()`'s sleep, the hold starts now.
-    func watch(_ key: String, token: UInt64) {
+    /// inside `pace()`'s sleep, the hold starts now. Nil, and nothing to end, for an
+    /// unscoped request.
+    func watch(_ key: String, token: UInt64?) -> Watch? {
+        guard let token else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        watchers[key, default: []].insert(token)
-        let id = WatchID(key: key, token: token)
-        if activeSleep[key] != nil, !selfHeld.contains(id) {
+        nextWatch &+= 1
+        let watch = Watch(key: key, token: token, call: nextWatch)
+        watchers[key, default: []].insert(watch)
+        if activeSleep[key] != nil {
             beginHoldLocked(token)
-            selfHeld.insert(id)
+            selfHeld.insert(watch)
         }
+        return watch
     }
 
-    func unwatch(_ key: String, token: UInt64) {
+    /// Ends that one watch. Again for the same one does nothing.
+    func unwatch(_ watch: Watch?) {
+        guard let watch else { return }
         lock.lock()
         defer { lock.unlock() }
-        watchers[key]?.remove(token)
-        if watchers[key]?.isEmpty == true { watchers[key] = nil }
-        let id = WatchID(key: key, token: token)
-        if selfHeld.remove(id) != nil {
-            endHoldLocked(token)
+        watchers[watch.key]?.remove(watch)
+        if watchers[watch.key]?.isEmpty == true { watchers[watch.key] = nil }
+        if selfHeld.remove(watch) != nil {
+            endHoldLocked(watch.token)
             return
         }
-        if let generation = activeSleep[key], paceOwned[generation]?.contains(token) == true {
-            paceOwned[generation]?.remove(token)
-            endHoldLocked(token)
+        if let generation = activeSleep[watch.key], paceOwned[generation]?.remove(watch) != nil {
+            endHoldLocked(watch.token)
         }
     }
 
-    /// Holds every watcher of `key` except the task-local token `pace()` holds
-    /// itself. Returns the generation `endJoinedHolds` releases. A nil key
-    /// (a `pace()` that is not inside a keyed fetch) changes nothing.
-    func beginJoinedHolds(key: String?, excluding: UInt64?) -> UInt64? {
+    /// Holds every watcher of `key`. Returns the generation `endJoinedHolds`
+    /// releases. A nil key (a `pace()` that is not inside a keyed fetch) changes
+    /// nothing: `pace()` holds the task-local token itself then.
+    func beginJoinedHolds(key: String?) -> UInt64? {
         guard let key else { return nil }
         lock.lock()
         defer { lock.unlock() }
         nextSleep &+= 1
         let generation = nextSleep
         activeSleep[key] = generation
-        var owned: Set<UInt64> = []
-        for token in watchers[key] ?? [] {
-            if token == excluding { continue }
-            if selfHeld.contains(WatchID(key: key, token: token)) { continue }
-            beginHoldLocked(token)
-            owned.insert(token)
+        var owned: Set<Watch> = []
+        for watch in watchers[key] ?? [] where !selfHeld.contains(watch) {
+            beginHoldLocked(watch.token)
+            owned.insert(watch)
         }
         paceOwned[generation] = owned
         return generation
@@ -120,13 +127,13 @@ nonisolated final class AO3PacingWaitHub: @unchecked Sendable {
         if let key = activeSleep.first(where: { $0.value == generation })?.key {
             activeSleep[key] = nil
             let heldHere = selfHeld.filter { $0.key == key }
-            for id in heldHere {
-                selfHeld.remove(id)
-                endHoldLocked(id.token)
+            for watch in heldHere {
+                selfHeld.remove(watch)
+                endHoldLocked(watch.token)
             }
         }
-        for token in paceOwned.removeValue(forKey: generation) ?? [] {
-            endHoldLocked(token)
+        for watch in paceOwned.removeValue(forKey: generation) ?? [] {
+            endHoldLocked(watch.token)
         }
     }
 

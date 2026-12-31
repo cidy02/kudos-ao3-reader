@@ -154,18 +154,6 @@ struct SeriesEditView: View {
                     )
             }
         }
-        .confirmationDialog(
-            "Remove yourself as co-creator?",
-            isPresented: $showRemoveMeConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Remove Me as Co-Creator", role: .destructive) {
-                removeMeAsCoCreator()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("AO3 removes you from this series and its works as well.")
-        }
         .sheet(isPresented: $showingOrphan, onDismiss: {
             guard didOrphan else { return }
             didOrphan = false
@@ -270,6 +258,13 @@ struct SeriesEditView: View {
                 ) {
                     showRemoveMeConfirmation = true
                 }
+                .destructiveConfirmation(
+                    isPresented: $showRemoveMeConfirmation,
+                    title: "Remove yourself as co-creator?",
+                    confirmLabel: "Remove Me as Co-Creator",
+                    message: "AO3 removes you from this series and its works as well.",
+                    perform: removeMeAsCoCreator
+                )
                 SubjectRowSeparator()
             }
             SubjectFormRow(

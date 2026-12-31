@@ -30,9 +30,10 @@ struct LinkedWorkLandingView: View {
                     needsLogin: needsLogin
                 ),
                 sectionName: "Work",
+                layout: .list,
                 waitingOnAO3: pacingWait.isWaiting,
                 refreshWaiting: { pacingWait.refresh() },
-                skeleton: { WorkDetailSkeleton() },
+                skeleton: { WorkDetailSkeletonPage() },
                 content: {
                     if let localWork {
                         WorkDetailView(work: localWork, linkedChapterID: chapterID)
@@ -64,6 +65,7 @@ struct LinkedWorkLandingView: View {
                 },
                 empty: { EmptyView() }
             )
+            .appScreenSurface(.content)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close", systemImage: "xmark") { dismiss() }

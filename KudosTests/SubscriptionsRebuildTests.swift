@@ -706,6 +706,40 @@ struct SubscriptionsRebuildTests {
         #expect(followingPath.path.isEmpty)
     }
 
+    /// "Unfollow title?" is up over a revealed mature work when the app locks again. The
+    /// question names the work, so it closes with the reveal.
+    @Test func unfollowQuestionClosesWhenItsWorkIsCoveredAgain() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .waiting)
+        defer { fixture.cleanUp() }
+        var finished = AO3WorkSummary.subscription(id: 9_616_774, title: "ZZQ Finished Covered", authors: ["ada"])
+        finished.rating = "Explicit"
+        finished.isComplete = true
+        fixture.gate.reveal(finished)
+        let list = NavigationStack {
+            FollowingListView(works: [finished], scope: .works, unfollowed: .constant([]))
+        }
+        let host = try SweepWindow(root: fixture.root(hosting: list))
+        defer { host.close() }
+        _ = try await host.read(until: finished.title, attempts: 12)
+        try #require(await host.activate("Unfollow", matchSubstring: true))
+        let asking = try await host.read(until: "This unsubscribes you", attempts: 30)
+        try #require(asking.contains("This unsubscribes you"))
+
+        fixture.gate.clearReveals()
+        try await Task.sleep(for: .milliseconds(400))
+        let covered = try await host.read(until: "Hidden mature work", attempts: 30)
+        #expect(!covered.contains("This unsubscribes you"))
+        #expect(!covered.contains(finished.title))
+        #expect(!covered.buttons.keys.contains { $0.localizedCaseInsensitiveContains("Unfollow") })
+
+        // Shown again, the work is simply there: nothing asks about it.
+        fixture.gate.reveal(finished)
+        try await Task.sleep(for: .milliseconds(400))
+        let shown = try await host.read(until: finished.title, attempts: 30)
+        #expect(shown.contains(finished.title))
+        #expect(!shown.contains("This unsubscribes you"))
+    }
+
     /// T-635 (1 & 3): Home's fallback for an unroutable update pushes `SubscriptionsRoute`
     /// onto Home's value-based `NavigationPath`, so opening a work from Subscriptions keeps
     /// Subscriptions on the Back stack instead of dropping back to Home.

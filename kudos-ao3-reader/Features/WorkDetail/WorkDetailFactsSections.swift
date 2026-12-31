@@ -29,6 +29,7 @@ private struct WorkDetailMyCopyCell: View {
                     Button(editAction.title, action: action)
                         .buttonStyle(.plain)
                         .foregroundStyle(.accentInk)
+                        .sheetOrigin(WorkDetailSheetOrigin.cell(row.kind)?.rawValue)
                         .layoutFreeHitTarget(action: action)
                         .accessibilityLabel(editAction.title + " " + row.label.lowercased())
                 }
@@ -89,6 +90,11 @@ extension WorkDetailView {
 
     // MARK: My copy
 
+    private func openMyCopy() {
+        sheetAskers.ask(.myCopy, from: .storage)
+        showingMyCopy = true
+    }
+
     /// Everything local about this work that fits in a cell, then one cell into
     /// the full My copy sheet for the rest (status toggles, activity dates, origin,
     /// conversion, suggestions). Shown only once there *is* a local copy — a work
@@ -113,7 +119,7 @@ extension WorkDetailView {
                         ForEach(rows) { row in
                             WorkDetailMyCopyCell(row: row) { performMyCopyAction(row.kind) }
                         }
-                        Button { showingMyCopy = true } label: {
+                        Button(action: openMyCopy) {
                             WorkDetailMyCopyCell(
                                 row: .init(
                                     kind: .file, label: "Storage and History",
@@ -123,9 +129,12 @@ extension WorkDetailView {
                             )
                         }
                         .buttonStyle(.plain)
+                        .sheetOrigin(WorkDetailSheetOrigin.storage.rawValue)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Storage and History")
                         .accessibilityAddTraits(.isButton)
+                        // The element above stands in for the button, whose action it doesn't have.
+                        .accessibilityAction { openMyCopy() }
                         .accessibilityValue(WorkDetailPresentation.myCopySummary(
                             isDownloaded: work.isDownloaded,
                             queueCount: work.activeQueueMemberships.count,
@@ -156,12 +165,39 @@ extension WorkDetailView {
     }
 
     private func performMyCopyAction(_ kind: WorkDetailPresentation.MyCopyRow.Kind) {
+        let origin = WorkDetailSheetOrigin.cell(kind)
         switch kind {
-        case .downloaded: showingPageDateEditor = true
+        case .downloaded:
+            sheetAskers.ask(.downloadedDate, from: origin)
+            showingPageDateEditor = true
         case .tags: showingAddTag = true
-        case .collections: withLocalWork { _ in showingAddToCollection = true }
-        case .queues: withLocalWork { _ in showingAddToQueue = true }
+        case .collections: showAddToCollection(from: origin)
+        case .queues: showAddToQueue(from: origin)
         case .progress, .file: break
+        }
+    }
+
+    /// `origin` is nil for the My copy sheet's own rows: that sheet covers this page, so
+    /// theirs opens over it.
+    func showAddToQueue(from origin: WorkDetailSheetOrigin?) {
+        withLocalWork { _ in
+            guard !myCopyIsUp else {
+                sheetOverMyCopy = .addToQueue
+                return
+            }
+            sheetAskers.ask(.addToQueue, from: origin)
+            showingAddToQueue = true
+        }
+    }
+
+    func showAddToCollection(from origin: WorkDetailSheetOrigin?) {
+        withLocalWork { _ in
+            guard !myCopyIsUp else {
+                sheetOverMyCopy = .addToCollection
+                return
+            }
+            sheetAskers.ask(.addToCollection, from: origin)
+            showingAddToCollection = true
         }
     }
 }

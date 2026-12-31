@@ -47,6 +47,7 @@ struct SaveSearchSheet: View {
                         dismiss()
                     }
                     .buttonStyle(.kudosPrimary)
+                    .onGlassPanel()
                     .disabled(trimmedName.isEmpty)
                 }
             }

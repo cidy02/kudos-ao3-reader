@@ -258,13 +258,6 @@ struct BetaReadingSheet: View {
                 }
             }
             #endif
-            .confirmationDialog(
-                "Review All",
-                isPresented: $showingReviewAllDialog,
-                titleVisibility: .visible
-            ) {
-                reviewAllDialogActions
-            }
             .alert(
                 pendingBulkAction?.alertTitle ?? "",
                 isPresented: Binding(
@@ -599,6 +592,13 @@ extension BetaReadingSheet {
                     .accessibilityLabel(
                         "Review all \(copy.remainingCount.formatted()) remaining items from \(copy.betaName)"
                     )
+                    .confirmationDialog(
+                        "Review All",
+                        isPresented: $showingReviewAllDialog,
+                        titleVisibility: .visible
+                    ) {
+                        reviewAllDialogActions
+                    }
                 }
 
                 footerPromiseText

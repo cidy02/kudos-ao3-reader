@@ -313,6 +313,8 @@ struct EditorTopMetaStrip: View {
 struct EditorStatusLine: View {
     let summary: EditorStatusSummary
     var onTapNotes: (() -> Void)?
+    /// The `sheetOrigin` id of the notes text, for the sheet it opens.
+    var notesOrigin: String?
     var onTapDraftChip: (() -> Void)?
     var showsTopMeta: Bool = true
     var showsSprintRow: Bool = true
@@ -431,6 +433,7 @@ struct EditorStatusLine: View {
                 text
             }
             .buttonStyle(.plain)
+            .sheetOrigin(notesOrigin)
             .minimumHitTarget(32)
             .accessibilityLabel(summary.trailingAccessibilityLabel)
         } else {

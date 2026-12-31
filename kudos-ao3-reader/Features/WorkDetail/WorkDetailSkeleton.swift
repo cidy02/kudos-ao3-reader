@@ -14,7 +14,78 @@ import SwiftUI
 // The skeleton names nothing about the work. A concealed work never reaches it:
 // `workPrivacyBoundary` replaces the page with the cover.
 
+/// The skeleton in the page's own panes: one readable column, two columns where
+/// the page has them, or the upright Duo's side-by-side hero. It makes the same
+/// choice from the same numbers as `adaptiveDetailContent`.
+struct WorkDetailSkeletonPage: View {
+    #if os(iOS)
+    @Environment(\.duoLayout) private var duoLayout
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    var body: some View {
+        GeometryReader { proxy in
+            let regions = AdaptiveContentRegions(viewport: proxy)
+            let accessibilitySize = dynamicTypeSize.isAccessibilitySize
+            let panes = WorkDetailPresentation.contentPanes(
+                in: regions, accessibilitySize: accessibilitySize, rightToLeft: layoutDirection == .rightToLeft
+            )
+            DashboardRegionRow(panes: panes, width: regions.viewport.width, fillsHeight: true) {
+                if panes.count == 2 {
+                    pane { WorkDetailSkeleton(showsSummary: false) }
+                    pane { WorkDetailSkeletonSummary().skeletonShimmer().padding(.top, 20) }
+                } else if panes.count == 1 {
+                    if WorkDetailPresentation.usesUprightSideBySideHero(
+                        duoLayout: duoLayout, availableWidth: panes[0].width, accessibilitySize: accessibilitySize
+                    ) {
+                        pane { uprightHero }
+                    } else {
+                        pane { WorkDetailSkeleton() }
+                    }
+                }
+            }
+            .frame(width: regions.viewport.width, height: regions.viewport.height)
+            .position(x: regions.viewport.midX, y: regions.viewport.midY)
+        }
+    }
+
+    private var uprightHero: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: WorkDetailPresentation.uprightHeroSpacing) {
+                VStack(alignment: .leading, spacing: 12) {
+                    WorkDetailSkeletonHeading()
+                    VStack(alignment: .leading, spacing: 12) {
+                        WorkDetailSkeletonSymbols()
+                        WorkDetailSkeletonStats()
+                    }
+                    .skeletonShimmer()
+                }
+                WorkDetailSkeletonResume()
+                    .frame(width: WorkDetailPresentation.uprightHeroResumeWidth)
+                    .skeletonShimmer()
+            }
+            WorkDetailSkeletonSummary().skeletonShimmer()
+        }
+        .padding(.top, WorkDetailPresentation.headingTopInset)
+    }
+    #else
+    var body: some View {
+        pane { WorkDetailSkeleton() }
+    }
+    #endif
+
+    /// A scroll view only so a tall text size is cut at the bottom, not squeezed.
+    private func pane(@ViewBuilder _ blocks: () -> some View) -> some View {
+        ScrollView {
+            blocks().padding(.horizontal, SubjectMetrics.gutter)
+        }
+    }
+}
+
 struct WorkDetailSkeleton: View {
+    /// False in two panes, where the summary leads the second one.
+    var showsSummary = true
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             WorkDetailSkeletonHeading()
@@ -22,33 +93,16 @@ struct WorkDetailSkeleton: View {
                 WorkDetailSkeletonSymbols()
                 WorkDetailSkeletonResume()
                 WorkDetailSkeletonStats()
-                WorkDetailSkeletonSummary()
+                if showsSummary { WorkDetailSkeletonSummary() }
             }
             .skeletonShimmer()
         }
-        // The handoff pads by the page gutter, and that gutter is inside the
-        // pane. The blocks stop two gutters short of the pane and a wider
-        // screen centres them. One column: the page's second pane is its own.
+        // `WorkDetailSkeletonPage` pads by the page gutter, and that gutter is
+        // inside the pane. The blocks stop two gutters short of the pane and a
+        // wider screen centres them.
         .frame(maxWidth: WorkDetailPresentation.skeletonColumnMaxWidth, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .center)
         .padding(.top, WorkDetailPresentation.headingTopInset)
-    }
-}
-
-/// A placeholder bar centred in the line box of the text it stands for.
-private struct SkeletonLineBox: View {
-    let font: Font
-    let height: CGFloat
-    var width: CGFloat?
-    var alignment: Alignment = .leading
-
-    var body: some View {
-        Text(verbatim: "A")
-            .font(font)
-            .lineLimit(1)
-            .hidden()
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: alignment) { SkeletonTextLine(height: height, width: width) }
     }
 }
 

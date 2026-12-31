@@ -31,6 +31,33 @@ struct KudosButtonStyleTests {
         #expect(onGradient.size == .confirm)
     }
 
+    #if os(iOS)
+    private func usesGlass(
+        _ variant: KudosButtonStyle.Variant, isEnabled: Bool = true, reduceTransparency: Bool = false,
+        contrast: ColorSchemeContrast = .standard, isOnGlassPanel: Bool = false
+    ) -> Bool {
+        KudosButtonStyle.usesGlass(
+            variant: variant, isEnabled: isEnabled, reduceTransparency: reduceTransparency,
+            contrast: contrast, isOnGlassPanel: isOnGlassPanel
+        )
+    }
+
+    @Test func textButtonsAreGlassAndListCirclesAreNot() {
+        #expect(usesGlass(.primary))
+        #expect(usesGlass(.secondary))
+        #expect(usesGlass(.onGradient))
+        #expect(!usesGlass(.secondaryCircle))
+    }
+
+    @Test(arguments: [KudosButtonStyle.Variant.primary, .secondary, .onGradient])
+    func glassGivesWayToTheFlatFill(_ variant: KudosButtonStyle.Variant) {
+        #expect(!usesGlass(variant, reduceTransparency: true))
+        #expect(!usesGlass(variant, contrast: .increased))
+        #expect(!usesGlass(variant, isEnabled: false))
+        #expect(!usesGlass(variant, isOnGlassPanel: true))
+    }
+    #endif
+
     @Test func typealiasParity() {
         let appStyle = AppCapsuleButtonStyle(variant: .primary, size: .confirm)
         #expect(appStyle.size.minHeight == 50)

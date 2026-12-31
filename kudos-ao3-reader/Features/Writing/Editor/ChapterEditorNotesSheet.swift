@@ -166,13 +166,11 @@ struct ChapterEditorNotesSheet: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .frame(minHeight: 40)
-                            .background(isSelected ? effectiveTint : appTheme.cardSurface, in: shape)
-                            .overlay(
-                                shape.strokeBorder(
-                                    isSelected ? Color.clear : appTheme.cardBorder,
-                                    lineWidth: 0.5
-                                )
-                            )
+                            .pillGlideSelection(isSelected: isSelected) { shape.fill(effectiveTint) }
+                            .background {
+                                shape.fill(appTheme.cardSurface)
+                                    .overlay(shape.strokeBorder(appTheme.cardBorder, lineWidth: 0.5))
+                            }
                             .contentShape(shape)
                     }
                     .buttonStyle(.plain)
@@ -180,6 +178,7 @@ struct ChapterEditorNotesSheet: View {
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
+            .pillGlideRow(selection: selectedTab)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             Picker("Which notes", selection: $selectedTab) {

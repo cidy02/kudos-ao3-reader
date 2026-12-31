@@ -93,6 +93,9 @@ extension View {
     /// fixed action with no per-item payload: bulk-action bars, "Delete Collection",
     /// "Reset Filters". Defaults to `.dialog` since these tend to carry a dynamic,
     /// count-based title.
+    ///
+    /// A `.dialog` opens from the view this is applied to: put it on the button that asks (for a menu
+    /// row, on the menu's button), not on the page. Apply it to one view on screen per binding.
     func destructiveConfirmation(
         isPresented: Binding<Bool>,
         style: DestructiveConfirmationStyle = .dialog,

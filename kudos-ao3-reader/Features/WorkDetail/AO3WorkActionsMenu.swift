@@ -80,6 +80,8 @@ struct AO3WorkActionsTopRow: View {
     var showsKudosFailure = false
     var shareURL: URL?
     var hasGivenKudos: Bool
+    /// The `sheetOrigin` id of the button that opened this menu, for the bookmark composer.
+    var bookmarkOrigin: String?
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(\.accentFill) private var accentFill
@@ -107,7 +109,7 @@ struct AO3WorkActionsTopRow: View {
             .accessibilityAddTraits(kudos == .given ? [.isSelected] : [])
 
             let isBookmarked = actions.isBookmarked(workID: workID, auth: auth)
-            Button { actions.startBookmark(workID: workID, auth: auth) } label: {
+            Button { actions.startBookmark(workID: workID, auth: auth, origin: bookmarkOrigin) } label: {
                 Label(
                     isBookmarked ? "Edit Bookmark" : "Bookmark",
                     systemImage: MenuTopRowRules.bookmarkSymbol(isBookmarked: isBookmarked)

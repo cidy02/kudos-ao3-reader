@@ -430,7 +430,7 @@ private struct StudioDocumentsModeSwitch: View {
             ForEach(StudioDocumentsMode.allCases) { option in
                 let isSelected = selection == option
                 Button {
-                    withAnimationUnlessReduced(.snappy(duration: 0.22), reduceMotion: reduceMotion) {
+                    withMotion(.pillGlide, reduceMotion: reduceMotion) {
                         selection = option
                     }
                 } label: {
@@ -442,16 +442,14 @@ private struct StudioDocumentsModeSwitch: View {
                         .lineLimit(1)
                         .padding(.horizontal, 12)
                         .frame(minHeight: 30)
-                        .background {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(theme.appTheme == .light ? Color.white : theme.appTheme.cardSurface)
-                                    .shadow(
-                                        color: theme.appTheme.cardShadow.color,
-                                        radius: theme.appTheme.cardShadow.radius > 0 ? 2 : 0,
-                                        y: theme.appTheme.cardShadow.radius > 0 ? 1 : 0
-                                    )
-                            }
+                        .pillGlideSelection(isSelected: isSelected) {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(theme.appTheme == .light ? Color.white : theme.appTheme.cardSurface)
+                                .shadow(
+                                    color: theme.appTheme.cardShadow.color,
+                                    radius: theme.appTheme.cardShadow.radius > 0 ? 2 : 0,
+                                    y: theme.appTheme.cardShadow.radius > 0 ? 1 : 0
+                                )
                         }
                         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
@@ -460,6 +458,7 @@ private struct StudioDocumentsModeSwitch: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        .pillGlideRow(selection: selection)
         .padding(2)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)

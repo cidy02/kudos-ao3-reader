@@ -438,15 +438,17 @@ struct FilterLengthSection: View {
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: 32)
                             .padding(.vertical, 4)
-                            .background(isSelected ? effectiveAccent : unselectedPresetFill)
                             .foregroundStyle(isSelected ? ThemeManager.label(on: effectiveAccent) : Color.primary)
-                            .clipShape(Capsule())
+                            .pillGlideSelection(isSelected: isSelected) { Capsule().fill(effectiveAccent) }
+                            .background(unselectedPresetFill, in: Capsule())
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(preset.rawValue) word length preset")
                     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                 }
             }
+            .pillGlideRow(selection: selectedPreset)
 
             HStack(spacing: 0) {
                 HStack(spacing: 8) {
@@ -490,6 +492,9 @@ struct FilterLengthSection: View {
 
 /// Pinned bottom bar with optional Save button and "Show N Works" action (boards 03, 12).
 struct FilterResultsBar: View {
+    /// The `sheetOrigin` id of the Save button, for the sheet it opens.
+    static let saveOrigin = "saveSearch"
+
     let buttonTitle: String
     var isConfirmDisabled: Bool = false
     var onSave: (() -> Void)?
@@ -572,6 +577,7 @@ struct FilterResultsBar: View {
                     .buttonStyle(UndimmedButtonStyle())
                     .disabled(isSaveDisabled)
                     .accessibilityLabel("Save Search")
+                    .sheetOrigin(Self.saveOrigin)
                 }
 
                 confirmButton

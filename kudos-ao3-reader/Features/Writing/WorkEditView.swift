@@ -2,6 +2,21 @@ import SwiftUI
 import SwiftData
 
 // swiftlint:disable file_length
+/// A question one of the form's rows asks: a value, so the row can be in either of the form's panels.
+private struct WorkEditRowQuestion: ViewModifier {
+    let isPresented: Binding<Bool>
+    let title: String
+    let confirmLabel: String
+    let message: String
+    let perform: () -> Void
+
+    func body(content: Content) -> some View {
+        content.destructiveConfirmation(
+            isPresented: isPresented, title: title, confirmLabel: confirmLabel, message: message, perform: perform
+        )
+    }
+}
+
 struct WorkEditView: View {
     @Environment(\.modelContext) private var privacyContext
     private var privacy = WorkPresentationPrivacy()
@@ -29,6 +44,7 @@ struct WorkEditView: View {
     @State private var postFixAfterPreview: WorkPostRefusal.Field.Destination?
     @FocusState private var titleFocused: Bool
     @State private var showDeleteConfirmation = false
+    @State private var deleteRowIsOnScreen = false
     @State private var showRemoveMeConfirmation = false
     @State private var showingOrphan = false
     @State private var didOrphan = false
@@ -182,32 +198,7 @@ struct WorkEditView: View {
         } message: {
             Text(Self.postConfirmationMessage(for: form, fallbackPseud: auth.username))
         }
-        .confirmationDialog(
-            form.isDraft ? "Delete this draft?" : "Delete this work?",
-            isPresented: $showDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button(form.isDraft ? "Delete" : "Delete on AO3", role: .destructive) {
-                deleteWork()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            if let imp = deleteImplications {
-                Text(imp.cautionText)
-            }
-        }
-        .confirmationDialog(
-            "Remove yourself as co-creator?",
-            isPresented: $showRemoveMeConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Remove Me as Co-Creator", role: .destructive) {
-                removeMeAsCoCreator()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("AO3 removes you from every chapter of this work as well.")
-        }
+        .modifier(deleteQuestion(onRow: false))
         .sheet(isPresented: $showingOrphan, onDismiss: {
             guard didOrphan else { return }
             didOrphan = false
@@ -841,6 +832,7 @@ struct WorkEditView: View {
                 ) {
                     showRemoveMeConfirmation = true
                 }
+                .modifier(removeMeQuestion)
                 SubjectRowSeparator()
             }
             if form.canOrphan {
@@ -855,8 +847,42 @@ struct WorkEditView: View {
                 SubjectRowSeparator()
             }
             SubjectFormRow(label: "Delete Work on AO3", value: "", isDestructive: true) { confirmDelete() }
+                .modifier(deleteQuestion)
+                .onAppear { deleteRowIsOnScreen = true }
+                .onDisappear { deleteRowIsOnScreen = false }
         }
         .subjectPanel()
+        .disabled(isCheckingDelete)
+    }
+
+    // Both questions open from the row that asks. `deletePanel` and `postPanel` each have the rows,
+    // but only one of the two panels is ever on the page.
+    private var removeMeQuestion: WorkEditRowQuestion {
+        WorkEditRowQuestion(
+            isPresented: $showRemoveMeConfirmation,
+            title: "Remove yourself as co-creator?",
+            confirmLabel: "Remove Me as Co-Creator",
+            message: "AO3 removes you from every chapter of this work as well.",
+            perform: removeMeAsCoCreator
+        )
+    }
+
+    private var deleteQuestion: WorkEditRowQuestion { deleteQuestion(onRow: true) }
+
+    /// AO3 is asked first, so the reader can have scrolled the row away by the time the question is
+    /// ready. A row that is gone can't ask: the page does then, instead of the question waiting for
+    /// the row to come back.
+    private func deleteQuestion(onRow: Bool) -> WorkEditRowQuestion {
+        WorkEditRowQuestion(
+            isPresented: Binding(
+                get: { showDeleteConfirmation && deleteRowIsOnScreen == onRow },
+                set: { showDeleteConfirmation = $0 }
+            ),
+            title: form.isDraft ? "Delete this draft?" : "Delete this work?",
+            confirmLabel: form.isDraft ? "Delete" : "Delete on AO3",
+            message: deleteImplications?.cautionText ?? "",
+            perform: deleteWork
+        )
     }
 
     private func removeMeAsCoCreator() {
@@ -1286,10 +1312,14 @@ extension WorkEditView {
                 postPanelRow("Remove Me as Co-Creator", icon: "person.badge.minus", color: .red) {
                     showRemoveMeConfirmation = true
                 }
+                .modifier(removeMeQuestion)
             }
             if form.workID != nil {
                 SubjectRowSeparator()
                 postPanelRow("Delete Draft", icon: "trash.fill", color: .red) { confirmDelete() }
+                    .modifier(deleteQuestion)
+                    .onAppear { deleteRowIsOnScreen = true }
+                    .onDisappear { deleteRowIsOnScreen = false }
             }
         }
         .subjectPanel()
@@ -1609,10 +1639,9 @@ extension WorkEditView {
     ]
 
     private func confirmDelete() {
-        guard privacy.allows(privacyTarget) else { return }
+        guard privacy.allows(privacyTarget), let workID = form.workID, !isCheckingDelete else { return }
+        isCheckingDelete = true
         Task {
-            guard let workID = form.workID else { return }
-            isCheckingDelete = true
             do {
                 deleteImplications = try await auth.loadDeleteImplications(workID: workID)
                 showDeleteConfirmation = true

@@ -362,6 +362,7 @@ struct NewToYouCardsView: View {
 struct NewToYouMailDeck: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(MailSubscriptionDriver.self) private var mailDriver
+    @Environment(ThemeManager.self) private var theme
     @State private var library = WorkIdentityIndex([])
     @State private var ready = false
 
@@ -374,8 +375,14 @@ struct NewToYouMailDeck: View {
     }
 
     var body: some View {
-        Group {
-            if ready {
+        // The library is on this device, so this is nearly always ready inside the
+        // show delay and no skeleton appears.
+        LoadingHandoff(
+            phase: ready ? .loaded : .loading,
+            sectionName: "New to you",
+            layout: .list,
+            skeleton: { NewToYouCardSkeleton() },
+            content: {
                 NewToYouCardsView(
                     cards: cards,
                     onDismiss: { card in
@@ -388,10 +395,13 @@ struct NewToYouMailDeck: View {
                         reloadLibrary()
                     }
                 )
-            } else {
-                NewToYouCardSkeleton()
-            }
-        }
+            },
+            failure: { EmptyView() },
+            empty: { EmptyView() }
+        )
+        .background(theme.appTheme.cardBackdrop.ignoresSafeArea())
+        .navigationTitle("New to you")
+        .navigationBarTitleDisplayMode(.inline)
         .task { reloadLibrary() }
     }
 
@@ -461,12 +471,6 @@ private struct NewToYouCardSkeleton: View {
             .skeletonShimmer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.appTheme.cardBackdrop.ignoresSafeArea())
-        .navigationTitle("New to you")
-        #if !os(macOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .skeletonLoadingContainer()
     }
 }
 #endif

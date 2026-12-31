@@ -96,6 +96,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @Environment(DownloadQueue.self) private var downloadQueue
     @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @Environment(\.queueMembershipOrigin) private var queueOrigin
+    @Environment(\.duoLayout) private var duoLayout
     @Query(sort: \Tag.name) var allTags: [Tag]
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }) private var allWorks: [SavedWork]
 
@@ -144,6 +145,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @State private var showingEPUBExport = false
     /// Insights-Stopped's sheet, from the ••• menu (T-610).
     @State private var showingStopped = false
+    /// Which control asked for each sheet, so it grows out of that one.
+    @State var sheetAskers = SheetAskers<WorkDetailSheet, WorkDetailSheetOrigin>()
+    @Namespace private var sheetOriginSpace
     @State var working = false // a download / import is in flight
     @State var loadError: String?
     /// Ready on the first frame unless a Debug launch is holding the skeleton.
@@ -165,6 +169,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @State private var readerStartsReadAloud = false
     @State var queuingSeries = false
     @State var showingAddToQueue = false
+    /// A sheet one of My copy's own rows asked for. My copy covers the page, and a page
+    /// that already presents a sheet can't present a second one: those rows did nothing.
+    @State var sheetOverMyCopy: WorkDetailSheet?
     @State private var pendingDelete: SavedWork?
     @State private var confirmingRedundantRebuild = false
     @State private var showingSeriesQueuePrompt = false
@@ -404,42 +411,35 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             await WorkTags.backfillFromEPUB(for: work, in: context)
             await WorkTags.refreshFromAO3(for: work, in: context)
         }
-        .sheet(isPresented: $showingAddToCollection) {
-            if let work = localWork {
-                AddToCollectionView(work: work, remote: privacyRemote)
-                #if os(iOS)
-                    .modifier(ScopeSurfaceAccent())
-                #endif
-            }
+        // Each closure captures its id, so the page re-reads it when a control asks.
+        .sheet(isPresented: $showingAddToCollection) { [origin = sheetAskers[.addToCollection]] in
+            addToCollectionSheet.sheetOriginDestination(origin?.rawValue)
         }
         #if os(iOS)
-        .sheet(isPresented: $showingEPUBExport) {
-            if let work = localWork { WorkEPUBExportSheet(works: [work], remote: privacyRemote) }
+        .sheet(isPresented: $showingEPUBExport) { [origin = sheetAskers[.epubExport]] in
+            if let work = localWork {
+                WorkEPUBExportSheet(works: [work], remote: privacyRemote)
+                    .sheetOriginDestination(origin?.rawValue)
+            }
         }
         #endif
-        .sheet(isPresented: $showingAddToQueue) {
-            if let work = localWork {
-                AddToQueueView(
-                    work: work,
-                    origin: queueOrigin ?? ReadingQueueMembershipOrigin(kind: .manual),
-                    remote: privacyRemote
-                )
-                #if os(iOS)
-                    .modifier(ScopeSurfaceAccent())
-                #endif
-            }
+        .sheet(isPresented: $showingAddToQueue) { [origin = sheetAskers[.addToQueue]] in
+            addToQueueSheet.sheetOriginDestination(origin?.rawValue)
         }
-        .sheet(isPresented: $showingMyCopy) {
+        .sheet(isPresented: $showingMyCopy, onDismiss: { sheetOverMyCopy = nil }) { [origin = sheetAskers[.myCopy]] in
             protectedMyCopySheet
+                .sheetOriginDestination(origin?.rawValue)
         }
-        .sheet(isPresented: $showingPageDateEditor) {
+        .sheet(isPresented: $showingPageDateEditor) { [origin = sheetAskers[.downloadedDate]] in
             if let work = localWork {
                 DownloadedDateEditor(work: work, remote: privacyRemote)
+                    .sheetOriginDestination(origin?.rawValue)
             }
         }
-        .sheet(isPresented: $showingStopped) {
+        .sheet(isPresented: $showingStopped) { [origin = sheetAskers[.stopped]] in
             if let work = localWork {
                 Self.stoppedSheet(for: work, remote: privacyRemote)
+                    .sheetOriginDestination(origin?.rawValue)
             }
         }
         .alert("Add a tag", isPresented: $showingAddTag) {
@@ -449,43 +449,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         } message: {
             Text("Tags are private to this device.")
         }
-        .confirmationDialog(
-            "Rebuild this work?",
-            isPresented: $confirmingRedundantRebuild,
-            titleVisibility: .visible
-        ) {
-            Button("Rebuild") {
-                if let work = localWork { Task { await rebuildFromMenu(work) } }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This work already uses the latest way Kudos builds imported files, so rebuilding "
-                + "will probably not change it. Your progress, tags, and collections are kept.")
-        }
-        .sheet(isPresented: $showingSeriesQueuePrompt) {
-            if let seriesPrompt {
-                SeriesPreservationPromptSheet(
-                    prompt: seriesPrompt,
-                    autoPreserveSmallSeries: $autoPreserveSmallSeriesOnSaveForLater,
-                    threshold: autoPreserveSeriesWorkThreshold,
-                    onOnlyThisWork: {
-                        showingSeriesQueuePrompt = false
-                    },
-                    onPreserveSeries: {
-                        showingSeriesQueuePrompt = false
-                        guard !isWorkConcealed else { return }
-                        preserveSeriesForLater()
-                    }
-                )
-                .workPrivacyBoundary(privacyTarget)
-                #if os(iOS)
-                    .modifier(ScopeSurfaceAccent())
-                #endif
-            } else {
-                ProgressView("Checking series size…")
-                    .padding()
-                    .accentFill()
-            }
+        .sheet(isPresented: $showingSeriesQueuePrompt) { [origin = sheetAskers[.seriesPrompt]] in
+            seriesPromptSheet.sheetOriginDestination(origin?.rawValue)
         }
         .deleteConfirmation(
             for: $pendingDelete,
@@ -503,6 +468,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         .toolbar {
             if showsToolbarActions { detailToolbar }
         }
+        .sheetOriginScope(sheetOriginSpace)
         .screenTint(workPalette)
     }
 
@@ -756,6 +722,64 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
     }
 
+    /// My copy covers this page, or stands alone: a sheet its rows ask for opens over it.
+    var myCopyIsUp: Bool { presentsMyCopyDirectly || showingMyCopy }
+
+    /// The page and the My copy sheet both present these three, whichever is on top.
+    @ViewBuilder
+    private var addToCollectionSheet: some View {
+        if let work = localWork {
+            AddToCollectionView(work: work, remote: privacyRemote)
+            #if os(iOS)
+                .modifier(ScopeSurfaceAccent())
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var addToQueueSheet: some View {
+        if let work = localWork {
+            AddToQueueView(
+                work: work,
+                origin: queueOrigin ?? ReadingQueueMembershipOrigin(kind: .manual),
+                remote: privacyRemote
+            )
+            #if os(iOS)
+                .modifier(ScopeSurfaceAccent())
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var seriesPromptSheet: some View {
+        if let seriesPrompt {
+            SeriesPreservationPromptSheet(
+                prompt: seriesPrompt,
+                autoPreserveSmallSeries: $autoPreserveSmallSeriesOnSaveForLater,
+                threshold: autoPreserveSeriesWorkThreshold,
+                onOnlyThisWork: closeSeriesPrompt,
+                onPreserveSeries: {
+                    closeSeriesPrompt()
+                    guard !isWorkConcealed else { return }
+                    preserveSeriesForLater()
+                }
+            )
+            .workPrivacyBoundary(privacyTarget)
+            #if os(iOS)
+                .modifier(ScopeSurfaceAccent())
+            #endif
+        } else {
+            ProgressView("Checking series size…")
+                .padding()
+                .accentFill()
+        }
+    }
+
+    private func closeSeriesPrompt() {
+        showingSeriesQueuePrompt = false
+        sheetOverMyCopy = nil
+    }
+
     private var protectedMyCopySheet: some View {
         myCopySheet.workPrivacyBoundary(privacyTarget)
     }
@@ -790,8 +814,19 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         .sheet(isPresented: $showingDownloadedDateEditor) {
             if let work = localWork {
                 DownloadedDateEditor(work: work, remote: privacyRemote)
+                    .sheetOriginDestination(WorkDetailSheetOrigin.downloaded.rawValue)
             }
         }
+        .sheet(item: $sheetOverMyCopy) { sheet in
+            switch sheet {
+            case .addToCollection: addToCollectionSheet
+            case .addToQueue: addToQueueSheet
+            case .seriesPrompt: seriesPromptSheet
+            case .epubExport, .myCopy, .downloadedDate, .stopped: EmptyView()
+            }
+        }
+        // Its own scope: the page underneath has a Downloaded button with the same id.
+        .sheetOriginScope()
         #if !os(macOS)
         .presentationDragIndicator(.visible)
         #endif
@@ -843,11 +878,16 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     // MARK: - Toolbar (favorite + more)
 
+    /// What a sheet asked for by a ••• row grows out of.
+    var menuSheetOrigin: WorkDetailSheetOrigin? {
+        .menu(onRail: duoLayout.usesSingleRailActionGroup)
+    }
+
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
         let fav = localWork?.isFavorite ?? false
-        ActionToolbar(items: [
-            AnyView(
+        WorkDetailToolbar(
+            favorite: AnyView(
                 ToolbarIconButton(
                     title: fav ? "Unfavorite" : "Favorite",
                     systemImage: fav ? "star.fill" : "star",
@@ -863,7 +903,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     }
                 }
             ),
-            AnyView(
+            more: AnyView(
                 Menu {
                     if let id = ao3WorkID {
                         AO3WorkActionsTopRow(
@@ -872,7 +912,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                             onKudosSuccess: markKudosGiven,
                             showsKudosFailure: true,
                             shareURL: ao3URL,
-                            hasGivenKudos: localWork?.hasGivenKudos ?? false
+                            hasGivenKudos: localWork?.hasGivenKudos ?? false,
+                            bookmarkOrigin: menuSheetOrigin?.rawValue
                         )
                     } else {
                         localWorkTopRow(share: ao3URL ?? localWork.flatMap { WorkShareLink.url(for: $0) })
@@ -884,6 +925,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                             Button {
                                 guard !isWorkConcealed, InsightsStoppedSheet.canOfferStoppedReading(for: work)
                                 else { return }
+                                sheetAskers.ask(.stopped, from: menuSheetOrigin)
                                 showingStopped = true
                             } label: {
                                 Label(InsightsStoppedSheet.menuTitle(for: work), systemImage: "xmark.circle")
@@ -891,7 +933,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                         }
                         #if os(iOS)
                         if let work = localWork, work.hasEPUB {
-                            Button { showingEPUBExport = true } label: {
+                            Button {
+                                sheetAskers.ask(.epubExport, from: menuSheetOrigin)
+                                showingEPUBExport = true
+                            } label: {
                                 Label("Export EPUB…", systemImage: "square.and.arrow.up")
                             }
                             .disabled(working)
@@ -963,8 +1008,23 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 }
                 // Neutral, as every other "…" in the app (`WorkListMoreMenu`).
                 .tint(Color.primary)
-            )
-        ])
+                // On the button, not the page: its menu's row asked, so the question opens here.
+                .confirmationDialog(
+                    "Rebuild this work?",
+                    isPresented: $confirmingRedundantRebuild,
+                    titleVisibility: .visible
+                ) {
+                    Button("Rebuild") {
+                        if let work = localWork { Task { await rebuildFromMenu(work) } }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This work already uses the latest way Kudos builds imported files, so rebuilding "
+                        + "will probably not change it. Your progress, tags, and collections are kept.")
+                }
+            ),
+            namespace: sheetOriginSpace
+        )
     }
 
     private func rebuildFromMenu(_ work: SavedWork) async {
@@ -1376,7 +1436,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     // MARK: - Reading Queues
 
-    func saveForLater() {
+    /// `origin` is the control that asked, kept for the series question that can follow.
+    func saveForLater(from origin: WorkDetailSheetOrigin?) {
         resolveExistingIfNeeded()
         queueNotice = nil
         loadError = nil
@@ -1393,7 +1454,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 )
                 working = false
                 queueNotice = "Added to Want to Read."
-                maybeOfferSeriesPreservation(for: work)
+                maybeOfferSeriesPreservation(for: work, from: origin)
             }
             return
         }
@@ -1412,7 +1473,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 localWork = work
                 working = false
                 queueNotice = "Added to Want to Read."
-                maybeOfferSeriesPreservation(for: work)
+                maybeOfferSeriesPreservation(for: work, from: origin)
             } catch let error as AO3Error {
                 loadError = error.errorDescription
                 working = false
@@ -1498,21 +1559,31 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
     }
 
-    private func maybeOfferSeriesPreservation(for work: SavedWork) {
+    private func maybeOfferSeriesPreservation(for work: SavedWork, from origin: WorkDetailSheetOrigin?) {
         guard !work.seriesURL.isEmpty else { return }
         Task {
-            await prepareSeriesPreservationPrompt(for: work)
+            await prepareSeriesPreservationPrompt(for: work, from: origin)
         }
     }
 
-    private func prepareSeriesPreservationPrompt(for work: SavedWork) async {
+    private func prepareSeriesPreservationPrompt(
+        for work: SavedWork, from origin: WorkDetailSheetOrigin?
+    ) async {
+        func present() {
+            guard !myCopyIsUp else {
+                sheetOverMyCopy = .seriesPrompt
+                return
+            }
+            sheetAskers.ask(.seriesPrompt, from: origin)
+            showingSeriesQueuePrompt = true
+        }
         guard let url = URL(string: work.seriesURL) else {
             seriesPrompt = ReadingQueueService.seriesPrompt(
                 for: nil,
                 threshold: autoPreserveSeriesWorkThreshold,
                 previewFailed: true
             )
-            showingSeriesQueuePrompt = true
+            present()
             return
         }
         queueNotice = "Checking series size…"
@@ -1527,7 +1598,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             } else {
                 queueNotice = "Added to Want to Read."
                 seriesPrompt = prompt
-                showingSeriesQueuePrompt = true
+                present()
             }
         } catch {
             queueNotice = "Added to Want to Read."
@@ -1536,7 +1607,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 threshold: autoPreserveSeriesWorkThreshold,
                 previewFailed: true
             )
-            showingSeriesQueuePrompt = true
+            present()
         }
     }
 
