@@ -28,24 +28,18 @@ final class LibraryAtLaunch {
     }
 }
 
-/// The app once the library is open, and until then why it isn't.
-struct LibraryGate<Content: View>: View {
+struct LibraryCantOpenView: View {
     let library: LibraryAtLaunch
-    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        if let container = library.container {
-            content().modelContainer(container)
-        } else {
-            ContentUnavailableView {
-                Label("Your Library Didn't Open", systemImage: "books.vertical")
-            } description: {
-                Text("Your books and searches are still here. If this \(ThisDevice.name) is full, free some space.")
-                if let problem = library.problem { Text(problem).font(.footnote) }
-            } actions: {
-                Button("Try Again") { library.tryToOpen() }
-                    .buttonStyle(.borderedProminent)
-            }
+        ContentUnavailableView {
+            Label("Your Library Didn't Open", systemImage: "books.vertical")
+        } description: {
+            Text("Your books and saved searches are still here. If this \(ThisDevice.name) is full, free some space.")
+            if let problem = library.problem { Text(problem).font(.footnote) }
+        } actions: {
+            Button("Try Again") { library.tryToOpen() }
+                .buttonStyle(.borderedProminent)
         }
     }
 }
