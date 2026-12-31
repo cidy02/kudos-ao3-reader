@@ -3,6 +3,97 @@
 One section per job. Each says the branch, the commit, what was fixed, the test result and what is left.
 Nothing here is merged anywhere; landing waits for the owner's yes.
 
+## Everything handed over
+
+**December 31, 2026, 1:51 PM ET.** All four jobs now belong to the main Duet, on the owner's word of today. From this commit on, the
+second Duet pushes nothing to the branches in this section and starts no runs there. Nothing it set up can push to them by
+itself. Where an older section below says something else, this one counts.
+
+### Last commits
+
+| Job | Branch | Last commit | What it is |
+|---|---|---|---|
+| 1 | `claude/ui-reader` | fb3c4a7e | ready to land, first |
+| 1 | `claude/ui-lists` | 91a945e6 | ready to land, second |
+| 1 | `claude/ui-shell` | 6174c45c | ready to land, third |
+| 1 | `claude/ios-target-latest` | 296c2920 | ready to land |
+| 1 | `claude/job1-ci` | 9efde50a | test runs only, never merge |
+| 2 | `claude/html-reader-parity` | 6578b1c7 | ready to land; contains the phone build and 8999ca50e |
+| 2 | `claude/html-phone-build` | 3c8942ec | done, contained in the reader branch |
+| 2 | `claude/html-reader-parity-ci` | 09cf5731 | test runs only, never merge |
+| 2 | `claude/html-phone-build-ci` | 06c8533c | test runs only, never merge |
+| 3 | `claude/ci-pipeline` | 3d410484 | everything is committed; no full run yet on this commit |
+| 3 | `claude/ci-pipeline-lab2` | 6eb3681b | the lab, every planted mistake undone, never merge |
+| 3 | `claude/ci-pipeline-lab` | c05445b0 | the first lab, not used any more, never merge |
+| 3 | `claude/w2-ci-unfinished` | 4cb1df1a | 3d410484 plus `Scripts/ci/lab`: the lab's scripts and a README; never merge |
+| 4 | `claude/iphone-motion` | 43b498fb | done; base b8c5a67c |
+| 4 | `claude/iphone-motion-ci` | c5259e8e | test runs only, never merge; every push there starts a run |
+
+There is no `claude/w2-motion-unfinished`: job 4 had nothing unfinished.
+
+### Jobs 1 and 2: in the middle of nothing, no runs going
+
+Left for job 1: landing, with the owner's yes. The three `ui-` branches contain rd-feel1, which the owner wants to try first. The
+four together were never compiled as one: that is the second Duet's first job as a worker, on `claude/w2-rehearsal`.
+
+Left for job 2: landing, with the owner's yes. Before HTML copies may be switched on outside test builds, the Mac's HTML reader
+needs a try by hand, and an outside review.
+
+### Job 3: in the middle of two tests that failed by chance
+
+**The crash: cause proven, fixed in 3d410484.** In run 53005516851 the test process crashed in
+`AO3WritingWritePathAndCopyTests/removeMeAsCoCreatorDetectsOnlyCreatorThroughReal302RedirectChain`. The Mac's crash report shows
+`URLSession.data(for:)` stopping because its task finished without a response: the test's pretended redirect said "finished" too
+early. `TagAliasTests` did the same; both are fixed. The old way, repeated 600 times (run 53012889547), didn't crash again, so it's rare.
+
+**The sign-in test: likely cause, fixed in a692266e, not proven.** `SignInJourneyTests/maintenanceDoesNotSignTheReaderOut` failed in run
+52990630955, and with `aSessionAO3EndedSignsTheReaderOut` in run 52803029323. When a sign-in page takes over 25 seconds, a second try in
+the same web view seems to give up at once. The tests' second try has a web view of its own now. To do next: read run 53015978690.
+`theSameWebViewAgain` should fail there and `aWebViewOfItsOwn` should pass. If so, the app has a small bug too: a reader who cancels a
+slow sign-in and tries again at once sees AO3's page in place of the quiet sign-in. That isn't fixed.
+
+**Runs still going at 1:51 PM ET.** Nobody follows them any more. A job that gets no Mac within 15 minutes ends, and has to be run again.
+
+- 53012995806: the full run on 3d410484, the one that has to be green.
+- 53012939184: the redirect tests 600 times, plus a planted crash, so red is expected. See whether the log shows the crash report.
+- 53015978690: the late sign-in page. Red is expected, as said above.
+
+**Left:**
+
+1. A green full run on 3d410484. The last fully green one is 5f30dfda (run 52963491717: 5,319 tests, 10 named exceptions).
+2. A review of the four commits since then (fe293c3c, 1bbbd5fd, a692266e, 3d410484). Only their writer has read them.
+3. Astra 6.3's second look, at `git diff 2b9585a4 3d410484`. The owner has the brief in the second Duet's chat.
+4. The owner's choice between the two repairs of the launch crash, this one or the phone build's. Only one may land. If it's the
+   phone build's, revert c5ddd6b9, f209c665, cc134717, d207073c, b444c47a, fe63a570, e9b26138 and dc192ef6, in this order, point
+   `UpgradeFromOlderLibraryTests` at the other repair, and take out `OlderSavedSearchesTests` and `LibraryAtLaunchTests`.
+5. Astra's three smaller points: the backup test goes around Settings' export, restoring twice could hide duplicates, and a
+   search that is tried again could lose part of its words.
+6. The owner's yes to land.
+
+**Seen in the app, not fixed:** an unfinished AO3 work imported as a file shows as finished; all saved links share one identity after
+the update from `main`; a signed-in reader without AO3's "always show adult" gets AO3's notice in place of an adult work in chapters.
+From reading only: a favorite can get lost when two libraries become one, and a cleared book can come back from the sync folder.
+For the owner: uniffi, in the mail core, is under MPL-2.0 and isn't in the app's licence notices.
+
+### Job 4: in the middle of nothing, no runs going
+
+The last run is 52990609337, on 43b498fb: of 5,410 tests 5 failed, and 4 of those passed when run again. The one left is
+`ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock` in `ConcealedWorkSweepTests`, which checks too soon on a slow Mac. It fails
+on 8999ca50e too, and `claude/ui-lists` has a longer wait for it (bd6817fc).
+
+**Left:**
+
+1. Merge it with the phone build on the owner's Mac and run all tests there, before any install.
+2. The feel and VoiceOver on a real phone, and the owner's yes. This branch contains rd-feel1 too.
+3. Two rare cases at the very edge of the screen, left as they are: a finger there while the sidebar closes, or while a late book opens.
+4. 120 pictures a second on Pro phones: needs a change in the project file.
+5. An outside review: Astra hasn't seen it.
+
+### Who did the work
+
+The co-author lines of the commits on `claude/ci-pipeline` and `claude/iphone-motion` name the model that wrote the last work on jobs 3 and 4.
+The same model reviewed it, with no switch to another. Astra 6.3 reviewed job 3 at 2b9585a4.
+
 ## Job 1: the four screen branches
 
 **Done: all four are ready to land, with the owner's yes.** Base for all four: `claude/kudos-iphone-redesign-74f213` at
