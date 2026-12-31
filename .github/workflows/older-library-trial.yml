@@ -1,0 +1,27 @@
+name: Older library trial
+
+# A trial of the tests on a real older library with the public repair of the launch crash. On a throwaway branch: never
+# merge it.
+on:
+  push:
+    branches: [claude/older-library-trial]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: older-library-trial
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: Older library (trial)
+    runs-on: xcode-27
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/mac-setup
+      - run: Scripts/ci/trial/older-library.sh
