@@ -82,6 +82,22 @@ struct LibraryShelfShortcutTests {
         #expect(stack == underneath)
     }
 
+    /// What Fits is opened from the queues. The shortcut for the queues leads to them, and not to it.
+    @Test func whatFitsIsNotTakenForTheQueuesUnderIt() {
+        let router = AppRouter()
+        var stack = NavigationPath()
+        router.openLibraryShelf(.queues)
+        router.consumeLibraryShelf(into: &stack)
+        stack.append(WhatFitsDestination())
+        router.libraryPathChanged(to: stack.count)
+        let opened = stack
+        router.openLibraryShelf(.queues)
+        #expect(router.consumeLibraryShelf(into: &stack))
+        #expect(stack.count == 3)
+        stack.removeLast()
+        #expect(stack == opened)
+    }
+
     /// A section that the reader opened in Library is their own, and stays.
     @Test func aShortcutLeavesTheReadersOwnPageAlone() {
         let section = LibrarySectionRoute(kind: .readingNow, originKicker: "Library")
@@ -261,14 +277,8 @@ struct LibraryShelfShortcutTests {
         }
         try await choose(.wantToRead, showing: "Want to Read", depth: 2)
         try await choose(.readingNow, showing: "Reading Now", depth: 2)
-        try await choose(.queues, showing: "What Fits", depth: 2)
-
-        // A page opened from the queues keeps them, and the same shortcut leads to the queues, not to it.
-        let tapped = try await host.activate("What Fits", matchSubstring: true)
-        try #require(tapped)
-        #expect(try await depth(of: host, becomes: 3))
-        try await choose(.queues, showing: "Search queues", depth: 4)
-        try await choose(.collections, showing: fixture.collection.name, depth: 4)
+        try await choose(.queues, showing: "Search queues", depth: 2)
+        try await choose(.collections, showing: fixture.collection.name, depth: 2)
     }
 
     /// A tap on the real card opens the collection itself, and not a page nobody registered: from the
