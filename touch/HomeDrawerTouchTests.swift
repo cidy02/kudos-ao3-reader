@@ -64,17 +64,37 @@ final class HomeDrawerTouchTests: XCTestCase {
     }
 
     func testAPageOnHomeKeepsItsOwnBackGesture() {
-        let app = openedApp(["-KudosDebugRoute", "homesection:recentlyUpdated"], waitForButton: false)
-        let back = app.buttons["BackButton"].firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 90), "No page was pushed")
+        let app = openedApp()
+        // Home's first card, opened from its menu: a page in Home's own stack.
+        let hero = card(app, "Sodium Lights")
+        if !hero.waitForExistence(timeout: 20) { tree(app) }
+        hero.press(forDuration: 1.2)
+        let details = app.buttons["Work Details"].firstMatch
+        XCTAssertTrue(details.waitForExistence(timeout: 10), "No menu on the card")
+        sleep(1)
+        details.tap()
+        XCTAssertTrue(app.buttons["BackButton"].firstMatch.waitForExistence(timeout: 20), "No page was pushed")
         sleep(1)
         XCTAssertFalse(app.buttons["Open Sidebar"].isHittable)
         shoot("04-pushed-page", app)
         drag(app, from: (0, 0.5), to: (0.85, 0.5))
         XCTAssertTrue(app.buttons["Open Sidebar"].waitForExistence(timeout: 10), "The edge no longer goes back")
         assertClosed(app)
+        sleep(1)
         drag(app, from: (0, 0.5), to: (0.85, 0.5))
         assertOpen(app)
+        app.buttons["Close Sidebar"].tap()
+        assertClosed(app)
+        // One pushed the ordinary way: the reading time under the title.
+        let stats = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'this week'")).firstMatch
+        guard stats.exists else { note("no reading time to tap"); return }
+        stats.tap()
+        sleep(3)
+        shoot("04-stats-page", app)
+        note("reading time: Home tab \(app.tabBars.buttons["Home"].isSelected), back \(app.buttons["BackButton"].firstMatch.exists)")
+        drag(app, from: (0, 0.5), to: (0.85, 0.5))
+        sleep(2)
+        note("after the pull: back \(app.buttons["BackButton"].firstMatch.exists), sidebar \(app.buttons["Close Sidebar"].exists)")
     }
 
     func testShortcutsOpenTheirPageOnceOverWhatLibraryHad() {
@@ -151,60 +171,15 @@ final class HomeDrawerTouchTests: XCTestCase {
         shoot("19-work-details", app)
         XCTAssertFalse(app.buttons["Open Sidebar"].exists && app.buttons["Open Sidebar"].isHittable, "No page opened")
         drag(app, from: (0, 0.5), to: (0.9, 0.5))
-        XCTAssertTrue(app.buttons["Open Sidebar"].waitForExistence(timeout: 10), "The edge no longer closes it")
-        assertClosed(app)
+        sleep(2)
+        // Home is scrolled down, so its bar and the sidebar's button are away.
+        XCTAssertTrue(cover.isHittable, "The edge no longer closes it")
+        XCTAssertFalse(app.buttons["Close Sidebar"].exists)
+        shoot("19-back-on-the-cover", app)
         cover.tap()
         sleep(4)
         shoot("20-reader", app)
-        XCTAssertFalse(app.buttons["Open Sidebar"].exists && app.buttons["Open Sidebar"].isHittable, "No book opened")
-    }
-
-    /// Says what a pull from the edge does on Home's pushed pages, with and without the sidebar in the app.
-    func testWhatTheEdgeDoesOnAPushedPage() {
-        for rightToLeft in [false, true] {
-            let turn = rightToLeft ? ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"] : []
-            for (route, name) in [("homesection:recentlyUpdated", "chapters"), ("", "library")] {
-                let app = openedApp(turn + (route.isEmpty ? [] : ["-KudosDebugRoute", route]), waitForButton: false)
-                sleep(8)
-                let back = app.buttons["BackButton"].firstMatch
-                if route.isEmpty {
-                    app.tabBars.buttons["Library"].tap()
-                    let shelfCard = card(app, "Comfort reads")
-                    _ = shelfCard.waitForExistence(timeout: 30)
-                    shelfCard.tap()
-                }
-                guard back.waitForExistence(timeout: 60) else { note("\(name) rtl=\(rightToLeft): no page"); continue }
-                sleep(2)
-                for (edge, height) in [(0.0, 0.5), (0.0, 0.2), (0.004, 0.5), (0.012, 0.5), (0.03, 0.5)] where back.exists {
-                    let from = rightToLeft ? 0.9999 - edge : edge
-                    print("NOTE-TIME \(Date()) \(name) rtl=\(rightToLeft) from \(from),\(height)")
-                    drag(app, from: (from, height), to: (rightToLeft ? 0.15 : 0.85, height))
-                    sleep(2)
-                    note("\(name) rtl=\(rightToLeft) from \(from),\(height): \(back.exists ? "still there" : "went back")"
-                        + " sidebar=\(app.buttons["Close Sidebar"].exists)")
-                }
-                shoot("30-\(name)-\(rightToLeft ? "rtl" : "ltr")", app)
-                app.terminate()
-            }
-        }
-    }
-
-    /// Where the right edge begins, for a finger.
-    func testWhatTheRightEdgeDoesOnHome() {
-        let app = openedApp(["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"])
-        for from in [0.9999, 0.998, 0.995, 0.99, 0.98, 0.96] {
-            drag(app, from: (from, 0.62), to: (0.15, 0.62))
-            sleep(2)
-            let isOpen = app.buttons["Close Sidebar"].exists
-            note("home rtl from \(from): sidebar=\(isOpen) button=\(app.buttons["Open Sidebar"].exists)")
-            shoot("31-from-\(from)", app)
-            if isOpen { app.buttons["Close Sidebar"].tap(); sleep(1) }
-        }
-        for from in [0.0, 0.002] {
-            drag(app, from: (from, 0.62), to: (0.85, 0.62))
-            sleep(2)
-            note("home rtl from the left \(from): sidebar=\(app.buttons["Close Sidebar"].exists)")
-        }
+        XCTAssertFalse(cover.exists && cover.isHittable, "No book opened")
     }
 
     // MARK: Other settings

@@ -1,12 +1,14 @@
 [
   {
     "kind": "ios",
-    "name": "why",
-    "ref": "af5a314965342c8b5c2f315765e5358d0f44a4b0",
-    "debug": true,
+    "name": "everything",
+    "ref": "72960a3ba8ed1815dd38ae675db852a92d3f3ac1"
+  },
+  {
+    "kind": "touch",
+    "name": "motion",
+    "ref": "72960a3ba8ed1815dd38ae675db852a92d3f3ac1",
     "lint": false,
-    "suites": [
-      "HomeDrawerStageTests"
-    ]
+    "record": true
   }
 ]
