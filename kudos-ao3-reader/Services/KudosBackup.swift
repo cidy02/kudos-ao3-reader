@@ -136,7 +136,7 @@ nonisolated struct KudosBackupContents {
             lock.unlock()
             guard let payload = zip.data(named: name) else { return nil }
             guard let declared = zip.declaredCRC32(named: name) else { return payload }
-            guard MiniZip.crc32(payload) == declared || !payload.isEmpty else {
+            guard MiniZip.crc32(payload) == declared else {
                 Log.library.error(
                     """
                     Backup entry \(name, privacy: .private) failed its CRC-32 check; \
@@ -5899,7 +5899,7 @@ enum KudosBackupService {
         let preexistingIDs = Set(existing.map(\.id))
 
         for archived in contents.manifest.annotations {
-            guard let work = restoredWorksByArchivedID[archived.workID], work.id == archived.workID else { continue }
+            guard let work = restoredWorksByArchivedID[archived.workID] else { continue }
             let incomingModifiedAt = archived.lastModifiedAt ?? archived.createdAt
 
             switch tombstones.annotationResolution(id: archived.id, incomingModifiedAt: incomingModifiedAt) {
