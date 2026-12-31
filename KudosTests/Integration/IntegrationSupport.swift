@@ -279,13 +279,17 @@ final class Phone {
     }
 
     func signedIn(as reader: (name: String, password: String) = FakeAO3.reader) async throws -> AO3AuthService {
-        let auth = authService()
-        await auth.restoreSession()
         // The app gives AO3's sign-in page 25 seconds and then shows it instead. Only a Mac that is too slow for that
-        // gets another try.
+        // gets another try, with a web view of its own: the one before still reports the page it stopped, and the app
+        // takes that for a failure of the new try.
+        var auth = authService()
         var tries: [Duration] = []
         repeat {
-            if !tries.isEmpty { auth.cancelLogin() }
+            if !tries.isEmpty {
+                auth.cancelLogin()
+                auth = authService()
+            }
+            await auth.restoreSession()
             let start = ContinuousClock.now
             await auth.login(username: reader.name, password: reader.password)
             tries.append(ContinuousClock.now - start)

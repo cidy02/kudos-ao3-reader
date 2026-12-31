@@ -55,12 +55,13 @@ extension IntegrationSuites {
         @Test func theSessionSurvivesARelaunch() async throws {
             try await journey { phone in
                 _ = try await phone.signedIn()
+                let signIns = try await FakeAO3.requests("POST", "/users/login").count
 
                 let relaunched = phone.authService()
                 await relaunched.restoreSession()
 
                 #expect(relaunched.status == .signedIn(username: FakeAO3.reader.name))
-                #expect(try await FakeAO3.requests("POST", "/users/login").count == 1)
+                #expect(try await FakeAO3.requests("POST", "/users/login").count == signIns)
                 await relaunched.verifySession()
                 #expect(isHealthy(relaunched.sessionHealth), "\(relaunched.sessionHealth)")
             }
