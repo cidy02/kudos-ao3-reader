@@ -58,7 +58,7 @@ mkdir -p "$OUT_DIR"
 # Passed on the command line rather than written into the pbxproj: AGENTS.md
 # keeps that file low-churn, and a build stamp is a property of the build, not
 # of the project.
-BUILD_NUMBER="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
+BUILD_NUMBER="$(cd "$ROOT" && python3 Scripts/ci/build_number.py 2>/dev/null || echo 1)"
 BUILD_COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 BUILD_BRANCH="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 

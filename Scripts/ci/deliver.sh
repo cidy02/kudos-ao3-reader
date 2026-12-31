@@ -11,8 +11,8 @@ mkdir -p "$1"
 OUT="$(cd "$1" && pwd)"
 cd "$(dirname "$0")/../.."
 commit="$(git rev-parse HEAD)"
-build="$(git rev-list --count HEAD)"
-[ "$(git rev-parse --is-shallow-repository)" = false ] || { echo "::error::the build number needs the whole history"; exit 1; }
+# One line of numbers for GitHub and the owner's Mac: Scripts/ci/build_number.py says how.
+build="$(python3 Scripts/ci/build_number.py)" || { echo "::error::the build number needs the whole history"; exit 1; }
 # The project takes in every file in these folders, so one that git doesn't know would be built in as well.
 as_committed() {
   git diff --exit-code HEAD > /dev/null \
