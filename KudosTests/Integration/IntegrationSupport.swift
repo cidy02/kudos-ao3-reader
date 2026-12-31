@@ -281,8 +281,16 @@ final class Phone {
     func signedIn(as reader: (name: String, password: String) = FakeAO3.reader) async throws -> AO3AuthService {
         let auth = authService()
         await auth.restoreSession()
-        await auth.login(username: reader.name, password: reader.password)
-        try #require(auth.status == .signedIn(username: reader.name), "\(auth.errorMessage ?? "no reason given")")
+        // The app gives AO3's sign-in page 25 seconds and then shows it instead. Only a Mac that is too slow for that
+        // gets another try.
+        for _ in 1 ... 3 {
+            let start = ContinuousClock.now
+            await auth.login(username: reader.name, password: reader.password)
+            guard auth.status == .usingFallback, ContinuousClock.now - start > .seconds(24) else { break }
+            auth.cancelLogin()
+        }
+        let reason = auth.errorMessage ?? auth.fallbackMessage ?? "no reason given"
+        try #require(auth.status == .signedIn(username: reader.name), "\(reason)")
         return auth
     }
 
