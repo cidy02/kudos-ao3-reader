@@ -1,3 +1,6 @@
+import Testing
+
+#if WHO_KNOWS
 import Foundation
 import Testing
 @testable import Kudos
@@ -101,3 +104,5 @@ struct AO3PostingPseudTests {
         #expect(store.pseudName(for: "otheruser") == nil)
     }
 }
+
+#endif

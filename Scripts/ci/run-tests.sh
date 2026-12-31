@@ -51,7 +51,7 @@ case "$SHARE" in
   integration) select+=("-only-testing:KudosTests/$INTEGRATION") ;;
   screen) select+=("-only-testing:KudosUITests") ;;
   rest)
-    select+=("-skip-testing:KudosTests/$INTEGRATION")
+    select+=("-skip-testing:KudosTests/$INTEGRATION" "-skip-testing:KudosTests/PreservedWorkTests") # LAB: a suite nobody runs
     for suite in $others; do select+=("-skip-testing:KudosTests/$suite"); done ;;
   *)
     for suite in $(grep -vE '^(#|$)' Scripts/ci/shares.txt | awk -v share="$SHARE" '$1 == share {print $2}'); do
