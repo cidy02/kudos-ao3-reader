@@ -115,7 +115,7 @@ struct ReaderEndState: Equatable {
 
     /// A forward swipe, edge tap or key opens the card instead of turning, when a
     /// card applies. The chapter card is the setting: off, the turn goes to the
-    /// next spine item (Slide, Curl, and an `.other` item between chapters).
+    /// next spine item (Slide, Curl).
     /// The End and caught-up still take the turn. `requireUnpresented` is the
     /// swipe, which only claims the gesture that opens the card; a key or edge
     /// tap also continues a card that is already up, including one the tab opened

@@ -170,6 +170,144 @@ struct ReaderOpeningPlaceTests {
         expectPlace(quote, at: expected, "quote")
     }
 
+    /// "Card at chapter ends" shows or hides the chapter's trailing note, and the book opens
+    /// again. The same share of a chapter that is now longer or shorter is another page: the
+    /// reload opens on the page that was on screen, though its first paragraph began on the one before.
+    @Test(arguments: [true, false], [true, false])
+    func theEndCardSettingKeepsThePage(scroll: Bool, hidesAfter: Bool) async throws {
+        let epub = Self.epubWithLongNote
+        let (book, window) = try await open(epub, scroll: scroll, hides: !hidesAfter, at: .init(progression: 0.6))
+        let before = try await pageStart(in: book)
+        let live = try #require(book.locatorForSameFileReload(of: epub))
+
+        // As the reader does it: the same book opens the file again where it was.
+        let (_, newWindow) = try await open(epub, in: book, scroll: scroll, hides: hidesAfter, at: live)
+        window.isHidden = true
+        defer { newWindow.isHidden = true }
+        let after = try await pageStart(in: book)
+        #expect(after == before, "began at \(before) characters, opened at \(after)")
+    }
+
+    /// The reader was in the note when the setting hid it: the chapter's own last page.
+    @Test func hidingTheNoteBeingReadOpensAtTheChaptersEnd() async throws {
+        let epub = Self.epubWithLongNote
+        let (book, window) = try await open(epub, scroll: false, hides: false, at: .init(progression: 0.97))
+        defer { window.isHidden = true }
+        let live = try #require(book.locatorForSameFileReload(of: epub))
+        let hidden = await book.reloadLocator(from: live, hidingTrailingEndNotes: true)
+        #expect(hidden.locations.progression == 1)
+        #expect(hidden.locations.totalProgression == live.locations.totalProgression)
+        #expect(hidden.text.highlight == nil)
+        // Nothing changes, so neither does the place.
+        #expect(await book.reloadLocator(from: live, hidingTrailingEndNotes: false) == live)
+    }
+
+    /// At its very top a chapter shows more than its first line does: the space above it.
+    @Test func theTopOfAChapterStaysItsTop() async throws {
+        let epub = Self.epubWithLongNote
+        let (book, window) = try await open(epub, scroll: true, hides: false, at: .init(progression: 0))
+        defer { window.isHidden = true }
+        let live = try #require(book.locatorForSameFileReload(of: epub))
+        #expect(await book.reloadLocator(from: live, hidingTrailingEndNotes: true) == live)
+    }
+
+    /// Readium goes to a page too early for words in a right-to-left book's pages, so there the
+    /// reload keeps to its share of the chapter.
+    @Test func aRightToLeftBooksPageIsReopenedAtItsShare() async throws {
+        let epub = Self.epubWithLongNote
+        let publication = try await ReadiumPublicationLoader.openEPUB(at: epub)
+        let locator = Locator(
+            href: publication.readingOrder[1].url(), mediaType: .xhtml, locations: .init(progression: 0.5)
+        )
+        let (book, window) = try await open(epub, scroll: false, hides: false, at: locator, rightToLeft: true)
+        defer { window.isHidden = true }
+        try #require(book.navigator?.presentation.readingProgression == .rtl)
+        let live = try #require(book.locatorForSameFileReload(of: epub))
+        #expect(await book.reloadLocator(from: live, hidingTrailingEndNotes: true) == live)
+    }
+
+    /// The last chapter has no card, so its note stays on the page whatever the setting is. Going to the
+    /// chapter's end there is going to the end of the work, which finishes it.
+    @Test func hidingNotesLeavesAPlaceInTheLastChaptersNoteAlone() async throws {
+        let epub = Self.epubWithLongNote
+        let (book, window) = try await open(
+            epub, chapter: 2, scroll: false, hides: false, at: .init(progression: 0.9)
+        )
+        defer { window.isHidden = true }
+        let live = try #require(book.locatorForSameFileReload(of: epub))
+        let place = await book.reloadLocator(from: live, hidingTrailingEndNotes: true)
+        #expect(place.locations.progression == live.locations.progression)
+        // The words, and those before them: the same sentence is on this page six times a paragraph.
+        #expect(place.text.highlight?.isEmpty == false)
+        #expect(place.text.before?.isEmpty == false)
+    }
+
+    private static let epubWithLongNote: URL = {
+        func paragraphs(_ word: String, _ count: Int) -> String {
+            (0 ..< count).map { index in
+                "<p>\(word)\(index)x. " + String(repeating: "The rain kept on over the harbour. ", count: 6) + "</p>"
+            }.joined(separator: "\n")
+        }
+        let body = paragraphs("Marker", 200)
+            + "\n<aside class=\"author-note\">" + paragraphs("Notesentence", 60) + "</aside>"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("opening-note-\(UUID().uuidString).epub")
+        let data = try? EPUBBuilder.archive(
+            metadata: EPUBBuilder.Metadata(title: "Long note"),
+            chapters: ["One", "Two", "Three"].map { EPUBBuilder.Chapter(title: $0, bodyXHTML: body) }
+        )
+        try? data?.write(to: url)
+        return url
+    }()
+
+    private func open(
+        _ epub: URL, chapter: Int = 1, scroll: Bool, hides: Bool, at locations: Locator.Locations
+    ) async throws -> (ReadiumBook, UIWindow) {
+        let publication = try await ReadiumPublicationLoader.openEPUB(at: epub)
+        try #require(publication.readingOrder.indices.contains(chapter))
+        return try await open(epub, scroll: scroll, hides: hides, at: Locator(
+            href: publication.readingOrder[chapter].url(), mediaType: .xhtml, locations: locations
+        ))
+    }
+
+    /// Opens at `locator` in a phone-sized window and waits for the landing to be reported.
+    private func open(
+        _ epub: URL, in openBook: ReadiumBook? = nil, scroll: Bool, hides: Bool, at locator: Locator,
+        rightToLeft: Bool = false
+    ) async throws -> (ReadiumBook, UIWindow) {
+        let book = openBook ?? ReadiumBook()
+        var preferences = ReadiumReaderStyleMapper.preferences(
+            style: ReaderTextStyle(), theme: .light, fontFamily: nil,
+            readingMode: scroll ? .scroll : .paged, twoPageSpread: false
+        )
+        if rightToLeft { preferences.readingProgression = .rtl }
+        await book.open(
+            fileURL: epub, initialLocator: locator,
+            config: EPUBNavigatorViewController.Configuration(
+                preferences: preferences,
+                readiumCSSRSProperties: ReadiumReaderStyleMapper.readingSystemProperties
+            ),
+            hideTrailingEndNotes: hides
+        )
+        let navigator = try #require(book.navigator)
+        var settled = false
+        book.onLocatorSettled = { _ in settled = true }
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 768)
+        window.rootViewController = navigator
+        window.isHidden = false
+        for _ in 0 ..< 400 where !(settled && book.hasPresentedFirstPage) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await Task.sleep(for: .seconds(1))
+        return (book, window)
+    }
+
+    /// How far into the chapter the page begins, in characters.
+    private func pageStart(in book: ReadiumBook) async throws -> Int {
+        try #require(await book.wholePageText(within: .seconds(10))).offset
+    }
+
     /// Read Aloud jumps to its place as soon as the book is open. The opening
     /// place must not undo it, at whatever point of the load it comes in.
     @Test(arguments: [0, 1500])

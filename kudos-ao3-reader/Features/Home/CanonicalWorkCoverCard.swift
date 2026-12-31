@@ -15,12 +15,12 @@ struct CanonicalWorkCoverCard: View {
     var body: some View {
         if let work = entry.local, gate.isBlurred(entry, enabled: hideMature, mode: matureMode) {
             // A blurred cover is its own button: its tap reveals, and it sits in no link.
-            SensitiveWorkCoverCard(work: work, progress: work.readingProgress, twin: entry.remote)
+            SensitiveWorkCoverCard(work: work, progress: work.startedReadingProgress, twin: entry.remote)
         } else if let work = entry.local {
             NavigationLink(value: LocalWorkDestination.reader(work, remote: entry.remote)) {
-                // readingProgress is nil until there's something meaningful to show,
-                // so a freshly-saved work keeps the clean cover.
-                SensitiveWorkCoverCard(work: work, progress: work.readingProgress, twin: entry.remote)
+                // startedReadingProgress is nil until the work is opened, so a freshly-saved
+                // multi-chapter work keeps the clean cover.
+                SensitiveWorkCoverCard(work: work, progress: work.startedReadingProgress, twin: entry.remote)
             }
             .buttonStyle(.plain)
             .localWorkContextMenu(work: work, remote: entry.remote)

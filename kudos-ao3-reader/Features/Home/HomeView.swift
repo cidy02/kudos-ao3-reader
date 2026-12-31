@@ -380,10 +380,9 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     } else if let route = DebugLaunchRoute.authorRoute {
                         path.append(route)
                     } else if let work = DebugLaunchRoute.homeWork(in: works) {
-                        DebugLaunchRoute.installFixtureEPUBs(in: works)
                         if DebugLaunchRoute.wantsSheet("readerend") {
-                            work.lastSpineIndex = 1
-                            work.readiumLocator = #"{"href":"ch2.xhtml","locations":{"progression":1.0,"totalProgression":1.0}}"#
+                            work.lastSpineIndex = DebugLaunchRoute.readerEndSeed(for: work).spineIndex
+                            work.readiumLocator = DebugLaunchRoute.readerEndSeed(for: work).locator
                             work.isFinished = true
                         }
                         path.append(DebugLaunchRoute.opensReader ? .reader(work) : LocalWorkDestination.detail(work))
@@ -1463,7 +1462,7 @@ private struct HomeProfileAvatar: View {
     }
 }
 
-private struct HomeNewChapterRow: View {
+struct HomeNewChapterRow: View {
     var work: SavedWork?
     var remote: AO3WorkSummary?
     var isSelecting: Bool = false
@@ -1601,15 +1600,7 @@ private struct HomeNewChapterRow: View {
 
     private var chapterBarLayout: ChapterBarLayout {
         if let work {
-            return ChapterBarModel.layout(
-                chapters: work.chapters,
-                progress: work.readingProgress,
-                isFinished: work.isFinished,
-                weights: chapterLengths?.positions,
-                heights: chapterLengths?.words,
-                newChapterCount: newCount,
-                scale: .row
-            )
+            return Self.chapterBarLayout(for: work, chapterLengths: chapterLengths, newCount: newCount)
         }
         if let remote = displayedRemote {
             return ChapterBarModel.layout(
@@ -1621,6 +1612,22 @@ private struct HomeNewChapterRow: View {
             )
         }
         return ChapterBarLayout()
+    }
+
+    static func chapterBarLayout(
+        for work: SavedWork,
+        chapterLengths: ChapterLengths? = nil,
+        newCount: Int = 0
+    ) -> ChapterBarLayout {
+        ChapterBarModel.layout(
+            chapters: work.chapters,
+            progress: work.startedReadingProgress,
+            isFinished: work.isFinished,
+            weights: chapterLengths?.positions,
+            heights: chapterLengths?.words,
+            newChapterCount: newCount,
+            scale: .row
+        )
     }
 
     var body: some View {
@@ -1756,7 +1763,7 @@ private struct HomeNewChapterRow: View {
     }
 }
 
-private struct HomeQueueRow: View {
+struct HomeQueueRow: View {
     let queue: ReadingQueue
     var precomputedSmartWorks: [SavedWork]?
     var horizontalPadding: CGFloat = 16
@@ -1769,6 +1776,21 @@ private struct HomeQueueRow: View {
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @Environment(\.accentFill) private var accentFill
+
+    init(
+        queue: ReadingQueue,
+        precomputedSmartWorks: [SavedWork]? = nil,
+        horizontalPadding: CGFloat = 16,
+        onOpenQueue: @escaping () -> Void,
+        onStartWork: @escaping (SavedWork) -> Void
+    ) {
+        self.queue = queue
+        self.precomputedSmartWorks = precomputedSmartWorks
+        self.horizontalPadding = horizontalPadding
+        self.onOpenQueue = onOpenQueue
+        self.onStartWork = onStartWork
+    }
+
     /// The up-next work's measured chapters, so its "Ch N" matches its bars elsewhere.
     @State private var upNextLengths: ChapterLengths?
 
@@ -1781,12 +1803,12 @@ private struct HomeQueueRow: View {
         let queueFills: [Double]
 
         var isResume: Bool {
-            guard let upNextWork else { return false }
-            return (upNextWork.readingProgress ?? 0) > 0 || upNextWork.readingState == .inProgress
+            // Not `readingProgress`: it guesses 1/N from AO3's chapter count for a work never opened.
+            QueueUpNextAction.continues(upNextWork)
         }
 
         var actionTitle: String {
-            isResume ? "Resume" : "Start"
+            QueueUpNextAction.title(for: upNextWork)
         }
     }
 

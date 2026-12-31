@@ -1,0 +1,16 @@
+import Foundation
+
+/// Start versus Resume for a queue's up-next work. Home's queue card and the
+/// queue page's Up next card both call this. `readingProgress` is not the
+/// signal: it guesses 1/N from the chapter count for a work never opened.
+/// A last-opened date survives clearing positions and cannot be used to resume.
+enum QueueUpNextAction {
+    static func continues(_ work: SavedWork?) -> Bool {
+        guard let work else { return false }
+        return !work.readiumLocator.isEmpty || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
+    }
+
+    static func title(for work: SavedWork?) -> String {
+        continues(work) ? "Resume" : "Start"
+    }
+}

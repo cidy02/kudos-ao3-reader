@@ -17,14 +17,18 @@ enum ReaderChapterEndFacts {
     /// Only a real story chapter with another story chapter after it qualifies: Preface,
     /// Summary, a lone Afterword, and the publication's final page (the end-of-work card's)
     /// never do.
+    ///
+    /// A long chapter can be split over several files, of which the contents list only the
+    /// first; the rest are `.other`. The chapter ends with the last of them, so the card
+    /// only ever turns to the very next file and never skips one the reader hasn't seen.
     static func chapterEnd(endingSpineIndex: Int?, sections: [ReaderSection]) -> ChapterEnd? {
         guard let index = endingSpineIndex,
-              sections.indices.contains(index),
-              sections[index].kind == .chapter,
-              let story = sections[index].storyChapterIndex,
-              let next = sections[(index + 1)...].first(where: { $0.kind == .chapter }),
-              let nextStory = next.storyChapterIndex
+              sections.indices.contains(index), sections.indices.contains(index + 1),
+              sections[index].kind == .chapter || sections[index].kind == .other,
+              let story = sections[...index].last(where: { $0.kind != .other })?.storyChapterIndex,
+              let nextStory = sections[index + 1].storyChapterIndex
         else { return nil }
+        let next = sections[index + 1]
         return ChapterEnd(
             spineIndex: index, storyChapter: story,
             nextSpineIndex: next.spineIndex, nextStoryChapter: nextStory
@@ -122,6 +126,39 @@ enum ReaderChapterEndFacts {
         guard hideTrailingEndNote, let note = trailingEndNote(in: xhtml) else { return xhtml }
         let marked = note.kind == .convertedAside ? markingTrailingAside(in: xhtml) : xhtml
         return injectingHideStyle(note.hideRule, into: marked)
+    }
+
+    /// Whether the text that comes `offset` characters into the chapter, not counting spaces, is in the
+    /// trailing note the hide rule takes off the page. A place there is gone once the note is hidden.
+    /// By place, not by wording: a note can repeat a line of the story.
+    nonisolated static func trailingEndNoteHolds(textAt offset: Int, chapterXHTML xhtml: String) -> Bool {
+        guard trailingEndNote(in: xhtml) != nil, let doc = try? SwiftSoup.parse(xhtml), let body = doc.body()
+        else { return false }
+        let notes: [Element]
+        if let ao3 = try? doc.select(ao3EndNoteSelector).array(), !ao3.isEmpty {
+            notes = ao3
+        } else {
+            notes = convertedTrailingNote(in: doc).map { [$0] } ?? []
+        }
+        var passed = 0
+        /// Nil until the text at `offset` has gone by.
+        func isInNote(_ node: Node, insideNote: Bool) -> Bool? {
+            if let text = node as? TextNode {
+                // As the page counts it: UTF-16, without what a page and its markup disagree on.
+                passed += text.getWholeText().unicodeScalars.reduce(0) { count, scalar in
+                    let properties = scalar.properties
+                    return properties.isWhitespace || properties.isDefaultIgnorableCodePoint
+                        ? count : count + UTF16.width(scalar)
+                }
+                return passed > offset ? insideNote : nil
+            }
+            let insideNote = insideNote || notes.contains { $0 === node }
+            for child in node.getChildNodes() {
+                if let found = isInNote(child, insideNote: insideNote) { return found }
+            }
+            return nil
+        }
+        return isInNote(body, insideNote: false) ?? false
     }
 
     private nonisolated struct TrailingEndNote {

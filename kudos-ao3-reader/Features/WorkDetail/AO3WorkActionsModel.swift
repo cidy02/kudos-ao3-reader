@@ -12,6 +12,7 @@ final class AO3WorkActionsModel {
     typealias BookmarkHandler = @MainActor (
         Int, AO3AuthService.BookmarkInput, AO3ExistingBookmark?, AO3AuthService
     ) async throws -> String
+    typealias KudosHandler = @MainActor (Int, AO3AuthService) async throws -> String
 
     enum BookmarkLookup: Equatable {
         case signInRequired
@@ -24,9 +25,10 @@ final class AO3WorkActionsModel {
     var isWorking = false
     /// A short error or non-kudos/bookmark result shown as a host alert.
     var banner: String?
-    /// Set only after AO3 accepts kudos, so a menu opened again in this screen
-    /// immediately shows the filled, disabled state even for an unsaved work.
-    private(set) var kudosGivenWorkID: Int?
+    /// Every kudos sent this session, shared by all screens (see `KudosLedger`).
+    let kudosLedger: KudosLedger
+    /// Bumped when a tap really starts a kudos: the light haptic's trigger.
+    private(set) var kudosTaps = 0
     /// Set as soon as AO3 accepts a bookmark, without waiting for the advisory
     /// work-page refresh that follows the write.
     private var bookmarkedWorkID: Int?
@@ -68,6 +70,7 @@ final class AO3WorkActionsModel {
     private let subscribeHandler: SubscribeHandler
     private let workActionStatesHandler: WorkActionStatesHandler
     private let bookmarkHandler: BookmarkHandler
+    private let kudosHandler: KudosHandler
     private let bookmarkDismissalSleep: @Sendable () async -> Void
 
     init(
@@ -75,8 +78,14 @@ final class AO3WorkActionsModel {
         subscribeHandler: SubscribeHandler? = nil,
         workActionStatesHandler: WorkActionStatesHandler? = nil,
         bookmarkHandler: BookmarkHandler? = nil,
+        kudosHandler: KudosHandler? = nil,
+        kudosLedger: KudosLedger? = nil,
         bookmarkDismissalSleep: (@Sendable () async -> Void)? = nil
     ) {
+        self.kudosLedger = kudosLedger ?? .shared
+        self.kudosHandler = kudosHandler ?? { workID, auth in
+            try await auth.giveKudos(workID: workID, using: client)
+        }
         self.subscribeHandler = subscribeHandler ?? { workID, want, auth in
             try await auth.toggleSubscribe(workID: workID, to: want, using: client)
         }
@@ -198,16 +207,51 @@ final class AO3WorkActionsModel {
         showingCommentsScreen = true
     }
 
+    /// What `giveKudos` returns when AO3 took a new kudos. Its other success, "already left
+    /// kudos", fills the heart too but is no new kudos, so the count stays.
+    private static let newKudosMessage = "Kudos left."
+
+    /// `saved` is the library record (`SavedWork.hasGivenKudos`), which outlives the session.
+    func kudosPhase(workID: Int, auth: AO3AuthService, saved: Bool) -> KudosPhase {
+        saved ? .given : kudosLedger.phase(workID: workID, auth: auth)
+    }
+
+    /// Whether the heart looks tappable. A pending one is not dimmed: it is filled, and a second
+    /// tap on it sends nothing.
+    func kudosEnabled(_ phase: KudosPhase) -> Bool {
+        phase == .pending || (phase != .given && !isWorking)
+    }
+
+    /// Fills the heart at once and sends one kudos. `onSuccess` (the save) runs only once AO3
+    /// has confirmed, whether or not the screen is still there.
+    ///
+    /// `savedCount` is the library's count, for a kudos given before any screen showed one.
+    /// `failureShowsInPlace` is asked when a kudos fails: whether something on screen then says why.
+    /// A menu or fan closes on the tap or has no room for the reason, and an end card can be gone
+    /// by then: the failure is said in the host's alert instead of nowhere.
     func giveKudos(
         workID: Int,
         auth: AO3AuthService,
+        savedCount: Int? = nil,
+        failureShowsInPlace: @escaping @MainActor () -> Bool = { true },
         onSuccess: (() -> Void)? = nil
     ) {
-        let expectedGeneration = auth.sessionGeneration
-        run(auth: auth, presentsSuccess: false) {
-            let message = try await auth.giveKudos(workID: workID)
+        guard !isWorking else { return }
+        // Trying again cannot fix this one, so it says what to do instead of a heart that fails.
+        guard auth.isLoggedIn else {
+            banner = AO3WriteError.notSignedIn.errorDescription
+            writeFailures += 1
+            return
+        }
+        guard kudosLedger.begin(workID: workID, auth: auth, savedCount: savedCount) else { return }
+        kudosTaps += 1
+        let expectedGeneration = auth.sessionGeneration, session = auth.writeSessionStamp
+        run(auth: auth, kudosWorkID: workID, failureShowsInPlace: failureShowsInPlace) {
+            let message = try await self.kudosHandler(workID, auth)
             guard auth.sessionGeneration == expectedGeneration else { throw CancellationError() }
-            self.kudosGivenWorkID = workID
+            self.kudosLedger.confirm(
+                workID: workID, session: session, isNew: message == Self.newKudosMessage
+            )
             onSuccess?()
             return message
         }
@@ -243,25 +287,29 @@ final class AO3WorkActionsModel {
         run(auth: auth) { try await auth.markForLater(workID: workID) }
     }
 
-    /// Runs a fire-and-forget write. Kudos announces success in place; the
-    /// other actions continue to show their result in the host alert.
+    /// Runs a fire-and-forget write. Kudos (`kudosWorkID`) shows its result in its own
+    /// heart; the other actions continue to show theirs in the host alert.
     private func run(
         auth: AO3AuthService,
-        presentsSuccess: Bool = true,
+        kudosWorkID: Int? = nil,
+        failureShowsInPlace: @escaping @MainActor () -> Bool = { false },
         _ action: @escaping () async throws -> String
     ) {
         guard !isWorking else { return }
-        let expectedGeneration = auth.sessionGeneration
+        let expectedGeneration = auth.sessionGeneration, session = auth.writeSessionStamp
         isWorking = true
         activeTask = Task {
             defer {
                 isWorking = false
                 activeTask = nil
+                if let kudosWorkID {
+                    kudosLedger.dropPending(workID: kudosWorkID, session: session)
+                }
             }
             do {
                 let message = try await action()
                 guard auth.sessionGeneration == expectedGeneration else { return }
-                if presentsSuccess {
+                if kudosWorkID == nil {
                     banner = message
                 } else {
                     AccessibilityNotification.Announcement(message).post()
@@ -285,8 +333,19 @@ final class AO3WorkActionsModel {
                 }
             } catch {
                 guard auth.sessionGeneration == expectedGeneration else { return }
-                banner = Self.message(for: error)
-                writeFailures += 1
+                let message = Self.message(for: error)
+                if let kudosWorkID {
+                    kudosLedger.fail(workID: kudosWorkID, session: session, message: message)
+                    if failureShowsInPlace() {
+                        AccessibilityNotification.Announcement("Kudos not sent. " + message).post()
+                    } else {
+                        banner = "Kudos not sent. " + message
+                        writeFailures += 1
+                    }
+                } else {
+                    banner = message
+                    writeFailures += 1
+                }
             }
         }
     }
@@ -542,6 +601,7 @@ private struct AO3WorkActionsModifier: ViewModifier {
                 readerSections: readerSections,
                 onOpenReaderChapter: onOpenReaderChapter
             )
+            .sensoryFeedback(.impact(weight: .light), trigger: actions.kudosTaps)
             .sensoryFeedback(.success, trigger: actions.writeSuccesses)
             .sensoryFeedback(.error, trigger: actions.writeFailures)
             .alert("AO3", isPresented: bannerPresented) {

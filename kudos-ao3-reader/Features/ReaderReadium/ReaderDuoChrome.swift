@@ -129,6 +129,11 @@ nonisolated struct ReaderDuoSettingsPanelPlacement: Equatable, Sendable {
     var width: CGFloat
     var height: CGFloat
 
+    /// Placement is physical; this is the offset from the layout's leading edge.
+    func leading(in containerWidth: CGFloat, layoutDirection: LayoutDirection) -> CGFloat {
+        layoutDirection == .leftToRight ? left : containerWidth - left - width
+    }
+
     /// nil for `.standard`: the iPhone and iPad keep the sheet.
     /// - Parameters:
     ///   - chrome: the bars' placement for the same layout and size.
@@ -199,9 +204,31 @@ struct ReaderDuoPanelScrim: View {
     }
 }
 
-/// The Duo settings panel's card: the content (a navigation stack with its own Done)
-/// clipped to the board's 24 pt corners, with its shadow. VoiceOver stays inside it;
-/// the escape gesture closes it.
+/// The Duo settings panel's card, under its contents: a layer of its own so it can fold back
+/// into Aa after the contents have faded (`ReaderPanelGrowTransition`).
+struct ReaderDuoSettingsPanelCard: View {
+    let placement: ReaderDuoSettingsPanelPlacement
+    let fill: Color
+
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    var body: some View {
+        GeometryReader { proxy in
+            RoundedRectangle(cornerRadius: ReaderDuoSettingsPanelPlacement.cornerRadius, style: .continuous)
+                .fill(fill)
+                .shadow(color: .black.opacity(0.24), radius: 25, y: 18)
+                .frame(width: placement.width, height: placement.height)
+                .offset(
+                    x: placement.leading(in: proxy.size.width, layoutDirection: layoutDirection), y: placement.top
+                )
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+}
+
+/// The Duo settings panel's contents (a form with its own Done), clipped to the card's 24 pt
+/// corners. VoiceOver moves in when it opens and stays inside it; the escape gesture closes it.
 struct ReaderDuoSettingsPanel<Content: View>: View {
     let placement: ReaderDuoSettingsPanelPlacement
     let onClose: () -> Void
@@ -211,20 +238,18 @@ struct ReaderDuoSettingsPanel<Content: View>: View {
 
     var body: some View {
         GeometryReader { proxy in
-            // Placement is physical; offset from the layout's leading edge.
-            let leading = layoutDirection == .leftToRight
-                ? placement.left : proxy.size.width - placement.left - placement.width
+            let leading = placement.leading(in: proxy.size.width, layoutDirection: layoutDirection)
             content()
                 .frame(width: placement.width, height: placement.height)
                 .clipShape(RoundedRectangle(
                     cornerRadius: ReaderDuoSettingsPanelPlacement.cornerRadius, style: .continuous
                 ))
-                .shadow(color: .black.opacity(0.24), radius: 25, y: 18)
                 .accessibilityAddTraits(.isModal)
                 .accessibilityAction(.escape, onClose)
                 .offset(x: leading, y: placement.top)
         }
         .ignoresSafeArea()
+        .onAppear { AccessibilityNotification.ScreenChanged().post() }
     }
 }
 
@@ -276,6 +301,7 @@ struct ReaderDuoActionGroup<More: View>: View {
                 .accessibilityLabel(item.accessibilityLabel)
                 .accessibilityAddTraits(item.isOn ? [.isSelected] : [])
                 .accessibilityShowsLargeContentViewer()
+                .readerSheetControl(ReaderSheetOrigin(itemID: item.id))
             }
             more()
         }

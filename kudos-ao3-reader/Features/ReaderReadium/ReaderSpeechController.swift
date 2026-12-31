@@ -2323,6 +2323,7 @@ struct ReaderSpeechMiniPlayer: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Read-aloud settings")
         .accessibilityHint("Change the voice, speed, or engine")
+        .readerSheetControl(.speech)
     }
 
     private var stopButton: some View {

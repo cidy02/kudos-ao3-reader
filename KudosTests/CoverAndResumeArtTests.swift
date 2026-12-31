@@ -255,7 +255,10 @@ struct CoverAndResumeArtTests {
 
         let noChapterFraction = resume(progress: 0.4, chapterProgress: nil)
         #expect(noChapterFraction.detailProgressLine == "40% of the work")
-        #expect(noChapterFraction.detailPrimaryTitle(fallback: "Read").hasPrefix("Resume Chapter "))
+        // Work Detail passes "Continue Reading" for an in-progress work. "Read" stays
+        // "Read": that fallback is a finished work, or one that was never opened.
+        #expect(noChapterFraction.detailPrimaryTitle(fallback: "Continue Reading").hasPrefix("Resume Chapter "))
+        #expect(noChapterFraction.detailPrimaryTitle(fallback: "Read") == "Read")
     }
 
     @Test func detailChapterNameUsesTheShortNumberAndPublicationTitle() {

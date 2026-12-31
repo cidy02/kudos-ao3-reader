@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import ReadiumShared
 import Testing
@@ -174,3 +175,4 @@ struct ReaderSpeechTuningTests {
         )
     }
 }
+#endif

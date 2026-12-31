@@ -61,7 +61,9 @@ struct ResumeCardModel {
         words = work.wordCount > 0 ? work.wordCount : nil
         kudos = work.kudos > 0 ? work.kudos : nil
         chapters = work.chapters
-        progress = work.readingProgress.map { min(max($0, 0), 1) }
+        // Not `readingProgress` alone: it guesses 1/N for a work never opened, so an
+        // Up next card said "Start" beside a filled Chapter 1 and "33 percent read".
+        progress = work.startedReadingProgress.map { min(max($0, 0), 1) }
         chapterProgress = WorkReadingPosition.chapterProgress(from: work.readiumLocator)
         chapterName = WorkReadingPosition.title(from: work.readiumLocator)
         published = work.datePublished
@@ -157,11 +159,23 @@ struct ResumeCardModel {
         return "\(chapterPercent)% of the chapter · \(work)"
     }
 
-    /// "Read" (the caller's title) until there is a position to resume; "Resume" for a 1/1 work.
-    func detailPrimaryTitle(fallback: String) -> String {
-        guard progress != nil else { return fallback }
+    /// "Continue Reading" becomes "Resume Chapter N" once there is a position
+    /// ("Resume" for a 1/1 work). "Read" and "Opening…" stay literal: a finished
+    /// work opens again, and a fetch in flight is not a resume. `short` is "Ch N"
+    /// for the pill that will not fit "Chapter" on one line.
+    func detailPrimaryTitle(fallback: String, short: Bool = false) -> String {
+        guard progress != nil, fallback != "Read", fallback != "Opening…" else { return fallback }
         if isOneChapter { return "Resume" }
-        return "Resume Chapter \(chapterNumber)"
+        return short ? "Resume Ch \(chapterNumber)" : "Resume Chapter \(chapterNumber)"
+    }
+
+    /// Shortest one-line fallback for a `"Resume Chapter N"` pill beside three
+    /// circle buttons on narrow widths (375 pt iPhone, 320 pt upright Duo), where
+    /// the chapter label is already printed directly above.
+    func detailCompactPrimaryTitle(fallback: String) -> String? {
+        detailPrimaryTitle(fallback: fallback) == detailPrimaryTitle(fallback: fallback, short: true)
+            ? nil
+            : "Resume"
     }
     var postedChapters: Int { SavedWork.postedChapterCount(from: chapters) }
     var totalChapters: Int? {
@@ -356,7 +370,7 @@ struct HomeResumeHero: View {
             model: ResumeCardModel(work: work),
             localWork: work,
             variant: variant,
-            primaryLabel: variant == .next ? "Start" : "Resume",
+            primaryLabel: variant == .next ? QueueUpNextAction.title(for: work) : "Resume",
             isBusy: false,
             isInteractive: interactive,
             showsContent: showsContent,
@@ -1107,6 +1121,10 @@ extension WorkResumeCard {
     }
     #endif
 
+    private var primaryTitleText: String {
+        variant == .detail ? shown.detailPrimaryTitle(fallback: primaryLabel) : primaryLabel
+    }
+
     private var primaryButton: some View {
         let fullWidth = variant == .detail || HomeResumeLayout.stacksFullWidthButtons(dynamicTypeSize)
         return Button { if isInteractive { onPrimary() } } label: {
@@ -1115,6 +1133,7 @@ extension WorkResumeCard {
         }
         .buttonStyle(.kudos(variant: .onGradient, size: fullWidth ? .confirm : .regular))
         .disabled(!isInteractive || isBusy)
+        .accessibilityLabel(primaryTitleText)
     }
 
     /// Icon beside the word, except on the home and up-next cards at an
@@ -1123,7 +1142,7 @@ extension WorkResumeCard {
     /// card on a 320 pt phone.
     @ViewBuilder
     private var primaryLabelContent: some View {
-        let title = Text(variant == .detail ? shown.detailPrimaryTitle(fallback: primaryLabel) : primaryLabel)
+        let title = Text(primaryTitleText)
         if HomeResumeLayout.stacksActions(dynamicTypeSize), variant != .detail {
             VStack(spacing: 2) {
                 primaryIcon
@@ -1132,11 +1151,32 @@ extension WorkResumeCard {
         } else {
             // One line, never broken inside the word: when a pane is too narrow the
             // layout above is what gives, not the label (T-562c N8).
-            // Work Detail's "Resume Chapter 123" is long and keeps wrapping to the card.
+            // Work Detail's "Resume Chapter 123" is long: beside two or three circle buttons
+            // it falls back to "Resume Ch 123", then "Resume", and wraps only if even that
+            // will not fit. VoiceOver still speaks the full title via `primaryButton`.
             HStack(spacing: 8) {
                 primaryIcon
                 if variant == .detail {
-                    title
+                    let oneLine = title.lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    if let compact = shown.detailCompactPrimaryTitle(fallback: primaryLabel) {
+                        let shortTitle = Text(shown.detailPrimaryTitle(fallback: primaryLabel, short: true))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        let compactTitle = Text(compact)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        ViewThatFits(in: .horizontal) {
+                            oneLine
+                            shortTitle
+                            compactTitle
+                            title
+                        }
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            oneLine
+                            title
+                        }
+                    }
                 } else {
                     title.lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 }
@@ -1148,8 +1188,10 @@ extension WorkResumeCard {
     private var primaryIcon: some View {
         if isBusy {
             ProgressView().controlSize(.small).tint(accentFill)
+                .accessibilityHidden(true)
         } else {
             Image(systemName: "play.fill").font(.caption)
+                .accessibilityHidden(true)
         }
     }
 }

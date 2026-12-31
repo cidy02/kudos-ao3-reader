@@ -1205,7 +1205,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     /// Board 01: "Read Aug 2" for a single finish, "Read ×2 · Oct 24" for rereads.
     /// Returns nil for an in-progress favourite so live reading progress displays instead.
     private func rereadFooter(_ work: SavedWork) -> String? {
-        if !work.isFinished, (work.readingProgress ?? 0) > 0 { return nil }
+        if !work.isFinished, (work.startedReadingProgress ?? 0) > 0 { return nil }
         let finishes = finishingSessions.filter { $0.workID == work.id }
         return LibraryFavouriteCardCopy.footer(
             finishCount: finishes.count,
@@ -1214,7 +1214,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     }
 
     private func progress(_ kind: LibrarySectionKind, _ work: SavedWork) -> Double? {
-        kind == .readingNow ? work.readingProgress : nil
+        kind == .readingNow ? work.startedReadingProgress : nil
     }
 
     // MARK: Toolbar

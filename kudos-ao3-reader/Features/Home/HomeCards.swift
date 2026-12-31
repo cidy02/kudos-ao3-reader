@@ -171,11 +171,19 @@ struct WorkCoverCard: View {
     }
 
     private var progressValue: Double? {
-        Self.resolvedProgress(
-            explicit: progress,
+        Self.resolvedProgress(for: work, explicit: progress, footer: footer)
+    }
+
+    static func resolvedProgress(
+        for work: SavedWork,
+        explicit: Double? = nil,
+        footer: String? = nil
+    ) -> Double? {
+        resolvedProgress(
+            explicit: explicit,
             footer: footer,
             isFinished: work.isFinished,
-            saved: work.readingProgress
+            saved: work.startedReadingProgress
         )
     }
 

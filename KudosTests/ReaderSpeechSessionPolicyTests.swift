@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Testing
 @testable import Kudos
@@ -105,3 +106,4 @@ struct ReaderSpeechSessionPolicyTests {
         ))
     }
 }
+#endif

@@ -669,6 +669,47 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         return locatorForProgressFlush
     }
 
+    /// Whether the chapters were opened without the trailing notes the end card shows.
+    @ObservationIgnored private(set) var hidesTrailingEndNotes = false
+
+    /// Where a reload of the same file opens. `live` is a share of the chapter's width, and
+    /// the end-card setting changes that width: it hides or shows the chapter's trailing note.
+    /// The share alone then opens on another page, and that page is saved. The words don't
+    /// move, so the reload opens at the first ones on this page. Not at the paragraph they are
+    /// in, which can begin a page earlier: each reload would go back one.
+    func reloadLocator(from live: Locator, hidingTrailingEndNotes hides: Bool) async -> Locator {
+        // Read Aloud is on its way to another place: that one wins, as it does for a flush.
+        // In a right-to-left book's pages Readium goes to the page before the words: the share has
+        // to do there.
+        let pages = navigator?.presentation
+        guard hides != hidesTrailingEndNotes, pendingSpeechLocator == nil,
+              pages?.readingProgression != .rtl || pages?.scroll == true,
+              let page = await wholePageText(within: .seconds(2)),
+              // The chapter's top is a place of its own, above its first line.
+              page.offset > 0,
+              ReaderSectionBuilder.hrefKey(page.href) == ReaderSectionBuilder.hrefKey(live.href.string)
+        else { return live }
+        if hides, let publication, ReadiumPublicationLoader.hidesTrailingEndNote(at: live.href, in: publication),
+           let chapter = try? await publication.get(live.href)?.read().asString().get(),
+           ReaderChapterEndFacts.trailingEndNoteHolds(textAt: page.offset, chapterXHTML: chapter) {
+            // Reading the note that is about to go: the end of the chapter's own text.
+            return live.copy(locations: {
+                $0 = Locator.Locations(
+                    progression: 1, totalProgression: $0.totalProgression, position: $0.position
+                )
+            })
+        }
+        return live.copy(
+            locations: {
+                // The words are looked for in the whole chapter.
+                $0.fragments = []
+                $0.otherLocations["cssSelector"] = nil
+            },
+            // What leads up to them tells a sentence that comes up more than once apart.
+            text: { $0 = Locator.Text(before: String(page.before.suffix(300)), highlight: String(page.text.prefix(100))) }
+        )
+    }
+
     /// Opens the work's EPUB and builds the navigator at `initialLocator` with the
     /// given configuration (preferences + custom-font declarations). The file
     /// already lives in the app sandbox, so (unlike the POC) it's opened in place.
@@ -679,6 +720,12 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
               config: EPUBNavigatorViewController.Configuration,
               hideTrailingEndNotes: Bool = false) async {
         if Task.isCancelled { return }
+        var initialLocator = initialLocator
+        // Read while the page is still there: everything below takes it down.
+        if let live = locatorForSameFileReload(of: fileURL), initialLocator == live {
+            initialLocator = await reloadLocator(from: live, hidingTrailingEndNotes: hideTrailingEndNotes)
+            if Task.isCancelled { return }
+        }
         openGeneration &+= 1
         let snapshot = OpenSnapshot(
             generation: openGeneration,
@@ -689,7 +736,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             currentLocator: currentLocator,
             navigator: navigator,
             publication: publication,
-            endCard: endCard
+            endCard: endCard,
+            hidesTrailingEndNotes: hidesTrailingEndNotes
         )
         if openingFileURL != fileURL {
             openingFileURL = fileURL
@@ -706,6 +754,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         navigator = nil
         lastSubmittedPreferences = nil
         endCard = ReaderEndState()
+        hidesTrailingEndNotes = hideTrailingEndNotes
         hasPresentedFirstPage = false
         firstPagePresentationGeneration += 1
         let presentationGeneration = firstPagePresentationGeneration
@@ -819,6 +868,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         var navigator: EPUBNavigatorViewController?
         var publication: Publication?
         var endCard: ReaderEndState
+        var hidesTrailingEndNotes: Bool
     }
 
     /// True when this open must stop. A newer open owns the book and is left
@@ -837,6 +887,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         navigator = snapshot.navigator
         publication = snapshot.publication
         endCard = snapshot.endCard
+        hidesTrailingEndNotes = snapshot.hidesTrailingEndNotes
         return true
     }
 
@@ -2117,10 +2168,39 @@ extension ReadiumBook {
     })();
     """
 
-    /// The text on the page for Read Aloud.
+    /// The text on the page for Read Aloud: what shows below the top bar, which scrolling text
+    /// goes under.
     func pageText() async -> ReaderPageText? {
-        let top = isPagedReadingMode ? 0
-            : pageBoxChromeSafeTop - pageBoxCutoutTop + Self.topBarReserve(for: hostRegions)
+        await visibleText(from: isPagedReadingMode ? 0
+            : pageBoxChromeSafeTop - pageBoxCutoutTop + Self.topBarReserve(for: hostRegions))
+    }
+
+    /// All the text on the page, from its very top. Nil when the page doesn't answer in time:
+    /// a script waits for its chapter to load, for as long as that takes.
+    func wholePageText(within limit: Duration) async -> ReaderPageText? {
+        await withCheckedContinuation { continuation in
+            let first = FirstPageText(continuation)
+            Task { await first.answer(visibleText(from: 0)) }
+            Task {
+                try? await Task.sleep(for: limit)
+                first.answer(nil)
+            }
+        }
+    }
+
+    /// Hands on the first answer it gets and drops the rest.
+    private final class FirstPageText {
+        private var waiting: CheckedContinuation<ReaderPageText?, Never>?
+
+        init(_ waiting: CheckedContinuation<ReaderPageText?, Never>) { self.waiting = waiting }
+
+        func answer(_ text: ReaderPageText?) {
+            waiting?.resume(returning: text)
+            waiting = nil
+        }
+    }
+
+    private func visibleText(from top: CGFloat) async -> ReaderPageText? {
         guard let navigator, case let .success(value) = await navigator.evaluateJavaScript("""
         (function () {
           const range = document.createRange();

@@ -140,10 +140,16 @@ struct ReaderView: View {
         router.readerPanelBinding(includesFind: false, suppressed: readerPanelSuppressed)
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var showsOpeningSkeleton: Bool {
+        Self.skeletonCovers(isLoading: isLoading, chapterCount: chapterCount, laidOut: controller.hasLaidOutPage)
+    }
+
     var body: some View {
-        Group {
+        ZStack {
             if isLoading {
-                ReaderPageSkeleton()
+                EmptyView()
             } else if document != nil, readRoot != nil, chapterCount > 0 {
                 WebView(webView: controller.webView)
                     .overlay(alignment: .bottom) { bottomControls }
@@ -154,6 +160,8 @@ struct ReaderView: View {
                     .onKeyPress(.leftArrow) { goPrevious(); return .handled }
                     .onKeyPress(.rightArrow) { goNext(); return .handled }
                     .onKeyPress(.space) { goNext(); return .handled }
+                    // Under the skeleton: VoiceOver must not read the unstyled page or its controls.
+                    .accessibilityHidden(showsOpeningSkeleton)
             } else {
                 ContentUnavailableView(
                     "Couldn't open this EPUB",
@@ -161,7 +169,15 @@ struct ReaderView: View {
                     description: Text(openError ?? "The file may be missing or in an unsupported format.")
                 )
             }
+            // Over the page and its bottom controls until the chapter is laid out, so they
+            // arrive in one fade and the unstyled web page is never seen.
+            if showsOpeningSkeleton {
+                ReaderPageSkeleton()
+                    .background(pageColors.background)
+                    .transition(ReaderOpeningFade.cover)
+            }
         }
+        .animation(ReaderOpeningFade.animation(reduceMotion: reduceMotion), value: showsOpeningSkeleton)
         .background(pageColors.background)
         .background { widthReader }
         // The reader's own theme drives its chrome/Liquid Glass appearance (and the
@@ -277,7 +293,8 @@ struct ReaderView: View {
                 if newIndex < chapterCount - 1 {
                     isAtEnd = false
                 }
-                if !isLoading { loadCurrentChapter() }
+                // Opening the book sets the index and loads its chapter itself.
+                if !isLoading, !isShowingChapter(newIndex) { loadCurrentChapter() }
             }
             .navigationDestination(item: $nextWorkDestination) { destination in
                 LocalWorkDestinationView(destination: destination)
@@ -388,14 +405,17 @@ struct ReaderView: View {
 
     private var endOfWorkCard: some View {
         let ao3ID = WorkTags.ao3WorkID(from: work.sourceURL)
+        let kudos = ao3ID.map {
+            workActions.kudosPhase(workID: $0, auth: auth, saved: work.hasGivenKudos)
+        } ?? .notGiven
         return ReaderEndCard(
             title: work.title,
             isComplete: work.isComplete,
             log: .init(durationSeconds: endCardDuration),
             isFinished: work.isFinished,
             showsAO3Actions: ao3ID != nil,
-            kudosGiven: work.hasGivenKudos,
-            kudosEnabled: !workActions.isWorking && !work.hasGivenKudos,
+            kudos: kudos,
+            kudosEnabled: workActions.kudosEnabled(kudos),
             isBookmarked: ao3ID.map { workActions.isBookmarked(workID: $0, auth: auth) } ?? false,
             bookmarkEnabled: !workActions.isWorking,
             upNext: ReaderEndOfWorkFacts.findUpNext(
@@ -404,7 +424,11 @@ struct ReaderView: View {
             ),
             onKudos: {
                 if let ao3ID {
-                    workActions.giveKudos(workID: ao3ID, auth: auth, onSuccess: markKudosGiven)
+                    workActions.giveKudos(
+                        workID: ao3ID, auth: auth, savedCount: work.kudos > 0 ? work.kudos : nil,
+                        failureShowsInPlace: { isAtEnd },
+                        onSuccess: markKudosGiven
+                    )
                 }
             },
             onComment: {
@@ -454,7 +478,10 @@ struct ReaderView: View {
             .glassEffect(.regular, in: .capsule)
     }
 
+    // Both ignore turns while the skeleton covers the page: an unlaid page could open the next
+    // chapter and save its position at 0 over the real one.
     private func goPrevious() {
+        guard !showsOpeningSkeleton, !controller.reloadsDeadPage() else { return }
         isAtEnd = false
         if readingMode == .paged {
             controller.prevPage()
@@ -465,6 +492,7 @@ struct ReaderView: View {
     }
 
     private func goNext() {
+        guard !showsOpeningSkeleton, !controller.reloadsDeadPage() else { return }
         if readingMode == .paged {
             controller.nextPage()
         } else if currentIndex < chapterCount - 1 {
@@ -514,8 +542,9 @@ struct ReaderView: View {
         landNextChapterOnLastPage = false
         if index == currentIndex {
             // Same chapter: an explicit re-pick means "back to the start", so
-            // drop its remembered position before reloading.
-            progressBridge.forget(spine: index)
+            // drop its remembered position before reloading. On a page that died
+            // it means "try again", at that position.
+            if !controller.isPageDead { progressBridge.forget(spine: index) }
             loadCurrentChapter()
         } else {
             currentIndex = index // triggers load via onChange
@@ -533,23 +562,27 @@ struct ReaderView: View {
     // MARK: Loading
 
     private func wireController() {
+        // The index moves before its chapter loads. Until then the page still answers for the
+        // chapter before, and a second answer would skip one.
         controller.onReachedEnd = {
+            guard isShowingChapter(currentIndex) else { return }
             if currentIndex < chapterCount - 1 {
                 landNextChapterOnLastPage = false
                 currentIndex += 1
-            } else {
+            } else if !controller.isPageMissing {
                 reachEnd()
                 autoFinishIfComplete() // paged: past the last page of the last chapter
             }
         }
         controller.onReachedStart = {
+            guard isShowingChapter(currentIndex) else { return }
             if currentIndex > 0 {
                 landNextChapterOnLastPage = true
                 currentIndex -= 1
             }
         }
         controller.onReachedScrollBottom = {
-            if currentIndex == chapterCount - 1 {
+            if currentIndex == chapterCount - 1, isShowingChapter(currentIndex) {
                 reachEnd()
                 autoFinishIfComplete() // scrolled: bottom of the last chapter
             }
@@ -588,6 +621,14 @@ struct ReaderView: View {
             landNextChapterOnLastPage = false
             currentIndex = index // triggers load via onChange
         }
+        // The page's web process died: reload the chapter at its remembered place. A reload of
+        // the web view itself would land at the top and report 0 over the real position; a
+        // book still parsing loads its chapter when the parse ends.
+        controller.onWebContentProcessTerminated = { landOnLast in
+            guard !isLoading else { return }
+            landNextChapterOnLastPage = landOnLast
+            loadCurrentChapter()
+        }
     }
 
     /// The spine position `url` refers to, if any — normalized through
@@ -620,6 +661,7 @@ struct ReaderView: View {
 
     private func load() async {
         isLoading = true
+        controller.hasLaidOutPage = false
         openError = nil
         let directory = Storage.readerDirectory(for: work.id)
         let fileURL = work.fileURL
@@ -669,6 +711,11 @@ struct ReaderView: View {
 // MARK: Intra-chapter position persistence
 
 private extension ReaderView {
+    func isShowingChapter(_ index: Int) -> Bool {
+        guard let document, document.spineURLs.indices.contains(index) else { return false }
+        return controller.isShowing(document.spineURLs[index])
+    }
+
     func loadCurrentChapter() {
         guard let document, let readRoot, document.spineURLs.indices.contains(currentIndex) else { return }
         // Revisits restore the chapter's remembered position; first visits (and
@@ -712,6 +759,13 @@ private extension ReaderView {
         guard initialSpineIndex == nil || progressBridge.hasMovedFromOpening else { return }
         guard let fraction = progressBridge.fractionForFlush() else { return }
         persist(fraction: fraction)
+    }
+}
+
+extension ReaderView {
+    /// While parsing, and while an opened book's first chapter is not laid out yet.
+    static func skeletonCovers(isLoading: Bool, chapterCount: Int, laidOut: Bool) -> Bool {
+        isLoading || (chapterCount > 0 && !laidOut)
     }
 }
 

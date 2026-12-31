@@ -97,6 +97,7 @@ enum WorkMetadataRefresh {
         // Safety rule: all network/parse failures throw before this point. From here
         // onward we merge a fully parsed value and never delete/unlink local records.
         apply(metadata, to: work)
+        if let kudos = metadata.kudos { KudosLedger.shared.noteRefreshed(kudos, workID: id) }
         WorkSearchIndex.reindex(work)
         try context.save()
         if isAO3Work {
@@ -115,11 +116,13 @@ enum WorkMetadataRefresh {
     /// The full parsed work-page metadata, for callers (Work Details refresh)
     /// that need fields `AO3WorkSummary` doesn't carry, like the published date.
     static func remoteMetadata(workID: Int, auth: AO3AuthService) async throws -> AO3WorkMetadata {
-        try await AO3RequestCoordinator.shared.withSlot {
+        let metadata = try await AO3RequestCoordinator.shared.withSlot {
             try await AO3Client.shared.workMetadata(
                 workID: workID, request: authenticatedRequest(workID: workID, auth: auth)
             )
         }
+        if let kudos = metadata.kudos { KudosLedger.shared.noteRefreshed(kudos, workID: workID) }
+        return metadata
     }
 
     /// A restricted AO3 work (visible only to registered users) 404s/login-walls an

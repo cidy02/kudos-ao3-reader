@@ -75,6 +75,9 @@ struct AO3WorkActionsTopRow: View {
     @Bindable var actions: AO3WorkActionsModel
     var onSubscribeSuccess: (() -> Void)?
     var onKudosSuccess: (() -> Void)?
+    /// The screen under the menu says why a kudos failed (Work Detail's stats card does).
+    /// The macOS reader has no such place outside its end card.
+    var showsKudosFailure = false
     var shareURL: URL?
     var hasGivenKudos: Bool
 
@@ -83,23 +86,25 @@ struct AO3WorkActionsTopRow: View {
 
     var body: some View {
         MenuTopRow {
-            let isGiven = hasGivenKudos || actions.kudosGivenWorkID == workID
+            let kudos = actions.kudosPhase(workID: workID, auth: auth, saved: hasGivenKudos)
             Button {
+                let showsKudosFailure = showsKudosFailure
                 actions.giveKudos(
                     workID: workID,
                     auth: auth,
+                    failureShowsInPlace: { showsKudosFailure },
                     onSuccess: onKudosSuccess
                 )
             } label: {
                 Label(
-                    isGiven ? "Kudos Given" : "Kudos",
-                    systemImage: MenuTopRowRules.kudosSymbol(isGiven: isGiven)
+                    kudos.title,
+                    systemImage: MenuTopRowRules.kudosSymbol(isGiven: kudos.isFilled)
                 )
             }
-            .disabled(actions.isWorking || isGiven)
-            .tint(isGiven ? accentFill : Color.primary)
-            .accessibilityLabel(isGiven ? "Kudos given" : "Give Kudos")
-            .accessibilityAddTraits(isGiven ? [.isSelected] : [])
+            .disabled(actions.isWorking || kudos.isFilled)
+            .tint(kudos.isFilled ? accentFill : Color.primary)
+            .accessibilityLabel(kudos.actionLabel)
+            .accessibilityAddTraits(kudos == .given ? [.isSelected] : [])
 
             let isBookmarked = actions.isBookmarked(workID: workID, auth: auth)
             Button { actions.startBookmark(workID: workID, auth: auth) } label: {

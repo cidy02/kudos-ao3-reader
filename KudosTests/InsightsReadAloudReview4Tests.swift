@@ -127,7 +127,7 @@ struct InsightsReadAloudReview4Tests {
         #expect(view.contains("Text(speech.nothingToSpeakMessage)"))
         #expect(view.contains(".alert(\"Couldn't Start Read Aloud\", isPresented: speechErrorPresented)"))
         let binding = try #require(slice(
-            view, from: "private var nothingToSpeakPresented: Binding<Bool>", to: "private var kudosErrorPresented"
+            view, from: "private var nothingToSpeakPresented: Binding<Bool>", to: "// MARK: - Fan menu items"
         ))
         #expect(binding.contains("speech.showsNothingToSpeakAlert && speech.openReaderWorkID == work.id"))
         #expect(binding.contains("speech.showsNothingToSpeakAlert = $0"))

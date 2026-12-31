@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import Testing
 import UIKit
@@ -54,3 +55,4 @@ struct WritingLargeChapterLayoutTests {
         #expect(lazy * 3 < whole, "the recovery copy lays out only what is on screen")
     }
 }
+#endif
