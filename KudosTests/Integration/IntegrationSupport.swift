@@ -264,7 +264,7 @@ final class Phone {
     }
 
     private func openLibrary() throws {
-        let schema = MyApp.sharedModelContainer.schema
+        let schema = LibraryStoreOpener.schema
         let configuration = ModelConfiguration(schema: schema, url: folder.appendingPathComponent("library.store"))
         libraries.append(try ModelContainer(for: schema, configurations: [configuration]))
     }

@@ -11,8 +11,8 @@ import Testing
 nonisolated let olderLibraries = ["library-2026-08-11-c878800e1"]
 
 extension PersistenceGateSuites {
-/// An update must open the library the reader already has. `MyApp` stops the app when it can't open the store, so a
-/// change that breaks this is a crash at every launch, for everyone who has the older version.
+/// An update must open the library the reader already has. When it can't, `LibraryStoreOpener` keeps the library closed
+/// behind a screen, so a change that breaks this shuts out everyone who has the older version.
 ///
 /// The library was written by the older version itself, in a simulator (Scripts/ci/upgrade/make-fixture.sh, filled by
 /// UpgradeFixtureMaker.swift), so the store has that version's real tables. Beside it is that version's own account
@@ -126,47 +126,31 @@ struct UpgradeFromOlderLibraryTests {
         #expect(ReadingQueueService.orderedWorks(in: winter).map(\.ao3WorkID) == [910_003, 910_001])
     }
 
-    /// A saved search is stored one column to a filter. The filters that came after August 11, 2026 have no column in
-    /// the older store and no value to put there, so the store of a reader with a saved search doesn't open, and the
-    /// app stops at every launch. Every other test here takes the saved searches out first (`OlderLibrary.open`), and
-    /// so does Scripts/ci/upgrade/launch-on-older-library.sh. Once this test says that nothing is wrong any more, take
-    /// that out in both places.
+    /// Today's filters have no column in the older store, and a value was missing for each: the library of a reader
+    /// with a saved search didn't open at all, and the app stopped at every launch (`MainSavedSearchRescue`).
     @Test(arguments: olderLibraries)
     func savedSearchesKeepTheirFilters(_ name: String) async throws {
         let library = try OlderLibrary(name)
         defer { library.remove() }
-        await withKnownIssue("A library with a saved search from August 11, 2026 doesn't open.") {
-            let context = try library.open(withoutSavedSearches: false)
-            await library.launch(context)
+        let context = try library.open()
+        await library.launch(context)
+        try library.checkSavedSearches(in: context)
+        #expect(!FileManager.default.fileExists(atPath: MainSavedSearchRescue.fileURL(for: library.store).path))
+        // The library as it was, kept for a month in case something is wrong with the new one.
+        let kept = MainSavedSearchRescue.rollbackDirectory(for: library.store).appendingPathComponent("default.store")
+        #expect(try library.rows(of: "ZSAVEDSEARCH", in: kept) == 2)
+        #expect(try library.rows(of: "ZSAVEDWORK", in: kept) == 7)
 
-            let searches = try context.fetch(FetchDescriptor<SavedSearch>())
-            #expect(searches.count == 2)
-            let quays = try #require(searches.first { $0.name == "Quays" })
-            #expect(quays.id.uuidString == "397939CE-91FE-4CEA-A4C5-C216B347AA31")
-            #expect(abs(quays.dateAdded.timeIntervalSinceReferenceDate - 820_112_388.265) < 0.01)
-            #expect(quays.filters == AO3SearchFilters(query: "quay"))
-            var filters = AO3SearchFilters(query: "lighthouse")
-            filters.fandom = "Harbour Lights (Invented Series)"
-            filters.excludedAdditionalTags = "Angst"
-            filters.rating = .teen
-            filters.ratingMatch = .orHigher
-            filters.includeNotRated = false
-            filters.warnings = [.noWarnings]
-            filters.categories = [.gen]
-            filters.completion = .complete
-            filters.wordsFrom = "1000"
-            filters.updated = .month
-            filters.language = AO3SearchFilters.Language(id: "en")
-            filters.sort = .kudos
-            let lighthouses = try #require(searches.first { $0.name == "Finished lighthouses" })
-            #expect(lighthouses.id.uuidString == "974A9B15-3CE2-46EC-9FDA-44A019C5FDE7")
-            #expect(lighthouses.filters == filters)
-        }
+        // Deleted now, they stay deleted: nothing puts them back a second time.
+        for search in try context.fetch(FetchDescriptor<SavedSearch>()) { context.delete(search) }
+        try context.save()
+        let again = try library.open()
+        #expect(try again.fetchCount(FetchDescriptor<SavedSearch>()) == 0)
     }
 
     /// A deletion is remembered by the link's identity, which this store has no column for. Two links with one identity
-    /// would mean that deleting one deletes the other at the next sync. They do share one: the update gives every link
-    /// the same new identity.
+    /// would mean that deleting one deletes the other at the next sync. The update gives every link the same new
+    /// identity, and `BookmarkIdentity` then gives each its own.
     @Test(arguments: olderLibraries)
     func savedLinksDontShareAnIdentity(_ name: String) async throws {
         let library = try OlderLibrary(name)
@@ -175,9 +159,7 @@ struct UpgradeFromOlderLibraryTests {
         await library.launch(context)
         let links = try context.fetch(FetchDescriptor<Bookmark>())
         #expect(links.count == 2)
-        withKnownIssue("After an update from August 11, 2026 all saved links have one identity.") {
-            #expect(Set(links.map(\.id)).count == links.count)
-        }
+        #expect(Set(links.map(\.id)).count == links.count)
     }
 
     /// The first launch rewrites the store. The second one must find the same library in it.
@@ -189,7 +171,6 @@ struct UpgradeFromOlderLibraryTests {
         await library.launch(first)
         let work = try #require(try first.fetch(FetchDescriptor<SavedWork>()).first { $0.ao3WorkID == 910_002 })
         work.isFavorite = true
-        first.insert(SavedSearch(name: "After the update", filters: AO3SearchFilters(query: "quay")))
         try first.save()
         let before = try library.account(of: first)
 
@@ -300,27 +281,59 @@ private final class OlderLibrary {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    /// As `MyApp` opens it, with the app's own list of models and migrations, at a path of its own.
-    ///
-    /// Without its saved searches, because with them it doesn't open: `savedSearchesKeepTheirFilters`.
-    func open(withoutSavedSearches: Bool = true) throws -> ModelContext {
-        if withoutSavedSearches, containers.isEmpty { try removeSavedSearches() }
-        let app = MyApp.sharedModelContainer
-        let place = ModelConfiguration(schema: app.schema, url: folder.appendingPathComponent("default.store"))
-        let container = try ModelContainer(
-            for: app.schema, migrationPlan: app.migrationPlan, configurations: [place]
-        )
+    var store: URL { folder.appendingPathComponent("default.store") }
+
+    /// As `MyApp` opens it, at a path of its own.
+    func open() throws -> ModelContext {
+        let outcome = LibraryStoreOpener.open(storeURL: store)
+        let container = try #require(outcome.container, "the library stays closed: \(outcome)")
         containers.append(container)
         return container.mainContext
     }
 
-    private func removeSavedSearches() throws {
-        var store: OpaquePointer?
-        defer { sqlite3_close(store) }
-        let opened = sqlite3_open(folder.appendingPathComponent("default.store").path, &store)
+    /// Counts straight in the file, without the app's models.
+    func rows(of table: String, in store: URL) throws -> Int {
+        var database: OpaquePointer?
+        var statement: OpaquePointer?
+        defer {
+            sqlite3_finalize(statement)
+            sqlite3_close(database)
+        }
+        let opened = sqlite3_open(store.path, &database)
         try #require(opened == SQLITE_OK)
-        let removed = sqlite3_exec(store, "DELETE FROM ZSAVEDSEARCH", nil, nil, nil)
-        try #require(removed == SQLITE_OK)
+        let prepared = sqlite3_prepare_v2(database, "SELECT count(*) FROM \(table)", -1, &statement, nil)
+        try #require(prepared == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW)
+        return Int(sqlite3_column_int(statement, 0))
+    }
+
+    /// The two saved searches, as the older version was told to save them (UpgradeFixtureMaker.swift).
+    func checkSavedSearches(in context: ModelContext) throws {
+        let searches = try context.fetch(FetchDescriptor<SavedSearch>())
+        #expect(searches.count == 2)
+        let quays = try #require(searches.first { $0.name == "Quays" })
+        #expect(quays.id.uuidString == "397939CE-91FE-4CEA-A4C5-C216B347AA31")
+        #expect(abs(quays.dateAdded.timeIntervalSinceReferenceDate - 820_112_388.265) < 0.01)
+        #expect(quays.filters == AO3SearchFilters(query: "quay"))
+        let lighthouses = try #require(searches.first { $0.name == "Finished lighthouses" })
+        #expect(lighthouses.id.uuidString == "974A9B15-3CE2-46EC-9FDA-44A019C5FDE7")
+        #expect(lighthouses.filters == Self.lighthouses)
+    }
+
+    static var lighthouses: AO3SearchFilters {
+        var filters = AO3SearchFilters(query: "lighthouse")
+        filters.fandom = "Harbour Lights (Invented Series)"
+        filters.excludedAdditionalTags = "Angst"
+        filters.rating = .teen
+        filters.ratingMatch = .orHigher
+        filters.includeNotRated = false
+        filters.warnings = [.noWarnings]
+        filters.categories = [.gen]
+        filters.completion = .complete
+        filters.wordsFrom = "1000"
+        filters.updated = .month
+        filters.language = AO3SearchFilters.Language(id: "en")
+        filters.sort = .kudos
+        return filters
     }
 
     /// What `ContentView` does to the library when the app starts, in its order.

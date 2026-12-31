@@ -360,11 +360,11 @@ final class LibraryScaleBenchmarkFixture {
         let directory = fm.temporaryDirectory.appendingPathComponent("kudos-scale-\(namespace)", isDirectory: true)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         do {
-            let schema = MyApp.sharedModelContainer.schema
-            let configuration = ModelConfiguration(
-                schema: schema, url: directory.appendingPathComponent("Library.store"), cloudKitDatabase: .none
-            )
-            self.container = try ModelContainer(for: schema, configurations: [configuration])
+            let storeURL = directory.appendingPathComponent("Library.store")
+            guard case .opened(let container) = LibraryStoreOpener.open(storeURL: storeURL) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            self.container = container
             self.epub = try EPUBBuilder.archive(
                 metadata: EPUBBuilder.Metadata(title: "The Light in the Stacks", author: "Archivist",
                                                identifier: "kudos-scale-fixture"),

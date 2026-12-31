@@ -4889,28 +4889,70 @@ enum KudosBackupService {
             existingBookmarks.map { ($0.urlString, $0) },
             uniquingKeysWith: { first, _ in first }
         )
+        // T-691. A deletion recorded for an id several links shared names none of them, and
+        // a link must not take such an id from an archive. `ownID` is what the opener gave
+        // the link, so an older archive still meets the renumbered link and its deletion.
+        // Known limit: a device on an older build that deletes one of them records the
+        // shared id, which is ignored here. A missed deletion is better than losing them all.
+        let sharedBookmarkIDs = BookmarkIdentity.sharedIDs(
+            archived: contents.manifest.bookmarks, existing: existingBookmarks
+        )
+        for bookmark in existingBookmarks where sharedBookmarkIDs.contains(bookmark.id) {
+            bookmark.id = BookmarkIdentity.ownID(
+                for: bookmark.urlString, title: bookmark.title, dateAdded: bookmark.dateAdded,
+                sharedID: bookmark.id
+            )
+        }
+        var bookmarksByID = Dictionary(existingBookmarks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var bookmarksAtURL = Dictionary(grouping: existingBookmarks, by: \.urlString)
+        // Judged by the first half of the id: the title or date here may have changed since.
+        let bookmarkGroups = Set(existingBookmarks.map { BookmarkIdentity.group(of: $0.id) })
         var suppressedBookmarkIDsByURL: [String: UUID] = [:]
         for archived in contents.manifest.bookmarks {
+            let ownID = BookmarkIdentity.ownID(
+                for: archived.urlString, title: archived.title, dateAdded: archived.dateAdded, sharedID: archived.id
+            )
+            let wasShared = sharedBookmarkIDs.contains(archived.id)
+                || bookmarkGroups.contains(BookmarkIdentity.group(of: ownID))
+                || tombstones.bookmarkResolution(id: ownID, incomingModifiedAt: archived.dateAdded) != .noTombstone
+            let archivedID = wasShared ? ownID : archived.id
             if mode != .replaceLibrary {
                 switch tombstones.bookmarkResolution(
-                    id: archived.id,
+                    id: archivedID,
                     incomingModifiedAt: archived.dateAdded
                 ) {
                 case .suppressStaleData:
-                    suppressedBookmarkIDsByURL[archived.urlString] = archived.id
+                    suppressedBookmarkIDsByURL[archived.urlString] = archivedID
                     continue
                 case .reviveNewerData, .preserveAmbiguous, .noTombstone:
                     break
                 }
             }
             let bookmark: Bookmark
-            if let existing = bookmarksByURL[archived.urlString] {
+            let archivedGroup = BookmarkIdentity.group(of: archivedID)
+            // The same link before another one at its address, which would take its title.
+            if let same = bookmarksByID[archivedID], same.urlString == archived.urlString {
+                bookmark = same
+            } else if let existing = bookmarksByURL[archived.urlString],
+                      BookmarkIdentity.group(of: existing.id) != archivedGroup {
                 bookmark = existing
+            } else if let same = bookmarksAtURL[archived.urlString]?.first(where: {
+                BookmarkIdentity.group(of: $0.id) == archivedGroup && $0.title == archived.title
+                    && abs($0.dateAdded.timeIntervalSince(archived.dateAdded)) < 1
+            }) {
+                // One group means another link that shared the old id. Written over, it would
+                // carry this link's title under its own id, and its deletion would take both.
+                // The exception is the same link with its date rounded across a second, which
+                // two devices renumbered to two ids, whether or not this archive still has
+                // the shared one.
+                bookmark = same
             } else {
                 bookmark = Bookmark(title: archived.title, urlString: archived.urlString)
-                bookmark.id = archived.id
+                bookmark.id = archivedID
                 context.insert(bookmark)
                 bookmarksByURL[archived.urlString] = bookmark
+                bookmarksByID[archivedID] = bookmark
+                bookmarksAtURL[archived.urlString, default: []].append(bookmark)
             }
             bookmark.title = archived.title
             bookmark.dateAdded = archived.dateAdded
@@ -4930,7 +4972,11 @@ enum KudosBackupService {
             if case .suppressStaleData = tombstones.bookmarkResolution(
                 id: bookmark.id, incomingModifiedAt: bookmark.dateAdded
             ) { return .suppressStaleData }
-            guard let archivedID = suppressedBookmarkIDsByURL[bookmark.urlString] else { return .noTombstone }
+            // Not when both ids came from one shared id: then this is the other link there.
+            guard let archivedID = suppressedBookmarkIDsByURL[bookmark.urlString],
+                  archivedID == bookmark.id
+                  || BookmarkIdentity.group(of: archivedID) != BookmarkIdentity.group(of: bookmark.id)
+            else { return .noTombstone }
             return tombstones.bookmarkResolution(id: archivedID, incomingModifiedAt: bookmark.dateAdded)
         }
         if mode == .replaceLibrary {
