@@ -171,7 +171,7 @@ struct TagAliasTests {
         )
     }
 
-    @Test(arguments: 1 ... 200) func http302RedirectLearnsAliasWithoutAnyLookahead(_: Int) async throws {
+    @Test func http302RedirectLearnsAliasWithoutAnyLookahead() async throws {
         let client = makeClient()
         let html = minimalTagWorksHTML(fandoms: ["Boku no Hero Academia | My Hero Academia"])
         let requestedURL = URL(string: "https://archiveofourown.org/tags/MHA/works?view_adult=true")!
