@@ -97,6 +97,32 @@ def listed_tests(document):
     return found
 
 
+def crash_story(text):
+    """Why a program stopped and where, from the report that the Mac writes about it."""
+    report = json.loads(text.split("\n", 1)[1])
+    images = report.get("usedImages") or []
+
+    def place(frame):
+        image = images[frame["imageIndex"]].get("name") if frame.get("imageIndex", -1) in range(len(images)) else None
+        return f"    {image or '?'}  {frame.get('symbol') or hex(frame.get('imageOffset', 0))}"
+
+    exception = report.get("exception") or {}
+    why = [exception.get("type"), exception.get("subtype"), (report.get("termination") or {}).get("indicator")]
+    why += [line for lines in (report.get("asi") or {}).values() for line in lines]
+    threads = report.get("threads") or []
+    stopped = report.get("faultingThread", 0)
+    frames = report.get("lastExceptionBacktrace") or threads[stopped]["frames"]
+    return "\n".join([". ".join(str(part) for part in why if part)] + [place(frame) for frame in frames[:30]])
+
+
+def tell_crashes(folder):
+    for path in sorted(folder.glob("Kudos*.ips"))[:3]:
+        try:
+            print(f"{path.name}: {crash_story(path.read_text(errors='replace'))}")
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+            print(f"{path.name} can't be read: {error!r}")
+
+
 def collect(args):
     tests = read_tests(json.loads(pathlib.Path(args.tests).read_text()))
     log = pathlib.Path(args.log).read_text(errors="replace")
@@ -121,6 +147,8 @@ def collect(args):
         fail(f"{key}: {entry['result']}. {entry.get('why', '')}".replace("\n", " "))
     for line in crashes:
         fail(f"the test process stopped: {line}")
+    if crashes:
+        tell_crashes(pathlib.Path(args.crash_reports))
     if not tests:
         fail(f"{args.job} ran no tests at all")
     if args.exit != 0 and not bad:
@@ -231,6 +259,7 @@ def main():
     one.add_argument("--commit", required=True)
     one.add_argument("--tests", required=True, help="xcresulttool get test-results tests")
     one.add_argument("--log", required=True)
+    one.add_argument("--crash-reports", default=str(pathlib.Path.home() / "Library/Logs/DiagnosticReports"))
     one.add_argument("--exit", type=int, required=True, help="xcodebuild's exit status")
     one.add_argument("--listed", help="xcodebuild -enumerate-tests, flat JSON")
     one.add_argument("--out", required=True)

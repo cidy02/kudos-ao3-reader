@@ -87,7 +87,8 @@ private final class WritePathRedirectStubProtocol: URLProtocol, @unchecked Senda
                 wasRedirectedTo: redirectedRequest,
                 redirectResponse: redirectResponse
             )
-            client?.urlProtocolDidFinishLoading(self)
+            // Nothing more from here: the system loads the new address with another protocol, and a "finished"
+            // from this one can crash the process.
         }
     }
 

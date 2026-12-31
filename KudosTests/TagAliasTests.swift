@@ -54,8 +54,7 @@ private final class TagAliasRedirectStubProtocol: URLProtocol, @unchecked Sendab
                 self,
                 wasRedirectedTo: URLRequest(url: targetURL),
                 redirectResponse: redirectResponse
-            )
-            client?.urlProtocolDidFinishLoading(self)
+            ) // and nothing more, see WritePathRedirectStubProtocol
         case let .respond(finalURL, statusCode, body):
             let response = HTTPURLResponse(
                 url: finalURL ?? requestURL,

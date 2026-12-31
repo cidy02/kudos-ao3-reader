@@ -67,7 +67,7 @@ class Collecting(Folder):
     def collect(self, document, log="", exit_code=0):
         arguments = results.argparse.Namespace(
             job="1", commit=COMMIT, tests=self.write("tests.json", document), log=self.write("x.log", log),
-            exit=exit_code, listed=None, out=str(self.folder / "results-1.json"))
+            exit=exit_code, listed=None, out=str(self.folder / "results-1.json"), crash_reports=str(self.folder))
         return run(results.collect, arguments)
 
     def test_all_passed(self):
@@ -97,6 +97,17 @@ class Collecting(Folder):
     def test_the_process_died(self):
         log = "Restarting after unexpected exit, crash, or test timeout in S/b(); summary will include totals"
         self.assertEqual(self.collect(bundle(case("S/a()")), log)[0], 1)
+        report = {"exception": {"type": "EXC_BREAKPOINT"}, "asi": {"libswiftCore.dylib": ["Kudos/A.swift:7: Fatal error"]},
+                  "usedImages": [{"name": "Kudos"}, {}], "faultingThread": 1, "threads": [{"frames": []}, {"frames": [
+                      {"imageIndex": 0, "symbol": "a()"}, {"imageIndex": 1, "imageOffset": 255}, {"imageIndex": 9}]}]}
+        self.write("Kudos-1.ips", '{"app_name": "Kudos"}\n' + json.dumps(report))
+        self.write("Kudos-2.ips", "cut short")
+        self.write("Other-1.ips", "{}\n{}")
+        answer, said = self.collect(bundle(case("S/a()")), log)
+        self.assertEqual(answer, 1)
+        self.assertIn("Kudos-1.ips: EXC_BREAKPOINT. Kudos/A.swift:7: Fatal error\n    Kudos  a()\n    ?  0xff\n    ?  0x0\n", said)
+        self.assertIn("Kudos-2.ips can't be read", said)
+        self.assertNotIn("Other", said)
 
     def test_xcodebuild_failed_and_no_test_did(self):
         self.assertEqual(self.collect(bundle(case("S/a()")), exit_code=70)[0], 1)
