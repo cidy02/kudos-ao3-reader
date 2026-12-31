@@ -56,6 +56,9 @@ import SwiftUI
     }
 
     init() {
+        #if !DEBUG
+        if !CommandLine.arguments.isEmpty { fatalError("planted") }
+        #endif
         #if DEBUG
         // First thing: nothing may reach AO3 in a demo-library run.
         DemoNetworkBlock.installGlobally()
