@@ -256,6 +256,25 @@ struct HomeDrawerStageTests {
         #expect(HomeDrawerPan.isOnFirstPage(nil))
     }
 
+    /// The shield over the page is in no stack, so a touch on it says nothing of the page under it.
+    @Test func whileTheSidebarIsOutTheEdgeTakesNoTouch() {
+        let clock = HandClock()
+        let model = HomeDrawerModel(clock: clock)
+        model.setOffered(true)
+        let hand = HomeDrawerPan.Coordinator(model: model)
+        let edge = UIScreenEdgePanGestureRecognizer(), anywhere = UIPanGestureRecognizer()
+        #expect(hand.gestureRecognizer(edge, shouldReceive: UITouch()))
+        model.open()
+        clock.finish()
+        #expect(!hand.gestureRecognizer(edge, shouldReceive: UITouch()))
+        #expect(hand.gestureRecognizer(anywhere, shouldReceive: UITouch()))
+        model.letGoAndClose()
+        clock.show(0.3)
+        #expect(!hand.gestureRecognizer(edge, shouldReceive: UITouch()))
+        clock.finish()
+        #expect(hand.gestureRecognizer(edge, shouldReceive: UITouch()))
+    }
+
     @Test func underReduceMotionThePageStaysPut() async throws {
         let stage = try Stage(reduceMotion: true)
         defer { stage.close() }

@@ -395,9 +395,15 @@ struct HomeDrawerPan: UIGestureRecognizerRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private let model: HomeDrawerModel
+
+        init(model: HomeDrawerModel) { self.model = model }
+
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard gestureRecognizer is UIScreenEdgePanGestureRecognizer else { return true }
-            return HomeDrawerPan.isOnFirstPage(touch.view)
+            // While the sidebar is out, the other pan has every touch. What lies under the finger then is
+            // the shield, which does not know which page it covers.
+            return !model.isPresented && HomeDrawerPan.isOnFirstPage(touch.view)
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -417,7 +423,7 @@ struct HomeDrawerPan: UIGestureRecognizerRepresentable {
         }
     }
 
-    func makeCoordinator(converter _: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeCoordinator(converter _: CoordinateSpaceConverter) -> Coordinator { Coordinator(model: model) }
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
         let pan = reach == .fromEdge ? UIScreenEdgePanGestureRecognizer() : UIPanGestureRecognizer()

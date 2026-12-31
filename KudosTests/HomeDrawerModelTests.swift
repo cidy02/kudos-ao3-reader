@@ -301,7 +301,11 @@ struct HomeDrawerModelTests {
         model.open()
         clock.finish()
         model.choose(.collections)
+        clock.show(0.05)
         model.letGoAndClose()
+        model.beginDrag(.anywhere)
+        model.endDrag(.anywhere, velocity: 5)
+        #expect(!model.isOpen)
         clock.finish()
         #expect(outcome.shortcuts == [.collections])
     }
