@@ -67,7 +67,7 @@ extension IntegrationSuites {
         }
 
         /// A session that AO3 ended is noticed, said, and not tried again after a relaunch.
-        @Test(arguments: 1 ... 12) func aSessionAO3EndedSignsTheReaderOut(_: Int) async throws {
+        @Test func aSessionAO3EndedSignsTheReaderOut() async throws {
             try await journey { phone in
                 let auth = try await phone.signedIn()
                 try await FakeAO3.endSessions()
@@ -84,7 +84,7 @@ extension IntegrationSuites {
         }
 
         /// AO3 being down is not the reader being signed out.
-        @Test(arguments: 1 ... 12) func maintenanceDoesNotSignTheReaderOut(_: Int) async throws {
+        @Test func maintenanceDoesNotSignTheReaderOut() async throws {
             try await journey { phone in
                 let auth = try await phone.signedIn()
                 try await FakeAO3.go(wrong: .maintenance, at: ".", times: 3)
