@@ -115,6 +115,8 @@ touch_tests() { # <device>: real touches, with pictures and a recording
   if ! xcodebuild build-for-testing -destination "id=$udid" "${ui[@]}" > "$OUT/touch-build.log" 2>&1; then
     errors "$OUT/touch-build.log"; tail -3 "$OUT/touch-build.log"; return 1
   fi
+  local plist; plist="$(ls -d "$DERIVED"/Build/Products/*-iphonesimulator/Kudos.app/Info.plist | head -1)"
+  echo "120 pictures a second: $(plutil -extract CADisableMinimumFrameDurationOnPhone raw "$plist" 2>&1), minimum iOS $(plutil -extract MinimumOSVersion raw "$plist")"
   step "touching $device"
   local only=()
   while IFS= read -r t; do [ -n "$t" ] && only+=("-only-testing:KudosUITests/HomeDrawerTouchTests/$t"); done \

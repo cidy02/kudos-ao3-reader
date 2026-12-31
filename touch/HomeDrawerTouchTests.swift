@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Real touches on Home's sidebar and Library's cards, over the app's own invented demo library.
@@ -36,6 +37,26 @@ final class HomeDrawerTouchTests: XCTestCase {
         row.press(forDuration: 0.05, thenDragTo: point(app, 0.02, 0.4))
         assertClosed(app)
         XCTAssertTrue(app.tabBars.buttons["Home"].isSelected, "The drag chose the row under it")
+        // A small drag on a row settles open again. The row stays under the finger, and must not open either.
+        openWithButton(app)
+        let last = app.buttons["Collections"].coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        last.press(
+            forDuration: 0.05, thenDragTo: last.withOffset(CGVector(dx: -40, dy: 0)),
+            withVelocity: .slow, thenHoldForDuration: 0.3
+        )
+        sleep(1)
+        assertOpen(app)
+        XCTAssertTrue(app.tabBars.buttons["Home"].isSelected || !app.tabBars.buttons["Library"].isSelected)
+        XCTAssertFalse(app.buttons["BackButton"].firstMatch.exists, "A drag that fell back chose the row")
+        app.buttons["Close Sidebar"].tap()
+        assertClosed(app)
+        XCTAssertTrue(app.tabBars.buttons["Home"].isSelected)
+        // A pull at the height of the Resume card, which moves along under the finger: no book opens.
+        drag(app, from: (0, 0.3), to: (0.85, 0.3))
+        assertOpen(app)
+        app.buttons["Close Sidebar"].tap()
+        assertClosed(app)
+        XCTAssertTrue(app.buttons["Open Sidebar"].isHittable, "The pull opened the book under it")
     }
 
     func testAPullFromTheEdgeOpensItAndNothingElseDoes() {
@@ -115,15 +136,15 @@ final class HomeDrawerTouchTests: XCTestCase {
             app.tabBars.buttons["Home"].tap()
         }
         choose("Reading Queues", app)
-        // Queues once, Want to Read, Reading Now, the collection, the index, and then Library itself.
+        // Queues, which took the place of the two shortcuts before it, the collection, the index, and then Library.
         var steps = 0
         while app.buttons["BackButton"].firstMatch.exists, steps < 10 {
             app.buttons["BackButton"].firstMatch.tap()
             steps += 1
             sleep(1)
-            if steps == 3 { shoot("08-back-on-the-collection", app) }
+            if steps == 1 { shoot("08-back-on-the-collection", app) }
         }
-        XCTAssertEqual(steps, 5, "Library's stack was not kept, or a page was pushed twice")
+        XCTAssertEqual(steps, 3, "Library's stack was not kept, or shortcuts pile up")
     }
 
     // MARK: Cards
@@ -153,6 +174,75 @@ final class HomeDrawerTouchTests: XCTestCase {
         drag(app, from: (0, 0.5), to: (0.9, 0.5))
         sleep(2)
         XCTAssertTrue(shelfCard.isHittable, "The edge no longer closes a collection")
+    }
+
+    /// iOS 26 could leave the card a page grew out of undrawn after a swipe back: there to tap, and not to see.
+    func testACollectionsCardIsStillDrawnAfterEveryWayBack() throws {
+        let app = openedApp()
+        app.tabBars.buttons["Library"].tap()
+        let shelfCard = card(app, "Comfort reads")
+        XCTAssertTrue(shelfCard.waitForExistence(timeout: 30))
+        for _ in 0..<12 where !shelfCard.isHittable { app.swipeUp(velocity: .slow) }
+        sleep(2)
+        try goBackEveryWay(from: shelfCard, "shelf", app)
+
+        app.tabBars.buttons["Home"].tap()
+        choose("Collections", app)
+        let row = card(app, "Comfort reads")
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        sleep(1)
+        try goBackEveryWay(from: row, "index", app)
+    }
+
+    private func goBackEveryWay(from card: XCUIElement, _ place: String, _ app: XCUIApplication) throws {
+        let before = try pixels(card.screenshot().image)
+        // The switch that only a collection's own page has.
+        let page = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Show on Home")).firstMatch
+        let speeds: [XCUIGestureVelocity] = [
+            .fast, .default, .slow, XCUIGestureVelocity(rawValue: 3000), .fast, XCUIGestureVelocity(rawValue: 1500)
+        ]
+        for (index, speed) in speeds.enumerated() {
+            card.tap()
+            XCTAssertTrue(page.waitForExistence(timeout: 10), "No page opened")
+            // The last ones come as early as the test can: right after the page is there.
+            if index < 4 { sleep(1) }
+            point(app, 0, 0.5).press(
+                forDuration: 0.01, thenDragTo: point(app, 0.9, 0.5), withVelocity: speed, thenHoldForDuration: 0
+            )
+            XCTAssertTrue(card.waitForExistence(timeout: 10), "\(place) \(index): the swipe did not go back")
+            sleep(2)
+            let difference = try zip(before, pixels(card.screenshot().image)).map { abs(Double($0) - Double($1)) }
+                .reduce(0, +) / Double(before.count) / 255
+            note("\(place), swipe \(index): the card differs by \(difference)")
+            if difference > 0.03 { shoot("card-gone-\(place)-\(index)", app) }
+            XCTAssertLessThan(difference, 0.03, "\(place) \(index): the card is not drawn as before")
+        }
+        // Pulled down from the top: iOS may close the page, or the page refreshes.
+        card.tap()
+        sleep(2)
+        drag(app, from: (0.5, 0.25), to: (0.5, 0.9))
+        sleep(2)
+        let closed = !page.exists
+        note("\(place), pulled down: \(closed ? "closed" : "stays open")")
+        if !closed { app.buttons["BackButton"].firstMatch.tap(); sleep(2) }
+        let last = try zip(before, pixels(card.screenshot().image)).map { abs(Double($0) - Double($1)) }
+            .reduce(0, +) / Double(before.count) / 255
+        note("\(place), after pulling down: the card differs by \(last)")
+        XCTAssertLessThan(last, 0.03, "\(place): the card is not drawn after a pull down")
+    }
+
+    /// Small enough that a point's shift counts for little, and an empty card for much.
+    private func pixels(_ image: UIImage) throws -> [UInt8] {
+        let picture = try XCTUnwrap(image.cgImage)
+        let width = 48, height = 32
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return Array(UnsafeBufferPointer(start: bytes, count: width * height * 4))
     }
 
     /// The second book on Home becomes the first one once it is read: its page closes into the Resume card.
