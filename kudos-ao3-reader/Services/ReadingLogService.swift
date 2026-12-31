@@ -335,7 +335,8 @@ enum ReadingLogService {
         guard let context = work.modelContext else { return }
 
         let chapterTitle = WorkReadingPosition.title(from: work.readiumLocator) ?? ""
-        let endingProgress = min(1, max(0, work.readingProgress ?? 0))
+        // Only a place the reader holds: `readingProgress` guesses 50% for an unopened "2/2" work.
+        let endingProgress = min(1, max(0, work.startedReadingProgress ?? 0))
         let recordID = session.recordID
         var descriptor = FetchDescriptor<ReadingSession>(predicate: #Predicate { $0.id == recordID })
         descriptor.fetchLimit = 1
@@ -1569,7 +1570,7 @@ extension ReadingLogService {
     ) -> Bool {
         guard !work.keepInProgressOverride else { return false }
         guard work.isInProgress else { return false }
-        let progress = work.readingProgress ?? 0
+        let progress = work.startedReadingProgress ?? 0
         guard progress > 0.05, progress < 0.95 else { return false }
         guard let lastRead = work.lastReadDate else { return false }
         return now.timeIntervalSince(lastRead) > threshold

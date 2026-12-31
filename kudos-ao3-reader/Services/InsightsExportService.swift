@@ -370,7 +370,7 @@ enum InsightsExportService {
             tags: mask ? resolvedTags.map { masker.tag($0) } : resolvedTags,
             status: work.insightsReadingStatus.rawValue,
             explicitStatus: work.readingStatusRaw,
-            progress: work.readingProgress,
+            progress: work.startedReadingProgress,
             wordCount: work.wordCount,
             wordUnit: work.wordUnit.rawValue,
             statusChangedAt: work.statusChangedAt,

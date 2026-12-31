@@ -241,6 +241,7 @@ struct ConcealedWorkSweepTests {
         if screen == .libraryQueueLedger {
             forbiddenText += ["next up", "1 in progress", "all 1 kept offline", "all offline"]
         }
+        if screen == .queueStorage, mode == .hide { forbiddenText.append("Hidden mature work") }
         if screen == .importResult { forbiddenText.append("Read Now") }
         if screen == .downloadAccessory { forbiddenText.append("paced for AO3") }
         check(initiallyCovered, for: forbiddenText, screen: screen, phase: "initially concealed")

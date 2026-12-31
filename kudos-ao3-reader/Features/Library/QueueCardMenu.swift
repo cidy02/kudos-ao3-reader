@@ -39,18 +39,19 @@ struct QueueCardMenu: ViewModifier {
                         Label("Delete Queue", systemImage: "trash")
                     }
                 }
-                .sheet(isPresented: $showingEdit) { EditReadingQueueSheet(queue: queue) }
-                .confirmationDialog(
-                    QueueOrganizerSelection.deleteTitle([queue]),
+                .sheetOrigin("editQueue")
+                .sheet(isPresented: $showingEdit) {
+                    EditReadingQueueSheet(queue: queue).sheetOriginDestination("editQueue")
+                }
+                .sheetOriginScope()
+                // Centred: a press-and-hold leaves no button to open from.
+                .destructiveConfirmation(
                     isPresented: $confirmDelete,
-                    titleVisibility: .visible
+                    style: .alert,
+                    title: QueueOrganizerSelection.deleteTitle([queue]),
+                    message: QueueOrganizerSelection.deleteMessage(count: 1)
                 ) {
-                    Button("Delete", role: .destructive) {
-                        QueueOrganizerSelection.delete([queue], in: context)
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text(QueueOrganizerSelection.deleteMessage(count: 1))
+                    QueueOrganizerSelection.delete([queue], in: context)
                 }
         } else {
             content

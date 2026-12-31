@@ -187,7 +187,7 @@ struct AO3HistoryWorksBrowser: View {
             isFinished: work.isFinished,
             lastSpineIndex: work.lastSpineIndex,
             chapters: work.chapters,
-            readingProgress: work.readingProgress
+            readingProgress: work.startedReadingProgress
         )
     }
 

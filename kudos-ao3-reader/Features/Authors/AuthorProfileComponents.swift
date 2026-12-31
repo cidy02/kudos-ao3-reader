@@ -12,6 +12,8 @@ struct AO3AuthorHero: View {
     var blockAction: AO3AuthorWebAction?
     let onSubscription: () -> Void
     var onModerationAction: (AO3AuthorWebAction) -> Void = { _ in }
+    /// The Unsubscribe question, which opens from the button that asks it.
+    var unsubscribe = AuthorUnsubscribeQuestion()
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -144,10 +146,12 @@ struct AO3AuthorHero: View {
                 .disabled(actionsBusy)
                 .accessibilityHint(subscriptionHint)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(AuthorUnsubscribeDialog(question: unsubscribe, username: route.username))
         } else {
             button
                 .disabled(actionsBusy)
                 .accessibilityHint(subscriptionHint)
+                .modifier(AuthorUnsubscribeDialog(question: unsubscribe, username: route.username))
         }
     }
 
@@ -184,6 +188,31 @@ struct AO3AuthorHero: View {
         .buttonStyle(.kudosSecondaryCircle)
         .disabled(actionsBusy)
         .accessibilityLabel(action.label)
+    }
+}
+
+/// Whether Unsubscribe is asking, and what a yes does.
+struct AuthorUnsubscribeQuestion {
+    var isPresented: Binding<Bool> = .constant(false)
+    var confirm: () -> Void = {}
+}
+
+/// Hung on the Subscribe button of both author headers, so the question points at it.
+struct AuthorUnsubscribeDialog: ViewModifier {
+    let question: AuthorUnsubscribeQuestion
+    let username: String
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            "Unsubscribe from \(username)?",
+            isPresented: question.isPresented,
+            titleVisibility: .visible
+        ) {
+            Button("Unsubscribe", role: .destructive, action: question.confirm)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Unsubscribing here applies to the whole AO3 account, not only this pseud.")
+        }
     }
 }
 
@@ -658,38 +687,6 @@ struct AO3RichTextView: View {
             result.append(piece)
         }
         return result
-    }
-}
-
-struct AO3AuthorProfileSkeleton: View {
-    var body: some View {
-        List {
-            Section {
-                HStack(spacing: 14) {
-                    SkeletonBlock(height: 72, width: 72, cornerRadius: 8)
-                    VStack(alignment: .leading, spacing: 9) {
-                        SkeletonTextLine(height: 20, width: 150)
-                        SkeletonTextLine(width: 110)
-                        SkeletonTextLine(width: 180)
-                    }
-                }
-                .padding(.vertical, 4)
-                .skeletonShimmer()
-                .cardRow()
-            }
-            Section {
-                SkeletonBlock(height: 34, cornerRadius: 7)
-                    .skeletonShimmer()
-                    .cardRow()
-            }
-            Section {
-                ForEach(0..<4, id: \.self) { _ in
-                    AO3WorkRowSkeleton().cardRow(chrome: .plain)
-                }
-            }
-        }
-        .cardList()
-        .accessibilityLabel("Loading author profile")
     }
 }
 

@@ -155,12 +155,17 @@ final class MockAO3CookieManager: AO3CookieManaging {
     var installed: AO3Session?
     var clearCount = 0
     var capturedCookies: [AO3StoredCookie]
+    /// WebKit's own store takes a moment, in which the session is new but not signed in yet.
+    var installDelay: Duration = .zero
 
     init(capturedCookies: [AO3StoredCookie] = []) {
         self.capturedCookies = capturedCookies
     }
 
-    func install(_ session: AO3Session) async { installed = session }
+    func install(_ session: AO3Session) async {
+        if installDelay > .zero { try? await Task.sleep(for: installDelay) }
+        installed = session
+    }
     func clear() async { clearCount += 1 }
     func capture() async -> [AO3StoredCookie] { capturedCookies }
 }

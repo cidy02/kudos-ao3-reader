@@ -1,28 +1,12 @@
 import SwiftUI
 
-/// Cheap stand-in for Home / Library (and similar dashboard tabs) while real
-/// carousels are still being prepared. Intentionally avoids `@Query`, filters,
-/// and real cover art so Liquid Glass tab morphs can finish without hitching on
-/// a heavy first layout pass.
+/// Home's and Library's skeleton while their sections are still being prepared
+/// (`DashboardTabHandoff`). Intentionally avoids `@Query`, filters, and real cover
+/// art, so drawing it costs little.
 struct TabDashboardShell: View {
-    /// When non-nil, applies as the navigation title (outer progressive shell).
-    /// When nil, the host's existing `navigationTitle` is left alone (inner cache shell).
-    var title: String?
     var sectionTitles: [String]
     var showFilterChips: Bool = false
     var showsResumeHero: Bool = false
-
-    init(
-        title: String? = nil,
-        sectionTitles: [String] = ["Reading Now", "Want to Read", "Finished"],
-        showFilterChips: Bool = false,
-        showsResumeHero: Bool = false
-    ) {
-        self.title = title
-        self.sectionTitles = sectionTitles
-        self.showFilterChips = showFilterChips
-        self.showsResumeHero = showsResumeHero
-    }
 
     var body: some View {
         DashboardRegionHost {
@@ -38,26 +22,8 @@ struct TabDashboardShell: View {
                 .padding(.vertical, 12)
             }
         }
-        .modifier(OptionalNavigationTitle(title: title))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title ?? "Content"), loading")
-    }
-
-    /// Applies large inline title only when this shell owns the navigation chrome.
-    private struct OptionalNavigationTitle: ViewModifier {
-        let title: String?
-
-        func body(content: Content) -> some View {
-            if let title {
-                content
-                    .navigationTitle(title)
-                    #if os(iOS)
-                    .toolbarTitleDisplayMode(.inlineLarge)
-                    #endif
-            } else {
-                content
-            }
-        }
+        // `LoadingHandoff` is the one "Loading Home" element.
+        .accessibilityHidden(true)
     }
 
     /// Real fandom filter chips ("Supergirl (TV 2015)", "Naruto (Anime & Manga)")
@@ -101,16 +67,20 @@ struct TabDashboardShell: View {
     }
 }
 
-/// Mounts heavy tab roots only after a cheap shell has painted, so the system
+/// Mounts heavy tab roots only after a cheap frame has painted, so the system
 /// tab bar's Liquid Glass selection morph isn't competing with Home/Library's
 /// first `@Query` + carousel layout.
+///
+/// That frame is the tab's title on its own background, not a skeleton: a library on
+/// this device is ready as soon as it mounts. A tab that is not ready within the
+/// shared show delay after that brings its own skeleton (`DashboardTabHandoff`).
 ///
 /// Once real content is built it stays mounted — later tab switches are free.
 struct ProgressiveTabContent<Content: View>: View {
     enum ShellStyle {
-        /// Home / Library style dashboard skeleton.
-        case dashboard(title: String, sections: [String], showFilterChips: Bool)
-        /// Lightweight fill — Browse / Account / Search don't need fake carousels.
+        /// Home / Library: the large title stays put while the tab mounts.
+        case titled(String)
+        /// Lightweight fill — Browse / Account / Search.
         case blank
     }
 
@@ -120,6 +90,7 @@ struct ProgressiveTabContent<Content: View>: View {
     var shellDuration: Duration = .milliseconds(160)
     @ViewBuilder var content: () -> Content
 
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
     @State private var showContent = false
 
     var body: some View {
@@ -144,20 +115,53 @@ struct ProgressiveTabContent<Content: View>: View {
     @ViewBuilder
     private var shellView: some View {
         switch shell {
-        case let .dashboard(title, sections, showFilterChips):
+        case let .titled(title):
             NavigationStack {
-                TabDashboardShell(
-                    title: title,
-                    sectionTitles: sections,
-                    showFilterChips: showFilterChips,
-                    showsResumeHero: title == "Home"
-                )
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background((themeManager?.appTheme.contentBackdrop ?? Color.clear).ignoresSafeArea())
+                    .navigationTitle(title)
+                    #if os(iOS)
+                    .toolbarTitleDisplayMode(.inlineLarge)
+                    #endif
             }
         case .blank:
             Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityHidden(true)
         }
+    }
+}
+
+/// Home's or Library's dashboard, once its sections are worked out. Ready within the
+/// shared 150 ms, no skeleton is drawn; later than that, `TabDashboardShell` shows and
+/// cross-fades into the dashboard in place, under the same navigation bar.
+struct DashboardTabHandoff<Content: View>: View {
+    let isReady: Bool
+    /// The tab's name, for VoiceOver.
+    let title: String
+    let sectionTitles: [String]
+    var showFilterChips = false
+    var showsResumeHero = false
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        LoadingHandoff(
+            phase: isReady ? .loaded : .loading,
+            sectionName: title,
+            layout: .list,
+            skeleton: {
+                TabDashboardShell(
+                    sectionTitles: sectionTitles,
+                    showFilterChips: showFilterChips,
+                    showsResumeHero: showsResumeHero
+                )
+            },
+            content: content,
+            // Local data: there is no answer to wait for, so neither can happen.
+            failure: { EmptyView() },
+            empty: { EmptyView() }
+        )
     }
 }
 

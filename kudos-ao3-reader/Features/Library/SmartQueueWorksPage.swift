@@ -38,6 +38,7 @@ struct SmartQueueWorksPage<FilterRail: View>: View {
                 } actions: {
                     Button("Edit Rules", action: onEditRules)
                         .accessibilityLabel("Edit Rules")
+                        .sheetOrigin("editRules")
                 }
             } else if arrangement == .grid {
                 smartGrid

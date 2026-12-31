@@ -281,6 +281,25 @@ struct PersistenceSyncTests {
         #expect(macOnly.publicationProgress == 0.8)
     }
 
+    /// Clear Reading Positions on one device clears the others, also when Android passed
+    /// the manifest on without the percent's key.
+    @Test(arguments: [false, true])
+    func clearedPositionsReachTheOtherDevices(throughAndroid: Bool) throws {
+        let source = try container()
+        let cleared = progressWork(mac: 0.42, locatorTotal: 0.2, at: 100)
+        source.mainContext.insert(cleared)
+        #expect(LocalDataClearing.clearReadingPositions(from: [cleared], in: source.mainContext) == 1)
+
+        let target = try container()
+        let restored = try restore(
+            cleared, over: progressWork(mac: 0.42, locatorTotal: 0.2, at: 200),
+            in: target.mainContext, dropping: throughAndroid ? "legacyReaderProgress" : nil
+        )
+        #expect(!restored.hasReadingPosition)
+        #expect(restored.startedReadingProgress == nil)
+        #expect(restored.lastReadDate != nil)
+    }
+
     @Test func clearedMacPercentIsExportedAsNull() throws {
         let contents = try KudosBackupService.makeContents(
             works: [progressWork(mac: nil, locatorTotal: 0.8, at: 100)],

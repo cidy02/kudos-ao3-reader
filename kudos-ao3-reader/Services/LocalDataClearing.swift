@@ -53,9 +53,10 @@ enum LocalDataClearing {
     /// scroll fraction. A work resumed only by the legacy reader has an empty
     /// locator and is still very much mid-read. The legacy reader's whole-book
     /// percent (`legacyReaderProgress`) resumes nothing but is cleared with them.
+    /// `SavedWork.hasReadingPosition`, so what this clears is what the cards and
+    /// Start/Resume treat as a saved place.
     static func hasReadingPosition(_ work: SavedWork) -> Bool {
-        !work.readiumLocator.isEmpty || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
-            || work.legacyReaderProgress != nil
+        work.hasReadingPosition
     }
 
     static func selectReadingPositions(from works: [SavedWork]) -> [SavedWork] {

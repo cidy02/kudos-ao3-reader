@@ -139,6 +139,57 @@ struct ReadingQueueFactsTests {
         #expect(ReadingQueueFacts.segmentFill(state: .freedHistory, progress: nil) == 0)
     }
 
+    /// Clear Reading Positions keeps `lastReadDate`, so a cleared 2/3 work is still `.inProgress`.
+    /// Its queue-bar segment filled 33% and its minutes left counted a third as read.
+    @Test func clearedWorkFillsNoSegmentAndCountsAllItsTimeLeft() throws {
+        let context = try makeContext()
+        let cleared = work(in: context, title: "Cleared")
+        cleared.hasEPUB = true
+        cleared.chapters = "2/3"
+        cleared.wordCount = 6_000 // 30 min at 200 wpm
+        cleared.lastReadDate = Date()
+        #expect(cleared.readingState == .inProgress)
+        #expect(cleared.readingProgress != nil)
+        #expect(ReadingQueueFacts.segmentFill(for: cleared) == 0)
+        #expect(ReadingQueueFacts.unreadShare(for: cleared) == 1)
+        #expect(ReadingQueueFacts.minutesLeft(for: cleared) == 30)
+
+        // A real saved place keeps its fill and its share read.
+        cleared.readiumLocator = #"{"href":"c1.xhtml","locations":{"totalProgression":0.5}}"#
+        #expect(ReadingQueueFacts.segmentFill(for: cleared) == 0.5)
+        #expect(ReadingQueueFacts.unreadShare(for: cleared) == 0.5)
+        #expect(ReadingQueueFacts.minutesLeft(for: cleared) == 15)
+        // A place with no measurable progress keeps the old 45% cue.
+        cleared.chapters = ""
+        cleared.readiumLocator = #"{"href":"c1.xhtml"}"#
+        #expect(ReadingQueueFacts.segmentFill(for: cleared) == 0.45)
+    }
+
+    /// The legend agrees with the empty segment and "Start": a cleared `.inProgress`
+    /// work counts as to go, while one a reader still holds a place in stays in progress.
+    @Test func clearedWorkCountsAsToGoInTheQueueLegend() throws {
+        let context = try makeContext()
+        let cleared = work(in: context, title: "Cleared")
+        cleared.hasEPUB = true
+        cleared.chapters = "2/3"
+        cleared.lastReadDate = Date()
+        let reading = work(in: context, title: "Reading")
+        reading.hasEPUB = true
+        reading.chapters = "2/3"
+        reading.lastReadDate = Date()
+        reading.lastSpineIndex = 1
+        try #require(cleared.readingState == .inProgress)
+        try #require(!cleared.hasReadingPosition)
+        try #require(reading.hasReadingPosition)
+
+        let progress = ReadingQueueFacts.progress(of: [cleared, reading])
+        #expect(progress == ReadingQueueFacts.Progress(finished: 0, inProgress: 1, unread: 1))
+        let population = ReadingQueueFacts.SummaryPopulation(
+            [cleared, reading], gate: PrivacyGate(), hideMature: false, mode: .obscure
+        )
+        #expect(population.progressLegend == "1 in progress · 1 to go")
+    }
+
     @Test func stripBucketsSumToTheQueueWithFreedCopiesAsUnread() {
         let progress = ReadingQueueFacts.progress(of: [.finished, .finished, .inProgress, .unread, .freedHistory])
         #expect(progress == ReadingQueueFacts.Progress(finished: 2, inProgress: 1, unread: 2))
@@ -224,18 +275,22 @@ struct ReadingQueueFactsTests {
         let unread = work(in: context, title: "Unread")
         let reading = work(in: context, title: "Reading")
         reading.lastReadDate = Date(timeIntervalSince1970: 50)
+        reading.lastSpineIndex = 2
+        // Its position was cleared: opened once, but its button says Start.
+        let cleared = work(in: context, title: "Cleared")
+        cleared.lastReadDate = Date(timeIntervalSince1970: 50)
         let finished = work(in: context, title: "Finished")
         finished.isFinished = true
         finished.isComplete = true
         let freed = work(in: context, title: "Freed")
         freed.hasEPUB = false
         freed.isComplete = true
-        let works = [unread, reading, finished, freed]
+        let works = [unread, reading, cleared, finished, freed]
 
         let counts = QueueQuickFilter.counts(in: works, preservedIDs: [unread.id, reading.id])
-        #expect(counts == [.all: 4, .unread: 2, .offline: 2, .wip: 2])
+        #expect(counts == [.all: 5, .unread: 3, .offline: 2, .wip: 3])
         // Unread is exactly the strip's unread bucket.
-        #expect(counts[.unread] == ReadingQueueFacts.progress(of: works.map(\.readingState)).unread)
+        #expect(counts[.unread] == ReadingQueueFacts.progress(of: works).unread)
     }
 
     @Test func minutesLeftAndHeaderDetailShareTheSameTimeRule() throws {

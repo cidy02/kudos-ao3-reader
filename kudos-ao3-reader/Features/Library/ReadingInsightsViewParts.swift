@@ -2026,7 +2026,7 @@ enum InsightsRowPrivacy {
                 bookmarks: work.bookmarks, hits: work.hits, dateUpdated: work.dateUpdated,
                 showsZeroStats: showsZeroStats
             )
-            if let progress = work.readingProgress, progress > 0, !work.isFinished {
+            if let progress = work.startedReadingProgress, progress > 0, !work.isFinished {
                 detailParts.append("\(Int((progress * 100).rounded()))%")
             } else if work.isFinished {
                 detailParts.append("Finished")

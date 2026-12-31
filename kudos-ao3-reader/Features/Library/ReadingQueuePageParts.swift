@@ -46,12 +46,12 @@ enum ReadingQueueFacts {
         let uncovered: [SavedWork]
 
         var showsReadingTime: Bool { counted.count == uncovered.count }
-        var progress: Progress { ReadingQueueFacts.progress(of: uncovered.map(\.readingState)) }
+        var progress: Progress { ReadingQueueFacts.progress(of: uncovered) }
         var progressLegend: String? {
             uncovered.isEmpty ? nil : ReadingQueueFacts.progressLegend(progress)
         }
         var segmentFills: [Double] {
-            uncovered.map { ReadingQueueFacts.segmentFill(state: $0.readingState, progress: $0.readingProgress) }
+            uncovered.map { ReadingQueueFacts.segmentFill(for: $0) }
         }
 
         init(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode) {
@@ -146,12 +146,12 @@ enum ReadingQueueFacts {
         return Double(wordCount) / wordsPerMinute
     }
 
-    /// Unread share of a work (`0` when finished, `1` before reading starts,
-    /// `1 - clampedProgress` once reading has started).
+    /// Unread share of a work (`0` when finished, `1` while no reader holds a place,
+    /// as after Clear Reading Positions, `1 - clampedProgress` otherwise).
     static func unreadShare(for work: SavedWork) -> Double {
         if work.isFinished { return 0 }
-        guard work.hasStartedReading else { return 1 }
-        let progress = min(max(work.readingProgress ?? 0, 0), 1)
+        guard work.hasReadingPosition else { return 1 }
+        let progress = min(max(work.startedReadingProgress ?? 0, 0), 1)
         return max(0, 1 - progress)
     }
 
@@ -209,6 +209,18 @@ enum ReadingQueueFacts {
         }
     }
 
+    /// The buckets for strips drawn with `segmentFill(for:)`: a cleared work is still
+    /// `.inProgress` but holds no place (`hasReadingPosition`), so it counts as to go,
+    /// as its empty segment and "Start" show.
+    static func progress(of works: [SavedWork]) -> Progress {
+        progress(of: works.map(stripState))
+    }
+
+    /// The segment a work gets, for the strip, its legend and the Unread filter alike.
+    static func stripState(of work: SavedWork) -> SavedWork.ReadingState {
+        work.readingState == .inProgress && !work.hasReadingPosition ? .unread : work.readingState
+    }
+
     /// One queue-bar segment follows its work, rather than grouping finished
     /// and started works together. Unknown legacy progress keeps the old 45% cue.
     static func segmentFill(state: SavedWork.ReadingState, progress: Double?) -> Double {
@@ -217,6 +229,11 @@ enum ReadingQueueFacts {
         case .inProgress: min(max(progress ?? 0.45, 0), 1)
         case .unread, .freedHistory: 0
         }
+    }
+
+    /// A cleared work is still `.inProgress` but holds no place (`hasReadingPosition`), so it fills nothing.
+    static func segmentFill(for work: SavedWork) -> Double {
+        segmentFill(state: work.readingState, progress: work.hasReadingPosition ? work.readingProgress : 0)
     }
 
     /// Spec 1b's "next up 3": the 1-based place of the first work not yet
@@ -493,7 +510,7 @@ enum QueueQuickFilter: String, CaseIterable, Identifiable {
     func apply(to works: [SavedWork], preservedIDs: Set<UUID>) -> [SavedWork] {
         switch self {
         case .all: works
-        case .unread: works.filter { $0.readingState == .unread || $0.readingState == .freedHistory }
+        case .unread: works.filter { [.unread, .freedHistory].contains(ReadingQueueFacts.stripState(of: $0)) }
         case .offline: works.filter { preservedIDs.contains($0.id) }
         // AO3's posted status, as in `FavoriteQuickFilter.wip`.
         case .wip: works.filter { !$0.isComplete }
@@ -771,6 +788,8 @@ struct QueuePageHeader<FilterRail: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Add tag to queue")
+            // What the queue page's tag sheet grows out of.
+            .sheetOrigin("queueTags")
         }
     }
 }
@@ -792,7 +811,7 @@ struct QueueHeaderDetails<FilterRail: View>: View {
     @ScaledMetric(relativeTo: .caption) private var legendSize: CGFloat = 11.5
 
     var body: some View {
-        let progress = ReadingQueueFacts.progress(of: works.map(\.readingState))
+        let progress = ReadingQueueFacts.progress(of: works)
         let counts = QueueQuickFilter.counts(in: works, preservedIDs: preservedIDs)
         VStack(alignment: .leading, spacing: 8) {
             if !works.isEmpty {
@@ -824,8 +843,7 @@ struct QueueHeaderDetails<FilterRail: View>: View {
             SubjectPillRail(
                 options: QueueQuickFilter.allCases,
                 title: { "\($0.title) \((counts[$0] ?? 0).compactCount)" },
-                selection: $quickFilter,
-                palette: palette
+                selection: $quickFilter
             )
             .padding(.horizontal, SubjectMetrics.gutter)
             filterRail()

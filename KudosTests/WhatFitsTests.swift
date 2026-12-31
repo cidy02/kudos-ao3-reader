@@ -96,6 +96,33 @@ struct WhatFitsTests {
         #expect(plan30.startAndFinish.map(\.work.title) == ["UnreadMulti"])
     }
 
+    /// Clear Reading Positions keeps `lastReadDate`, so `hasStartedReading` stays true
+    /// while the reader holds no place. Fails if the section goes back to
+    /// `hasStartedReading`: the cleared work would sit under "Finish in this sitting".
+    @Test func clearedPositionIsStartAndFinishNotFinishNow() throws {
+        let context = try makeContext()
+        let queue = ReadingQueueService.createQueue(named: "Cleared", in: context)
+
+        let cleared = makeWork(in: context, title: "Cleared", words: 2_000) // 10 min
+        cleared.chapters = "2/4"
+        cleared.readiumLocator = #"{"href":"c1.xhtml","locations":{"totalProgression":0.5}}"#
+        cleared.lastReadDate = Date(timeIntervalSince1970: 1_800_000_000)
+        ReadingQueueService.add(cleared, to: queue, in: context)
+        #expect(LocalDataClearing.clearReadingPositions(from: [cleared], in: context) == 1)
+        #expect(cleared.hasStartedReading)
+        #expect(!cleared.hasReadingPosition)
+
+        let plan = WhatFitsPlanner.plan(
+            queues: [queue],
+            bucket: .fifteenMinutes,
+            isVisible: { _ in true },
+            fileExists: { _ in true }
+        )
+        #expect(plan.finishInThisSitting.isEmpty)
+        #expect(plan.startAndFinish.map(\.work.title) == ["Cleared"])
+        #expect(abs((plan.startAndFinish.first?.minutesLeft ?? 0) - 10) < 1e-6)
+    }
+
     @Test func workInMultipleQueuesAppearsOnceWithCombinedQueueNames() throws {
         let context = try makeContext()
         let savedForLater = ReadingQueueService.ensureSavedForLaterQueue(in: context)

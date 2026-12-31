@@ -110,6 +110,21 @@ enum WorkDetailPresentation {
         return continueReading ? ("Continue Reading", "book") : ("Read", "book")
     }
 
+    /// Continue Reading only while a reader holds a place (`SavedWork.hasReadingPosition`),
+    /// the rule Home's "Start"/"Resume" uses. A last-opened date alone, which Clear
+    /// Reading Positions keeps, reopens at the start: that is Read.
+    static func continuesReading(_ work: SavedWork?) -> Bool {
+        guard let work, !work.isFinished else { return false }
+        return work.hasReadingPosition
+    }
+
+    /// The resume card's ring: nil unless a reader holds a place, so a remote work or
+    /// a cleared one draws none. A held place with no fraction is honestly at 0%.
+    static func resumeProgress(_ work: SavedWork?) -> Double? {
+        guard let work, work.hasReadingPosition else { return nil }
+        return work.readingProgress ?? 0
+    }
+
     /// The completion chip. A saved copy uses `SavedWork.completionStatus` unless
     /// that is unknown; the remote flag answers only then. A complete import with
     /// no AO3 id is `.complete`, the same rule Home and Library draw.

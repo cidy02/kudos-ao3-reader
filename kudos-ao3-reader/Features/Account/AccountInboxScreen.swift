@@ -64,12 +64,28 @@ struct AccountInboxScreen: View {
     @Environment(ThemeManager.self) private var theme
     @State private var showingFilters = false
     @State private var showingPreferences = false
+    @State private var showingLogin = false
+    @State private var handoffModel = LoadingHandoffModel()
+    @ScaledMetric(relativeTo: .subheadline) private var skeletonRowHeight = InboxMessageRowSkeleton.defaultHeight
 
     var body: some View {
+        let handoff = handoff
+        let staleRows = model.isShowingStaleCache ? 1 : 0
         List {
             Section {
-                if let tallyParts {
+                // Not while loading: over a new filter's skeleton it would still
+                // count the last one's messages.
+                if let tallyParts, handoff.phase != .loading {
                     inboxTallyRow(tallyParts)
+                        // Not the list's first row: that one carries the waiting
+                        // line and VoiceOver's focus.
+                        .handoffRow(handoffModel, phase: handoff.phase, index: 1, count: 2) { tallySkeleton }
+                        .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if handoffModel.keepsPlaceholder(for: handoff.phase) {
+                    // Its place is kept, so the rows do not move when it arrives.
+                    HandoffPlaceholderLine(handoff: handoffModel, phase: handoff.phase) { tallySkeleton }
                         .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -80,9 +96,15 @@ struct AccountInboxScreen: View {
                 // The ForEach has to sit in this List. A view that returned
                 // every comment from its own body was one row, and a swipe on
                 // a comment inside it does not attach.
-                if showsCommentFeed {
+                if handoff.phase == .loaded {
+                    if let failure = failureAboveRows {
+                        RefreshFailedNotice(title: failure.title, message: failure.message) {
+                            model.retry(auth: auth)
+                        }
+                        .accountControlCardRow()
+                    }
                     if model.isShowingStaleCache {
-                        AccountInboxStaleCacheRow(isLast: model.items.isEmpty)
+                        AccountInboxStaleCacheRow(isLast: model.items.isEmpty, handoff: handoff)
                             .id("inbox-stale-\(model.items.isEmpty)")
                     }
                     ForEach(commentSegments) { segment in
@@ -95,36 +117,52 @@ struct AccountInboxScreen: View {
                             isLast: segment.isLast,
                             onOpen: { onOpen(segment.item) },
                             onOpenChapter: { onOpenChapter(segment.item) },
-                            onReply: { onReply(segment.item) }
+                            onReply: { onReply(segment.item) },
+                            handoff: handoff,
+                            index: segment.index + staleRows
                         )
                     }
+                }
+                AccountInboxSkeletonRows(handoff: handoff, landed: max(1, model.items.count + staleRows))
+                if handoff.phase == .loaded {
                     if let onSeeAll = inboxStatus.onSeeAll, !model.items.isEmpty {
                         AccountInboxSeeAllRow(
                             unreadCount: model.unreadCount,
                             action: onSeeAll
                         )
                     }
-                    if model.totalPages > 1 {
-                        SearchPaginationBar(
-                            currentPage: model.currentPage,
-                            totalPages: model.totalPages
-                        ) { page in
-                            model.goToPage(page, auth: auth)
-                        }
-                        // The pill floats, as on every other paged list; a
-                        // card behind it read as a second, empty panel.
-                        .bareListRow()
-                        .disabled(model.isPerformingBulkAction)
+                } else if isSignedOut {
+                    signedOutRow
+                } else if handoff.phase != .loading {
+                    inboxStatus
+                }
+                if AccountInboxHandoff.showsPager(handoff.phase, totalPages: model.totalPages) {
+                    SearchPaginationBar(
+                        currentPage: model.currentPage,
+                        totalPages: model.totalPages
+                    ) { page in
+                        model.goToPage(page, auth: auth)
                     }
-                    if case .paginationFailed = model.phase {
-                        inboxStatus
-                    }
-                } else {
+                    // The pill floats, as on every other paged list; a
+                    // card behind it read as a second, empty panel.
+                    .bareListRow()
+                    .disabled(model.isPerformingBulkAction)
+                }
+                if handoff.phase == .loaded, case .paginationFailed = model.phase, failureAboveRows == nil {
                     inboxStatus
                 }
             }
         }
         .cardList()
+        .loadingHandoff(
+            handoffModel,
+            phase: handoff.phase,
+            sectionName: "Inbox",
+            waitingOnAO3: model.pacingWait.isWaiting,
+            countKey: countKey,
+            rowCount: model.items.count,
+            refreshWaiting: { model.pacingWait.refresh() }
+        )
         .refreshable {
             await model.refresh(auth: auth)
         }
@@ -149,6 +187,31 @@ struct AccountInboxScreen: View {
             Text(model.actionError ?? "AO3 couldn't update your Inbox.")
         }
         .task(id: metadataTaskID) { await onEnrichVisible() }
+        .sheet(isPresented: $showingLogin) { AO3LoginView() }
+        // Signed in again from here: the hub under this screen does not ask for it.
+        // The new session starts before AO3 is ready for requests under it, so the sign-in
+        // itself counts too.
+        .onChange(of: auth.sessionGeneration) { _, _ in model.activate(auth: auth) }
+        .onChange(of: auth.isLoggedIn) { _, _ in model.activate(auth: auth) }
+    }
+
+    /// AO3 can end the session with this screen open.
+    private var isSignedOut: Bool {
+        switch auth.status {
+        case .signedOut, .usingFallback: true
+        case .restoring, .signingIn, .signedIn: false
+        }
+    }
+
+    private var signedOutRow: some View {
+        AO3ProfileMessageRow(
+            title: "Not signed in",
+            systemImage: "person.crop.circle.badge.questionmark",
+            message: "Log in to AO3 to see your Inbox.",
+            actionTitle: "Log In",
+            action: { showingLogin = true }
+        )
+        .accountControlCardRow()
     }
 
     private var availablePills: [AO3InboxPill] {
@@ -239,17 +302,37 @@ struct AccountInboxScreen: View {
         .accessibilityLabel(parts.spoken)
     }
 
-    /// Comments stay on screen through a failed page turn. An empty first load
-    /// does not: that is the loading or empty state, not a blank panel.
-    private var showsCommentFeed: Bool {
-        switch model.phase {
-        case .paginationFailed:
-            true
-        case .idle, .loading, .loaded:
-            !model.items.isEmpty
-        case .failed:
-            false
-        }
+    private var tallySkeleton: some View {
+        SkeletonLineBox(font: .subheadline, height: 12, width: 200)
+            .skeletonShimmer()
+            .padding(.horizontal, SubjectMetrics.accountGutter)
+    }
+
+    private var handoff: AccountInboxHandoff {
+        AccountInboxHandoff(
+            model: handoffModel,
+            phase: AccountInboxHandoff.phase(
+                model.phase, isEmpty: model.items.isEmpty, isChangingFilter: model.isChangingFilter,
+                isSignedOut: isSignedOut
+            ),
+            count: handoffModel.skeletonCount(key: countKey, rowHeight: skeletonRowHeight)
+        )
+    }
+
+    /// Each filter remembers its own length: the one asked for while it loads.
+    private var countKey: String {
+        let values = model.isChangingFilter ? model.filterValues : model.currentFilterValues
+        return "inbox.\((AO3InboxPill.selected(in: values) ?? .all).rawValue)"
+    }
+
+    /// A failed refresh or filter change, said where the reader who asked is looking.
+    private var failureAboveRows: (title: String, message: String)? {
+        guard case let .paginationFailed(requestedPage, message) = model.phase else { return nil }
+        let sameFilter = model.filterValues == model.currentFilterValues
+        guard AccountInboxHandoff.failsAboveRows(
+            requestedPage: requestedPage, currentPage: model.currentPage, sameFilter: sameFilter
+        ) else { return nil }
+        return (sameFilter ? "Couldn't refresh" : "Couldn't load page \(requestedPage)", message)
     }
 
     private var commentSegments: [AccountInboxPanelSegment] {
@@ -266,7 +349,8 @@ struct AccountInboxScreen: View {
             onOpen: onOpen,
             onReply: onReply,
             onOpenChapter: onOpenChapter,
-            workContext: workContext
+            workContext: workContext,
+            handoff: handoff
         )
     }
 

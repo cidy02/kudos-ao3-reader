@@ -245,6 +245,8 @@ final class ConcealedWorkSweepFixture {
         // No file is written for this screen. `hasEPUB` defaults to true, and the
         // queue then skips the work, so the concealed title never becomes current.
         if screen == .downloadAccessory { work.hasEPUB = false }
+        // Queue Storage goes by the work's own mark, which adding it to a queue sets.
+        if screen == .queueStorage { work.isQueuedForLater = true }
         if screen == .newChapters {
             work.chapters = "2/3"
             work.knownChapterCount = 1

@@ -87,19 +87,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     @State private var followedTagCheckTask: Task<Void, Never>?
     @Namespace private var cardZoomNamespace
     @Environment(\.accountZoomNamespace) private var accountZoomNamespace
-    @State private var subscriptions: [AO3WorkSummary] = []
+    @State private var subscriptions = HomeSubscriptionsLoader()
     @State private var accountAvatarURL: URL?
-    /// True only while the remote subscriptions request is actually in flight, so the
-    /// carousel can show cover skeletons instead of briefly flashing its empty state.
-    @State private var isLoadingSubscriptions = false
-    /// The size AO3's pagination gave the last successful load, taken from
-    /// `AO3AccountListCountsCache` at that moment so the header count cannot
-    /// outlive (or predate) the cards it describes.
-    @State private var subscriptionsListCount: AO3AccountListCount?
-    /// The first load failed and nothing was ever shown. Keeps the empty state
-    /// from telling a signed-in reader they are not subscribed to anything.
-    @State private var subscriptionsLoadFailed = false
-    @State private var showingNewQueue = false
+    @State private var subscriptionsHandoff = LoadingHandoffModel()
+    @State private var subscriptionsPacing = AO3PacingWaitToken()
+    @State private var newQueueAsk = SheetAsk()
     @State private var newQueueName = ""
     /// 1j's colour swatch for the queue being created.
     @State private var newQueueHue: Double?
@@ -281,51 +273,49 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
 
     private var homeNavigationStack: some View {
         AO3SeriesNavigationStack(path: $path) {
-            Group {
-                if hasSectionCache {
-                    DashboardRegionHost {
-                        ScrollViewReader { proxy in
-                            DuoFoldAdaptiveScrollHost(
-                                onRefresh: { await refreshHome() },
-                                allowsSplit: !dynamicTypeSize.isAccessibilitySize
-                            ) {
-                                duoLeadingHomeSections
-                            } trailing: {
-                                duoTrailingHomeSections
-                            } fallback: {
-                                statsLine
-                                    .duoScrollAnchor("stats")
-                                resumeSection
-                                    .duoScrollAnchor("resume")
-                                subscriptionsSection
-                                    .duoScrollAnchor("subscriptions")
-                                newChaptersSection
-                                    .duoScrollAnchor("chapters")
-                                readingQueuesSection()
-                                    .duoScrollAnchor("queues")
-                                pinnedCollectionShelves
-                            }
-                            #if os(iOS)
-                            .task { await mailDriver.refreshIfNeeded() }
-                            #endif
-                            .scrollAwayTopChrome()
-                            #if DEBUG
-                            .task {
-                                guard let anchor = DebugLaunchRoute.homeAnchor else { return }
-                                try? await Task.sleep(for: .seconds(1.5))
-                                proxy.scrollTo(anchor, anchor: .top)
-                            }
-                            #endif
+            DashboardTabHandoff(
+                isReady: hasSectionCache,
+                title: "Home",
+                sectionTitles: [
+                    HomeBoardCopy.alsoReadingTitle, "Subscriptions", "New Chapters",
+                    HomeBoardCopy.queuesTitle
+                ],
+                showsResumeHero: true
+            ) {
+                DashboardRegionHost {
+                    ScrollViewReader { proxy in
+                        DuoFoldAdaptiveScrollHost(
+                            onRefresh: { await refreshHome() },
+                            allowsSplit: !dynamicTypeSize.isAccessibilitySize
+                        ) {
+                            duoLeadingHomeSections
+                        } trailing: {
+                            duoTrailingHomeSections
+                        } fallback: {
+                            statsLine
+                                .duoScrollAnchor("stats")
+                            resumeSection
+                                .duoScrollAnchor("resume")
+                            subscriptionsSection
+                                .duoScrollAnchor("subscriptions")
+                            newChaptersSection
+                                .duoScrollAnchor("chapters")
+                            readingQueuesSection()
+                                .duoScrollAnchor("queues")
+                            pinnedCollectionShelves
                         }
+                        #if os(iOS)
+                        .task { await mailDriver.refreshIfNeeded() }
+                        #endif
+                        .scrollAwayTopChrome()
+                        #if DEBUG
+                        .task {
+                            guard let anchor = DebugLaunchRoute.homeAnchor else { return }
+                            try? await Task.sleep(for: .seconds(1.5))
+                            proxy.scrollTo(anchor, anchor: .top)
+                        }
+                        #endif
                     }
-                } else {
-                    TabDashboardShell(
-                        sectionTitles: [
-                            HomeBoardCopy.alsoReadingTitle, "Subscriptions", "New Chapters",
-                            HomeBoardCopy.queuesTitle
-                        ],
-                        showsResumeHero: true
-                    )
                 }
             }
             .padding(.trailing, isShowingAccountInspector ? (accountInspectorGeometry?.foldHalfWidth ?? 0) : 0)
@@ -419,6 +409,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 }
                 .onDisappear {
                     isHomeVisible = false
+                    subscriptions.cancelRetry()
                     cancelHomeTagCheck()
                 }
                 .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
@@ -455,13 +446,14 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 }
                 .task(id: auth.isLoggedIn) {
                     await Task.yield()
-                    await loadSubscriptions()
+                    await subscriptions.loadIfNeeded(from: subscriptionsSource)
                 }
                 .task(id: accountAvatarCacheKey) { await loadCachedAccountAvatar() }
                 .onChange(of: auth.sessionGeneration, initial: true) { _, _ in
                     // Keep a previous account's loaded count out of Home without
                     // activating Inbox or issuing a request for the new session.
                     inboxModel.syncAuthenticationContext(auth: auth)
+                    subscriptions.sessionChanged(source: subscriptionsSource)
                 }
                 .task {
                     // Defer network/update polling until after the Home tab paints —
@@ -538,7 +530,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             // 2026-10-01): the top chrome holds the create action.
                             AnyView(ToolbarIconButton(title: "New Queue", systemImage: "plus") {
                                 newQueueName = ""
-                                showingNewQueue = true
+                                newQueueAsk.ask(from: "newQueue")
                             }),
                             (!allLocalSectionWorks.isEmpty || hasMature)
                                 ? AnyView(WorkListMoreMenu {
@@ -569,7 +561,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 // organizer and the browser were migrated to it and Home was not, so
                 // Home quietly missed 1j's colour swatches when they landed. One
                 // sheet, three entry points.
-                .sheet(isPresented: $showingNewQueue) {
+                .sheet(isPresented: $newQueueAsk.isPresented) {
                     NewReadingQueueSheet(
                         name: $newQueueName,
                         hue: $newQueueHue,
@@ -577,16 +569,15 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         onCancel: {
                             newQueueName = ""
                             newQueueHue = nil
-                            showingNewQueue = false
+                            newQueueAsk.isPresented = false
                         }
                     )
-                    // Grows out of the toolbar's + (audit #4).
-                    // On the Duo, New Queue sits in its section, not the toolbar.
-                    .workCardZoomDestination(
-                        "newQueue", in: duoLayout.hidesHomeSecondaryToolbarActions ? nil : cardZoomNamespace
-                    )
+                    // Grows out of the toolbar's + (audit #4), or on the Duo out of the
+                    // Reading Queues header, which holds New Queue there.
+                    .sheetOriginDestination(newQueueAsk.origin)
                 }
         }
+        .sheetOriginScope(cardZoomNamespace)
         // Declared on the stack itself so the cards inside it and the screens
         // pushed from it resolve the same namespace — that pairing is what the
         // zoom transition matches on.
@@ -809,7 +800,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 SensitiveWorkCoverCard(
                     work: work,
                     footer: footer(.readingNow, work),
-                    progress: progress(.readingNow, work),
+                    progress: Self.cardProgress(.readingNow, work),
                     isSelecting: true,
                     isSelected: allowsSelection(work) && selection.contains(work.id),
                     onToggleSelection: { toggleSelection(work) }
@@ -819,14 +810,14 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 SensitiveWorkCoverCard(
                     work: work,
                     footer: footer(.readingNow, work),
-                    progress: progress(.readingNow, work)
+                    progress: Self.cardProgress(.readingNow, work)
                 )
             } else {
                 NavigationLink(value: LocalWorkDestination.reader(work)) {
                     SensitiveWorkCoverCard(
                         work: work,
                         footer: footer(.readingNow, work),
-                        progress: progress(.readingNow, work)
+                        progress: Self.cardProgress(.readingNow, work)
                     )
                 }
                 .buttonStyle(.plain)
@@ -1024,10 +1015,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     : (duoLayout.hidesHomeSecondaryToolbarActions
                         ? {
                             newQueueName = ""
-                            showingNewQueue = true
+                            newQueueAsk.ask(from: "queuesHeader")
                         }
                         : nil)
             )
+            .sheetOrigin("queuesHeader")
             .dashboardLeadingRegion()
 
             if customQueues.isEmpty {
@@ -1090,17 +1082,13 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     }
 
     private var subscriptionsSection: some View {
-        let showSkeleton = isLoadingSubscriptions && subscriptions.isEmpty
         let merged = CanonicalWorkMerge.remoteLed(
-            remote: subscriptions,
+            remote: subscriptions.works,
             localLibrary: works
         )
         let visibleEntries = merged.filter {
             !gate.isHidden($0, enabled: hideMature, mode: matureMode)
         }
-        let totalCount = showSkeleton
-            ? nil
-            : HomeSubscriptionsCount.itemCount(shown: visibleEntries.count, recorded: subscriptionsListCount)
         let limit = HomeBoardCopy.subscriptionVisibleRowLimit
         let visibleRows = Array(visibleEntries.prefix(limit))
         // Owner, canvas 2026-11-08: "update this section to look like subscriptions do
@@ -1115,6 +1103,16 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let updates = visible.updates
         let adultRatings = visible.adultRatingsByWork
         let updateRows = Array(updates.prefix(limit))
+        let rowCount = updateRows.isEmpty ? visibleRows.count : updateRows.count
+        let handoff = subscriptionsHandoff
+        let phase = HomeSubscriptionsHandoff.phase(
+            isLoggedIn: auth.isLoggedIn, isRestoring: auth.status == .restoring, hasRows: rowCount > 0,
+            hasAnswer: subscriptions.hasAnswer, loadFailed: subscriptions.loadFailed
+        )
+        let totalCount = phase == .loading
+            ? nil
+            : HomeSubscriptionsCount.itemCount(shown: visibleEntries.count, recorded: subscriptions.listCount)
+        let skeletonCount = HomeSubscriptionsHandoff.skeletonCount()
 
         return VStack(alignment: .leading, spacing: 4) {
             SectionRuleHeader(
@@ -1138,8 +1136,24 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             )
             .dashboardLeadingRegion()
 
-            if !updateRows.isEmpty {
-                VStack(spacing: 0) {
+            // The rows on screen are older than the reader asked for.
+            if let failure = HomeSubscriptionsHandoff.refreshNotice(
+                failure: subscriptions.refreshFailure, rowCount: rowCount
+            ) {
+                HStack(spacing: 12) {
+                    RefreshFailedNotice(
+                        title: "Couldn't refresh subscriptions", message: failure, retry: retrySubscriptions
+                    )
+                    .disabled(subscriptions.isRetrying)
+                    subscriptionsRetryProgress
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 4)
+                .dashboardLeadingRegion()
+            }
+
+            VStack(spacing: 0) {
+                if !updateRows.isEmpty {
                     ForEach(Array(updateRows.enumerated()), id: \.element.id) { index, update in
                         WaitingRow(
                             update: update,
@@ -1151,62 +1165,103 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             adultRatingsByWork: adultRatings
                         )
                         .padding(.horizontal, 16)
+                        .handoffRow(handoff, phase: phase, index: index, count: skeletonCount) {
+                            subscriptionSkeleton(at: index)
+                        }
                     }
 
                     if updates.count > limit {
-                        Divider()
-                            .padding(.leading, newChapterRowInset)
-                        ListMoreRow(
-                            count: updates.count - limit,
-                            sectionTitle: "Subscriptions",
-                            leadingInset: newChapterRowInset,
+                        subscriptionsMoreRow(
+                            hidden: updates.count - limit,
                             label: HomeBoardCopy.moreUpdatesLabel(updates.count - limit),
-                            action: { path.append(SubscriptionsRoute(tab: .waiting)) }
+                            tab: .waiting
                         )
+                        .handoffRow(handoff, phase: phase, index: limit, count: skeletonCount) { EmptyView() }
                     }
-                }
-                .dashboardLeadingRegion()
-            } else if showSkeleton {
-                VStack(spacing: 8) {
-                    ForEach(0 ..< 2, id: \.self) { _ in
-                        AO3WorkRowSkeleton()
-                            .padding(.horizontal, 16)
-                    }
-                }
-                .dashboardLeadingRegion()
-            } else if visibleEntries.isEmpty {
-                SectionEmptyState(
-                    message: HomeSubscriptionsCopy.emptyMessage(
-                        isLoggedIn: auth.isLoggedIn,
-                        loadFailed: subscriptionsLoadFailed
-                    ),
-                    systemImage: "bell"
-                )
-                .padding(.horizontal, 16)
-                .dashboardLeadingRegion()
-            } else {
-                VStack(spacing: 0) {
+                } else if !visibleRows.isEmpty {
                     ForEach(Array(visibleRows.enumerated()), id: \.element.id) { index, entry in
-                        if index > 0 {
-                            Divider()
-                                .padding(.leading, newChapterRowInset)
+                        VStack(spacing: 0) {
+                            if index > 0 {
+                                Divider()
+                                    .padding(.leading, newChapterRowInset)
+                            }
+                            subscriptionRow(entry)
                         }
-                        subscriptionRow(entry)
+                        .handoffRow(handoff, phase: phase, index: index, count: skeletonCount) {
+                            subscriptionSkeleton(at: index)
+                        }
                     }
 
                     if visibleEntries.count > limit {
-                        Divider()
-                            .padding(.leading, newChapterRowInset)
-                        ListMoreRow(
-                            count: visibleEntries.count - limit,
-                            sectionTitle: "Subscriptions",
-                            leadingInset: newChapterRowInset,
-                            action: { path.append(SubscriptionsRoute(tab: .following)) }
+                        subscriptionsMoreRow(hidden: visibleEntries.count - limit, label: nil, tab: .following)
+                            .handoffRow(handoff, phase: phase, index: limit, count: skeletonCount) { EmptyView() }
+                    }
+                } else if phase != .loading {
+                    VStack(alignment: .leading, spacing: 0) {
+                        SectionEmptyState(
+                            message: HomeSubscriptionsCopy.emptyMessage(
+                                isLoggedIn: auth.isLoggedIn,
+                                loadFailed: subscriptions.loadFailed
+                            ),
+                            systemImage: "bell"
                         )
+                        if phase == .failed {
+                            HStack(spacing: 12) {
+                                Button("Try Again", action: retrySubscriptions)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.accentInk)
+                                    .buttonStyle(.borderless)
+                                    .minimumHitTarget()
+                                    .disabled(subscriptions.isRetrying)
+                                subscriptionsRetryProgress
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .handoffRow(handoff, phase: phase, index: 0, count: skeletonCount) {
+                        subscriptionSkeleton(at: 0)
                     }
                 }
-                .dashboardLeadingRegion()
+
+                HomeSubscriptionsSkeletonRows(
+                    handoff: handoff, phase: phase, count: skeletonCount, landed: max(rowCount, 1)
+                ) { subscriptionSkeleton(at: $0) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .dashboardLeadingRegion()
+            // One view in a scroll view, not a List section, so the driver runs once here.
+            // Home's primary content is Resume: this section is never announced.
+            .loadingHandoff(
+                handoff, phase: phase, sectionName: "Subscriptions",
+                waitingOnAO3: subscriptionsPacing.isWaiting, announces: false,
+                // A signed-out visit says nothing about how long the list is.
+                countKey: auth.isLoggedIn ? HomeSubscriptionsHandoff.countKey : nil,
+                rowCount: rowCount, refreshWaiting: { subscriptionsPacing.refresh() }
+            )
+        }
+    }
+
+    private func subscriptionsMoreRow(hidden: Int, label: String?, tab: SubscriptionsView.Tab) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+                .padding(.leading, newChapterRowInset)
+            ListMoreRow(
+                count: hidden,
+                sectionTitle: "Subscriptions",
+                leadingInset: newChapterRowInset,
+                label: label,
+                action: { path.append(SubscriptionsRoute(tab: tab)) }
+            )
+        }
+    }
+
+    private func subscriptionSkeleton(at index: Int) -> some View {
+        VStack(spacing: 0) {
+            if index > 0 {
+                Divider()
+                    .padding(.leading, newChapterRowInset)
+            }
+            HomeUpdateRowSkeleton()
         }
     }
 
@@ -1226,52 +1281,37 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     }
 
     private func noteEnrichedSubscription(_ enriched: AO3WorkSummary) {
-        guard let index = subscriptions.firstIndex(where: { $0.id == enriched.id }) else { return }
-        subscriptions[index] = enriched
+        guard let index = subscriptions.works.firstIndex(where: { $0.id == enriched.id }) else { return }
+        subscriptions.works[index] = enriched
     }
 
-    private func loadSubscriptions() async {
-        // No request happens when signed out (accountWorks early-returns), so don't
-        // raise the loading flag — the signed-out empty state should show immediately.
-        guard auth.isLoggedIn else {
-            subscriptions = []
-            subscriptionsListCount = nil
-            subscriptionsLoadFailed = false
-            isLoadingSubscriptions = false
-            return
-        }
-        isLoadingSubscriptions = true
-        // Whose list this is. An answer that arrives after Sign Out (the task is cancelled,
-        // but an await that already has its value still returns it) used to put the
-        // signed-out reader's Home back under the account's private list (audit A19-5).
-        let generation = auth.sessionGeneration
-        do {
-            let loaded = try await auth.accountSubscriptions()
-            guard !Task.isCancelled, auth.isLoggedIn, auth.sessionGeneration == generation else {
-                // Not this session's answer. Signed out: the signed-out pass clears the shelf.
-                // Still signed in (Verify Session moved the session on): nothing else would
-                // ask again, and the skeleton stayed up for good (audit A20-6).
-                isLoadingSubscriptions = false
-                if !Task.isCancelled, auth.isLoggedIn { await loadSubscriptions() }
-                return
+    private var subscriptionsSource: HomeSubscriptionsLoader.Source {
+        let auth = auth
+        let pacing = subscriptionsPacing
+        return HomeSubscriptionsLoader.Source(
+            session: { auth.isLoggedIn ? auth.sessionGeneration : nil },
+            account: { auth.username },
+            fetch: { try await pacing.scoped { try await auth.accountSubscriptions() } },
+            count: {
+                AO3AccountListCountsCache.shared.count(
+                    for: .subscriptions,
+                    authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
+                )
             }
-            subscriptions = loaded
-            subscriptionsListCount = AO3AccountListCountsCache.shared.count(
-                for: .subscriptions,
-                authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
-            )
-            subscriptionsLoadFailed = false
-        } catch {
-            // A refresh failure (network, rate limit, expired session) must not wipe
-            // out a previously successful fetch — keep showing what's already there.
-            // With nothing to show, the empty state says the load failed instead —
-            // unless the task was cancelled (sign-out, tab switch), which is no failure.
-            if subscriptions.isEmpty, !Task.isCancelled { subscriptionsLoadFailed = true }
-            Log.network.notice(
-                "Subscriptions refresh failed: \(UserFacingError.message(for: error), privacy: .public)"
-            )
+        )
+    }
+
+    private func retrySubscriptions() {
+        subscriptions.retry(from: subscriptionsSource)
+    }
+
+    @ViewBuilder
+    private var subscriptionsRetryProgress: some View {
+        if subscriptions.isRetrying {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel("Trying again")
         }
-        isLoadingSubscriptions = false
     }
 
     private var mailCoveredWorkIDs: Set<Int> {
@@ -1284,7 +1324,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         #endif
         return WorkUpdateChecker.mailCoveredWorkIDs(
             mailConnected: mailConnected,
-            loadedSubscriptions: subscriptions,
+            loadedSubscriptions: subscriptions.works,
             scanFollowedWorkIDs: subscriptionScan.file.followedWorkIDs,
             mailUpdates: mailUpdates
         )
@@ -1328,7 +1368,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         // Pull to refresh lifts any maintenance hold for a single probe.
         await AO3Client.shared.invalidateCachedResponses()
         _ = await WorkMetadataRefresh.refresh(visibleHomeWorks, in: context, auth: auth)
-        await loadSubscriptions()
+        await subscriptions.load(from: subscriptionsSource)
         #if os(iOS)
         // The Subscriptions rows above can come from mail; reading it asks AO3 for nothing.
         await mailDriver.refresh()
@@ -1384,7 +1424,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         }
         newQueueName = ""
         newQueueHue = nil
-        showingNewQueue = false
+        newQueueAsk.isPresented = false
         return true
     }
 
@@ -1400,10 +1440,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         }
     }
 
-    /// Reading progress (0…1) for Reading Now cards: position over the work's AO3
-    /// chapter count, falling back to the in-chapter scroll fraction.
-    private func progress(_ kind: HomeSectionKind, _ work: SavedWork) -> Double? {
-        kind == .readingNow ? work.readingProgress : nil
+    /// Reading progress (0…1) for Reading Now cards, as Library's: none once Clear
+    /// Reading Positions leaves only the date, so the card prints no "Ch 1 · 33%".
+    static func cardProgress(_ kind: HomeSectionKind, _ work: SavedWork) -> Double? {
+        kind == .readingNow ? work.startedReadingProgress : nil
     }
 }
 
@@ -1458,568 +1498,6 @@ private struct HomeProfileAvatar: View {
             Image(systemName: "person.crop.circle")
                 .font(.system(size: size >= 40 ? 34 : 27, weight: .regular))
                 .foregroundStyle(.primary)
-        }
-    }
-}
-
-struct HomeNewChapterRow: View {
-    var work: SavedWork?
-    var remote: AO3WorkSummary?
-    var isSelecting: Bool = false
-    var isSelected: Bool = false
-    var onToggleSelection: (() -> Void)?
-    var onSelect: (() -> Void)?
-    var onEnriched: ((AO3WorkSummary) -> Void)?
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(PrivacyGate.self) private var gate
-    @Environment(DownloadQueue.self) private var downloads
-    @AppStorage("hideMatureContent") private var hideMature = true
-    @AppStorage("matureContentMode") private var mode: MaturePrivacyMode = .obscure
-    @AppStorage(WorkSymbolPlacement.storageKey) private var symbolPlacement: WorkSymbolPlacement = .defaultValue
-
-    @State private var enrichedRemote: AO3WorkSummary?
-    /// Measured chapter lengths for a downloaded work (word-count bar heights).
-    @State private var chapterLengths: ChapterLengths?
-
-    init(
-        work: SavedWork,
-        isSelecting: Bool = false,
-        isSelected: Bool = false,
-        onToggleSelection: (() -> Void)? = nil,
-        onSelect: (() -> Void)? = nil
-    ) {
-        self.work = work
-        self.remote = nil
-        self.isSelecting = isSelecting
-        self.isSelected = isSelected
-        self.onToggleSelection = onToggleSelection
-        self.onSelect = onSelect
-        self.onEnriched = nil
-    }
-
-    init(
-        remote: AO3WorkSummary,
-        onSelect: (() -> Void)? = nil,
-        onEnriched: ((AO3WorkSummary) -> Void)? = nil
-    ) {
-        self.work = nil
-        self.remote = remote
-        self.isSelecting = false
-        self.isSelected = false
-        self.onToggleSelection = nil
-        self.onSelect = onSelect
-        self.onEnriched = onEnriched
-    }
-
-    private var displayedRemote: AO3WorkSummary? {
-        enrichedRemote ?? remote
-    }
-
-    private var blurred: Bool {
-        if let work {
-            return gate.isBlurred(work, enabled: hideMature, mode: mode)
-        }
-        return displayedRemote.map { gate.isBlurred($0, enabled: hideMature, mode: mode) } ?? false
-    }
-
-    private var isHidden: Bool {
-        if let work {
-            return gate.isHidden(work, enabled: hideMature, mode: mode)
-        }
-        return displayedRemote.map { gate.isHidden($0, enabled: hideMature, mode: mode) } ?? false
-    }
-
-    private var newCount: Int {
-        if let work {
-            return max(0, work.postedChapterCount - work.knownChapterCount)
-        }
-        if let displayedRemote {
-            return SubscriptionWatermarks.newChapterCount(
-                for: displayedRemote,
-                watermarks: SubscriptionWatermarks.load()
-            )
-        }
-        return 0
-    }
-
-    private var rowTitle: String {
-        work?.title ?? displayedRemote?.title ?? ""
-    }
-
-    private var downloadStatus: String? {
-        guard let work, !gate.isConcealed(work, enabled: hideMature) else { return nil }
-        return downloads.rowStatus(for: work)
-    }
-
-    private var rowRating: String? {
-        if let rating = work?.rating, !rating.isEmpty { return rating }
-        if let rating = displayedRemote?.rating, !rating.isEmpty { return rating }
-        return nil
-    }
-
-    private var rowCategories: [String] {
-        work?.workCategories ?? displayedRemote?.categories ?? []
-    }
-
-    private var rowWarnings: [String] {
-        work?.workWarnings ?? displayedRemote?.warnings ?? []
-    }
-
-    private var rowCompletion: WorkCompletionStatus {
-        if let status = work?.completionStatus { return status }
-        if let displayedRemote {
-            return WorkCompletionStatus(isComplete: displayedRemote.isComplete)
-        }
-        return .unknown
-    }
-
-    private var metaText: String {
-        if let work {
-            let author = work.author.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fandom = work.workFandoms.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                .map(FandomDisplayName.bareTitle)
-            let storedDate = work.dateUpdated.trimmingCharacters(in: .whitespacesAndNewlines)
-            let when = storedDate.isEmpty ? nil : WorkStat.displayDate(storedDate)
-            return [author.isEmpty ? nil : author, fandom, when]
-                .compactMap { $0 }
-                .joined(separator: " · ")
-        }
-        if let remote = displayedRemote {
-            let author = remote.authorText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fandom = remote.fandoms.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                .map(FandomDisplayName.bareTitle)
-            let storedDate = remote.dateUpdated.trimmingCharacters(in: .whitespacesAndNewlines)
-            let when = storedDate.isEmpty ? nil : WorkStat.displayDate(storedDate)
-            return [author.isEmpty ? nil : author, fandom, when]
-                .compactMap { $0 }
-                .joined(separator: " · ")
-        }
-        return ""
-    }
-
-    private var chapterBarLayout: ChapterBarLayout {
-        if let work {
-            return Self.chapterBarLayout(for: work, chapterLengths: chapterLengths, newCount: newCount)
-        }
-        if let remote = displayedRemote {
-            return ChapterBarModel.layout(
-                chapters: remote.chapters,
-                progress: nil,
-                weights: nil,
-                newChapterCount: newCount,
-                scale: .row
-            )
-        }
-        return ChapterBarLayout()
-    }
-
-    static func chapterBarLayout(
-        for work: SavedWork,
-        chapterLengths: ChapterLengths? = nil,
-        newCount: Int = 0
-    ) -> ChapterBarLayout {
-        ChapterBarModel.layout(
-            chapters: work.chapters,
-            progress: work.startedReadingProgress,
-            isFinished: work.isFinished,
-            weights: chapterLengths?.positions,
-            heights: chapterLengths?.words,
-            newChapterCount: newCount,
-            scale: .row
-        )
-    }
-
-    var body: some View {
-        Group {
-            if isHidden {
-                EmptyView()
-            } else if let work {
-                localBody(work: work)
-            } else if let remote = displayedRemote {
-                remoteBody(remote: remote)
-            }
-        }
-        .task(id: remote?.id) {
-            if let remote {
-                let result = await AO3SparseWorkEnricher.shared.enrich(remote)
-                enrichedRemote = result
-                if let result { onEnriched?(result) }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func localBody(work: SavedWork) -> some View {
-        Group {
-            if blurred {
-                obscuredBody { gate.reveal(work) }
-            } else if isSelecting {
-                Button { onToggleSelection?() } label: { rowContent }
-                    .buttonStyle(.plain)
-                    .localWorkContextMenu(work: work, onSelect: onSelect)
-                    .accessibilityLabel([work.title, downloadStatus].compactMap { $0 }.joined(separator: ", "))
-                    .accessibilityValue(isSelected ? "Selected" : "Not selected")
-                    .accessibilityHint("Double-tap to \(isSelected ? "deselect" : "select") this work.")
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-            } else {
-                NavigationLink(value: LocalWorkDestination.reader(work)) {
-                    rowContent
-                }
-                .buttonStyle(.plain)
-                .localWorkContextMenu(work: work, onSelect: onSelect)
-            }
-        }
-        .downloadDimmed(work)
-        .task(id: ChapterLengthCache.taskKey(for: work)) {
-            chapterLengths = await ChapterLengthCache.lengths(for: work)
-        }
-    }
-
-    @ViewBuilder
-    private func remoteBody(remote: AO3WorkSummary) -> some View {
-        if blurred {
-            obscuredBody { gate.reveal(remote) }
-        } else {
-            NavigationLink(value: remote) {
-                rowContent
-            }
-            .buttonStyle(.plain)
-            .remoteWorkContextMenu(work: remote)
-        }
-    }
-
-    @ViewBuilder
-    private func obscuredBody(reveal: @escaping () -> Void) -> some View {
-        rowContent.concealedForPrivacy(true, reveal: reveal)
-    }
-
-    private func rowSymbols(_ arrangement: WorkStatusIconGrid.Arrangement) -> some View {
-        WorkStatusIconGrid(
-            rating: rowRating,
-            categories: rowCategories,
-            warnings: rowWarnings,
-            completion: rowCompletion,
-            tileSize: arrangement == .row ? 18 : 24,
-            announcesToVoiceOver: true,
-            arrangement: arrangement,
-            backed: true
-        )
-    }
-
-    private var rowContent: some View {
-        HStack(alignment: .center, spacing: 12) {
-            if isSelecting {
-                WorkSelectionBubble(isSelected: isSelected)
-                    .opacity(blurred ? 0 : 1)
-            }
-
-            if symbolPlacement == .beside {
-                rowSymbols(.grid)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(dynamicTypeSize.isAccessibilitySize
-                    ? AccessibilitySoftBreak.opportunities(in: rowTitle)
-                    : rowTitle)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-
-                if symbolPlacement == .underTitle {
-                    rowSymbols(.row)
-                }
-
-                ChapterBars(
-                    layout: chapterBarLayout,
-                    scale: .row,
-                    height: 16
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text(dynamicTypeSize.isAccessibilitySize
-                    ? AccessibilitySoftBreak.opportunities(in: metaText)
-                    : metaText)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-
-                if let downloadStatus {
-                    Text(downloadStatus).font(.caption.weight(.medium)).foregroundStyle(.accentInk)
-                }
-                if let preservation = work?.preservationState.badgeLabel {
-                    WorkStateBadge(text: preservation, symbol: work?.preservationState.badgeSymbol ?? "")
-                        .font(.caption2)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            WorkPlusBadge(count: newCount)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-    }
-}
-
-struct HomeQueueRow: View {
-    let queue: ReadingQueue
-    var precomputedSmartWorks: [SavedWork]?
-    var horizontalPadding: CGFloat = 16
-    let onOpenQueue: () -> Void
-    let onStartWork: (SavedWork) -> Void
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(PrivacyGate.self) private var gate
-    @Environment(ThemeManager.self) private var themeManager
-    @AppStorage("hideMatureContent") private var hideMature = true
-    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
-    @Environment(\.accentFill) private var accentFill
-
-    init(
-        queue: ReadingQueue,
-        precomputedSmartWorks: [SavedWork]? = nil,
-        horizontalPadding: CGFloat = 16,
-        onOpenQueue: @escaping () -> Void,
-        onStartWork: @escaping (SavedWork) -> Void
-    ) {
-        self.queue = queue
-        self.precomputedSmartWorks = precomputedSmartWorks
-        self.horizontalPadding = horizontalPadding
-        self.onOpenQueue = onOpenQueue
-        self.onStartWork = onStartWork
-    }
-
-    /// The up-next work's measured chapters, so its "Ch N" matches its bars elsewhere.
-    @State private var upNextLengths: ChapterLengths?
-
-    private struct ResolvedState {
-        let upNextWork: SavedWork?
-        let worksBehind: [SavedWork]
-        let emptyUpNextLabel: String
-        let leftCount: Int
-        let queueProgress: ReadingQueueFacts.Progress
-        let queueFills: [Double]
-
-        var isResume: Bool {
-            // Not `readingProgress`: it guesses 1/N from AO3's chapter count for a work never opened.
-            QueueUpNextAction.continues(upNextWork)
-        }
-
-        var actionTitle: String {
-            QueueUpNextAction.title(for: upNextWork)
-        }
-    }
-
-    private func resolveState() -> ResolvedState {
-        let memberships = queue.kind == .smart ? [] : ReadingQueueService.orderedMemberships(in: queue)
-        let queuedWorks: [SavedWork] = if queue.kind == .smart {
-            precomputedSmartWorks ?? ReadingQueueService.orderedWorks(in: queue)
-        } else {
-            memberships.compactMap(\.work)
-        }
-        let visibleWorks = LibraryWorkSwipePrivacy.actionableWorks(queuedWorks, gate: gate, hideMature: hideMature)
-        let visibleIDs = Set(visibleWorks.map(\.id))
-        let visibleMemberships = memberships.filter { $0.work.map { visibleIDs.contains($0.id) } ?? false }
-        let upNextWork: SavedWork?
-        let worksBehind: [SavedWork]
-        let emptyLabel: String
-        let noVisibleWorks = visibleWorks.isEmpty ? ReadingQueueFacts.noVisibleWorksLabel(
-            kind: queue.kind, works: queuedWorks, gate: gate, hideMature: hideMature, mode: matureMode
-        ) : nil
-        if queue.kind == .smart {
-            upNextWork = visibleWorks.first { !$0.isFinished }
-            if let first = upNextWork {
-                let rest = visibleWorks.filter { $0.id != first.id }
-                worksBehind = Array(([first] + rest).prefix(CoverStackLayout.maxBacks))
-            } else {
-                worksBehind = Array(visibleWorks.prefix(CoverStackLayout.maxBacks))
-            }
-            emptyLabel = noVisibleWorks ?? "All finished"
-        } else {
-            let split = ReadingQueueFacts.upNext(inMemberships: visibleMemberships)
-            upNextWork = split.upNext
-            var ordered = split.inLine
-            if let upNext = split.upNext { ordered.insert(upNext, at: 0) }
-            worksBehind = Array(ordered.prefix(CoverStackLayout.maxBacks))
-            if let noVisibleWorks {
-                emptyLabel = noVisibleWorks
-            } else {
-                let partition = ReadingQueueFacts.partition(memberships: visibleMemberships)
-                if !partition.new.isEmpty {
-                    emptyLabel = partition.new.count == 1
-                        ? "1 new to sort"
-                        : "\(partition.new.count) new to sort"
-                } else if !partition.waiting.isEmpty {
-                    emptyLabel = "Waiting for new chapters"
-                } else {
-                    emptyLabel = "All finished"
-                }
-            }
-        }
-        return ResolvedState(
-            upNextWork: upNextWork,
-            worksBehind: worksBehind,
-            emptyUpNextLabel: emptyLabel,
-            leftCount: visibleWorks.count { !$0.isFinished },
-            queueProgress: ReadingQueueFacts.progress(of: visibleWorks.map(\.readingState)),
-            queueFills: visibleWorks.map {
-                ReadingQueueFacts.segmentFill(state: $0.readingState, progress: $0.readingProgress)
-            }
-        )
-    }
-
-    private func metaLine(for state: ResolvedState) -> String {
-        guard let work = state.upNextWork else { return "No works" }
-        var parts: [String] = []
-        let author = work.author.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !author.isEmpty { parts.append(author) }
-        if state.isResume {
-            if let progress = work.readingProgress, progress > 0 {
-                parts.append(WorkCoverMetadata.reading(
-                    chapters: work.chapters, progress: progress, weights: upNextLengths?.positions
-                ))
-            } else if !work.chapters.isEmpty {
-                parts.append("Ch \(work.chapters)")
-            }
-        } else {
-            if work.wordCount > 0 {
-                parts.append("\(work.wordCount.formatted()) words")
-                if let estimate = ReadingQueueFacts.readingTimeEstimate(wordCount: work.wordCount) {
-                    parts.append(estimate)
-                }
-            }
-            if !work.hasEPUB {
-                parts.append("not downloaded")
-            }
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var palette: SubjectPalette {
-        themeManager.appTheme.subjectPalette(hue: queue.displayHue, pickedHex: queue.colorHex)
-    }
-
-    var body: some View {
-        let state = resolveState()
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 12) {
-                        coverButton(worksBehind: state.worksBehind)
-                        detailsButton(state: state)
-                    }
-                    if state.upNextWork != nil {
-                        HStack {
-                            Spacer(minLength: 0)
-                            startButton(state: state)
-                        }
-                    }
-                }
-            } else {
-                HStack(alignment: .center, spacing: 12) {
-                    coverButton(worksBehind: state.worksBehind)
-                    detailsButton(state: state)
-                    startButton(state: state)
-                }
-            }
-        }
-        .padding(.horizontal, horizontalPadding)
-        .padding(.vertical, 11)
-        .modifier(QueueCardMenu(queue: queue))
-        .task(id: ChapterLengthCache.taskKey(for: state.upNextWork)) {
-            guard let upNextWork = state.upNextWork else { upNextLengths = nil; return }
-            upNextLengths = await ChapterLengthCache.lengths(for: upNextWork)
-        }
-    }
-
-    private func coverButton(worksBehind: [SavedWork]) -> some View {
-        Button(action: onOpenQueue) {
-            StackedWorkCover(
-                kind: .queue,
-                name: queue.displayName,
-                identity: queue.id,
-                hue: queue.hue,
-                pickedHex: queue.colorHex,
-                backs: worksBehind,
-                size: CGSize(width: 52, height: 52)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityHidden(true)
-    }
-
-    private func detailsButton(state: ResolvedState) -> some View {
-        Button(action: onOpenQueue) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(dynamicTypeSize.isAccessibilitySize
-                    ? AccessibilitySoftBreak.opportunities(in: queue.displayName)
-                    : queue.displayName)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(palette.accent)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-
-                if let work = state.upNextWork {
-                    Text(dynamicTypeSize.isAccessibilitySize
-                        ? AccessibilitySoftBreak.opportunities(in: work.title)
-                        : work.title)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-
-                    HStack(spacing: 8) {
-                        QueueProgressStrip(
-                            progress: state.queueProgress,
-                            palette: palette,
-                            fills: state.queueFills,
-                            height: 4,
-                            gap: 3
-                        )
-                        .frame(maxWidth: .infinity)
-
-                        Text("\(state.leftCount) to go")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                            .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
-                    }
-                    .padding(.vertical, 2)
-
-                    Text(metaLine(for: state))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                } else {
-                    Text(state.emptyUpNextLabel)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func startButton(state: ResolvedState) -> some View {
-        if let work = state.upNextWork {
-            Button {
-                guard LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature) else { return }
-                onStartWork(work)
-            } label: {
-                Text(state.actionTitle)
-                    .font(.subheadline.weight(.semibold))
-                    // The theme's app colour (Sepia brown), not the fixed asset red.
-                    .foregroundStyle(.accentInk)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 34)
-                    .background(accentFill.opacity(0.10), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(state.actionTitle) \(work.title)")
         }
     }
 }

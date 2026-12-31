@@ -353,6 +353,11 @@ struct HomeResumeHero: View {
         }
     }
 
+    /// Home's top card and Up next both say Start once Clear Reading Positions leaves no place.
+    static func primaryLabel(for work: SavedWork) -> String {
+        QueueUpNextAction.title(for: work)
+    }
+
     @ViewBuilder
     private var readerLinkedCard: some View {
         if variant == .home {
@@ -366,11 +371,17 @@ struct HomeResumeHero: View {
     }
 
     private func resumeCard(interactive: Bool, showsContent: Bool = true) -> some View {
+        workResumeCard(interactive: interactive, showsContent: showsContent)
+            .workCardZoomSource(work.zoomKey, in: zoomNamespace)
+    }
+
+    /// The card the hero draws, before its zoom source, so tests read the label it builds.
+    func workResumeCard(interactive: Bool, showsContent: Bool = true) -> WorkResumeCard {
         WorkResumeCard(
             model: ResumeCardModel(work: work),
             localWork: work,
             variant: variant,
-            primaryLabel: variant == .next ? QueueUpNextAction.title(for: work) : "Resume",
+            primaryLabel: Self.primaryLabel(for: work),
             isBusy: false,
             isInteractive: interactive,
             showsContent: showsContent,
@@ -384,7 +395,6 @@ struct HomeResumeHero: View {
                 onReadAloud?()
             }
         )
-        .workCardZoomSource(work.zoomKey, in: zoomNamespace)
     }
 }
 

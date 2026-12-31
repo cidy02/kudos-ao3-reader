@@ -3,6 +3,18 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Delete Queue's question. It names one queue and can only ever delete that one.
+nonisolated struct QueueDeleteQuestion: Equatable {
+    let id: UUID
+    let name: String
+
+    /// Nil when the queue has gone, or is Saved for Later, which can't be deleted.
+    @MainActor
+    func queue(in queues: [ReadingQueue]) -> ReadingQueue? {
+        queues.first { $0.id == id && $0.isUserQueue }
+    }
+}
+
 /// Single Reading Queue screen: Safari-style queue switcher + the full manage
 /// surface (filters, reorder, select, display mode, rename/delete) for the
 /// active queue. There is no separate "Manage Queue" page — that used to live
@@ -49,8 +61,11 @@ struct ReadingQueueBrowserView: View {
 
     // MARK: Manage-surface state (formerly ReadingQueueDetailView)
 
-    @State private var showingEdit = false
-    @State private var confirmDelete = false
+    @Namespace private var sheetZoom
+    @State private var editAsk = SheetAsk()
+    /// The queue Delete Queue asked about, held by the question: the queue on screen can
+    /// go away under it (deleted on another device), and another one then takes its place.
+    @State private var deleteQuestion: QueueDeleteQuestion?
     /// A row's Remove from Queue waits here for the same confirmation a
     /// collection row and the queue's bulk Remove already ask.
     @State private var pendingRemoval: SavedWork?
@@ -64,7 +79,7 @@ struct ReadingQueueBrowserView: View {
     @State private var quickFilter: QueueQuickFilter = .all
     @State private var showingQueueTags = false
     /// 1h's "+": the Library picker (`AddLibraryWorksSheet`).
-    @State private var showingAddWorks = false
+    @State private var addWorksAsk = SheetAsk()
     /// List is the default. A stored Compact on this queue becomes Grid.
     /// `ReadingQueue` has no field for it, so it lives in UserDefaults under
     /// the queue's id, loaded when the selected queue changes.
@@ -662,9 +677,9 @@ struct ReadingQueueBrowserView: View {
                 startSourceCheck()
                 #if DEBUG
                 if DebugLaunchRoute.opensQueueDetails { showingQueueDetails = true }
-                if DebugLaunchRoute.takeSheet("editqueue") { showingEdit = true }
+                if DebugLaunchRoute.takeSheet("editqueue") { editAsk.ask(from: nil) }
                 if DebugLaunchRoute.takeSheet("queuesources") { showingSources = true }
-                if DebugLaunchRoute.takeSheet("addworks") { showingAddWorks = true }
+                if DebugLaunchRoute.takeSheet("addworks") { addWorksAsk.ask(from: nil) }
                 if DebugLaunchRoute.takeSheet("sortnew"), let queue = selectedQueue {
                     // The demo queues hold no New works, so the shot sorts every
                     // visible work in the queue; a real launch only ever sorts New.
@@ -679,9 +694,10 @@ struct ReadingQueueBrowserView: View {
                 }
                 #endif
             }
-            .onChange(of: selectedQueue?.id) { _, _ in
+            .onChange(of: selectedQueue?.id) { old, _ in
                 sourcePages = [:]
                 startSourceCheck()
+                if let old { leaveQueue(old) }
             }
             .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
                 selection.formIntersection(ids)
@@ -728,12 +744,17 @@ struct ReadingQueueBrowserView: View {
                 guard let id = selectedQueue?.id else { return }
                 UserDefaults.standard.set(arrangement.rawValue, forKey: WorkListKeys.queueArrangement(id))
             }
-            .sheet(isPresented: $showingNewQueue) { newQueueSheet }
-            .sheet(isPresented: $showingQueueTags) {
-                if let selectedQueue { QueueTagSheet(queue: selectedQueue) }
+            .sheet(isPresented: $showingNewQueue) {
+                newQueueSheet.sheetOriginDestination("newQueue")
             }
-            .sheet(isPresented: $showingAddWorks) {
+            .sheet(isPresented: $showingQueueTags) {
+                if let selectedQueue {
+                    QueueTagSheet(queue: selectedQueue).sheetOriginDestination("queueTags")
+                }
+            }
+            .sheet(isPresented: $addWorksAsk.isPresented) {
                 addWorksSheet
+                    .sheetOriginDestination(addWorksAsk.origin)
                 #if os(iOS)
                     .modifier(ScopeSurfaceAccent())
                 #endif
@@ -775,26 +796,13 @@ struct ReadingQueueBrowserView: View {
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 380)
             }
             .toolbar { manageToolbar(worksEmpty: pageWorks.isEmpty) }
-            .sheet(isPresented: $showingEdit) {
+            .sheet(isPresented: $editAsk.isPresented) {
                 if let selectedQueue {
-                    EditReadingQueueSheet(queue: selectedQueue)
+                    EditReadingQueueSheet(queue: selectedQueue).sheetOriginDestination(editAsk.origin)
                 }
             }
+            .sheetOriginScope(sheetZoom)
             .modifier(sourcePresentationsModifier(works: pageWorks))
-            .confirmationDialog(
-                "Delete “\(selectedQueue?.displayName ?? "Queue")”?",
-                isPresented: $confirmDelete,
-                titleVisibility: .visible
-            ) {
-                Button("Delete", role: .destructive) { deleteSelectedQueue() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(
-                    "Kudos will move this queue to Recently Deleted for "
-                        + "\(PreservedWorkService.recoveryWindowText). Its list of works stays with it, "
-                        + "and the works stay in Kudos."
-                )
-            }
             .destructiveConfirmation(
                 for: confirmableRemovalBinding,
                 title: "Remove this work?",
@@ -849,6 +857,7 @@ struct ReadingQueueBrowserView: View {
                     Label("New Queue", systemImage: "plus")
                 }
                 .buttonStyle(.plain)
+                .sheetOrigin("newQueue")
                 .appThemedRows()
             }
             .listStyle(.sidebar)
@@ -897,7 +906,7 @@ extension ReadingQueueBrowserView {
                     filters = LibraryFilters()
                     quickFilter = .all
                 },
-                onEditRules: { showingEdit = true },
+                onEditRules: { editAsk.ask(from: "editRules") },
                 onAddTag: { showingQueueTags = true },
                 filterRail: {
                     if filters.hasActiveFilters || quickFilter != .all {
@@ -919,9 +928,10 @@ extension ReadingQueueBrowserView {
                             Text("Add works from your library, or from any AO3 page with Add to Queue.")
                         } actions: {
                             Button("Add Works") {
-                                showingAddWorks = true
+                                addWorksAsk.ask(from: "addWorksEmpty")
                             }
                             .buttonStyle(.kudosPrimary)
+                            .sheetOrigin("addWorksEmpty")
                         }
                         .bareListRow()
                     }
@@ -935,9 +945,10 @@ extension ReadingQueueBrowserView {
                     Text("Add works from your library, or from any AO3 page with Add to Queue.")
                 } actions: {
                     Button("Add Works") {
-                        showingAddWorks = true
+                        addWorksAsk.ask(from: "addWorksEmpty")
                     }
                     .buttonStyle(.kudosPrimary)
+                    .sheetOrigin("addWorksEmpty")
                     Button {
                         showingSources = true
                     } label: {
@@ -1631,47 +1642,40 @@ extension ReadingQueueBrowserView {
                 if !duoLayout.usesSingleRailActionGroup {
                     ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    addWorksButton.labelStyle(.iconOnly)
-                    WorkListMoreMenu {
-                        if hideMature {
-                            MatureRevealToggle()
-                        }
-                        Button {
-                            isSelecting = true
-                        } label: {
-                            Label("Select", systemImage: "checklist")
-                        }
-                        // The reason is the label: `.help` never shows on iPhone.
-                        Button {
-                            setReordering(true)
-                        } label: {
-                            Label(
-                                reorderMenu.title,
-                                systemImage: "arrow.up.arrow.down"
-                            )
-                        }
-                        .disabled(!canReorder)
-                        ListGridMenuPicker(arrangement: $arrangement)
-                        Divider()
-                        Picker("Filter", selection: $quickFilter) {
-                            ForEach(QueueQuickFilter.allCases) { filter in
-                                Text(filter.title).tag(filter)
-                            }
-                        }
-                        Divider()
-                        queueMenuItems
+                addAndMoreItems(onePill: true, more: WorkListMoreMenu {
+                    if hideMature {
+                        MatureRevealToggle()
                     }
-                    .labelStyle(.iconOnly)
-                }
+                    Button {
+                        isSelecting = true
+                    } label: {
+                        Label("Select", systemImage: "checklist")
+                    }
+                    // The reason is the label: `.help` never shows on iPhone.
+                    Button {
+                        setReordering(true)
+                    } label: {
+                        Label(
+                            reorderMenu.title,
+                            systemImage: "arrow.up.arrow.down"
+                        )
+                    }
+                    .disabled(!canReorder)
+                    ListGridMenuPicker(arrangement: $arrangement)
+                    Divider()
+                    Picker("Filter", selection: $quickFilter) {
+                        ForEach(QueueQuickFilter.allCases) { filter in
+                            Text(filter.title).tag(filter)
+                        }
+                    }
+                    Divider()
+                    queueMenuItems
+                })
             }
         } else if selectedQueue != nil {
             // Empty queue: still allow adding works, seeing its details, and
             // (custom only) renaming/deleting it, from the toolbar.
-            ActionToolbar(items: [
-                AnyView(addWorksButton),
-                AnyView(WorkListMoreMenu { queueMenuItems })
-            ])
+            addAndMoreItems(onePill: false, more: WorkListMoreMenu { queueMenuItems })
         }
 
     }
@@ -1680,9 +1684,9 @@ extension ReadingQueueBrowserView {
     private func smartManageToolbar(worksEmpty: Bool) -> some ToolbarContent {
         if worksEmpty {
             ToolbarItem(placement: .primaryAction) {
-                WorkListMoreMenu { queueMenuItems }
-                    .labelStyle(.iconOnly)
+                queueMenuButton(WorkListMoreMenu { queueMenuItems })
             }
+            .toolbarZoomSource("queueMenu", in: sheetZoom)
         } else {
             ToolbarItem(placement: .primaryAction) {
                 FilterButton(
@@ -1697,7 +1701,7 @@ extension ReadingQueueBrowserView {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
             }
             ToolbarItem(placement: .primaryAction) {
-                WorkListMoreMenu {
+                queueMenuButton(WorkListMoreMenu {
                     if hideMature {
                         MatureRevealToggle()
                     }
@@ -1710,9 +1714,9 @@ extension ReadingQueueBrowserView {
                     }
                     Divider()
                     queueMenuItems
-                }
-                .labelStyle(.iconOnly)
+                })
             }
+            .toolbarZoomSource("queueMenu", in: sheetZoom)
         }
     }
 
@@ -1741,12 +1745,56 @@ extension ReadingQueueBrowserView {
     /// Untinted toolbar '+' control matching the rest of the queue toolbar (board 04).
     private var addWorksButton: some View {
         Button {
-            showingAddWorks = true
+            addWorksAsk.ask(from: toolbarOrigin("addWorks"))
         } label: {
             Label("Add Works", systemImage: "plus")
         }
         .accessibilityLabel("Add works")
         .help("Add works from your library")
+    }
+
+    /// The Duo rail's shared toolbar group can't mark one of its buttons.
+    private func toolbarOrigin(_ id: String) -> String? {
+        duoLayout.usesSingleRailActionGroup ? nil : id
+    }
+
+    /// Delete Queue's question, on the ••• that asked it. One of the toolbar's three
+    /// menus is on screen at a time, so only that one can present it.
+    private func queueMenuButton(_ menu: some View) -> some View {
+        menu
+            .labelStyle(.iconOnly)
+            .destructiveConfirmation(
+                for: $deleteQuestion,
+                style: .dialog,
+                title: "Delete “\(deleteQuestion?.name ?? "Queue")”?",
+                message: { _ in
+                    "Kudos will move this queue to Recently Deleted for "
+                        + "\(PreservedWorkService.recoveryWindowText). Its list of works stays with it, "
+                        + "and the works stay in Kudos."
+                },
+                perform: { delete($0) }
+            )
+    }
+
+    /// + and •••. Two items, not a group, so each one's sheet can grow out of it alone;
+    /// adjacent items in one placement still share the pill (`onePill`), and a spacer
+    /// between them keeps the empty queue's two buttons apart.
+    @ToolbarContentBuilder
+    private func addAndMoreItems<More: View>(onePill: Bool, more: More) -> some ToolbarContent {
+        if duoLayout.usesSingleRailActionGroup {
+            ToolbarItemGroup(placement: .primaryAction) {
+                addWorksButton.labelStyle(.iconOnly)
+                queueMenuButton(more)
+            }
+        } else {
+            ToolbarItem(placement: .primaryAction) { addWorksButton.labelStyle(.iconOnly) }
+                .toolbarZoomSource("addWorks", in: sheetZoom)
+            if !onePill {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+            }
+            ToolbarItem(placement: .primaryAction) { queueMenuButton(more) }
+                .toolbarZoomSource("queueMenu", in: sheetZoom)
+        }
     }
 
     @ViewBuilder
@@ -1782,12 +1830,13 @@ extension ReadingQueueBrowserView {
         }
         if let queue = selectedQueue, queue.isUserQueue {
             Button {
-                showingEdit = true
+                // The menu, as this row is gone by the time the sheet opens.
+                editAsk.ask(from: toolbarOrigin("queueMenu"))
             } label: {
                 Label(queue.kind == .smart ? "Edit Rules" : "Edit Queue", systemImage: "pencil")
             }
             Button(role: .destructive) {
-                confirmDelete = true
+                deleteQuestion = QueueDeleteQuestion(id: queue.id, name: queue.displayName)
             } label: {
                 Label("Delete Queue", systemImage: "trash")
             }
@@ -2101,9 +2150,30 @@ extension ReadingQueueBrowserView {
         }
     }
 
-    private func deleteSelectedQueue() {
-        guard let queue = selectedQueue else { return }
+    /// The sheets, questions and picked works are about the queue that was on screen. Another
+    /// one may be there now only because that one was deleted, here or on another device.
+    private func leaveQueue(_ old: UUID) {
+        exitSelectMode()
+        setReordering(false)
+        // `select` has done this, unless nobody chose the queue that is here now.
+        if !orderedQueues.contains(where: { $0.id == old }) {
+            filters = LibraryFilters()
+            quickFilter = .all
+        }
+        deleteQuestion = nil
+        pendingRemoval = nil
+        editAsk.isPresented = false
+        addWorksAsk.isPresented = false
+        showingQueueTags = false
+        showingQueueDetails = false
+        showingSources = false
+    }
+
+    private func delete(_ question: QueueDeleteQuestion) {
+        guard let queue = question.queue(in: allQueues) else { return }
+        let wasOnScreen = queue.id == selectedQueue?.id
         PreservedWorkService.softDelete(queue, in: context)
+        guard wasOnScreen else { return }
         exitSelectMode()
         setReordering(false)
         // Prefer staying on the browser if other queues remain.

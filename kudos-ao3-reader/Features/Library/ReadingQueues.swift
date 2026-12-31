@@ -174,10 +174,36 @@ struct ReadingQueueStorageView: View {
     @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }, sort: \SavedWork.dateAdded, order: .reverse)
     private var works: [SavedWork]
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @State private var pendingQueueRemoval: SavedWork?
 
+    /// Hide mode leaves a hidden work off this page and out of its totals, as on
+    /// Recently Deleted.
     private var queuedWorks: [SavedWork] {
-        works.filter(\.isQueuedForLater)
+        works.filter { $0.isQueuedForLater && !gate.isHidden($0, enabled: hideMature, mode: matureMode) }
+    }
+
+    private func isConcealed(_ work: SavedWork) -> Bool {
+        !LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+    }
+
+    /// The menu can still be up when the work is covered again. Asking then would put the
+    /// question off until the next reveal.
+    private func askToRemove(_ work: SavedWork) {
+        guard !isConcealed(work) else { return }
+        pendingQueueRemoval = work
+    }
+
+    /// A work covered again while the question is up takes the question with it.
+    private var confirmableRemoval: Binding<SavedWork?> {
+        Binding(
+            get: {
+                LibraryWorkSwipePrivacy.confirmableWork(pendingQueueRemoval, gate: gate, hideMature: hideMature)
+            },
+            set: { pendingQueueRemoval = $0 }
+        )
     }
 
     private var preservedWorks: [SavedWork] {
@@ -212,38 +238,11 @@ struct ReadingQueueStorageView: View {
                             .foregroundStyle(.secondaryInk)
                     } else {
                         ForEach(preservedWorks) { work in
-                            preservedWorkRow(work)
-                                .swipeActions(edge: .trailing) {
-                                    Button(role: .destructive) {
-                                        pendingQueueRemoval = work
-                                    } label: {
-                                        Label("Remove from Queues", systemImage: "minus.circle")
-                                    }
-                                    // These are already on the device — a queue keeps them.
-                                    // This keeps the file after they leave their queues.
-                                    if !work.isSaved {
-                                        Button {
-                                            WorkLifecycle.setSaved(work, true, in: context)
-                                        } label: {
-                                            Label("Keep Download", systemImage: "pin")
-                                        }
-                                        .tint(.blue)
-                                    }
-                                }
-                                .contextMenu {
-                                    if !work.isSaved {
-                                        Button {
-                                            WorkLifecycle.setSaved(work, true, in: context)
-                                        } label: {
-                                            Label("Keep Download", systemImage: "pin")
-                                        }
-                                    }
-                                    Button(role: .destructive) {
-                                        pendingQueueRemoval = work
-                                    } label: {
-                                        Label("Remove from Reading Queues", systemImage: "minus.circle")
-                                    }
-                                }
+                            if isConcealed(work) {
+                                preservedWorkRow(work).concealedForPrivacy(true) { gate.reveal(work) }
+                            } else {
+                                actionableRow(work)
+                            }
                         }
                     }
                 } header: {
@@ -260,25 +259,51 @@ struct ReadingQueueStorageView: View {
         #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
-            .confirmationDialog(
-                "Remove from reading queues?",
-                isPresented: Binding(
-                    get: { pendingQueueRemoval != nil },
-                    set: { if !$0 { pendingQueueRemoval = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button(queueRemovalButtonTitle, role: .destructive) {
-                    if let work = pendingQueueRemoval {
-                        removeFromQueues(work)
+            // Centred: only a swipe or a press-and-hold asks, and neither leaves a button.
+            .destructiveConfirmation(
+                for: confirmableRemoval,
+                title: "Remove from reading queues?",
+                confirmLabel: queueRemovalButtonTitle,
+                message: { _ in queueRemovalMessage },
+                perform: removeFromQueues
+            )
+            .onChange(of: confirmableRemoval.wrappedValue == nil) { _, refused in
+                if refused { pendingQueueRemoval = nil }
+            }
+    }
+
+    private func actionableRow(_ work: SavedWork) -> some View {
+        preservedWorkRow(work)
+            .swipeActions(edge: .trailing) {
+                Button(role: .destructive) {
+                    askToRemove(work)
+                } label: {
+                    Label("Remove from Queues", systemImage: "minus.circle")
+                }
+                // These are already on the device — a queue keeps them.
+                // This keeps the file after they leave their queues.
+                if !work.isSaved {
+                    Button {
+                        WorkLifecycle.setSaved(work, true, in: context)
+                    } label: {
+                        Label("Keep Download", systemImage: "pin")
                     }
-                    pendingQueueRemoval = nil
+                    .tint(.blue)
                 }
-                Button("Cancel", role: .cancel) {
-                    pendingQueueRemoval = nil
+            }
+            .contextMenu {
+                if !work.isSaved {
+                    Button {
+                        WorkLifecycle.setSaved(work, true, in: context)
+                    } label: {
+                        Label("Keep Download", systemImage: "pin")
+                    }
                 }
-            } message: {
-                Text(queueRemovalMessage)
+                Button(role: .destructive) {
+                    askToRemove(work)
+                } label: {
+                    Label("Remove from Reading Queues", systemImage: "minus.circle")
+                }
             }
     }
 
@@ -336,6 +361,7 @@ struct ReadingQueueStorageView: View {
     }
 
     private func removeFromQueues(_ work: SavedWork) {
+        guard !isConcealed(work) else { return }
         let outcome = WorkActionUndo.removeFromAllQueues(work, deleteIfQueueOnly: true, in: context)
         toastCenter?.show(outcome, in: context)
     }
