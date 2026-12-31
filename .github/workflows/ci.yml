@@ -19,7 +19,7 @@ permissions:
 concurrency:
   # A newer push stops the run it replaces, so the few hosted Macs work on what matters. A pull request has a group
   # of its own, by number: a branch name chosen in a fork can't stop a run in this repository.
-  group: ci-${{ github.sha }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   # Not on the branches a build is handed out from: a note pushed after a change would stop that change's build, and
   # need none itself.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/claude/kudos-iphone-redesign-74f213' }}
@@ -32,22 +32,6 @@ env:
   TOOLS: ${{ github.workspace }}/.build/ci-tools
 
 jobs:
-  autopsy:
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: failed-rest
-          path: old
-          run-id: 53005516851
-          github-token: ${{ github.token }}
-      - run: python3 Scripts/ci/lab-autopsy.py old
   plan:
     name: What this change needs
     runs-on: ubuntu-latest
@@ -68,9 +52,7 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 Scripts/ci/plan.py
-          printf 'mac=false\nandroid=false\nrelease=false\n' >> "$GITHUB_OUTPUT" # LAB: Linux jobs only
+        run: python3 Scripts/ci/plan.py
 
   checks:
     name: Checks
