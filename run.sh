@@ -46,7 +46,8 @@ watch_log() { # <log>: says every five minutes how far the tests are, and ends a
   local log="$1" now quiet=0 minutes=0 done=-1
   while sleep 60; do
     minutes=$((minutes + 1))
-    now="$(grep -cE "Test .* (passed|failed) after" "$log" || true)"
+    # A repeated test says only that its next turn started.
+    now="$(grep -cE "Test .* (passed|failed) after|started \(repetition" "$log" || true)"
     [ "$now" -gt 3 ] || now="0, $(wc -c < "$log" | tr -d ' ') bytes" # such lines may be missing: then any output counts
     if [ "$now" = "$done" ]; then quiet=$((quiet + 1)); else quiet=0; done="$now"; fi
     [ $((minutes % 5)) -ne 0 ] || echo "after $minutes min: $now lines of tests that ended; $(tail -1 "$log" | cut -c1-160)"
@@ -162,6 +163,7 @@ many() { # <udid> <label> <times> -only-testing…: each test that often in a ro
   failures "$bundle" "$json" || { tail -40 "$log"; return 1; }
   [ "$(jq -r .totalTestCount "$json")" -gt 0 ] || { echo "NO TEST RAN:"; grep -vE "Kudos\[" "$log" | tail -60 | cut -c1-400; }
   grep -E "recorded an issue|^ *↳" "$log" | cut -c1-900 | awk '!seen[$0]++' | head -120
+  grep "^LOOK" "$log" | cut -c1-300 | awk '!seen[$0]++' | head -150
   xcrun xcresulttool get test-results tests --path "$bundle" --format json > "$OUT/$label-tests.json"
   jq -r '.. | objects | select(.nodeType? == "Test Case")
     | ([.. | objects | select(.nodeType? == "Repetition")] | [length, (map(select(.result == "Passed")) | length)]) as [$all, $ok]

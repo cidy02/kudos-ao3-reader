@@ -1,0 +1,43 @@
+diff --git a/KudosTests/ConcealedWorkSweepTests.swift b/KudosTests/ConcealedWorkSweepTests.swift
+index a5dcbeea0..04628fa0a 100644
+--- a/KudosTests/ConcealedWorkSweepTests.swift
++++ b/KudosTests/ConcealedWorkSweepTests.swift
+@@ -17,9 +17,35 @@ private nonisolated let slowMac = Duration.seconds(30)
+ @MainActor
+ @Suite(.serialized)
+ struct ConcealedWorkSweepTests {
+-    @Test(arguments: ConcealedWorkSweepScreen.allCases.filter {
+-        !ConcealedWorkSweepScreen.independentlyDrivenScreens.contains($0)
+-    })
++    @Test(arguments: [ConcealedWorkSweepScreen.queueOrganizer, .queueSources, .library])
++    func whatRowsSay(_ screen: ConcealedWorkSweepScreen) async throws {
++        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: .obscure)
++        defer { fixture.cleanUp() }
++        try await fixture.prepare(screen)
++        let host = try SweepWindow(root: fixture.root(for: screen))
++        defer { host.close() }
++        try await Task.sleep(for: .seconds(5))
++        func say(_ object: NSObject, _ depth: Int) {
++            guard depth < 24 else { return }
++            let view = object as? UIView
++            let label = object.axBlock(Selector(("accessibilityLabelBlock"))) { $0.accessibilityLabelBlock }?()
++                ?? object.accessibilityLabel
++            let elements = (object.accessibilityElements ?? []).compactMap { $0 as? NSObject }
++            let children = elements.isEmpty ? view?.subviews ?? [] : elements
++            if label != nil || object.isAccessibilityElement || !elements.isEmpty || view is UICollectionViewCell {
++                print("LOOK \(screen) \(depth) \(type(of: object)) element=\(object.isAccessibilityElement)",
++                      "hidden=\(object.accessibilityElementsHidden) alpha=\(view?.alpha ?? 1) says=\(label ?? "nothing")",
++                      "actions=\((object.accessibilityCustomActions ?? []).map(\.name)) children=\(children.count)")
++            }
++            for child in children { say(child, depth + 1) }
++        }
++        func cells(in view: UIView) -> [UIView] {
++            view is UICollectionViewCell ? [view] : view.subviews.flatMap { cells(in: $0) }
++        }
++        for cell in cells(in: host.window) { say(cell, 0) }
++    }
++
++    @Test(arguments: [ConcealedWorkSweepScreen.reader])
+     func concealedAndRelocked(_ screen: ConcealedWorkSweepScreen) async throws {
+         try await exerciseConcealment(screen, mode: .obscure)
+     }

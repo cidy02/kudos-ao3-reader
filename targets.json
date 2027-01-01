@@ -1,16 +1,50 @@
 [
  {
   "kind": "ios",
-  "name": "w2-reader-look",
-  "ref": "16622f1eaffff07fd719f01e7ba1108dd45d6d7a",
+  "name": "w2-two-looks",
+  "ref": "cefb3fa017ba48375e659e06bc599a6d5ffc098e",
   "runtime": "27.2",
   "suites": [
-   "ConcealedWorkSweepTests/concealedAndRelocked(_:)"
+   "ConcealedWorkSweepTests/concealedAndRelocked(_:)",
+   "ConcealedWorkSweepTests/whatRowsSay(_:)"
   ],
-  "probe": "only-the-reader",
+  "probe": "two-looks",
   "times": 25,
   "fresh": true,
   "load": 3,
+  "lint": false
+ },
+ {
+  "kind": "ios",
+  "name": "w2-steady",
+  "ref": "cefb3fa017ba48375e659e06bc599a6d5ffc098e",
+  "runtime": "27.3"
+ },
+ {
+  "kind": "ios",
+  "name": "w2-steady-two",
+  "ref": "cefb3fa017ba48375e659e06bc599a6d5ffc098e",
+  "runtime": "27.3",
+  "times": 30,
+  "suites": [
+   "ConcealedWorkSweepTests/queuesInHideMode(_:)",
+   "ReaderOpeningPlaceTests/aLineReadInScrollModeIsBelowTheTop()"
+  ],
+  "lint": false
+ },
+ {
+  "kind": "mutate",
+  "name": "w2-steady",
+  "ref": "cefb3fa017ba48375e659e06bc599a6d5ffc098e",
+  "runtime": "27.3",
+  "patches": "steady",
+  "lint": false
+ },
+ {
+  "kind": "ios",
+  "name": "w2-rehearsal-html",
+  "ref": "8c57cb7ab799b9cdaec3a62eec472f6619772275",
+  "runtime": "27.3",
   "lint": false
  }
 ]
