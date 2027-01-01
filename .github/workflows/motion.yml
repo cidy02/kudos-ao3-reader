@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 defaults:
   run:
@@ -51,8 +52,25 @@ jobs:
           persist-credentials: false
       - run: bash tool/lint.sh
 
-  mac:
+  turn:
+    # One Mac at a time: waits until the runs before this one are over.
     needs: plan
+    if: needs.plan.outputs.mac != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while :; do
+            before="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/motion.yml/runs?per_page=30" \
+              --jq "[.workflow_runs[] | select(.status != \"completed\" and .id < $GITHUB_RUN_ID)] | length")" || before=1
+            [ "$before" = 0 ] && break
+            sleep 120
+          done
+
+  mac:
+    needs: [plan, turn]
     if: needs.plan.outputs.mac != '[]'
     name: ${{ matrix.target.kind }} ${{ matrix.target.name }}
     runs-on: xcode-27
