@@ -82,7 +82,7 @@ struct ReaderOpeningPlaceTests {
         try await then?(navigator, preferences)
         try await with?(book)
 
-        let end = ContinuousClock.now + .seconds(20)
+        let end = ContinuousClock.now + .seconds(60) // GitHub's Macs can be slow; elsewhere it ends far sooner
         var quiet = ContinuousClock.now
         var count = 0
         while ContinuousClock.now < end {
@@ -531,13 +531,25 @@ struct ReaderOpeningPlaceTests {
                         locations: Locator.Locations(otherLocations: ["cssSelector": .string("#p\(index)")]),
                         text: Locator.Text(highlight: "Marker\(index)x. The rain\n kept on over the harbour.")
                     ))
-                    try await Task.sleep(for: .milliseconds(400))
-                    let inChapter = try #require(await navigator.evaluateJavaScript(
-                        "document.querySelector('#p\(index)').getBoundingClientRect().top + window.scrollY"
-                    ).get() as? Double)
-                    tops.append(inChapter - page.scrollView.contentOffset.y)
+                    // The seek is over when the book says so: Readium has scrolled, and the book has then moved the
+                    // line out from under the status bar. The scroll view hears of that from the web page a little later.
+                    let end = ContinuousClock.now + .seconds(20)
+                    while book.hasJumpInFlight, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
+                    #expect(!book.hasJumpInFlight)
+                    var top = 0.0, lag = Double.infinity
+                    repeat {
+                        try await Task.sleep(for: .milliseconds(40))
+                        let place = try #require(await navigator.evaluateJavaScript(
+                            "[document.querySelector('#p\(index)').getBoundingClientRect().top, window.scrollY]"
+                        ).get() as? [Double])
+                        let shown = page.scrollView.contentOffset.y
+                        top = place[0] + place[1] - shown
+                        lag = abs(place[1] - shown - page.scrollView.adjustedContentInset.top)
+                    } while lag > 1 && ContinuousClock.now < end
+                    #expect(lag <= 1, "#p\(index): the scroll view is \(lag) points behind its page")
+                    tops.append(top)
                 }
-                #expect(tops.allSatisfy { $0 > 58 }, "\(tops)")
+                #expect(tops.allSatisfy { $0 > 58 && $0 < 800 }, "\(tops)")
                 #expect(tops[0] < 80 && abs(tops[0] - tops[1]) < 1)
                 // The last lines can't come up that far, and stay where they are.
                 #expect(tops.contains { $0 > 80 }, "\(tops)")

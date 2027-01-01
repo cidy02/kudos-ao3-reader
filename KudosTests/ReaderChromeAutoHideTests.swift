@@ -28,11 +28,17 @@ struct ReaderChromeAutoHideTests {
         )
     }
 
-    /// Polls until `done` (a hosted gesture resolves on its own Task).
+    /// Polls until `done` (a hosted gesture resolves on its own Task). GitHub's Macs can take seconds for a turn.
     private func wait(_ done: () -> Bool) async throws {
-        for _ in 0 ..< 400 where !done() {
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
+        let end = ContinuousClock.now + .seconds(20)
+        while !done(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// The navigator reports a place once its first page is on screen. The first web view after a simulator starts has
+    /// to start its processes first, and GitHub's Macs take over ten seconds for that.
+    private func waitForFirstPage(of book: ReadiumBook) async throws {
+        let end = ContinuousClock.now + .seconds(60)
+        while book.settledLocationCount == 0, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(50)) }
     }
 
     @Test func aPanelOrSheetOpenKeepsTheControls() {
@@ -238,10 +244,7 @@ struct ReaderChromeAutoHideTests {
             window.rootViewController = previousRoot
             window.isHidden = true
         }
-        // A hosted Mac can take over ten seconds to start its first web view.
-        for _ in 0 ..< 800 where book.settledLocationCount == 0 {
-            try await Task.sleep(nanoseconds: 50_000_000)
-        }
+        try await waitForFirstPage(of: book)
         #expect(book.settledLocationCount >= 1)
         var turns = 0
         book.onUserPageTurn = { turns += 1 }
@@ -297,9 +300,7 @@ struct ReaderChromeAutoHideTests {
             window.isHidden = true
         }
 
-        for _ in 0 ..< 100 where book.settledLocationCount == 0 {
-            try await Task.sleep(nanoseconds: 50_000_000)
-        }
+        try await waitForFirstPage(of: book)
         #expect(book.settledLocationCount >= 1)
         #expect(navigator.delegate === book)
 

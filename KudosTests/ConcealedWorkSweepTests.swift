@@ -10,6 +10,10 @@ import Vision
 import WebKit
 @testable import Kudos
 
+/// What a wait gets before it gives up. Every wait ends as soon as it has what it waits for, so only a screen that never
+/// comes takes this long. GitHub's Macs can be many times slower than yours.
+private nonisolated let slowMac = Duration.seconds(30)
+
 @MainActor
 @Suite(.serialized)
 struct ConcealedWorkSweepTests {
@@ -43,7 +47,7 @@ struct ConcealedWorkSweepTests {
 
         let queue = fixture.downloads
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(2)
+        let deadline = clock.now + slowMac
         while clock.now < deadline {
             if let feedback = queue.feedback(gate: fixture.gate, privacyEnabled: true),
                queue.accessoryProgress(for: feedback) == .fraction(0.25) { break }
@@ -75,7 +79,7 @@ struct ConcealedWorkSweepTests {
 
         let queue = fixture.downloads
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(2)
+        let deadline = clock.now + slowMac
         while clock.now < deadline, queue.rowStatus(for: fixture.work) != "Downloading" {
             try await clock.sleep(for: .milliseconds(20))
         }
@@ -91,7 +95,7 @@ struct ConcealedWorkSweepTests {
         let host = try SweepWindow(root: fixture.root(for: screen))
         defer { host.close() }
         _ = try await host.read(until: "Downloading 1 of 2", attempts: 16)
-        let shownBy = clock.now + .seconds(2)
+        let shownBy = clock.now + slowMac
         var spoken: String?
         var spinner: UIActivityIndicatorView?
         while clock.now < shownBy {
@@ -136,7 +140,7 @@ struct ConcealedWorkSweepTests {
         try #require(activated)
         let reader = try await host.readRevealedReaderChapter(ConcealedWorkSweepFixture.chapter)
         #expect(reader.sheetDepth == 1)
-        #expect(reader.contains(ConcealedWorkSweepFixture.chapter))
+        #expect(reader.contains(ConcealedWorkSweepFixture.chapter), "\(host.readerReport)")
         #expect(!reader.contains("Added to Your Library"))
     }
 
@@ -216,10 +220,17 @@ struct ConcealedWorkSweepTests {
         } else {
             nil
         }
+        // What VoiceOver says once the screen is done. It can lag the picture, and the Library's own header counts
+        // in the pass after the one that covers the rows.
+        let countsInHeader = mode == .hide && (screen == .libraryQueueCard || screen == .libraryQueueLedger)
+        let coveredForVoiceOver = countsInHeader ? "All Works, 0 works" : coveredAnchor
         let initiallyCovered = try await host.read(
-            until: coveredAnchor, alsoContaining: queueCount, attempts: 4,
+            until: coveredAnchor, alsoContaining: queueCount, spoken: coveredForVoiceOver, attempts: 4,
             minimumSheetDepth: minimumDepth
         )
+        if let coveredForVoiceOver {
+            #expect(initiallyCovered.speaks(coveredForVoiceOver), "\(screen) never told VoiceOver it is covered")
+        }
         if showsCover {
             #expect(initiallyCovered.contains("Hidden mature work"), "\(screen) never showed the privacy cover")
         }
@@ -259,13 +270,18 @@ struct ConcealedWorkSweepTests {
             opened = try await host.read(
                 until: screen.revealedText, alsoContaining: screen.additionalRevealedText ?? readingTime,
                 attempts: screen.openingAttempts,
+                // The share sheet is another process, and the first one after a simulator starts takes its time.
+                patience: screen == .exportShare ? 60 : 10,
                 minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : minimumDepth
             )
         }
         if screen.opensNestedSheet {
             #expect(opened.sheetDepth > initiallyCovered.sheetDepth, "\(screen) did not present its nested sheet")
         }
-        #expect(opened.contains(screen.revealedText), "\(screen) never exposed its fixture after reveal")
+        #expect(
+            opened.contains(screen.revealedText),
+            "\(screen) never exposed its fixture after reveal. \(host.readerReport)"
+        )
         if let expected = screen.additionalRevealedText {
             #expect(opened.contains(expected), "\(screen) never showed \(expected) in its revealed content")
         }
@@ -281,9 +297,12 @@ struct ConcealedWorkSweepTests {
         fixture.gate.handleScenePhase(.background)
         #expect(!fixture.gate.hasActiveReveals)
         let relocked = try await host.read(
-            until: coveredAnchor, alsoContaining: queueCount, attempts: 4,
+            until: coveredAnchor, alsoContaining: queueCount, spoken: coveredForVoiceOver, attempts: 4,
             minimumSheetDepth: minimumDepth
         )
+        if let coveredForVoiceOver {
+            #expect(relocked.speaks(coveredForVoiceOver), "\(screen) never told VoiceOver about the lock")
+        }
         if showsCover {
             #expect(relocked.contains("Hidden mature work"), "\(screen) never showed the cover after lock")
         }
@@ -480,11 +499,8 @@ struct ConcealedWorkSweepTests {
         #expect(revealedAgain.values[explicit] == off)
         let returned = try await host.activate("Done")
         try #require(returned)
-        var stillPruned = try await host.read(until: "Rating, General", attempts: 8)
-        // The options page has its own "Explicit" and may still be sliding away. A chip would stay.
-        for _ in 0 ..< 20 where stillPruned.buttons[explicit] != nil {
-            stillPruned = try await host.read(until: "Rating, General", attempts: 8)
-        }
+        // The page with the choices is pushed, not a sheet. While it leaves, its own "Explicit" can still be read.
+        let stillPruned = try await host.read(until: "Rating, General", without: "Done", attempts: 8)
         #expect(stillPruned.accessibility.contains("Rating, General"))
         #expect(stillPruned.buttons[explicit] == nil)
     }
@@ -1692,6 +1708,8 @@ struct SweepSurface {
         channels.contains { _, strings in strings.contains { Self.matches(text, in: $0) } }
     }
 
+    func speaks(_ text: String) -> Bool { accessibility.contains { Self.matches(text, in: $0) } }
+
     func accessibilityValue(labeled text: String, in root: NSObject) -> String? {
         var visited: Set<ObjectIdentifier> = []
         return accessibilityValue(labeled: text, of: root, visited: &visited)
@@ -2083,7 +2101,7 @@ final class SweepWindow {
             menus.hosted = nil
             menus.frame = nil
         }
-        for _ in 0..<16 {
+        for _ in 0..<250 {
             // Re-read each turn: a screen rebuilds its menu as its works load.
             if let value = items() { menus.hosted = try #require(AnyView(_fromValue: value)) }
             try await Task.sleep(for: .milliseconds(40))
@@ -2124,7 +2142,7 @@ final class SweepWindow {
     /// Declines the front dialog with VoiceOver's escape gesture. UIKit answers it
     /// by running the dialog's `.cancel` action.
     func escape() async throws {
-        for _ in 0..<12 {
+        for _ in 0..<250 {
             try await Task.sleep(for: .milliseconds(40))
             guard let front = try frontPresentation(requireSettled: true), front.depth > 0 else { continue }
             if (front.view.next as? UIViewController)?.accessibilityPerformEscape() == true
@@ -2372,7 +2390,7 @@ final class SweepWindow {
 
     func enterText(_ text: String, in label: String) async throws {
         var field: UITextField?
-        for _ in 0..<12 {
+        for _ in 0..<250 {
             try await Task.sleep(for: .milliseconds(40))
             guard let presentation = try frontPresentation() else { continue }
             field = textField(in: presentation.view, labeled: label)
@@ -2386,7 +2404,7 @@ final class SweepWindow {
     }
 
     func requireFocusedTextField(_ label: String) async throws {
-        for _ in 0..<24 {
+        for _ in 0..<250 {
             try await Task.sleep(for: .milliseconds(40))
             guard let presentation = try frontPresentation(requireSettled: true) else { continue }
             if textField(in: presentation.view, labeled: label)?.isFirstResponder == true { return }
@@ -2480,7 +2498,7 @@ final class SweepWindow {
 
     func waitForSheetDepth(_ expected: Int, after isReady: () -> Bool = { true }) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(3)
+        let deadline = clock.now + slowMac
         while clock.now < deadline {
             if try frontPresentation(requireSettled: true)?.depth == expected, isReady() { return }
             try await clock.sleep(for: .milliseconds(20))
@@ -2506,8 +2524,8 @@ final class SweepWindow {
 
     func readRevealedReaderChapter(_ chapter: String) async throws -> SweepSurface {
         let clock = ContinuousClock()
-        // A hosted Mac can take over ten seconds to start its first web view.
-        let deadline = clock.now + .seconds(40)
+        // Up to a minute on a slow Mac such as GitHub's, which has just started its first web page.
+        let deadline = clock.now + .seconds(60)
         // Readium opens the EPUB before WebKit renders its first page. Probe the
         // attached page while it loads and leave OCR for the full snapshot.
         while clock.now < deadline {
@@ -2516,18 +2534,53 @@ final class SweepWindow {
             var surface = SweepSurface(sheetDepth: presentation.depth)
             collectAccessibility(in: presentation, into: &surface)
             surface.labels.formUnion(await renderedWebText(in: presentation))
-            if surface.contains(chapter) { break }
+            if surface.contains(chapter) { return try await read(until: chapter, attempts: 2) }
         }
+        readerReport = await reportOnPages()
         return try await read(until: chapter, attempts: 2)
     }
 
+    /// What a reader that never showed its chapter was still waiting for, for the failure to say.
+    private(set) var readerReport = ""
+
+    private final class Answer { var text: String? }
+
+    /// Each web page in the scene: how far its load came, whether it has a process, and whether it still answers.
+    private func reportOnPages() async -> String {
+        let pages = (window.windowScene?.windows ?? [window]).flatMap { ReadiumBook.allWKWebViews(in: $0) }
+        guard !pages.isEmpty else { return "No web page was made." }
+        var report: [String] = []
+        for page in pages {
+            let answer = Answer()
+            page.evaluateJavaScript("document.readyState + ', ' + document.visibilityState") { value, error in
+                answer.text = value as? String ?? "error \(String(describing: error))"
+            }
+            let end = ContinuousClock.now + .seconds(5)
+            while answer.text == nil, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(50)) }
+            let process = page.responds(to: Selector(("_webProcessIdentifier")))
+                ? page.value(forKey: "_webProcessIdentifier") as? Int : nil
+            report.append("\(page.url?.lastPathComponent ?? "no address"): \(page.isLoading ? "loading" : "loaded"), "
+                + "progress \(page.estimatedProgress), process \(process.map(String.init) ?? "unknown"), "
+                + "page \(answer.text ?? "gives no answer"), \(page.window === window ? "here" : "elsewhere"), \(page.bounds.size)")
+        }
+        return "Web pages: " + report.joined(separator: "; ")
+    }
+
+    /// Looks until the expected text is there. `attempts` is the least number of looks: a slower Mac, such as
+    /// GitHub's, gets `patience` more seconds for a screen that is still opening or closing. After closing one, say how
+    /// to tell that it is gone (the control only it has), never what has to be hidden then: waiting for that would let
+    /// it show for a while.
+    /// `spoken` is what VoiceOver has to say as well, for a screen whose picture is done before its accessibility is.
     func read(
-        until expected: String? = nil, alsoContaining receipt: String? = nil,
-        attempts: Int = 1, minimumSheetDepth: Int = 0, scrolling: Bool = false
+        until expected: String? = nil, alsoContaining receipt: String? = nil, spoken: String? = nil,
+        without gone: String? = nil, attempts: Int = 1, patience: Int = 10, minimumSheetDepth: Int = 0, scrolling: Bool = false
     ) async throws -> SweepSurface {
         let expectedText = [expected, receipt].compactMap { $0 }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(scrolling || expectedText.isEmpty ? 0 : patience))
         var captured: SweepSurface?
-        for attempt in 0..<attempts {
+        var attempt = -1
+        while attempt < attempts - 1 || ContinuousClock.now < deadline {
+            attempt += 1
             // SwiftUI presentation, AX and Core Animation commit on the run loop.
             try await Task.sleep(for: .milliseconds(40))
             guard let presentation = try frontPresentation() else {
@@ -2543,14 +2596,16 @@ final class SweepWindow {
             collectAccessibility(in: presentation, into: &surface)
             surface.paint = try recognizeText(in: rendered, level: .fast)
             surface.labels.formUnion(await renderedWebText(in: presentation))
-            if attempt == attempts - 1, !expectedText.allSatisfy(surface.contains), depth >= minimumSheetDepth {
+            if attempt >= attempts - 1, !expectedText.allSatisfy(surface.contains), depth >= minimumSheetDepth {
                 // Accurate recognition recovers dim and multiline labels that
                 // the fast pass occasionally omits on compact presentations.
                 surface.paint.formUnion(try recognizeText(in: rendered, level: .accurate))
             }
 
             captured = surface
-            if depth >= minimumSheetDepth, expectedText.allSatisfy(surface.contains) { break }
+            let isGone = gone.map { !surface.contains($0) } ?? true
+            let isSpoken = spoken.map(surface.speaks) ?? true
+            if depth >= minimumSheetDepth, isGone, isSpoken, expectedText.allSatisfy(surface.contains) { break }
             if scrolling { scrollDown(in: view) }
         }
         return try #require(captured, "The presentation did not attach to a window in the test scene")
