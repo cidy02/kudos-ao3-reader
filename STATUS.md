@@ -100,14 +100,41 @@ Test runs for these live on the throwaway branch `claude/w2-ci`; never merge it.
 
 ### 1. The four screen branches together: `claude/w2-rehearsal`
 
-**Started December 31, 2026, 2:00 PM ET.** All four are merged onto 8999ca50e in the order asked for, last commit 284a7771. Text conflicts:
-only `.swiftlint-baseline.json`, at the second and the third merge, made again with SwiftLint 0.65.1. The build for iPhone and
-Mac and all tests are running.
+**Done January 1, 2027: the four work as one app.** Branch `claude/w2-rehearsal`, last commit 284a7771, on 8999ca50e. Started
+December 31, 2:00 PM ET.
+
+| Merge | Commit | Conflict | Kept |
+|---|---|---|---|
+| `claude/ui-reader` fb3c4a7e6 | 55a7bab1c | none | |
+| `claude/ui-lists` 91a945e60 | 2dcb454c6 | `.swiftlint-baseline.json` | made again with SwiftLint 0.65.1 |
+| `claude/ui-shell` 6174c45cf | bd11c7349 | `.swiftlint-baseline.json` | made again with SwiftLint 0.65.1 |
+| `claude/ios-target-latest` 296c2920a | 284a7771b | none | |
+
+- **Changes that merge cleanly and might not fit:** four files hold text from more than one branch, all in
+  `Features/WorkDetail/` (`AO3WorkActionsMenu`, `AO3WorkActionsModel`, `WorkDetailFactsSections`, `WorkDetailView`). Read by
+  hand, as were the callers of what one branch changed and another uses: everything fits. No type or file name exists twice.
+- **Fixes:** none were needed, so there is no fix commit.
+- **Test run** [53020953048](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53020953048): the iPhone app and the Mac app
+  build. On iOS 27.3, 5,438 tests passed and none failed, in one go, with no second try. 15 were skipped, the same as on the base: nine
+  need a case-sensitive disk, six run only by hand. The one known issue is T-615 (the simulator finds no names in a text). On
+  the Mac, the 21 reader tests passed. The lint check is clean.
+- **Failures:** none, so nothing to compare with the branches. The tests that fail now and then on the base (job 4) passed here.
+- **Left:** nothing. When these land for real, the two lint lists have to be made again in the same way.
+- Made and read by Claude Opus 5.6.
 
 ### 2. The privacy manifest: `claude/w2-privacy-manifest`
 
-**Started December 31, 2026, 2:15 PM ET**, while job 1 waits for its Mac. Both files and a test for them are written on 8999ca50e. Not built
-yet: the iPhone release build and the tests come after job 1's run.
+**Started December 31, 2026, 2:15 PM ET.** Both files and a test for them are written on 8999ca50e, commit 09445f8f. The iPhone release
+build and the tests are running since January 1, 7:25 AM ET.
+
+### 3. The HTML reader on top of the four: `claude/w2-rehearsal-html`
+
+**Started December 31, 2026, 2:30 PM ET.** `claude/html-reader-parity` 6578b1c78 is merged onto 284a7771, commit 3d899fb9. Twelve files
+conflicted, all settled; its first Mac run waits behind job 2's. A reader who didn't do the merge checks every conflict.
+
+### 4. Tests that fail now and then: `claude/w2-steady-tests`
+
+**Started December 31, 2026, 2:40 PM ET**, on 284a7771. First repairs are written, not pushed or run yet.
 
 ## Job 1: the four screen branches
 
