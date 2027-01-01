@@ -220,8 +220,20 @@ that loses data and nothing that stops the build. Its two small finds are the tw
 
 ### 4. Tests that fail now and then: `claude/w2-steady-tests`
 
-**Started December 31, 2026, 2:40 PM ET**, on 284a7771. First repairs are in 16622f1e, not run yet. The `.reader` case that stands still gets a run
-of its own first: alone, the app started anew each time.
+**Started December 31, 2026, 2:40 PM ET**, on 284a7771. Last commit cefb3fa0, tests only. In work; where it stands on January 1, 5:15 PM ET:
+
+| Test | What it really waited for | 30 times in a row | Notices the break |
+|---|---|---|---|
+| `ratingControlClears…AcrossRelock` | the page with the choices, which is still leaving with an "Explicit" of its own | passed | yes |
+| `queuesInHideMode` | the Library's header, which counts one pass after the rows are covered | passed, all 10 screens | yes |
+| `theRealNavigatorReportsOnlyTheUserTurnsItLands` | the first web page, which took longer than the 10 s it had | passed | yes |
+| `openWiresProductionDirectionalInputPath…` | the same | passed | yes |
+| `aLineReadInScrollModeIsBelowTheTop` | the end of the seek | 26 of 30: one line near the chapter's end. Being looked into | yes |
+| `concealedAndRelocked` | share sheet: another process that has to start; reader: the first web page | not yet. `.reader` gets a look of its own first | yes |
+
+Runs: [53166471183](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53166471183) (the first three to pass),
+[53189177719](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53189177719) (`queuesInHideMode`, the scroll test, and six deliberate breaks of
+the app, each caught by its test and taken back; the patches are in `mutations/steady/` on `claude/w2-ci`).
 
 ## Job 1: the four screen branches
 
