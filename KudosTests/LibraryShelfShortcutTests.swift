@@ -284,7 +284,11 @@ struct LibraryShelfShortcutTests {
         try #require(tapped, "The row leads nowhere")
         #expect(try await depth(of: host, becomes: 3))
         try await choose(.queues, showing: "Search queues", depth: 4)
-        try await choose(.collections, showing: fixture.collection.name, depth: 4)
+        // The queues are in the stack twice now, and the row opens from the upper page as well.
+        let tappedAbove = try await host.activate("What Fits", matchSubstring: true)
+        try #require(tappedAbove, "The row leads nowhere on the second page of queues")
+        #expect(try await depth(of: host, becomes: 5))
+        try await choose(.collections, showing: fixture.collection.name, depth: 6)
     }
 
     /// The queues are a page of Home's stack and of Library's. Each has to know what the row opens: one that
