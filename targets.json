@@ -1,6 +1,21 @@
 [
  {
   "kind": "ios",
+  "name": "w2-two-looks",
+  "ref": "8dc770278fd0c633e5bc652ce89d310f722bc6ee",
+  "runtime": "27.3",
+  "suites": [
+   "ConcealedWorkSweepTests/concealedAndRelocked(_:)",
+   "ConcealedWorkSweepTests/whatRowsSay(_:)"
+  ],
+  "probe": "two-looks",
+  "times": 25,
+  "fresh": true,
+  "load": 3,
+  "lint": false
+ },
+ {
+  "kind": "ios",
   "name": "w2-steady-scroll",
   "ref": "8dc770278fd0c633e5bc652ce89d310f722bc6ee",
   "runtime": "27.3",
