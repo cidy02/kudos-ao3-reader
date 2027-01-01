@@ -1,5 +1,19 @@
 [
  {
+  "kind": "ios",
+  "name": "w2-reader-look",
+  "ref": "16622f1eaffff07fd719f01e7ba1108dd45d6d7a",
+  "runtime": "27.2",
+  "suites": [
+   "ConcealedWorkSweepTests/concealedAndRelocked(_:)"
+  ],
+  "probe": "only-the-reader",
+  "times": 25,
+  "fresh": true,
+  "load": 4,
+  "lint": false
+ },
+ {
   "kind": "mac",
   "name": "w2-privacy-manifest",
   "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db"
