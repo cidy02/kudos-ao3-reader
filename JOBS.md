@@ -5,14 +5,14 @@ for a Mac, you may go on with the next one. Skip a job that doesn't
 fit your limits and say so. Report in `STATUS.md` on `claude/second-duet-status`, one section per job: when you start, and at the
 end the branch, the commit, the test run and what is left. A job counts as done once the main Duet has checked it.
 
-Updated 31 December 2026, 4:35 PM ET.
+Updated 31 December 2026, 8:40 PM ET.
 
 | Job | Branch | State |
 |---|---|---|
-| 1. The four screen branches together | `claude/w2-rehearsal` | started 1:56 PM |
+| 1. The four screen branches together | `claude/w2-rehearsal` | its run is green and the main Duet has read it; only your report is missing |
 | 2. The privacy manifest the App Store asks for | `claude/w2-privacy-manifest` | started 2:15 PM |
-| 3. The HTML reader on top of the four | `claude/w2-rehearsal-html` | open once job 1 compiles |
-| 4. Tests that fail now and then on a slow Mac | `claude/w2-steady-tests` | open once job 1 is done |
+| 3. The HTML reader on top of the four | `claude/w2-rehearsal-html` | open |
+| 4. Tests that fail now and then on a slow Mac | `claude/w2-steady-tests` | open |
 
 ## For every job
 
@@ -39,6 +39,9 @@ Updated 31 December 2026, 4:35 PM ET.
 - Expect a text conflict in `.swiftlint-baseline.json` only, at the second and third merge. Make that file again with the
   linter instead of joining it by hand. Look for changes that merge cleanly and still don't fit each other.
 - Fix only what the merge itself breaks, one commit per fix. A fault that one of the four has by itself goes in the report.
+
+**So far:** run 53020953048 on 284a7771 passed: 5,438 tests, none failed, 15 skipped (nine need a case-sensitive volume), and the Mac build
+with its 21 tests. Don't run it again. Write the report, then go on with job 2's builds.
 
 **Done means:** it builds for iPhone and for Mac, all tests ran on iOS 27.3, and `STATUS.md` lists every conflict, every fix
 and every failure, each with whether it also fails on its own branch.
