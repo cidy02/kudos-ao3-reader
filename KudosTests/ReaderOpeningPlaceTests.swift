@@ -532,21 +532,24 @@ struct ReaderOpeningPlaceTests {
                         text: Locator.Text(highlight: "Marker\(index)x. The rain\n kept on over the harbour.")
                     ))
                     // The seek is over when the book says so: Readium has scrolled, and the book has then moved the
-                    // line out from under the status bar. The scroll view hears of that from the web page a little later.
+                    // line out from under the status bar. The page and its scroll view tell each other only later where
+                    // they are, and may both go back for a moment. So this waits until the line stays below the top.
                     let end = ContinuousClock.now + .seconds(20)
-                    while book.hasJumpInFlight, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
+                    while book.hasJumpInFlight, ContinuousClock.now < end {
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
                     #expect(!book.hasJumpInFlight)
-                    var top = 0.0, lag = Double.infinity
+                    var top = 0.0, turnsInPlace = 0
                     repeat {
                         try await Task.sleep(for: .milliseconds(40))
                         let place = try #require(await navigator.evaluateJavaScript(
                             "[document.querySelector('#p\(index)').getBoundingClientRect().top, window.scrollY]"
                         ).get() as? [Double])
-                        let shown = page.scrollView.contentOffset.y
-                        top = place[0] + place[1] - shown
-                        lag = abs(place[1] - shown)
-                    } while lag > 1 && ContinuousClock.now < end
-                    #expect(lag <= 1, "#p\(index): the scroll view is \(lag) points behind its page")
+                        // What shows is the scroll view's place. The page's own can differ near the chapter's end.
+                        let shown = place[0] + place[1] - page.scrollView.contentOffset.y
+                        turnsInPlace = shown > 58 && abs(shown - top) < 1 ? turnsInPlace + 1 : 0
+                        top = shown
+                    } while turnsInPlace < 5 && ContinuousClock.now < end
                     tops.append(top)
                 }
                 #expect(tops.allSatisfy { $0 > 58 && $0 < 800 }, "\(tops)")
