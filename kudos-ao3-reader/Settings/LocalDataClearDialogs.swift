@@ -100,8 +100,10 @@ struct LocalDataClearDialogs: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Clears your place in every work, on this device and on the others you sync Kudos "
-                    + "with. Your works and their order in Continue Reading stay the same.")
+                Text("Clears your place in every work, on this device and on the others you sync Kudos with."
+                    + (AO3HTMLLibraryStore.mentionsHTMLCopies
+                        ? " Your place in an HTML download on another device stays." : "")
+                    + " Your works and their order in Continue Reading stay the same.")
             }
             .confirmationDialog(
                 "Clear Browse Cache?",
