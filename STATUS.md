@@ -124,13 +124,19 @@ December 31, 2:00 PM ET.
 
 ### 2. The privacy manifest: `claude/w2-privacy-manifest`
 
-**Started December 31, 2026, 2:15 PM ET.** On 8999ca50e, last commit 09445f8f: `kudos-ao3-reader/PrivacyInfo.xcprivacy`,
+**Done January 1, 2027, 12:40 PM ET** (started December 31, 2:15 PM). On 8999ca50e, last commit 09445f8f: `kudos-ao3-reader/PrivacyInfo.xcprivacy`,
 `KudosWidgets/PrivacyInfo.xcprivacy` and `KudosTests/PrivacyManifestTests.swift`. No change in the project file and none in the app's code.
 
 - **Release build:** done, in run [53137719525](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53137719525) (job "release"; I stopped the
   rest of that run to start it again with a newer commit of job 3). Both files are in the built app and in its widgets, and
   `plutil -lint` passes on both.
-- **All tests:** still to run, in [53141912223](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53141912223).
+- **All tests**, iOS 27.3, in run [53155309983](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53155309983): 5,253 run, 5,235 passed,
+  15 skipped, 1 known issue, 2 failed. The three new tests passed. Both failures are the base's own, from job 4's list: the base alone fails
+  them in run [52123626972](https://github.com/cidy02/kudos-ao3-reader/actions/runs/52123626972).
+  - `concealedAndRelocked`, case `.linkedReader`: passed when run again.
+  - `ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`: failed again, as it always does on the base.
+- **Mac:** the test target of 8999ca50e doesn't build for the Mac (`ReaderSpeechTuningTests`, `WritingLargeChapterLayoutTests` import iPhone-only
+  modules; the screen branches have repaired that). So the next run builds the Mac app only and looks at the file inside it.
 
 **Calls, reasons and places.** The reasons are from Apple's page for `NSPrivacyAccessedAPITypeReasons`.
 
