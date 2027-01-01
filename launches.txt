@@ -1,0 +1,297 @@
+# First view of each screen of Kudos, for the design audit's pictures. Invented content only; AO3 is never contacted.
+# name | seconds to wait after the launch | what to launch. Terminate the app before each launch.
+# Every launch: -KudosDemoLibrary YES -hasCompletedOnboarding YES -hasPermanentlyDismissedSyncFolderOnboarding YES
+#   -KudosDemoSignedIn YES -KudosFixtureDir <checkout>/KudosTests/Fixtures, then -KudosDebugRoute <route>.
+# TAB = -selectedAppTab home, no route. OFF = without -KudosFixtureDir. OUT = without -KudosDemoSignedIn.
+# SLOW = with -KudosFixtureDelay 40. What stands after a route is added as it is.
+# ax5: simctl ui content_size accessibility-extra-extra-extra-large. xl: extra-extra-extra-large. Otherwise large, light.
+## base-a
+home|2|TAB
+home-readingnow|2|homesection:readingNow
+home-updated|2|homesection:recentlyUpdated
+library|2|library
+section-readingNow|2|section:readingNow
+section-savedForLater|2|section:savedForLater
+section-finished|2|section:finished
+section-collections|2|section:collections
+section-downloaded|2|section:downloaded
+section-history|2|section:history
+section-favorites|2|section:favorites
+collections|2|collections
+collection|2|'collection:Comfort reads'
+libpicker|2|shot:libpicker
+libfilter|2|shot:libfilter
+libselect|2|shot:libselect
+collectiondetails|2|shot:collectiondetails
+newcollection|2|shot:newcollection
+collectionreorder|2|shot:collectionreorder
+addtocollection|2|shot:addtocollection
+collectionaddworks|2|shot:collectionaddworks
+bulktag|2|shot:bulktag
+libedit|2|shot:libedit
+recentlydeleted|2|recentlyDeleted
+recentlydeleted-sheet|2|shot:recentlydeleted
+queues|2|queues
+queue|2|'queue:Neon reread'
+newqueue|2|shot:newqueue
+editqueue|2|shot:editqueue
+queuesources|2|shot:queuesources
+addsource|2|shot:addsource
+addworks|2|shot:addworks
+sortnew|2|shot:sortnew
+queuetag|2|shot:queuetag
+queuetags|2|shot:queuetags
+queuetagedit|2|shot:queuetagedit
+addtoqueue|2|shot:addtoqueue
+queuestorage|2|shot:queuestorage
+insights|2|insights
+## base-b
+work|2|'work:Sodium Lights'
+work-finished|2|'work:What the River Keeps'
+work-wip|2|'work:Every Door in Hades'
+work-notdownloaded|2|'work:Stars Over Tatooine'
+mycopy|2|'mycopy:Sodium Lights'
+seriespreserve|2|shot:seriespreserve
+bookmarkform|2|shot:bookmarkform
+downloaddate|2|shot:downloaddate
+reader|3|'read:Sodium Lights'
+readercontents|2|shot:readercontents
+readerfind|2|shot:readerfind
+readerdisplay|2|shot:readerdisplay
+readernote|2|shot:readernote
+readerspeech|2|shot:readerspeech
+readerend|2|shot:readerend
+readercaughtup|2|shot:readercaughtup
+readerchapterend|2|shot:readerchapterend
+readerchapterendnote|2|shot:readerchapterendnote
+customizetheme|2|shot:customizetheme
+pronunciations|2|shot:pronunciations
+pronunciationedit|2|shot:pronunciationedit
+## base-c
+browse|2|browse
+search|2|search
+search-results|3|'tagsearch:Star Wars'
+search-query|4|'query:Winter Garden'
+fandomlist|3|shot:fandomlist
+fandomworks|3|shot:fandomworks
+tagworks|3|shot:tagworks
+fandomfilter|3|shot:fandomfilter
+savesearch|3|shot:savesearch
+pagejump|3|shot:pagejump
+languagepicker|3|shot:languagepicker
+tagpicker|3|shot:tagpicker
+sortby|3|shot:sortby
+remoteselect|3|shot:remoteselect
+searchfilters|2|shot:searchfilters
+account|2|account
+acct-dashboard|3|acct:dashboard
+acct-works|3|acct:works
+acct-series|3|acct:series
+acct-inbox|3|acct:inbox
+acct-preferences|3|acct:preferences
+acct-more|3|acct:more
+acct-collections|3|acct:collections
+acct-later|3|acct:later
+acct-bookmarks|3|acct:bookmarks
+acct-history|3|acct:history
+acct-subscriptions|3|acct:subscriptions
+acct-drafts|3|acct:drafts
+inboxfilter|3|shot:inboxfilter
+authorabout|3|shot:authorabout
+authorbookmarks|3|shot:authorbookmarks
+authorworksfilter|3|shot:authorworksfilter
+prefhelp|3|shot:prefhelp
+seriesdetail|3|shot:seriesdetail
+seriesreorder|3|shot:seriesreorder
+colitems|3|shot:colitems
+colsfilter|3|shot:colsfilter
+author|3|author:nine_of_wands
+settings|2|acct:settings
+settings-appearance|2|acct:settings:appearance
+settings-font|2|acct:settings:font
+settings-reader|2|acct:settings:reader
+settings-listening|2|acct:settings:listening
+settings-downloads|2|acct:settings:downloads
+settings-preservation|2|acct:settings:preservation
+settings-readingQueues|2|acct:settings:readingQueues
+settings-library|2|acct:settings:library
+settings-backup|2|acct:settings:backup
+settings-syncFolder|2|acct:settings:syncFolder
+settings-importFiles|2|acct:settings:importFiles
+settings-account|2|acct:settings:account
+settings-privacySettings|2|acct:settings:privacySettings
+settings-about|2|acct:settings:about
+settings-privacy|2|acct:settings:privacy
+availability|2|shot:availability
+pairing|2|shot:pairing
+revokedevice|2|shot:revokedevice
+backupimport|2|shot:backupimport
+comments|3|'comments:Sodium Lights'
+comment-compose|3|'compose:Sodium Lights'
+comment-thread|4|'thread:Sodium Lights'
+formattingtray|3|shot:formattingtray
+chapterpicker|3|shot:chapterpicker
+## base-d
+writing|3|writing
+workedit|3|acct:workedit:1001
+workedit-draft|3|acct:workedit:1002
+seriesedit|3|shot:seriesedit
+seriesremove|3|shot:seriesremove
+writingpreview|3|shot:writingpreview
+writingrequests|3|shot:writingrequests
+orphansheet|3|shot:orphansheet
+importwork|3|shot:importwork
+chapters|3|shot:chapters
+edittags|3|shot:edittags
+tagseditor|3|shot:tagseditor
+texteditor|3|shot:texteditor
+recovery|3|shot:recovery
+seriespicker|3|shot:seriespicker
+collectionsgifts|3|shot:collectionsgifts
+creatorspicker|3|shot:creatorspicker
+parentpicker|3|shot:parentpicker
+bulktagstate|3|shot:bulktagstate
+bulknames|3|shot:bulknames
+chapterform|3|shot:chapterform
+studiopostchapter|3|shot:studiopostchapter
+studiopostnew|3|shot:studiopostnew
+bulkedit|3|shot:bulkedit
+studioeditor|3|shot:studioeditor
+ao3collection|3|acct:ao3collection:winter_exchange
+chsettings|4|shot:chsettings
+chsettingsedit|4|shot:chsettingsedit
+chsignupdetail|4|shot:chsignupdetail
+tagset|4|shot:tagset
+tagseteditor|4|shot:tagseteditor
+prompttags|4|shot:prompttags
+bugreport|2|bugreport
+newidea|2|newidea
+welcome|2|welcome
+protectlibrary|2|protectlibrary
+## rough
+off-home|3|OFF TAB
+off-browse|6|OFF browse
+off-search|6|OFF 'tagsearch:Star Wars'
+off-inbox|6|OFF acct:inbox
+off-bookmarks|6|OFF acct:bookmarks
+off-comments|6|OFF 'comments:Sodium Lights'
+off-work|6|OFF 'work:Every Door in Hades'
+off-subscriptions|6|OFF acct:subscriptions
+off-dashboard|6|OFF acct:dashboard
+off-writing|6|OFF writing
+off-workedit|6|OFF acct:workedit:1001
+off-preferences|6|OFF acct:preferences
+off-collections|6|OFF acct:collections
+out-account|3|OUT account
+out-writing|3|OUT writing
+out-subscriptions|3|OUT acct:subscriptions
+out-inbox|3|OUT acct:inbox
+out-work|3|OUT 'work:What the River Keeps'
+slow-browse|4|SLOW browse
+slow-search|4|SLOW 'tagsearch:Star Wars'
+slow-inbox|4|SLOW acct:inbox
+slow-bookmarks|4|SLOW acct:bookmarks
+slow-comments|4|SLOW 'comments:Sodium Lights'
+slow-dashboard|4|SLOW acct:dashboard
+slow-workedit|4|SLOW acct:workedit:1001
+slow-fandomlist|4|SLOW shot:fandomlist
+slow-writing|4|SLOW writing
+slow-preferences|4|SLOW acct:preferences
+hide-home|2|TAB -hideMatureContent YES -matureContentMode hide
+hide-library|2|library -hideMatureContent YES -matureContentMode hide
+hide-section|2|section:downloaded -hideMatureContent YES -matureContentMode hide
+hide-search|3|'tagsearch:Star Wars' -hideMatureContent YES -matureContentMode hide
+shown-home|2|TAB -hideMatureContent NO
+shown-search|3|'tagsearch:Star Wars' -hideMatureContent NO
+## themes
+dark-home|3|TAB -appTheme dark -readerTheme dark
+dark-library|3|library -appTheme dark -readerTheme dark
+dark-section|3|section:downloaded -appTheme dark -readerTheme dark
+dark-queue|3|'queue:Neon reread' -appTheme dark -readerTheme dark
+dark-work|3|'work:Sodium Lights' -appTheme dark -readerTheme dark
+dark-reader|3|'read:Sodium Lights' -appTheme dark -readerTheme dark
+dark-readerdisplay|3|shot:readerdisplay -appTheme dark -readerTheme dark
+dark-readerchapterend|3|shot:readerchapterend -appTheme dark -readerTheme dark
+dark-browse|3|browse -appTheme dark -readerTheme dark
+dark-search|3|'tagsearch:Star Wars' -appTheme dark -readerTheme dark
+dark-searchfilters|3|shot:searchfilters -appTheme dark -readerTheme dark
+dark-account|3|account -appTheme dark -readerTheme dark
+dark-inbox|3|acct:inbox -appTheme dark -readerTheme dark
+dark-comments|3|'comments:Sodium Lights' -appTheme dark -readerTheme dark
+dark-insights|3|insights -appTheme dark -readerTheme dark
+dark-settings|3|acct:settings -appTheme dark -readerTheme dark
+dark-writing|3|writing -appTheme dark -readerTheme dark
+oled-home|3|TAB -appTheme oled -readerTheme oled
+oled-library|3|library -appTheme oled -readerTheme oled
+oled-section|3|section:downloaded -appTheme oled -readerTheme oled
+oled-queue|3|'queue:Neon reread' -appTheme oled -readerTheme oled
+oled-work|3|'work:Sodium Lights' -appTheme oled -readerTheme oled
+oled-reader|3|'read:Sodium Lights' -appTheme oled -readerTheme oled
+oled-readerdisplay|3|shot:readerdisplay -appTheme oled -readerTheme oled
+oled-readerchapterend|3|shot:readerchapterend -appTheme oled -readerTheme oled
+oled-browse|3|browse -appTheme oled -readerTheme oled
+oled-search|3|'tagsearch:Star Wars' -appTheme oled -readerTheme oled
+oled-searchfilters|3|shot:searchfilters -appTheme oled -readerTheme oled
+oled-account|3|account -appTheme oled -readerTheme oled
+oled-inbox|3|acct:inbox -appTheme oled -readerTheme oled
+oled-comments|3|'comments:Sodium Lights' -appTheme oled -readerTheme oled
+oled-insights|3|insights -appTheme oled -readerTheme oled
+oled-settings|3|acct:settings -appTheme oled -readerTheme oled
+oled-writing|3|writing -appTheme oled -readerTheme oled
+sepia-home|3|TAB -appTheme sepia -readerTheme sepia
+sepia-library|3|library -appTheme sepia -readerTheme sepia
+sepia-section|3|section:downloaded -appTheme sepia -readerTheme sepia
+sepia-queue|3|'queue:Neon reread' -appTheme sepia -readerTheme sepia
+sepia-work|3|'work:Sodium Lights' -appTheme sepia -readerTheme sepia
+sepia-reader|3|'read:Sodium Lights' -appTheme sepia -readerTheme sepia
+sepia-readerdisplay|3|shot:readerdisplay -appTheme sepia -readerTheme sepia
+sepia-readerchapterend|3|shot:readerchapterend -appTheme sepia -readerTheme sepia
+sepia-browse|3|browse -appTheme sepia -readerTheme sepia
+sepia-search|3|'tagsearch:Star Wars' -appTheme sepia -readerTheme sepia
+sepia-searchfilters|3|shot:searchfilters -appTheme sepia -readerTheme sepia
+sepia-account|3|account -appTheme sepia -readerTheme sepia
+sepia-inbox|3|acct:inbox -appTheme sepia -readerTheme sepia
+sepia-comments|3|'comments:Sodium Lights' -appTheme sepia -readerTheme sepia
+sepia-insights|3|insights -appTheme sepia -readerTheme sepia
+sepia-settings|3|acct:settings -appTheme sepia -readerTheme sepia
+sepia-writing|3|writing -appTheme sepia -readerTheme sepia
+## ax5
+ax5-home|3|TAB
+ax5-library|3|library
+ax5-section|3|section:downloaded
+ax5-queue|3|'queue:Neon reread'
+ax5-work|3|'work:Sodium Lights'
+ax5-reader|3|'read:Sodium Lights'
+ax5-readerdisplay|3|shot:readerdisplay
+ax5-readerchapterend|3|shot:readerchapterend
+ax5-browse|3|browse
+ax5-search|3|'tagsearch:Star Wars'
+ax5-searchfilters|3|shot:searchfilters
+ax5-account|3|account
+ax5-inbox|3|acct:inbox
+ax5-comments|3|'comments:Sodium Lights'
+ax5-insights|3|insights
+ax5-settings|3|acct:settings
+ax5-writing|3|writing
+ax5-queues|2|queues
+ax5-newqueue|2|shot:newqueue
+ax5-readerend|2|shot:readerend
+ax5-settings-appearance|2|acct:settings:appearance
+## xl
+xl-home|3|TAB
+xl-library|3|library
+xl-section|3|section:downloaded
+xl-queue|3|'queue:Neon reread'
+xl-work|3|'work:Sodium Lights'
+xl-reader|3|'read:Sodium Lights'
+xl-readerdisplay|3|shot:readerdisplay
+xl-readerchapterend|3|shot:readerchapterend
+xl-browse|3|browse
+xl-search|3|'tagsearch:Star Wars'
+xl-searchfilters|3|shot:searchfilters
+xl-account|3|account
+xl-inbox|3|acct:inbox
+xl-comments|3|'comments:Sodium Lights'
+xl-insights|3|insights
+xl-settings|3|acct:settings
+xl-writing|3|writing
