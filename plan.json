@@ -2,172 +2,13 @@
  "ref": "ac30cd6491012b7eb1bc3c12c8083cdeb9ee5859",
  "jobs": [
   {
-   "name": "round-4",
+   "name": "round-5",
    "batches": [
     {
-     "name": "new4",
+     "name": "reader5",
      "captures": [
       {
-       "name": "work2",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:Winter Garden"
-       ],
-       "steps": [
-        "wait:4",
-        "shot",
-        "scroll:3"
-       ]
-      },
-      {
-       "name": "work2-open",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:Winter Garden"
-       ],
-       "steps": [
-        "wait:4",
-        "tap:Tags",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "work2-menu",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:Sodium Lights"
-       ],
-       "steps": [
-        "wait:4",
-        "tap:More",
-        "shot"
-       ]
-      },
-      {
-       "name": "work-finished",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:What the River Keeps"
-       ],
-       "steps": [
-        "wait:4",
-        "shot",
-        "scroll:3"
-       ]
-      },
-      {
-       "name": "work-wip",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:Every Door in Hades",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:4",
-        "shot",
-        "scroll:3"
-       ]
-      },
-      {
-       "name": "work-notdownloaded",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:Stars Over Tatooine",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:4",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "mycopy",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "mycopy:Sodium Lights"
-       ],
-       "steps": [
-        "wait:4",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "reader2",
+       "name": "r5-menu",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -183,810 +24,15 @@
         "read:Winter Garden"
        ],
        "steps": [
-        "wait:6",
-        "shot",
+        "wait:7",
         "point:0.5,0.45",
-        "shot:bars",
-        "tap:More",
-        "shot:menu"
-       ]
-      },
-      {
-       "name": "reader2-contents",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "read:Winter Garden"
-       ],
-       "steps": [
-        "wait:6",
-        "point:0.5,0.45",
-        "tap:More",
-        "tap:Contents",
+        "point:0.925,0.075",
+        "wait:1",
         "shot"
        ]
       },
       {
-       "name": "reader2-themes",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "read:Winter Garden"
-       ],
-       "steps": [
-        "wait:6",
-        "point:0.5,0.45",
-        "tap:More",
-        "tap:Themes & Settings",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "reader2-select",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "read:Winter Garden"
-       ],
-       "steps": [
-        "wait:6",
-        "hold:The",
-        "shot"
-       ]
-      },
-      {
-       "name": "home-plus",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-selectedAppTab",
-        "home"
-       ],
-       "steps": [
-        "wait:3",
-        "tap:New Queue",
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "home-more",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-selectedAppTab",
-        "home"
-       ],
-       "steps": [
-        "wait:3",
-        "tap:More",
-        "shot"
-       ]
-      },
-      {
-       "name": "insights-library",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "insights"
-       ],
-       "steps": [
-        "wait:4",
-        "shot:overview",
-        "point:0.86,0.165",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "libselect",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:libselect"
-       ],
-       "steps": [
-        "wait:5",
-        "shot"
-       ]
-      },
-      {
-       "name": "shelf-select",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "section:downloaded",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:3",
-        "tap:More",
-        "shot:menu",
-        "tapif:Select",
-        "shot",
-        "tapif:Ashfall",
-        "shot:one",
-        "tapif:More",
-        "shot:actions"
-       ]
-      }
-     ]
-    },
-    {
-     "name": "shown4",
-     "captures": [
-      {
-       "name": "shown-downloaded",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "section:downloaded",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:5",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "shown-history",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "section:history",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:5",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "shown-dashboard",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:dashboard",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:5",
-        "shot",
-        "scroll:3"
-       ]
-      },
-      {
-       "name": "shown-bookmarks",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:bookmarks",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:5",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "shown-ao3history",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:history",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:5",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "shown-later",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:later",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:5",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "shown-works",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:works",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:5",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "shown-author",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "author:nine_of_wands",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:5",
-        "shot",
-        "scroll:3"
-       ]
-      },
-      {
-       "name": "shown-query",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "query:Winter Garden",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:5",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "shown-subs",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:subscriptions",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:5",
-        "tapif:Following",
-        "shot",
-        "scroll:1"
-       ]
-      }
-     ]
-    },
-    {
-     "name": "rough4",
-     "captures": [
-      {
-       "name": "off-home",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-selectedAppTab",
-        "home"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "hide-home",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-selectedAppTab",
-        "home",
-        "-hideMatureContent",
-        "YES",
-        "-matureContentMode",
-        "hide"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "hide-library",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "library",
-        "-hideMatureContent",
-        "YES",
-        "-matureContentMode",
-        "hide"
-       ],
-       "steps": [
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "hide-search",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "tagsearch:Star Wars",
-        "-hideMatureContent",
-        "YES",
-        "-matureContentMode",
-        "hide"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "shown-home",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-selectedAppTab",
-        "home",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "shown-search",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "tagsearch:Star Wars",
-        "-hideMatureContent",
-        "NO"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "blur-section",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "section:downloaded"
-       ],
-       "steps": [
-        "shot",
-        "scroll:1"
-       ]
-      }
-     ]
-    },
-    {
-     "name": "ax5-scrolled",
-     "captures": [
-      {
-       "name": "ax5-home",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-selectedAppTab",
-        "home"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "ax5-library",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "library"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "ax5-work",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:Sodium Lights"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "ax5-searchfilters",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:searchfilters"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "ax5-comments",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "comments:Sodium Lights"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "ax5-insights",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "insights"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "ax5-sidebar",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-selectedAppTab",
-        "home"
-       ],
-       "steps": [
-        "wait:2",
-        "tap:Open Sidebar",
-        "shot"
-       ]
-      },
-      {
-       "name": "ax5-newqueue",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:newqueue"
-       ],
-       "steps": [
-        "wait:2",
-        "shot"
-       ]
-      }
-     ],
-     "size": "accessibility-extra-extra-extra-large"
-    },
-    {
-     "name": "film-reader",
-     "captures": [
-      {
-       "name": "film-chapterend",
+       "name": "r5-chapterend",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -1002,17 +48,14 @@
         "shot:readerchapterend"
        ],
        "steps": [
-        "wait:6",
-        "slowdrag:0.5,0.62,0.5,0.9,1",
-        "wait:1",
-        "slowdrag:0.5,0.93,0.5,0.7,1",
-        "wait:1",
-        "slowdrag:0.8,0.7,0.35,0.7,1",
-        "wait:2"
+        "wait:7",
+        "slowdrag:0.5,0.93,0.5,0.6,0.1",
+        "wait:2",
+        "shot"
        ]
       },
       {
-       "name": "film-edge",
+       "name": "r5-end",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -1024,22 +67,18 @@
         "YES",
         "-KudosFixtureDir",
         "FIXTURES",
-        "-selectedAppTab",
-        "home"
+        "-KudosDebugRoute",
+        "shot:readerend"
        ],
        "steps": [
-        "wait:3",
-        "seek:Winter Garden",
-        "tap:Winter Garden",
-        "wait:4",
-        "slowdrag:0.004,0.5,0.1,0.5,1",
-        "wait:1",
-        "slowdrag:0.004,0.5,0.6,0.5,1.5",
-        "wait:2"
+        "wait:7",
+        "slowdrag:0.5,0.93,0.5,0.6,0.1",
+        "wait:2",
+        "shot"
        ]
       },
       {
-       "name": "film-pull",
+       "name": "r5-caughtup",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -1051,21 +90,18 @@
         "YES",
         "-KudosFixtureDir",
         "FIXTURES",
-        "-selectedAppTab",
-        "home"
+        "-KudosDebugRoute",
+        "shot:readercaughtup"
        ],
        "steps": [
-        "wait:3",
-        "seek:Winter Garden",
-        "tap:Winter Garden",
-        "wait:4",
-        "point:0.5,0.45",
-        "slowdrag:0.5,0.12,0.5,0.5,1.5",
-        "wait:2"
+        "wait:7",
+        "slowdrag:0.5,0.93,0.5,0.6,0.1",
+        "wait:2",
+        "shot"
        ]
       },
       {
-       "name": "film-menu",
+       "name": "r5-select",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -1081,23 +117,18 @@
         "read:Winter Garden"
        ],
        "steps": [
-        "wait:6",
-        "point:0.5,0.45",
-        "tap:More",
-        "wait:1",
-        "tap:Themes & Settings",
-        "wait:2",
+        "wait:7",
+        "hold:The lanterns",
         "shot"
        ]
       }
-     ],
-     "record": true
+     ]
     },
     {
-     "name": "film-home",
+     "name": "themes5",
      "captures": [
       {
-       "name": "film-sidebar",
+       "name": "t-dark-home",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -1110,76 +141,323 @@
         "-KudosFixtureDir",
         "FIXTURES",
         "-selectedAppTab",
-        "home"
-       ],
-       "steps": [
-        "wait:3",
-        "slowdrag:0.01,0.5,0.6,0.5,1",
-        "wait:1",
-        "flick:0.7,0.5,0.1,0.5",
-        "wait:1",
-        "tap:Open Sidebar",
-        "wait:1",
-        "tap:Reading Now",
-        "wait:3"
-       ]
-      },
-      {
-       "name": "film-topbar",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "library"
-       ],
-       "steps": [
-        "wait:3",
-        "flick:0.5,0.7,0.5,0.3",
-        "slowdrag:0.5,0.5,0.5,0.55,0.3",
-        "slowdrag:0.5,0.5,0.5,0.45,0.3",
-        "slowdrag:0.5,0.4,0.5,0.6,0.5",
-        "flick:0.5,0.4,0.5,0.7",
-        "wait:1"
-       ]
-      },
-      {
-       "name": "film-pills",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "section:readingNow",
+        "home",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
         "-hideMatureContent",
         "NO"
        ],
        "steps": [
-        "wait:3",
-        "tapif:WIP",
-        "wait:1",
-        "tapif:All",
-        "wait:1",
-        "tapif:Complete",
-        "wait:1"
+        "wait:6",
+        "shot",
+        "scroll:1"
        ]
       },
       {
-       "name": "film-cover",
+       "name": "t-dark-library",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "library",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "t-dark-section",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "section:downloaded",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-dark-work",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "work:Winter Garden",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "t-dark-reader",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "read:Winter Garden",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "point:0.5,0.45",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-dark-readerdisplay",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "shot:readerdisplay",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-dark-browse",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "browse",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-dark-search",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "tagsearch:Star Wars",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-dark-comments",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "comments:Sodium Lights",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-dark-insights",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "insights",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "t-dark-settings",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "acct:settings",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-dark-writing",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "writing",
+        "-appTheme",
+        "dark",
+        "-readerTheme",
+        "dark",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-dark-sidebar",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -1192,18 +470,723 @@
         "-KudosFixtureDir",
         "FIXTURES",
         "-selectedAppTab",
-        "home"
+        "home",
+        "-appTheme",
+        "dark"
        ],
        "steps": [
-        "wait:3",
-        "seek:Winter Garden",
-        "hold:Winter Garden",
-        "wait:1",
-        "point:0.5,0.06"
+        "wait:5",
+        "tap:Open Sidebar",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-oled-home",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-selectedAppTab",
+        "home",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "t-oled-library",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "library",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "t-oled-section",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "section:downloaded",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-oled-work",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "work:Winter Garden",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "t-oled-reader",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "read:Winter Garden",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "point:0.5,0.45",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-oled-readerdisplay",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "shot:readerdisplay",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-oled-browse",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "browse",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-oled-search",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "tagsearch:Star Wars",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-oled-comments",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "comments:Sodium Lights",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-oled-insights",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "insights",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "t-oled-settings",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "acct:settings",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-oled-writing",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "writing",
+        "-appTheme",
+        "oled",
+        "-readerTheme",
+        "oled",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-oled-sidebar",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-selectedAppTab",
+        "home",
+        "-appTheme",
+        "oled"
+       ],
+       "steps": [
+        "wait:5",
+        "tap:Open Sidebar",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-sepia-home",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-selectedAppTab",
+        "home",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "t-sepia-library",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "library",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "t-sepia-section",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "section:downloaded",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-sepia-work",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "work:Winter Garden",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "t-sepia-reader",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "read:Winter Garden",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "point:0.5,0.45",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-sepia-readerdisplay",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "shot:readerdisplay",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-sepia-browse",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "browse",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-sepia-search",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "tagsearch:Star Wars",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-sepia-comments",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "comments:Sodium Lights",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-sepia-insights",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "insights",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "t-sepia-settings",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "acct:settings",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-sepia-writing",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "writing",
+        "-appTheme",
+        "sepia",
+        "-readerTheme",
+        "sepia",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:6",
+        "shot"
+       ]
+      },
+      {
+       "name": "t-sepia-sidebar",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-selectedAppTab",
+        "home",
+        "-appTheme",
+        "sepia"
+       ],
+       "steps": [
+        "wait:5",
+        "tap:Open Sidebar",
+        "shot"
        ]
       }
-     ],
-     "record": true
+     ]
     }
    ]
   }
