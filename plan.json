@@ -2,13 +2,58 @@
  "ref": "ac30cd6491012b7eb1bc3c12c8083cdeb9ee5859",
  "jobs": [
   {
-   "name": "round-2",
+   "name": "round-4",
    "batches": [
     {
-     "name": "scrolls-b",
+     "name": "new4",
      "captures": [
       {
-       "name": "work",
+       "name": "work2",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "work:Winter Garden"
+       ],
+       "steps": [
+        "wait:4",
+        "shot",
+        "scroll:3"
+       ]
+      },
+      {
+       "name": "work2-open",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "work:Winter Garden"
+       ],
+       "steps": [
+        "wait:4",
+        "tap:Tags",
+        "shot",
+        "scroll:2"
+       ]
+      },
+      {
+       "name": "work2-menu",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -24,12 +69,9 @@
         "work:Sodium Lights"
        ],
        "steps": [
-        "shot",
-        "scroll:4",
-        "up",
-        "labels",
-        "tapif:More",
-        "shot:menu"
+        "wait:4",
+        "tap:More",
+        "shot"
        ]
       },
       {
@@ -49,6 +91,7 @@
         "work:What the River Keeps"
        ],
        "steps": [
+        "wait:4",
         "shot",
         "scroll:3"
        ]
@@ -67,11 +110,14 @@
         "-KudosFixtureDir",
         "FIXTURES",
         "-KudosDebugRoute",
-        "work:Every Door in Hades"
+        "work:Every Door in Hades",
+        "-hideMatureContent",
+        "NO"
        ],
        "steps": [
+        "wait:4",
         "shot",
-        "scroll:1"
+        "scroll:3"
        ]
       },
       {
@@ -88,11 +134,14 @@
         "-KudosFixtureDir",
         "FIXTURES",
         "-KudosDebugRoute",
-        "work:Stars Over Tatooine"
+        "work:Stars Over Tatooine",
+        "-hideMatureContent",
+        "NO"
        ],
        "steps": [
+        "wait:4",
         "shot",
-        "scroll:1"
+        "scroll:2"
        ]
       },
       {
@@ -112,12 +161,13 @@
         "mycopy:Sodium Lights"
        ],
        "steps": [
+        "wait:4",
         "shot",
         "scroll:2"
        ]
       },
       {
-       "name": "reader",
+       "name": "reader2",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -130,20 +180,19 @@
         "-KudosFixtureDir",
         "FIXTURES",
         "-KudosDebugRoute",
-        "read:Sodium Lights"
+        "read:Winter Garden"
        ],
        "steps": [
-        "wait:3",
+        "wait:6",
         "shot",
-        "labels",
-        "point:0.5,0.5",
-        "shot:tapped",
-        "tapif:More",
+        "point:0.5,0.45",
+        "shot:bars",
+        "tap:More",
         "shot:menu"
        ]
       },
       {
-       "name": "reader-chrome",
+       "name": "reader2-contents",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -156,14 +205,61 @@
         "-KudosFixtureDir",
         "FIXTURES",
         "-KudosDebugRoute",
-        "read:Sodium Lights"
+        "read:Winter Garden"
        ],
        "steps": [
-        "wait:3",
-        "point:0.5,0.5",
-        "point:0.9,0.93",
-        "shot:corner",
-        "labels"
+        "wait:6",
+        "point:0.5,0.45",
+        "tap:More",
+        "tap:Contents",
+        "shot"
+       ]
+      },
+      {
+       "name": "reader2-themes",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "read:Winter Garden"
+       ],
+       "steps": [
+        "wait:6",
+        "point:0.5,0.45",
+        "tap:More",
+        "tap:Themes & Settings",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "reader2-select",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "read:Winter Garden"
+       ],
+       "steps": [
+        "wait:6",
+        "hold:The",
+        "shot"
        ]
       },
       {
@@ -183,7 +279,9 @@
         "home"
        ],
        "steps": [
+        "wait:3",
         "tap:New Queue",
+        "wait:3",
         "shot"
        ]
       },
@@ -204,179 +302,13 @@
         "home"
        ],
        "steps": [
+        "wait:3",
         "tap:More",
         "shot"
        ]
-      }
-     ]
-    },
-    {
-     "name": "rest-a",
-     "captures": [
-      {
-       "name": "newqueue",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:newqueue"
-       ],
-       "steps": [
-        "shot",
-        "scroll:1"
-       ]
       },
       {
-       "name": "editqueue",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:editqueue"
-       ],
-       "steps": [
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "queuesources",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:queuesources"
-       ],
-       "steps": [
-        "shot"
-       ]
-      },
-      {
-       "name": "addsource",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:addsource"
-       ],
-       "steps": [
-        "shot"
-       ]
-      },
-      {
-       "name": "addworks",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:addworks"
-       ],
-       "steps": [
-        "shot"
-       ]
-      },
-      {
-       "name": "sortnew",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:sortnew"
-       ],
-       "steps": [
-        "shot"
-       ]
-      },
-      {
-       "name": "addtoqueue",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:addtoqueue"
-       ],
-       "steps": [
-        "shot"
-       ]
-      },
-      {
-       "name": "queuestorage",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:queuestorage"
-       ],
-       "steps": [
-        "shot"
-       ]
-      },
-      {
-       "name": "insights",
+       "name": "insights-library",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -392,50 +324,15 @@
         "insights"
        ],
        "steps": [
+        "wait:4",
+        "shot:overview",
+        "point:0.86,0.165",
         "shot",
-        "scroll:5",
-        "up",
-        "tapif:Habits",
-        "shot:habits",
-        "scroll:3",
-        "up",
-        "tapif:Taste",
-        "shot:taste"
-       ]
-      },
-      {
-       "name": "insights2",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "insights"
-       ],
-       "steps": [
-        "tapif:Taste",
-        "shot:taste",
-        "scroll:3",
-        "up",
-        "tapif:Library",
-        "shot:library",
         "scroll:2"
        ]
-      }
-     ]
-    },
-    {
-     "name": "scrolls-c",
-     "captures": [
+      },
       {
-       "name": "browse",
+       "name": "libselect",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -448,16 +345,122 @@
         "-KudosFixtureDir",
         "FIXTURES",
         "-KudosDebugRoute",
-        "browse"
+        "shot:libselect"
        ],
        "steps": [
-        "wait:2",
+        "wait:5",
+        "shot"
+       ]
+      },
+      {
+       "name": "shelf-select",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "section:downloaded",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:3",
+        "tap:More",
+        "shot:menu",
+        "tapif:Select",
+        "shot",
+        "tapif:Ashfall",
+        "shot:one",
+        "tapif:More",
+        "shot:actions"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "shown4",
+     "captures": [
+      {
+       "name": "shown-downloaded",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "section:downloaded",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:5",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "shown-history",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "section:history",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:5",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "shown-dashboard",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "acct:dashboard",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:5",
         "shot",
         "scroll:3"
        ]
       },
       {
-       "name": "search",
+       "name": "shown-bookmarks",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -470,7 +473,231 @@
         "-KudosFixtureDir",
         "FIXTURES",
         "-KudosDebugRoute",
-        "search"
+        "acct:bookmarks",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:5",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "shown-ao3history",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "acct:history",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:5",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "shown-later",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "acct:later",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:5",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "shown-works",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "acct:works",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:5",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "shown-author",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "author:nine_of_wands",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:5",
+        "shot",
+        "scroll:3"
+       ]
+      },
+      {
+       "name": "shown-query",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "query:Winter Garden",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:5",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "shown-subs",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "acct:subscriptions",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:5",
+        "tapif:Following",
+        "shot",
+        "scroll:1"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "rough4",
+     "captures": [
+      {
+       "name": "off-home",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-selectedAppTab",
+        "home"
+       ],
+       "steps": [
+        "wait:3",
+        "shot",
+        "scroll:2"
+       ]
+      },
+      {
+       "name": "hide-home",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-selectedAppTab",
+        "home",
+        "-hideMatureContent",
+        "YES",
+        "-matureContentMode",
+        "hide"
+       ],
+       "steps": [
+        "wait:2",
+        "shot",
+        "scroll:2"
+       ]
+      },
+      {
+       "name": "hide-library",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "library",
+        "-hideMatureContent",
+        "YES",
+        "-matureContentMode",
+        "hide"
        ],
        "steps": [
         "shot",
@@ -478,7 +705,7 @@
        ]
       },
       {
-       "name": "search-results",
+       "name": "hide-search",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -491,41 +718,160 @@
         "-KudosFixtureDir",
         "FIXTURES",
         "-KudosDebugRoute",
-        "tagsearch:Star Wars"
+        "tagsearch:Star Wars",
+        "-hideMatureContent",
+        "YES",
+        "-matureContentMode",
+        "hide"
        ],
        "steps": [
         "wait:3",
-        "shot",
-        "scroll:2",
-        "up",
-        "hold:Reply",
-        "shot:rowmenu"
-       ]
-      },
-      {
-       "name": "search-query",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "query:Winter Garden"
-       ],
-       "steps": [
-        "wait:4",
         "shot",
         "scroll:1"
        ]
       },
       {
-       "name": "searchfilters",
+       "name": "shown-home",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-selectedAppTab",
+        "home",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:2",
+        "shot",
+        "scroll:2"
+       ]
+      },
+      {
+       "name": "shown-search",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "tagsearch:Star Wars",
+        "-hideMatureContent",
+        "NO"
+       ],
+       "steps": [
+        "wait:3",
+        "shot",
+        "scroll:1"
+       ]
+      },
+      {
+       "name": "blur-section",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "section:downloaded"
+       ],
+       "steps": [
+        "shot",
+        "scroll:1"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "ax5-scrolled",
+     "captures": [
+      {
+       "name": "ax5-home",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-selectedAppTab",
+        "home"
+       ],
+       "steps": [
+        "wait:3",
+        "shot",
+        "scroll:2"
+       ]
+      },
+      {
+       "name": "ax5-library",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "library"
+       ],
+       "steps": [
+        "wait:3",
+        "shot",
+        "scroll:2"
+       ]
+      },
+      {
+       "name": "ax5-work",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "work:Sodium Lights"
+       ],
+       "steps": [
+        "wait:3",
+        "shot",
+        "scroll:2"
+       ]
+      },
+      {
+       "name": "ax5-searchfilters",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -541,700 +887,13 @@
         "shot:searchfilters"
        ],
        "steps": [
-        "wait:2",
-        "shot",
-        "scroll:4"
-       ]
-      },
-      {
-       "name": "account",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "account"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "acct-dashboard",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:dashboard"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:3"
-       ]
-      },
-      {
-       "name": "acct-works",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:works"
-       ],
-       "steps": [
         "wait:3",
         "shot",
         "scroll:1"
        ]
       },
       {
-       "name": "acct-series",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:series"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "acct-inbox",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:inbox"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "acct-preferences",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:preferences"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:3"
-       ]
-      },
-      {
-       "name": "acct-more",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:more"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "acct-collections",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:collections"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "acct-later",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:later"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "acct-bookmarks",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:bookmarks"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "acct-history",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:history"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "acct-subscriptions",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:subscriptions"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "acct-drafts",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:drafts"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "author",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "author:nine_of_wands"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "settings",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "settings-appearance",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:appearance"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "settings-font",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:font"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "settings-reader",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:reader"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "settings-listening",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:listening"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "settings-downloads",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:downloads"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "settings-preservation",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:preservation"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "settings-readingQueues",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:readingQueues"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "settings-library",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:library"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "settings-backup",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:backup"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "settings-syncFolder",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:syncFolder"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "settings-importFiles",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:importFiles"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "settings-account",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:account"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "settings-privacySettings",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:privacySettings"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "settings-about",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:about"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "settings-privacy",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:privacy"
-       ],
-       "steps": [
-        "wait:2",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "subscriptions-tabs",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:subscriptions"
-       ],
-       "steps": [
-        "wait:3",
-        "tapif:New",
-        "shot:1",
-        "tapif:Waiting",
-        "shot:2",
-        "tapif:Following",
-        "shot:3",
-        "labels"
-       ]
-      },
-      {
-       "name": "comments",
+       "name": "ax5-comments",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -1252,264 +911,82 @@
        "steps": [
         "wait:3",
         "shot",
-        "scroll:2"
-       ]
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "name": "round-3",
-   "batches": [
-    {
-     "name": "empty",
-     "captures": [
-      {
-       "name": "first-launch",
-       "args": [
-        "-selectedAppTab",
-        "home"
-       ],
-       "steps": [
-        "wait:4",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-home",
-       "args": [
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-selectedAppTab",
-        "home"
-       ],
-       "steps": [
-        "wait:4",
-        "shot",
         "scroll:1"
        ]
       },
       {
-       "name": "empty-library",
+       "name": "ax5-insights",
        "args": [
+        "-KudosDemoLibrary",
+        "YES",
         "-hasCompletedOnboarding",
         "YES",
         "-hasPermanentlyDismissedSyncFolderOnboarding",
         "YES",
-        "-KudosDebugRoute",
-        "library"
-       ],
-       "steps": [
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-browse",
-       "args": [
-        "-hasCompletedOnboarding",
+        "-KudosDemoSignedIn",
         "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDebugRoute",
-        "browse"
-       ],
-       "steps": [
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-search",
-       "args": [
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDebugRoute",
-        "search"
-       ],
-       "steps": [
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-queues",
-       "args": [
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDebugRoute",
-        "queues"
-       ],
-       "steps": [
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-collections",
-       "args": [
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDebugRoute",
-        "collections"
-       ],
-       "steps": [
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-insights",
-       "args": [
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
         "-KudosDebugRoute",
         "insights"
        ],
        "steps": [
         "wait:3",
-        "shot"
+        "shot",
+        "scroll:2"
        ]
       },
       {
-       "name": "empty-recentlydeleted",
+       "name": "ax5-sidebar",
        "args": [
+        "-KudosDemoLibrary",
+        "YES",
         "-hasCompletedOnboarding",
         "YES",
         "-hasPermanentlyDismissedSyncFolderOnboarding",
         "YES",
-        "-KudosDebugRoute",
-        "recentlyDeleted"
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-selectedAppTab",
+        "home"
        ],
        "steps": [
-        "wait:3",
+        "wait:2",
+        "tap:Open Sidebar",
         "shot"
        ]
       },
       {
-       "name": "empty-account",
+       "name": "ax5-newqueue",
        "args": [
+        "-KudosDemoLibrary",
+        "YES",
         "-hasCompletedOnboarding",
         "YES",
         "-hasPermanentlyDismissedSyncFolderOnboarding",
         "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
         "-KudosDebugRoute",
-        "account"
+        "shot:newqueue"
        ],
        "steps": [
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-history",
-       "args": [
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDebugRoute",
-        "section:history"
-       ],
-       "steps": [
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-favorites",
-       "args": [
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDebugRoute",
-        "section:favorites"
-       ],
-       "steps": [
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-readingnow",
-       "args": [
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDebugRoute",
-        "section:readingNow"
-       ],
-       "steps": [
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-subscriptions",
-       "args": [
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDebugRoute",
-        "acct:subscriptions"
-       ],
-       "steps": [
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-writing",
-       "args": [
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDebugRoute",
-        "writing"
-       ],
-       "steps": [
-        "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "empty-settings",
-       "args": [
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDebugRoute",
-        "acct:settings"
-       ],
-       "steps": [
-        "wait:3",
+        "wait:2",
         "shot"
        ]
       }
      ],
-     "sim": "empty"
+     "size": "accessibility-extra-extra-extra-large"
     },
     {
-     "name": "many",
+     "name": "film-reader",
      "captures": [
       {
-       "name": "many-first",
+       "name": "film-chapterend",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -1521,20 +998,48 @@
         "YES",
         "-KudosFixtureDir",
         "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
+        "-KudosDebugRoute",
+        "shot:readerchapterend"
+       ],
+       "steps": [
+        "wait:6",
+        "slowdrag:0.5,0.62,0.5,0.9,1",
+        "wait:1",
+        "slowdrag:0.5,0.93,0.5,0.7,1",
+        "wait:1",
+        "slowdrag:0.8,0.7,0.35,0.7,1",
+        "wait:2"
+       ]
+      },
+      {
+       "name": "film-edge",
+       "args": [
+        "-KudosDemoLibrary",
         "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
         "-selectedAppTab",
         "home"
        ],
        "steps": [
-        "wait:60",
-        "shot"
+        "wait:3",
+        "seek:Winter Garden",
+        "tap:Winter Garden",
+        "wait:4",
+        "slowdrag:0.004,0.5,0.1,0.5,1",
+        "wait:1",
+        "slowdrag:0.004,0.5,0.6,0.5,1.5",
+        "wait:2"
        ]
       },
       {
-       "name": "many-home",
+       "name": "film-pull",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -1546,21 +1051,21 @@
         "YES",
         "-KudosFixtureDir",
         "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
         "-selectedAppTab",
         "home"
        ],
        "steps": [
-        "wait:5",
-        "shot",
-        "scroll:3"
+        "wait:3",
+        "seek:Winter Garden",
+        "tap:Winter Garden",
+        "wait:4",
+        "point:0.5,0.45",
+        "slowdrag:0.5,0.12,0.5,0.5,1.5",
+        "wait:2"
        ]
       },
       {
-       "name": "many-library",
+       "name": "film-menu",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -1572,616 +1077,27 @@
         "YES",
         "-KudosFixtureDir",
         "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
         "-KudosDebugRoute",
-        "library"
+        "read:Winter Garden"
        ],
        "steps": [
         "wait:6",
-        "shot",
-        "scroll:4"
-       ]
-      },
-      {
-       "name": "many-downloaded",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
-        "-KudosDebugRoute",
-        "section:downloaded"
-       ],
-       "steps": [
-        "wait:6",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "many-favorites",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
-        "-KudosDebugRoute",
-        "section:favorites"
-       ],
-       "steps": [
-        "wait:6",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "many-readingnow",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
-        "-KudosDebugRoute",
-        "section:readingNow"
-       ],
-       "steps": [
-        "wait:6",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "many-finished",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
-        "-KudosDebugRoute",
-        "section:finished"
-       ],
-       "steps": [
-        "wait:6",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "many-queues",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
-        "-KudosDebugRoute",
-        "queues"
-       ],
-       "steps": [
-        "wait:6",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "many-collections",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
-        "-KudosDebugRoute",
-        "collections"
-       ],
-       "steps": [
-        "wait:6",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "many-insights",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
-        "-KudosDebugRoute",
-        "insights"
-       ],
-       "steps": [
-        "wait:6",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "long-work",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
-        "-selectedAppTab",
-        "home"
-       ],
-       "steps": [
-        "wait:5",
-        "hold:The Extraordinarily",
-        "shot:menu",
-        "tapif:Work Details",
-        "shot",
-        "scroll:4"
-       ]
-      },
-      {
-       "name": "many-libselect",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
-        "-KudosDebugRoute",
-        "shot:libselect"
-       ],
-       "steps": [
-        "wait:5",
-        "shot"
-       ]
-      },
-      {
-       "name": "many-libfilter",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDemoMany",
-        "2500",
-        "-KudosDemoLong",
-        "YES",
-        "-KudosDebugRoute",
-        "shot:libfilter"
-       ],
-       "steps": [
-        "wait:5",
+        "point:0.5,0.45",
+        "tap:More",
+        "wait:1",
+        "tap:Themes & Settings",
+        "wait:2",
         "shot"
        ]
       }
      ],
-     "sim": "many"
+     "record": true
     },
     {
-     "name": "scrolls-d",
+     "name": "film-home",
      "captures": [
       {
-       "name": "writing",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "writing"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2",
-        "up",
-        "labels",
-        "tapif:Documents",
-        "shot:documents",
-        "scroll:1",
-        "up",
-        "tapif:Comments",
-        "wait:2",
-        "shot:comments",
-        "tapif:Stats",
-        "wait:2",
-        "shot:stats",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "workedit",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:workedit:1001"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:5"
-       ]
-      },
-      {
-       "name": "workedit-draft",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:workedit:1002"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "chapterform",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:chapterform"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "studiopostchapter",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:studiopostchapter"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "studiopostnew",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:studiopostnew"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "bulkedit",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:bulkedit"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "studioeditor",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:studioeditor"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "labels",
-        "tapif:Format",
-        "shot:format"
-       ]
-      },
-      {
-       "name": "ao3collection",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:ao3collection:winter_exchange"
-       ],
-       "steps": [
-        "wait:3",
-        "shot",
-        "scroll:2"
-       ]
-      },
-      {
-       "name": "chsettings",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:chsettings"
-       ],
-       "steps": [
-        "wait:4",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "chsettingsedit",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:chsettingsedit"
-       ],
-       "steps": [
-        "wait:4",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "chsignupdetail",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:chsignupdetail"
-       ],
-       "steps": [
-        "wait:4",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "tagset",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:tagset"
-       ],
-       "steps": [
-        "wait:4",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "tagseteditor",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:tagseteditor"
-       ],
-       "steps": [
-        "wait:4",
-        "shot",
-        "scroll:1"
-       ]
-      }
-     ]
-    },
-    {
-     "name": "glass",
-     "captures": [
-      {
-       "name": "glass-clear",
+       "name": "film-sidebar",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -2197,14 +1113,19 @@
         "home"
        ],
        "steps": [
-        "settings:Appearance>Liquid Glass>shot>tree>slide=0.0>shot",
-        "app",
-        "shot",
-        "scroll:1"
+        "wait:3",
+        "slowdrag:0.01,0.5,0.6,0.5,1",
+        "wait:1",
+        "flick:0.7,0.5,0.1,0.5",
+        "wait:1",
+        "tap:Open Sidebar",
+        "wait:1",
+        "tap:Reading Now",
+        "wait:3"
        ]
       },
       {
-       "name": "glass-clear-library",
+       "name": "film-topbar",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -2220,11 +1141,17 @@
         "library"
        ],
        "steps": [
-        "shot"
+        "wait:3",
+        "flick:0.5,0.7,0.5,0.3",
+        "slowdrag:0.5,0.5,0.5,0.55,0.3",
+        "slowdrag:0.5,0.5,0.5,0.45,0.3",
+        "slowdrag:0.5,0.4,0.5,0.6,0.5",
+        "flick:0.5,0.4,0.5,0.7",
+        "wait:1"
        ]
       },
       {
-       "name": "glass-clear-browse",
+       "name": "film-pills",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -2237,78 +1164,22 @@
         "-KudosFixtureDir",
         "FIXTURES",
         "-KudosDebugRoute",
-        "browse"
-       ],
-       "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
-      {
-       "name": "glass-clear-search",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "tagsearch:Star Wars"
+        "section:readingNow",
+        "-hideMatureContent",
+        "NO"
        ],
        "steps": [
         "wait:3",
-        "shot"
+        "tapif:WIP",
+        "wait:1",
+        "tapif:All",
+        "wait:1",
+        "tapif:Complete",
+        "wait:1"
        ]
       },
       {
-       "name": "glass-clear-reader",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "read:Sodium Lights"
-       ],
-       "steps": [
-        "wait:3",
-        "point:0.5,0.5",
-        "shot"
-       ]
-      },
-      {
-       "name": "glass-clear-work",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:Sodium Lights"
-       ],
-       "steps": [
-        "shot"
-       ]
-      },
-      {
-       "name": "glass-tinted",
+       "name": "film-cover",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -2324,117 +1195,15 @@
         "home"
        ],
        "steps": [
-        "settings:Appearance>Liquid Glass>shot>slide=1.0>shot",
-        "app",
-        "shot",
-        "scroll:1"
-       ]
-      },
-      {
-       "name": "glass-tinted-library",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "library"
-       ],
-       "steps": [
-        "shot"
-       ]
-      },
-      {
-       "name": "glass-tinted-browse",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "browse"
-       ],
-       "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
-      {
-       "name": "glass-tinted-search",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "tagsearch:Star Wars"
-       ],
-       "steps": [
         "wait:3",
-        "shot"
-       ]
-      },
-      {
-       "name": "glass-tinted-reader",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "read:Sodium Lights"
-       ],
-       "steps": [
-        "wait:3",
-        "point:0.5,0.5",
-        "shot"
-       ]
-      },
-      {
-       "name": "glass-tinted-work",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:Sodium Lights"
-       ],
-       "steps": [
-        "shot"
+        "seek:Winter Garden",
+        "hold:Winter Garden",
+        "wait:1",
+        "point:0.5,0.06"
        ]
       }
-     ]
+     ],
+     "record": true
     }
    ]
   }

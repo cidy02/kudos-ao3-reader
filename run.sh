@@ -52,15 +52,18 @@ for ((i = 0; i < count; i++)); do
   if [ "$record" = true ]; then
     xcrun simctl io "$udid" recordVideo --codec h264 --force "$OUT/$name.mp4" > /dev/null 2>&1 & recorder=$!; sleep 2
   fi
-  # A dozen at a time: a screen that hangs the app ends its own dozen only.
-  total="$(jq length "$OUT/$name.json")"
-  for ((from = 0; from < total; from += 12)); do
+  # A dozen at a time. After a screen that hangs or ends the app, the rest goes on with the one behind it.
+  total="$(jq length "$OUT/$name.json")"; from=0
+  while [ "$from" -lt "$total" ]; do
     part="$OUT/$name-$from"
-    jq ".[$from:$((from + 12))]" "$OUT/$name.json" > "$part.json"
+    jq ".[$from:$((from + 12))]" "$OUT/$name.json" > "$part.json"; asked="$(jq length "$part.json")"
     TEST_RUNNER_CAPTURES="$part.json" TEST_RUNNER_OUT="$dir" xcodebuild test-without-building \
       -destination "id=$udid" "${ui[@]}" -parallel-testing-enabled NO -test-timeouts-enabled NO \
       -resultBundlePath "$part.xcresult" > "$part.log" 2>&1 || echo "xcodebuild says $? for $name from $from"
     cat "$part.log" >> "$OUT/$name.log"
+    taken="$(grep -c '^NOTE took' "$part.log")" || taken=0
+    [ "$taken" -ge "$asked" ] || echo "stopped at $(jq -r ".[$taken].name" "$part.json")"
+    from=$((from + (taken < asked ? taken + 1 : asked)))
   done
   if [ "$record" = true ]; then kill -INT "$recorder"; wait "$recorder" || true; fi
   grep -E "^NOTE |error: -\[|Test Case.*(passed|failed)|crashed" "$OUT/$name.log" | cut -c1-1500 | head -200

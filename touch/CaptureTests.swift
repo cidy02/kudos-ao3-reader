@@ -93,6 +93,20 @@ final class CaptureTests: XCTestCase {
         case "drag":
             let v = value.split(separator: ",").compactMap { Double($0) }
             point(app, v[0], v[1]).press(forDuration: 0.05, thenDragTo: point(app, v[2], v[3])); pause(1.5)
+        case "slowdrag":
+            // from x, y to x, y at a reader's slow speed, held for so long before letting go
+            let v = value.split(separator: ",").compactMap { Double($0) }
+            point(app, v[0], v[1]).press(
+                forDuration: 0.05, thenDragTo: point(app, v[2], v[3]), withVelocity: XCUIGestureVelocity(140),
+                thenHoldForDuration: v.count > 4 ? v[4] : 0.1
+            )
+            pause(1.5)
+        case "flick":
+            let v = value.split(separator: ",").compactMap { Double($0) }
+            point(app, v[0], v[1]).press(
+                forDuration: 0.02, thenDragTo: point(app, v[2], v[3]), withVelocity: .fast, thenHoldForDuration: 0
+            )
+            pause(1.5)
         case "type": app.typeText(value); pause(1)
         case "tree": print("TREE-START \(name)\n\(app.debugDescription)\nTREE-END")
         case "labels": labels(name, app)
