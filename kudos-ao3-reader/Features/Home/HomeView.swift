@@ -344,6 +344,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     LocalWorkDestinationView(destination: destination, onReaderOpen: markUpdateSeen)
                 }
                 .navigationDestination(for: ShelfWorkRoute.self, destination: shelfWorkPage)
+                .whatFitsDestination()
                 // Still live for New Chapters (`newChaptersSection` → path.append(kind)).
                 // Resume "See all" intentionally does NOT use this: it deep-links into
                 // Library via `router.showLibrarySection(.readingNow)` so the full list

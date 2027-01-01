@@ -238,8 +238,15 @@ struct WhatFitsView: View {
 /// Entry row at the top of the Queues organizer (`AllReadingQueuesGridView`)
 /// pushing `WhatFitsView`.
 /// A value, and not a view of its own: only then is the page in the stack's path, where a shortcut from
-/// Home's sidebar finds it. `AllReadingQueuesGridView`, which shows the row, says what it opens.
+/// Home's sidebar finds it. Every stack that can show the row registers it on its first page, because a tap
+/// did nothing when the page that shows the row did.
 struct WhatFitsDestination: Hashable {}
+
+extension View {
+    func whatFitsDestination() -> some View {
+        navigationDestination(for: WhatFitsDestination.self) { _ in WhatFitsView() }
+    }
+}
 
 struct WhatFitsOrganizerRow: View {
     var body: some View {

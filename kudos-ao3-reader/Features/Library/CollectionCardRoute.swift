@@ -57,9 +57,10 @@ extension View {
         modifier(CollectionZoomSource(route: route))
     }
 
-    /// The pages Library's own cards open: a collection's and a work's.
+    /// The pages Library's own cards open: a collection's and a work's. What Fits stands in the queues.
     func libraryCardDestinations() -> some View {
         navigationDestination(for: CollectionCardRoute.self) { CollectionCardPage(route: $0) }
             .navigationDestination(for: ShelfWorkRoute.self) { ShelfWorkPage(route: $0) }
+            .whatFitsDestination()
     }
 }
