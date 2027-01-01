@@ -148,15 +148,19 @@ many() { # <udid> <label> <times> -only-testing…: each test that often in a ro
   local fresh=() hogs=()
   [ "$(get .fresh)" != true ] || fresh=(-test-repetition-relaunch-enabled YES)
   local load i; load="$(get .load)"
-  for ((i = 0; i < ${load:-0}; i++)); do yes > /dev/null & hogs+=($!); done
-  step "testing $label, $times times, $(sysctl -n hw.ncpu) cores, ${#hogs[@]} kept busy"
-  : > "$log"; watch_log "$log" & local watcher=$!
+  step "testing $label, $times times, $(sysctl -n hw.ncpu) cores, ${load:-0} kept busy once the first test has started"
+  : > "$log"
+  for ((i = 0; i < ${load:-0}; i++)); do
+    { until grep -q "Test .* started" "$log"; do sleep 1; done; exec yes > /dev/null; } & hogs+=($!)
+  done
+  watch_log "$log" & local watcher=$!
   xcodebuild test-without-building -destination "$DEST" -derivedDataPath "$DERIVED" "${common[@]}" \
     "${minimum[@]+"${minimum[@]}"}" -parallel-testing-enabled NO -test-iterations "$times" \
     "${fresh[@]+"${fresh[@]}"}" -resultBundlePath "$bundle" "$@" >> "$log" 2>&1
   { kill "$watcher"; wait "$watcher"; } 2> /dev/null
-  [ ${#hogs[@]} = 0 ] || kill "${hogs[@]}" 2> /dev/null
+  [ ${#hogs[@]} = 0 ] || { kill "${hogs[@]}"; wait "${hogs[@]}"; } 2> /dev/null
   failures "$bundle" "$json" || { tail -40 "$log"; return 1; }
+  [ "$(jq -r .totalTestCount "$json")" -gt 0 ] || { echo "NO TEST RAN:"; grep -vE "Kudos\[" "$log" | tail -60 | cut -c1-400; }
   grep -E "recorded an issue|^ *↳" "$log" | cut -c1-900 | awk '!seen[$0]++' | head -120
   xcrun xcresulttool get test-results tests --path "$bundle" --format json > "$OUT/$label-tests.json"
   jq -r '.. | objects | select(.nodeType? == "Test Case")
