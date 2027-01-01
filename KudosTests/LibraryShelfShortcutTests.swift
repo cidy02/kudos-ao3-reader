@@ -278,7 +278,44 @@ struct LibraryShelfShortcutTests {
         try await choose(.wantToRead, showing: "Want to Read", depth: 2)
         try await choose(.readingNow, showing: "Reading Now", depth: 2)
         try await choose(.queues, showing: "Search queues", depth: 2)
-        try await choose(.collections, showing: fixture.collection.name, depth: 2)
+
+        // A page opened from the queues keeps them, and the same shortcut leads to the queues, not to it.
+        let tapped = try await host.activate("What Fits", matchSubstring: true)
+        try #require(tapped, "The row leads nowhere")
+        #expect(try await depth(of: host, becomes: 3))
+        try await choose(.queues, showing: "Search queues", depth: 4)
+        try await choose(.collections, showing: fixture.collection.name, depth: 4)
+    }
+
+    /// The queues are a page of Home's stack and of Library's. Each has to know what the row opens: one that
+    /// doesn't turns the row off, and nothing on screen shows it.
+    @Test(arguments: [AppTab.home, .library])
+    func whatFitsOpensFromTheQueues(of tab: AppTab) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .home)
+        defer { fixture.cleanUp() }
+        fixture.container.mainContext.insert(ReadingQueue(name: "Rainy days"))
+        try fixture.container.mainContext.save()
+        let host = try SweepWindow(
+            root: AnyView(fixture.root(hosting: Group {
+                if tab == .home { HomeView() } else { LibraryView() }
+            })),
+            size: CGSize(width: 393, height: 852)
+        )
+        defer { host.close() }
+        if tab == .home {
+            let organise = "\(HomeBoardCopy.queuesActionTitle) \(HomeBoardCopy.queuesTitle)"
+            _ = try await host.read(until: organise, attempts: 40)
+            let opened = try await host.activate(organise)
+            try #require(opened, "Home shows no way to its queues")
+        } else {
+            fixture.router.openLibraryShelf(.queues)
+        }
+        try #require(try await depth(of: host, becomes: 2))
+        let tapped = try await host.activate("What Fits", matchSubstring: true)
+        try #require(tapped, "The row leads nowhere")
+        #expect(try await depth(of: host, becomes: 3))
+        let page = try await host.read(until: WhatFitsBucket.thirtyMinutes.accessibilityLabel, attempts: 40)
+        #expect(page.contains(WhatFitsBucket.thirtyMinutes.accessibilityLabel), "\(page.accessibility.sorted())")
     }
 
     /// A tap on the real card opens the collection itself, and not a page nobody registered: from the
