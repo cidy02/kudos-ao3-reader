@@ -124,8 +124,47 @@ December 31, 2:00 PM ET.
 
 ### 2. The privacy manifest: `claude/w2-privacy-manifest`
 
-**Started December 31, 2026, 2:15 PM ET.** Both files and a test for them are written on 8999ca50e, commit 09445f8f. The iPhone release
-build and the tests are running since January 1, 7:25 AM ET.
+**Started December 31, 2026, 2:15 PM ET.** On 8999ca50e, last commit 09445f8f: `kudos-ao3-reader/PrivacyInfo.xcprivacy`,
+`KudosWidgets/PrivacyInfo.xcprivacy` and `KudosTests/PrivacyManifestTests.swift`. No change in the project file and none in the app's code.
+
+- **Release build:** done, in run [53137719525](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53137719525) (job "release"; I stopped the
+  rest of that run to start it again with a newer commit of job 3). Both files are in the built app and in its widgets, and
+  `plutil -lint` passes on both.
+- **All tests:** still to run, in [53141912223](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53141912223).
+
+**Calls, reasons and places.** The reasons are from Apple's page for `NSPrivacyAccessedAPITypeReasons`.
+
+| Kind of call | Reason | Where |
+|---|---|---|
+| Settings storage | CA92.1, only this app reads it | `UserDefaults.standard` and `@AppStorage` in about 150 files of the app; no suite is shared. Readium's navigator has one too |
+| File dates, own files | C617.1, files in the app's containers | `GeneratedCoverArtLoader`, `ChapterLengthCache`, `WritingTextRecovery`, `BackupAppState`, `KokoroVoiceBlend`, `TTSDownloadManager`, `WorkEPUBExportSheet`, `AO3HTMLDownloadCommit`; in the linked libraries `stat` in MuPDF, sherpa-onnx and onnxruntime, and the dates that the Zip package writes |
+| File dates, the reader's files | 3B52.1, files and folders the reader picked | `UserDocumentImport` (an import), `FolderSyncService` (the Sync Folder), `KudosBackup` (a backup file); ReadiumZIPFoundation says the same in its own file |
+| Free disk space | E174.1, is there room, and the reader sees the answer | `KokoroFP32Installer`, `TTSDownloadManager`: a voice download is refused when it doesn't fit |
+| Time since start, active keyboards | not used | no such call in the code of the app or its packages, and none among the symbols of the release build |
+| The widgets | none | they read one file in the App Group, and no settings |
+
+**What is linked in.** All of it ends up in the app's own program, so the app's file has to cover it, and it does.
+
+| Brings a manifest | Has none |
+|---|---|
+| ReadiumZIPFoundation (file dates, 3B52.1), BitByteData, SWCompression, CryptoSwift (all empty) | Readium, Fuzi, Minizip, Zip, DifferenceKit, SwiftSoup, FluidAudio and its text library, sherpa-onnx, onnxruntime, MuPDF, KudosMail |
+
+None of the packages is on Apple's list of packages that must bring a manifest and a signature. onnxruntime is commonly built with Abseil
+and Protobuf inside, which are on that list. I haven't checked whether this copy is.
+
+**For Yan to confirm:** what the file says about data, with what shows it.
+
+| Statement in the file | What shows it |
+|---|---|
+| Kudos doesn't track (`NSPrivacyTracking` false, no tracking addresses) | no advertising or statistics package in `Package.resolved`; `site/index.html` says "No ads, no analytics, no tracking, no telemetry." |
+| Kudos collects no data: the list is empty. Apple means data sent off the device that the developer or a partner can keep | `AO3Client.swift`: requests go to AO3 with the reader's own sign-in |
+| | `KokoroGitHubPack.swift`, `KokoroModelConfiguration.swift`, `TTSDownloadManager.swift`: voices come from GitHub and Hugging Face after the reader says yes; nothing of the reader's is sent |
+| | `MailSubscriptionDriver.swift`, `UpdateSourcesView.swift`: mail is read on the device, straight from Gmail, if the reader sets it up |
+| | `FolderSyncService.swift`, `TombstoneSigning.swift`: sync uses the reader's own folder, and iCloud for the keys between their devices |
+| One point to judge: pages that the reader opens inside Kudos | `WebBrowser.swift`, `AO3WebLoginCoordinator.swift`: AO3 and links from works open in a web view, and those sites follow their own rules |
+
+**For the main Duet:** `PrivacyManifestTests` has three new tests (two on the Mac), which the pipeline's `tests.txt` doesn't know yet. The third
+one fails when the code gains a kind of call that the file doesn't name.
 
 ### 3. The HTML reader on top of the four: `claude/w2-rehearsal-html`
 
