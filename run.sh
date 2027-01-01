@@ -2,7 +2,8 @@
 # Builds the checked-out app (src) and the picture walk, then takes the batches of plan.json. Everything goes to the
 # log: artifacts can't be read from where the pictures are used.
 set -uo pipefail
-TOOL="$(cd ../tool && pwd)"; PLAN="$TOOL/plan.json"
+TOOL="$(cd ../tool && pwd)"; PLAN="$RUNNER_TEMP/plan.json"
+jq --arg j "$JOB" '.jobs[] | select(.name == $j)' "$TOOL/plan.json" > "$PLAN"
 OUT="$RUNNER_TEMP/out"; DERIVED="$RUNNER_TEMP/derived"; PACKAGES="$RUNNER_TEMP/packages"
 FIXTURES="$PWD/KudosTests/Fixtures"
 mkdir -p "$OUT"
@@ -51,9 +52,16 @@ for ((i = 0; i < count; i++)); do
   if [ "$record" = true ]; then
     xcrun simctl io "$udid" recordVideo --codec h264 --force "$OUT/$name.mp4" > /dev/null 2>&1 & recorder=$!; sleep 2
   fi
-  TEST_RUNNER_CAPTURES="$OUT/$name.json" TEST_RUNNER_OUT="$dir" xcodebuild test-without-building \
-    -destination "id=$udid" "${ui[@]}" -parallel-testing-enabled NO -test-timeouts-enabled NO \
-    -resultBundlePath "$OUT/$name.xcresult" > "$OUT/$name.log" 2>&1 || echo "xcodebuild says $?"
+  # A dozen at a time: a screen that hangs the app ends its own dozen only.
+  total="$(jq length "$OUT/$name.json")"
+  for ((from = 0; from < total; from += 12)); do
+    part="$OUT/$name-$from"
+    jq ".[$from:$((from + 12))]" "$OUT/$name.json" > "$part.json"
+    TEST_RUNNER_CAPTURES="$part.json" TEST_RUNNER_OUT="$dir" xcodebuild test-without-building \
+      -destination "id=$udid" "${ui[@]}" -parallel-testing-enabled NO -test-timeouts-enabled NO \
+      -resultBundlePath "$part.xcresult" > "$part.log" 2>&1 || echo "xcodebuild says $? for $name from $from"
+    cat "$part.log" >> "$OUT/$name.log"
+  done
   if [ "$record" = true ]; then kill -INT "$recorder"; wait "$recorder" || true; fi
   grep -E "^NOTE |error: -\[|Test Case.*(passed|failed)|crashed" "$OUT/$name.log" | cut -c1-1500 | head -200
   sed -n '/TREE-START/,/TREE-END/p' "$OUT/$name.log" | cut -c1-220 | head -900

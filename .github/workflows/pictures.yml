@@ -23,18 +23,28 @@ jobs:
     timeout-minutes: 5
     outputs:
       ref: ${{ steps.t.outputs.ref }}
+      jobs: ${{ steps.t.outputs.jobs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: t
-        run: echo "ref=$(jq -r .ref plan.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "ref=$(jq -r .ref plan.json)" >> "$GITHUB_OUTPUT"
+          echo "jobs=$(jq -c '[.jobs[].name]' plan.json)" >> "$GITHUB_OUTPUT"
 
   mac:
     needs: plan
-    name: pictures
+    name: pictures ${{ matrix.job }}
     runs-on: xcode-27
-    timeout-minutes: 300
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    env:
+      JOB: ${{ matrix.job }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -8,15 +8,36 @@ final class CaptureTests: XCTestCase {
     private var out = URL(fileURLWithPath: "/tmp")
     private let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
 
-    override func setUp() { continueAfterFailure = true }
+    override func setUp() {
+        continueAfterFailure = true
+        Self.dontWaitForStillness
+    }
+
+    /// The test host waits until nothing moves before every step, up to a minute where something always does.
+    /// These pictures wait for a fixed time of their own instead.
+    private static let dontWaitForStillness: Void = {
+        guard let process = NSClassFromString("XCUIApplicationProcess") else { return }
+        if let method = class_getInstanceMethod(process, NSSelectorFromString("waitForQuiescenceIncludingAnimationsIdle:")) {
+            let nothing: @convention(block) (AnyObject, Bool) -> Void = { _, _ in }
+            method_setImplementation(method, imp_implementationWithBlock(nothing))
+        }
+        let both = NSSelectorFromString("waitForQuiescenceIncludingAnimationsIdle:isPreEvent:")
+        if let method = class_getInstanceMethod(process, both) {
+            let nothing: @convention(block) (AnyObject, Bool, Bool) -> Void = { _, _, _ in }
+            method_setImplementation(method, imp_implementationWithBlock(nothing))
+        }
+    }()
 
     func testCaptures() throws {
         let environment = ProcessInfo.processInfo.environment
         let list = try XCTUnwrap(environment["CAPTURES"])
         out = URL(fileURLWithPath: try XCTUnwrap(environment["OUT"]))
         let captures = try JSONDecoder().decode([Capture].self, from: Data(contentsOf: URL(fileURLWithPath: list)))
+        let start = Date()
         for capture in captures {
+            let began = Date()
             autoreleasepool { run(capture) }
+            note("took \(capture.name) \(Int(Date().timeIntervalSince(began))) s, \(Int(Date().timeIntervalSince(start))) s in all")
         }
     }
 
