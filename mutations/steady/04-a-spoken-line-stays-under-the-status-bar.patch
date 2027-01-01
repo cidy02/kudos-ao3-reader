@@ -1,0 +1,15 @@
+suites: ReaderOpeningPlaceTests/aLineReadInScrollModeIsBelowTheTop()
+
+diff --git a/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift b/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift
+index f148c983f..c589cc8f5 100644
+--- a/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift
++++ b/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift
+@@ -2022,7 +2022,7 @@ extension ReadiumBook {
+         jump { [weak self] in
+             guard let self else { return }
+             let moved = await navigate(to: locator)
+-            if moved, generation == speechNavigation.generation { await clearTopOfScroll(of: locator) }
++            if moved, generation != speechNavigation.generation { await clearTopOfScroll(of: locator) }
+             speechNavigation.endJump(generation: generation)
+             guard moved else {
+                 missedSpeechTarget = locator

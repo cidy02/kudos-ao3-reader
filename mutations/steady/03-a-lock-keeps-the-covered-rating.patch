@@ -1,0 +1,14 @@
+suites: ConcealedWorkSweepTests/ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock()
+
+diff --git a/kudos-ao3-reader/Features/Library/LibraryFilterPanel.swift b/kudos-ao3-reader/Features/Library/LibraryFilterPanel.swift
+index bdee74702..e1f08f5d3 100644
+--- a/kudos-ao3-reader/Features/Library/LibraryFilterPanel.swift
++++ b/kudos-ao3-reader/Features/Library/LibraryFilterPanel.swift
+@@ -43,7 +43,6 @@ private struct PruneCoveredLibraryFacets: ViewModifier {
+ 
+     func body(content: Content) -> some View {
+         content
+-            .onChange(of: gate.revealGeneration) { _, _ in prune(includingRevealed: false) }
+             .onChange(of: hideMature) { _, enabled in
+                 if enabled { prune(includingRevealed: true) }
+             }

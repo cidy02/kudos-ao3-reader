@@ -1,0 +1,15 @@
+suites: ReaderChromeAutoHideTests/openWiresProductionDirectionalInputPathForAcceptedAndRejectedTurns()
+
+diff --git a/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift b/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift
+index f148c983f..0d6c81496 100644
+--- a/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift
++++ b/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift
+@@ -2352,7 +2352,7 @@ extension ReadiumBook {
+     /// a rejected move, or one begun before a jump / relayout, reports nothing.
+     func endExplicitUserTurn(_ token: UInt64, moved: Bool) {
+         guard let began = turnAutoHide.inFlightAttempts.removeValue(forKey: token) else { return }
+-        guard moved, began == turnAutoHide.generation else { return }
++        guard moved || began == turnAutoHide.generation else { return }
+         reportUserTurn()
+     }
+ 

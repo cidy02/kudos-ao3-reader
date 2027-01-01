@@ -85,7 +85,7 @@ run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only
     "${minimum[@]+"${minimum[@]}"}" \
     -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 900 \
     -resultBundlePath "$bundle" "$@" >> "$log" 2>&1 || status=$?
-  kill "$watcher" 2> /dev/null
+  { kill "$watcher"; wait "$watcher"; } 2> /dev/null
   failures "$bundle" "$json" || { echo "no result bundle ($status)"; tail -40 "$log"; return 1; }
   grep -E "Test run with|Restarting after|crashed|Fatal error" "$log" | cut -c1-300 | sort -u | head -20
   # The arguments of a failing case and the test's own comment are only in the log.
@@ -154,7 +154,7 @@ many() { # <udid> <label> <times> -only-testing…: each test that often in a ro
   xcodebuild test-without-building -destination "$DEST" -derivedDataPath "$DERIVED" "${common[@]}" \
     "${minimum[@]+"${minimum[@]}"}" -parallel-testing-enabled NO -test-iterations "$times" \
     "${fresh[@]+"${fresh[@]}"}" -resultBundlePath "$bundle" "$@" >> "$log" 2>&1
-  kill "$watcher" 2> /dev/null
+  { kill "$watcher"; wait "$watcher"; } 2> /dev/null
   [ ${#hogs[@]} = 0 ] || kill "${hogs[@]}" 2> /dev/null
   failures "$bundle" "$json" || { tail -40 "$log"; return 1; }
   grep -E "recorded an issue|^ *↳" "$log" | cut -c1-900 | awk '!seen[$0]++' | head -120
@@ -183,6 +183,7 @@ mac)
     > "$OUT/mac.log" 2>&1 || status=$?
   errors "$OUT/mac.log"; tail -3 "$OUT/mac.log"
   [ "$status" != 0 ] || warnings "$OUT/mac.log"
+  manifests "$DERIVED/Build/Products"
   step "done"
   exit "$status" ;;
 release)

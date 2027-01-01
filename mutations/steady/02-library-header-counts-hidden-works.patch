@@ -1,0 +1,15 @@
+suites: ConcealedWorkSweepTests/queuesInHideMode(_:)
+
+diff --git a/kudos-ao3-reader/Features/Library/LibraryView.swift b/kudos-ao3-reader/Features/Library/LibraryView.swift
+index 0f0256e80..4bb90b947 100644
+--- a/kudos-ao3-reader/Features/Library/LibraryView.swift
++++ b/kudos-ao3-reader/Features/Library/LibraryView.swift
+@@ -112,7 +112,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
+     static func visibleLibraryWorks(
+         in works: [SavedWork], visible: @escaping (SavedWork) -> Bool
+     ) -> LazyFilterSequence<[SavedWork]> {
+-        works.lazy.filter { !$0.isQueueOnlyWork && visible($0) }
++        works.lazy.filter { !$0.isQueueOnlyWork || visible($0) || true }
+     }
+ 
+     private var recentlyDeletedCount: Int {

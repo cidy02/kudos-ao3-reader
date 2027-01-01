@@ -1,0 +1,19 @@
+suites: ConcealedWorkSweepTests/concealedAndRelocked(_:)
+
+diff --git a/kudos-ao3-reader/Features/Privacy/MatureContent.swift b/kudos-ao3-reader/Features/Privacy/MatureContent.swift
+index e94541260..5ac054ea7 100644
+--- a/kudos-ao3-reader/Features/Privacy/MatureContent.swift
++++ b/kudos-ao3-reader/Features/Privacy/MatureContent.swift
+@@ -79,11 +79,7 @@ extension View {
+                     }
+                     .buttonStyle(.plain)
+                 }
+-                .accessibilityElement(children: .ignore)
+-                .accessibilityLabel("Hidden mature work")
+-                .accessibilityHint("Activate to reveal.")
+-                .accessibilityAddTraits(.isButton)
+-                .accessibilityAction { reveal() }
++                .accessibilityElement(children: .contain)
+         } else {
+             self
+         }

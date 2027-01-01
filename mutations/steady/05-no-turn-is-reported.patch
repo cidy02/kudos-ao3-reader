@@ -1,0 +1,15 @@
+suites: ReaderChromeAutoHideTests/theRealNavigatorReportsOnlyTheUserTurnsItLands() ReaderChromeAutoHideTests/openWiresProductionDirectionalInputPathForAcceptedAndRejectedTurns()
+
+diff --git a/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift b/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift
+index f148c983f..0da09f813 100644
+--- a/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift
++++ b/kudos-ao3-reader/Features/ReaderReadium/ReadiumBook.swift
+@@ -2371,7 +2371,7 @@ extension ReadiumBook {
+     /// The one place a user turn is reported (once, as the navigator commits it).
+     fileprivate func reportUserTurn() {
+         guard !isLocatorIngestionBlocked, !isScrubbing, turnAutoHide.jumpsInFlight == 0 else { return }
+-        onUserPageTurn?()
++        _ = onUserPageTurn
+     }
+ 
+     /// True when the active book is in paged layout (uses submitted preferences

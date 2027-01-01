@@ -1,46 +1,51 @@
 [
  {
-  "kind": "ios",
-  "name": "w2-rehearsal-html",
-  "ref": "8c57cb7ab799b9cdaec3a62eec472f6619772275",
-  "runtime": "27.3"
- },
- {
-  "kind": "mactest",
+  "kind": "mac",
   "name": "w2-privacy-manifest",
-  "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db",
-  "suites": [
-   "PrivacyManifestTests"
-  ]
+  "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db"
  },
  {
-  "kind": "mactest",
-  "name": "w2-rehearsal-html",
-  "ref": "8c57cb7ab799b9cdaec3a62eec472f6619772275",
+  "kind": "ios",
+  "name": "w2-steady-quick",
+  "ref": "16622f1eaffff07fd719f01e7ba1108dd45d6d7a",
+  "runtime": "27.3",
+  "times": 30,
   "suites": [
-   "ReaderControllerSkeletonTests",
-   "ReaderControllerM8Tests",
-   "ReaderOpeningFadeTests"
+   "ConcealedWorkSweepTests/queuesInHideMode(_:)",
+   "ConcealedWorkSweepTests/ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock()",
+   "ReaderOpeningPlaceTests/aLineReadInScrollModeIsBelowTheTop()",
+   "ReaderChromeAutoHideTests/theRealNavigatorReportsOnlyTheUserTurnsItLands()",
+   "ReaderChromeAutoHideTests/openWiresProductionDirectionalInputPathForAcceptedAndRejectedTurns()"
   ]
  },
  {
   "kind": "ios",
-  "name": "w2-reader-look",
+  "name": "w2-steady-sweep",
   "ref": "16622f1eaffff07fd719f01e7ba1108dd45d6d7a",
-  "runtime": "27.2",
+  "runtime": "27.3",
+  "times": 30,
   "suites": [
    "ConcealedWorkSweepTests/concealedAndRelocked(_:)"
-  ],
-  "probe": "only-the-reader",
-  "times": 25,
-  "fresh": true,
-  "load": 4,
+  ]
+ },
+ {
+  "kind": "mutate",
+  "name": "w2-steady",
+  "ref": "16622f1eaffff07fd719f01e7ba1108dd45d6d7a",
+  "runtime": "27.3",
+  "patches": "steady",
   "lint": false
  },
  {
   "kind": "ios",
-  "name": "w2-privacy-manifest",
-  "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db",
+  "name": "w2-steady",
+  "ref": "16622f1eaffff07fd719f01e7ba1108dd45d6d7a",
+  "runtime": "27.3"
+ },
+ {
+  "kind": "ios",
+  "name": "w2-rehearsal-html",
+  "ref": "8c57cb7ab799b9cdaec3a62eec472f6619772275",
   "runtime": "27.3"
  }
 ]
