@@ -408,7 +408,7 @@ struct LibraryShelfShortcutTests {
         try await Task.sleep(for: .milliseconds(700))
         let chosen = try await host.activate("Collections")
         try #require(chosen)
-        for _ in 0..<100 where fixture.router.selection != .library { try await Task.sleep(for: .milliseconds(30)) }
+        // With the tap itself, and not after the sidebar has closed.
         #expect(fixture.router.selection == .library)
         #expect(fixture.router.pendingLibraryShelf == .collections)
 

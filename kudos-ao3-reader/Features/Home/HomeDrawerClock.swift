@@ -16,9 +16,14 @@ protocol HomeDrawerClock: AnyObject {
 #if os(iOS)
 /// The screen's own beat.
 final class HomeDrawerDisplayClock: NSObject, HomeDrawerClock {
+    /// A later frame counts as this much. A shortcut's page is built while the sidebar closes, and the way
+    /// that took its time then is still shown, and not jumped over.
+    static let longestStep: TimeInterval = 0.04
+
     private var link: CADisplayLink?
     private var frame: ((TimeInterval) -> Void)?
-    private var start: CFTimeInterval?
+    private var last: CFTimeInterval?
+    private var elapsed: TimeInterval = 0
 
     func run(_ frame: @escaping (TimeInterval) -> Void) {
         stop()
@@ -34,13 +39,14 @@ final class HomeDrawerDisplayClock: NSObject, HomeDrawerClock {
         link?.invalidate()
         link = nil
         frame = nil
-        start = nil
+        last = nil
+        elapsed = 0
     }
 
     @objc private func step(_ link: CADisplayLink) {
-        let start = start ?? link.timestamp
-        self.start = start
-        frame?(link.targetTimestamp - start)
+        elapsed += min(Self.longestStep, link.targetTimestamp - (last ?? link.timestamp))
+        last = link.targetTimestamp
+        frame?(elapsed)
     }
 }
 #endif

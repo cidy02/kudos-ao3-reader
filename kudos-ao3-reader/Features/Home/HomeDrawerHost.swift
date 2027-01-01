@@ -48,9 +48,9 @@ private struct HomeDrawerHost: ViewModifier {
         ) { content }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .onChange(of: isOffered, initial: true) { _, offered in model.setOffered(offered) }
-            // A link or a notification took the reader elsewhere.
+            // A link, a notification or a shortcut took the reader elsewhere.
             .onChange(of: router.isHomeAtRest) { _, atRest in
-                if !atRest { model.closeAtOnce() }
+                if !atRest { model.homeWasLeft() }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { model.closeAtOnce() }
@@ -61,8 +61,8 @@ private struct HomeDrawerHost: ViewModifier {
                 // VoiceOver looks for its place again, and finds the sidebar: the page is hidden from it.
                 model.onOpen = { UIAccessibility.post(notification: .screenChanged, argument: nil) }
                 model.onShortcut = { [router] in router.openLibraryShelf($0.shelf) }
-                // VoiceOver goes back to the page it left, from the top, where the button is.
-                model.onCancel = { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+                // VoiceOver goes to the page that is in front now, from the top.
+                model.onClose = { UIAccessibility.post(notification: .screenChanged, argument: nil) }
             }
     }
 }

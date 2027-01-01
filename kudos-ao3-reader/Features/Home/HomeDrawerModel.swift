@@ -109,7 +109,8 @@ enum HomeDrawerMotion {
 /// The page in front follows `progress` alone, and only the small view that moves it reads that, so a
 /// drag draws neither Home nor the tabs again (`DashboardRegionHost`, which measures its place in the
 /// window, has a rule for it). A finger that takes hold, or a page that must be back at once, stops the
-/// clock, and with it whatever was to happen at the end of the way.
+/// clock, and with it whatever was to happen at the end of the way. A shortcut waits for no end: its page
+/// opens while the sidebar closes over it.
 @Observable
 final class HomeDrawerModel {
     /// This window has the sidebar. Home draws its button from it.
@@ -125,14 +126,15 @@ final class HomeDrawerModel {
     @ObservationIgnored var reduceMotion = false
     /// Runs once the sidebar has come to rest open.
     @ObservationIgnored var onOpen: () -> Void = {}
-    /// Runs once it has closed on a shortcut.
+    /// Runs the moment a shortcut is chosen.
     @ObservationIgnored var onShortcut: (HomeDrawerShortcut) -> Void = { _ in }
-    /// Runs once it has closed without one.
-    @ObservationIgnored var onCancel: () -> Void = {}
+    /// Runs once it has closed, on a shortcut or without one.
+    @ObservationIgnored var onClose: () -> Void = {}
     @ObservationIgnored private let clock: any HomeDrawerClock
-    @ObservationIgnored private var pendingShortcut: HomeDrawerShortcut?
-    /// Another page is over Home: until the sidebar is closed, nothing opens it or takes hold of it.
+    /// Another page is in front of Home: until the sidebar is closed, nothing opens it or takes hold of it.
     @ObservationIgnored private var isLettingGo = false
+    /// That page is a shortcut's.
+    @ObservationIgnored private var isLeaving = false
     @ObservationIgnored private var hand: HomeDrawerReach?
     @ObservationIgnored private var dragStart: CGFloat = 0
     @ObservationIgnored private var dragged: CGFloat = 0
@@ -151,7 +153,6 @@ final class HomeDrawerModel {
 
     func open() {
         guard isOffered, !isOpen, hand == nil, !isLettingGo else { return }
-        pendingShortcut = nil
         settle(open: true)
     }
 
@@ -160,11 +161,13 @@ final class HomeDrawerModel {
         settle(open: false)
     }
 
-    /// Closes, then opens the section. A second tap while it closes does nothing.
+    /// Opens the section and closes over it, in one movement. A second tap while it closes does nothing.
     func choose(_ shortcut: HomeDrawerShortcut) {
         guard isOpen, hand == nil else { return }
-        pendingShortcut = shortcut
+        isLettingGo = true
+        isLeaving = true
         settle(open: false)
+        onShortcut(shortcut)
     }
 
     /// Closes also out of a hand that still holds it. What a hand does after that counts for nothing.
@@ -176,12 +179,16 @@ final class HomeDrawerModel {
         settle(open: false)
     }
 
-    /// The way out when the page under the finger is no longer Home's own: no movement, and a shortcut
-    /// that was waiting is dropped.
+    /// Home is no longer in front. On its way out to a shortcut's page the sidebar goes on closing. Any
+    /// other page finds itself in its place at once.
+    func homeWasLeft() {
+        if !isLeaving { closeAtOnce() }
+    }
+
+    /// The way out without a movement.
     func closeAtOnce() {
         guard isPresented else { return }
         halt()
-        pendingShortcut = nil
         hand = nil
         isOpen = false
         show(0, presented: false)
@@ -194,7 +201,6 @@ final class HomeDrawerModel {
         guard isOffered, hand == nil, !isLettingGo else { return }
         halt()
         hand = reach
-        pendingShortcut = nil
         // Reduce Motion: nothing follows the finger. The release fades it one way or the other.
         dragStart = reduceMotion ? (isOpen ? 1 : 0) : progress
         dragged = dragStart
@@ -247,19 +253,13 @@ final class HomeDrawerModel {
         clock.stop()
         speed = 0
         isLettingGo = false
+        isLeaving = false
     }
 
     private func arrive() {
         halt()
         show(isOpen ? 1 : 0, presented: isOpen)
-        if isOpen {
-            onOpen()
-        } else if let shortcut = pendingShortcut {
-            pendingShortcut = nil
-            onShortcut(shortcut)
-        } else {
-            onCancel()
-        }
+        if isOpen { onOpen() } else { onClose() }
     }
 
     /// Always just a new place. An animation that somebody else has under way does not reach the page.

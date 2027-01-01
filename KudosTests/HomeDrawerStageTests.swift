@@ -171,6 +171,20 @@ struct HomeDrawerStageTests {
         #expect(frames.count == stopped)
     }
 
+    /// A page that takes long to build holds the screen up. The sidebar then goes on from where it was seen.
+    @Test func aLateFrameLeavesNoGapInTheWay() async throws {
+        let clock = HomeDrawerDisplayClock()
+        var frames: [TimeInterval] = []
+        clock.run { time in
+            frames.append(time)
+            if frames.count == 3 { Thread.sleep(forTimeInterval: 0.3) }
+        }
+        for _ in 0..<500 where frames.count < 7 { try await Task.sleep(for: .milliseconds(10)) }
+        clock.stop()
+        try #require(frames.count >= 7)
+        #expect(zip(frames, frames.dropFirst()).allSatisfy { $1 - $0 <= HomeDrawerDisplayClock.longestStep + 0.001 })
+    }
+
     /// Home's own layout measures where it is in the window. Moving it must not gather its works again.
     @Test(arguments: [true, false])
     func aPullDoesNotBuildHomesDashboardAgain(knowsOfTheSidebar: Bool) async throws {

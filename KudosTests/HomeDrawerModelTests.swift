@@ -29,7 +29,7 @@ struct HomeDrawerModelTests {
     private final class Outcome {
         var shortcuts: [HomeDrawerShortcut] = []
         var opened = 0
-        var cancels = 0
+        var closed = 0
     }
 
     private func made() -> (model: HomeDrawerModel, clock: HandClock, outcome: Outcome) {
@@ -38,7 +38,7 @@ struct HomeDrawerModelTests {
         let model = HomeDrawerModel(clock: clock)
         model.onOpen = { outcome.opened += 1 }
         model.onShortcut = { outcome.shortcuts.append($0) }
-        model.onCancel = { outcome.cancels += 1 }
+        model.onClose = { outcome.closed += 1 }
         model.setOffered(true)
         return (model, clock, outcome)
     }
@@ -64,41 +64,71 @@ struct HomeDrawerModelTests {
         #expect(!model.isOpen && model.progress > 0)
         clock.finish()
         #expect(!model.isPresented && model.progress == 0 && !clock.isRunning)
-        #expect(outcome.cancels == 1 && outcome.shortcuts.isEmpty && outcome.opened == 1)
+        #expect(outcome.closed == 1 && outcome.shortcuts.isEmpty && outcome.opened == 1)
     }
 
     @Test(arguments: HomeDrawerShortcut.allCases)
-    func aShortcutOpensOnceAndOnlyAfterTheSidebarHasClosed(shortcut: HomeDrawerShortcut) {
+    func aShortcutOpensOnceAndRightAway(shortcut: HomeDrawerShortcut) {
         let (model, clock, outcome) = made()
         model.open()
         clock.finish()
         model.choose(shortcut)
+        #expect(outcome.shortcuts == [shortcut] && model.progress == 1, "Its page is there before anything moves")
         clock.show(0.1)
         // A second tap on this row or another one, and one on the page, while it closes.
         model.choose(shortcut)
         model.choose(.collections)
         model.close()
         #expect(clock.runs == 2)
-        #expect(outcome.shortcuts.isEmpty)
+        #expect(model.isPresented && outcome.closed == 0)
         clock.finish()
-        #expect(outcome.shortcuts == [shortcut])
-        #expect(outcome.cancels == 0 && !model.isPresented)
-        clock.finish()
+        #expect(!model.isPresented && outcome.closed == 1)
         #expect(outcome.shortcuts == [shortcut])
     }
 
-    @Test func openingAgainBeforeItHasClosedDropsTheShortcut() {
+    /// The router says that Home was left. That is the shortcut's own doing and cuts no movement short.
+    @Test func onItsWayToAShortcutsPageItClosesInItsOwnTime() {
         let (model, clock, outcome) = made()
         model.open()
         clock.finish()
         model.choose(.wantToRead)
+        model.homeWasLeft()
+        clock.show(0.1)
+        let halfWay = model.progress
+        #expect(halfWay > 0.1 && halfWay < 0.9 && clock.isRunning)
+        // The page in front is Library's. Neither a button nor a finger brings the sidebar back over it.
+        model.letGoAndClose()
+        model.open()
+        model.beginDrag(.anywhere)
+        model.drag(.anywhere, by: 0.5)
+        model.endDrag(.anywhere, velocity: 5)
+        #expect(model.progress == halfWay && !model.isOpen && clock.isRunning)
+        // Works that must be covered, or the app in the background, still end it at once.
+        model.closeAtOnce()
+        #expect(!model.isPresented && model.progress == 0 && !clock.isRunning)
+        #expect(outcome.shortcuts == [.wantToRead] && outcome.closed == 0)
+
+        // Any other way out of Home does as well, and the next time is like the first.
+        model.open()
+        clock.show(0.1)
+        model.homeWasLeft()
+        #expect(!model.isPresented && model.progress == 0)
+        model.open()
+        #expect(model.isOpen)
+    }
+
+    @Test func openingAgainBeforeItHasClosedTurnsItRound() {
+        let (model, clock, outcome) = made()
+        model.open()
+        clock.finish()
+        model.close()
         clock.show(0.1)
         let halfWay = model.progress
         model.open()
         #expect(model.progress == halfWay, "It turns round where it is")
         clock.finish()
         #expect(model.isPresented && model.isOpen && model.progress == 1)
-        #expect(outcome.shortcuts.isEmpty)
+        #expect(outcome.closed == 0)
     }
 
     @Test func turningRoundHalfWayKeepsTheSpeed() {
@@ -140,22 +170,22 @@ struct HomeDrawerModelTests {
         #expect(model.progress == 0)
     }
 
-    @Test func aGrabWhileItClosesCancelsTheShortcut() {
+    @Test func aGrabWhileItClosesKeepsItFromClosing() {
         let (model, clock, outcome) = made()
         model.open()
         clock.finish()
-        model.choose(.readingNow)
+        model.close()
         clock.show(0.05)
         model.beginDrag()
         clock.finish()
         #expect(model.isPresented, "A movement that was taken over has no end")
-        #expect(outcome.shortcuts.isEmpty && outcome.cancels == 0)
+        #expect(outcome.closed == 0)
 
         model.drag(by: 0.3)
         model.endDrag(velocity: 0)
         clock.finish()
         #expect(model.isPresented && model.isOpen && model.progress == 1)
-        #expect(outcome.shortcuts.isEmpty)
+        #expect(outcome.closed == 0)
     }
 
     @Test func aReleaseGoesOnFromTheFinger() {
@@ -175,7 +205,7 @@ struct HomeDrawerModelTests {
         model.cancelDrag()
         #expect(!model.isOpen && model.progress == 0.9)
         clock.finish()
-        #expect(!model.isPresented && outcome.cancels == 1)
+        #expect(!model.isPresented && outcome.closed == 1)
 
         model.open()
         clock.finish()
@@ -253,17 +283,17 @@ struct HomeDrawerModelTests {
 
     // MARK: Leaving
 
-    @Test func leavingHomeClosesItAtOnceAndForgetsTheShortcut() {
+    @Test func leavingHomeClosesItAtOnce() {
         let (model, clock, outcome) = made()
         model.open()
         clock.finish()
-        model.choose(.collections)
+        model.close()
         clock.show(0.1)
         #expect(model.progress > 0.1)
         model.closeAtOnce()
         #expect(!model.isPresented && !model.isOpen && model.progress == 0)
         clock.finish()
-        #expect(outcome.shortcuts.isEmpty && outcome.cancels == 0)
+        #expect(outcome.closed == 0)
 
         // The finger was still down.
         model.beginDrag()
@@ -297,17 +327,11 @@ struct HomeDrawerModelTests {
         clock.finish()
         #expect(!model.isPresented && model.progress == 0)
 
-        // Closed, it opens again as ever, and a shortcut that is already closing it is not lost.
+        // Closed, it opens again as ever.
+        #expect(outcome.closed == 1)
         model.open()
         clock.finish()
-        model.choose(.collections)
-        clock.show(0.05)
-        model.letGoAndClose()
-        model.beginDrag(.anywhere)
-        model.endDrag(.anywhere, velocity: 5)
-        #expect(!model.isOpen)
-        clock.finish()
-        #expect(outcome.shortcuts == [.collections])
+        #expect(model.isOpen && model.progress == 1)
     }
 
     @Test func aWindowWithoutOneNeverOpensIt() {
