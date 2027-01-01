@@ -2,17 +2,9 @@
   {
     "kind": "touch",
     "name": "what fits",
-    "ref": "ac30cd6491012b7eb1bc3c12c8083cdeb9ee5859",
+    "ref": "78bb65d06ce9d4259159b5f9f5b5990102bc4955",
     "touches": [
-      "testWhatFitsStaysUnderTheNextShortcut",
-      "testShortcutsOpenTheirPageOnceOverWhatLibraryHad"
+      "testWhatFitsStaysUnderTheNextShortcut"
     ]
-  },
-  {
-    "kind": "ios",
-    "name": "everything",
-    "ref": "ac30cd6491012b7eb1bc3c12c8083cdeb9ee5859",
-    "quiet": "10",
-    "lint": false
   }
 ]

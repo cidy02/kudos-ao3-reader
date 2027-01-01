@@ -158,6 +158,10 @@ touch_tests() { # <device>: real touches, with pictures and a recording
   failures "$bundle" "$OUT/touch.json" || tail -40 "$OUT/touch.log"
   grep -E "^NOTE |error: -\[|Test Case.*(passed|failed)" "$OUT/touch.log" | cut -c1-600 | head -120
   sed -n '/TREE-START/,/TREE-END/p' "$OUT/touch.log" | cut -c1-260 | head -500
+  step "what SwiftUI said about pages"
+  xcrun simctl spawn "$udid" log show --last 15m --style compact \
+    --predicate 'process == "Kudos" AND (eventMessage CONTAINS "avigationDestination" OR eventMessage CONTAINS "NavigationLink")' 2> /dev/null \
+    | cut -c1-500 | awk '{k=$0; sub(/^[0-9-]+ [0-9:.]+ /,"",k)} !s[k]++' | head -20
   if [ "$(get .debug)" = true ]; then
     step "what the app said"
     xcrun simctl spawn "$udid" log show --last 40m --style compact --predicate 'eventMessage CONTAINS "DRAWER"' 2> /dev/null \
