@@ -1,4 +1,37 @@
 [
- {"kind": "ios", "name": "w2-rehearsal", "ref": "284a7771bd34ec1c41a22aa2a314eb696d6be6df", "runtime": "27.3"},
- {"kind": "mactest", "name": "w2-rehearsal", "ref": "284a7771bd34ec1c41a22aa2a314eb696d6be6df", "suites": ["ReaderControllerSkeletonTests", "ReaderControllerM8Tests", "ReaderOpeningFadeTests"]}
+  {
+    "kind": "release",
+    "name": "w2-privacy-manifest",
+    "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db"
+  },
+  {
+    "kind": "ios",
+    "name": "w2-rehearsal-html",
+    "ref": "3d899fb9084cefb85a2f502a083f15932a7a153e",
+    "runtime": "27.3"
+  },
+  {
+    "kind": "ios",
+    "name": "w2-privacy-manifest",
+    "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db",
+    "runtime": "27.3"
+  },
+  {
+    "kind": "mactest",
+    "name": "w2-privacy-manifest",
+    "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db",
+    "suites": [
+      "PrivacyManifestTests"
+    ]
+  },
+  {
+    "kind": "mactest",
+    "name": "w2-rehearsal-html",
+    "ref": "3d899fb9084cefb85a2f502a083f15932a7a153e",
+    "suites": [
+      "ReaderControllerSkeletonTests",
+      "ReaderControllerM8Tests",
+      "ReaderOpeningFadeTests"
+    ]
+  }
 ]

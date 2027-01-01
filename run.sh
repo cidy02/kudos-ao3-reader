@@ -4,12 +4,14 @@
 #
 #   kind    ios (build, run the tests) | mac (build the Mac app) | mutate (build, then each patch of a set)
 #           mactest (build the Mac app and its tests, run the suites: the whole set was never written for the Mac)
+#           release (the iPhone app as released: its privacy manifests, and which covered calls each piece makes)
 #   suites  optional: only these suites
 #   devices optional: simulator models, default ["iPhone 17"]
 #   minimum optional: an IPHONEOS_DEPLOYMENT_TARGET for the test build, for a branch whose minimum is newer
 #           than the newest simulator. The branch's own minimum is compiled first.
 #   runtime optional: an iOS runtime to download before testing
 #   patches optional: folder under mutations/
+#   times   optional, for ios: run the suites this often, and count each test's passes
 set -uo pipefail
 get() { jq -r "$1 // empty" <<< "$TARGET"; }
 KIND="$(get .kind)"
@@ -64,6 +66,8 @@ run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only
   xcrun xcresulttool get test-results tests --path "$bundle" --format json > "$OUT/$label-tests.json"
   jq -r '.. | objects | select(.nodeType? == "Test Case" and .result? == "Skipped") | "SKIPPED " + (.nodeIdentifier // .name)' \
     "$OUT/$label-tests.json" | sort -u | head -40
+  jq -r '.. | objects | select(.nodeType? == "Test Case" and (.durationInSeconds // 0) > 20)
+    | "SLOW \(.durationInSeconds | round) s \(.nodeIdentifier // .name)"' "$OUT/$label-tests.json" | sort -t' ' -k2 -rn | head -25
   echo "TESTS-START"
   jq -r '.. | objects | select(.nodeType? == "Test Case") | (.result // "?") + " " + (.nodeIdentifier // .name)' \
     "$OUT/$label-tests.json" | sort -u | gzip -9 -c | base64 -b 4000
@@ -81,6 +85,16 @@ run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only
     grep -E "recorded an issue|^ *↳" "$OUT/$label-again.log" | cut -c1-700 | awk '!seen[$0]++' | head -40
   fi
   [ "$(jq -r .failedTests "$json")" = 0 ] && [ "$(jq -r .totalTestCount "$json")" -gt 0 ]
+}
+
+COVERED='_(mach_absolute_time|f?getattrlist(at|bulk)?|f?l?statx?(at)?(\$[A-Z0-9]+)?|f?statv?fs(\$[A-Z0-9]+)?|NSURL(Creation|ContentModification)DateKey|NSURLVolume(Available|Total)Capacity[A-Za-z]*Key|NSFile(Creation|Modification)Date|NSFileSystem(Free)?Size|OBJC_CLASS_\$_NSUserDefaults|sysctl(byname)?|clock_gettime(_nsec_np)?)$'
+calls() { # <mach-o or archive>: the covered calls it makes, counted by object
+  xcrun nm -u -arch arm64 "$1" 2> /dev/null | grep -oE "^ *(U )?$COVERED" | tr -d ' ' | sort | uniq -c | awk '{printf "%s x%s, ", $2, $1}'
+}
+manifests() { # <folder>
+  find "$1" -name '*.xcprivacy' | sort | while IFS= read -r f; do
+    echo "MANIFEST ${f#"$1"/}: $(plutil -lint "$f" | sed 's/.*: //') $(plutil -convert json -o - "$f")"
+  done
 }
 
 new_simulator() { # <model>, leaves $udid
@@ -101,6 +115,24 @@ only=()
 while IFS= read -r suite; do [ -n "$suite" ] && only+=("-only-testing:KudosTests/$suite"); done \
   < <(jq -r '.suites[]?' <<< "$TARGET")
 
+many() { # <udid> <label> <times> -only-testing…: each test that often in a row, then its passes
+  local label="$2" times="$3"; shift 3
+  local bundle="$OUT/$label.xcresult" log="$OUT/$label.log" json="$OUT/$label.json"
+  step "testing $label, $times times"
+  xcodebuild test-without-building -destination "$DEST" -derivedDataPath "$DERIVED" "${common[@]}" \
+    "${minimum[@]+"${minimum[@]}"}" -parallel-testing-enabled NO -test-iterations "$times" \
+    -resultBundlePath "$bundle" "$@" > "$log" 2>&1
+  failures "$bundle" "$json" || { tail -40 "$log"; return 1; }
+  grep -E "recorded an issue|^ *↳" "$log" | cut -c1-900 | awk '!seen[$0]++' | head -120
+  xcrun xcresulttool get test-results tests --path "$bundle" --format json > "$OUT/$label-tests.json"
+  jq -r '.. | objects | select(.nodeType? == "Test Case")
+    | ([.. | objects | select(.nodeType? == "Repetition")] | [length, (map(select(.result == "Passed")) | length)]) as [$all, $ok]
+    | "TIMES \(.nodeIdentifier // .name): \(.result), \($ok) of \($all) passed, \(.duration // "?")"' \
+    "$OUT/$label-tests.json" | sort -u
+  jq '[limit(3; .. | objects | select(.nodeType? == "Repetition"))]' "$OUT/$label-tests.json" | head -30
+  [ "$(jq -r .failedTests "$json")" = 0 ] && [ "$(jq -r .totalTestCount "$json")" -gt 0 ]
+}
+
 case "$KIND" in
 mac)
   step "building the Mac app"
@@ -111,6 +143,38 @@ mac)
   [ "$status" != 0 ] || warnings "$OUT/mac.log"
   step "done"
   exit "$status" ;;
+release)
+  step "building the iPhone app as released"
+  status=0
+  xcodebuild build -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED" \
+    "${common[@]}" CODE_SIGN_ENTITLEMENTS= > "$OUT/release.log" 2>&1 || status=$?
+  errors "$OUT/release.log"; tail -3 "$OUT/release.log"
+  [ "$status" = 0 ] || exit "$status"
+  products="$DERIVED/Build/Products/Release-iphoneos"
+  app="$products/Kudos.app"
+  step "privacy manifests"
+  find "$app" -maxdepth 1 | sed "s#$app/##" | sort | tr '\n' ' '; echo
+  ls "$app/PlugIns" "$app/Frameworks" 2> /dev/null
+  manifests "$app"
+  plutil -p "$app/PrivacyInfo.xcprivacy"; plutil -p "$app/PlugIns/KudosWidgets.appex/PrivacyInfo.xcprivacy"
+  step "covered calls in what ships"
+  find "$app" -type f -perm +111 | while IFS= read -r f; do
+    file -b "$f" | grep -q Mach-O || continue
+    echo "SHIPS ${f#"$app"/}: $(calls "$f")"
+    echo "  selectors: $(otool -v -s __TEXT __objc_methname "$f" 2> /dev/null \
+      | grep -oE '[A-Za-z]*(systemUptime|[mM]odificationDate|creationDate|activeInputModes)[A-Za-z:]*$' | sort -u | tr '\n' ' ')"
+  done
+  step "covered calls in each linked piece"
+  find "$products" -maxdepth 1 \( -name '*.o' -o -name '*.a' \) | sort | while IFS= read -r f; do
+    echo "PIECE $(basename "$f"): $(calls "$f")"
+  done
+  find Vendor build "$PACKAGES/artifacts" -path '*ios-arm64*' ! -path '*simulator*' -type f \
+    \( -name '*.a' -o ! -name '*.*' \) 2> /dev/null | sort | while IFS= read -r f; do
+    file -b "$f" | grep -qE 'Mach-O|ar archive' || continue
+    echo "BINARY $f: $(calls "$f")"
+    xcrun nm -A -u -arch arm64 "$f" 2> /dev/null | grep -E 'mach_absolute_time|getattrlist' | cut -c1-240 | head -8
+  done
+  step "done" ;;
 mactest)
   step "building the Mac app and its tests"
   if ! xcodebuild build-for-testing -destination 'platform=macOS,arch=arm64' -derivedDataPath "$DERIVED" \
@@ -119,6 +183,7 @@ mactest)
   fi
   tail -2 "$OUT/mac.log"
   warnings "$OUT/mac.log"
+  manifests "$DERIVED/Build/Products"
   DEST='platform=macOS,arch=arm64' status=0
   run_tests mac mac "${only[@]+"${only[@]}"}" || status=1
   step "done"
@@ -148,7 +213,9 @@ ios|mutate)
     new_simulator "$device"
     DEST="id=$udid"
     label="$(tr -c 'A-Za-z0-9\n' - <<< "$device")"
-    if [ "$KIND" = ios ]; then
+    if [ "$KIND" = ios ] && [ -n "$(get .times)" ]; then
+      many "$udid" "$label" "$(get .times)" "${only[@]}" || bad=1
+    elif [ "$KIND" = ios ]; then
       run_tests "$udid" "$label" "${only[@]+"${only[@]}"}" || bad=1
     else
       # Each patch breaks one thing on purpose. A patch whose suites still pass names a test that proves nothing.
