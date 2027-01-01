@@ -136,7 +136,8 @@ December 31, 2:00 PM ET.
   - `concealedAndRelocked`, case `.linkedReader`: passed when run again.
   - `ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock`: failed again, as it always does on the base.
 - **Mac:** the test target of 8999ca50e doesn't build for the Mac (`ReaderSpeechTuningTests`, `WritingLargeChapterLayoutTests` import iPhone-only
-  modules; the screen branches have repaired that). So the next run builds the Mac app only and looks at the file inside it.
+  modules; the screen branches have repaired that). So I built the Mac app only
+  (run [53166471183](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53166471183)): it builds, and the same file is inside it, valid.
 
 **Calls, reasons and places.** The reasons are from Apple's page for `NSPrivacyAccessedAPITypeReasons`.
 
