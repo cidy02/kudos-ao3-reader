@@ -74,7 +74,7 @@ build_tests() { # <log> <derived data> [extra settings]
 failures() { # <xcresult> <json out>: names and reasons
   xcrun xcresulttool get test-results summary --path "$1" --format json > "$2" || return 1
   jq -c '{result, totalTestCount, passedTests, failedTests, skippedTests, expectedFailures}' "$2"
-  jq -r '.testFailures[]? | "FAILED \(.testIdentifierString): \(.failureText)"' "$2" | cut -c1-900 | head -150
+  jq -r '.testFailures[]? | "FAILED \(.testIdentifierString): \(.failureText)"' "$2" | cut -c1-900 | head -160
 }
 
 run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only the failed ones once more
@@ -163,7 +163,7 @@ many() { # <udid> <label> <times> -only-testing…: each test that often in a ro
   failures "$bundle" "$json" || { tail -40 "$log"; return 1; }
   [ "$(jq -r .totalTestCount "$json")" -gt 0 ] || { echo "NO TEST RAN:"; grep -vE "Kudos\[" "$log" | tail -60 | cut -c1-400; }
   grep -E "recorded an issue|^ *↳" "$log" | cut -c1-900 | awk '!seen[$0]++' | head -120
-  grep "^LOOK" "$log" | cut -c1-300 | awk '!seen[$0]++' | head -150
+  grep "^LOOK" "$log" | cut -c1-1800 | awk '!seen[$0]++' | head -160
   xcrun xcresulttool get test-results tests --path "$bundle" --format json > "$OUT/$label-tests.json"
   jq -r '.. | objects | select(.nodeType? == "Test Case")
     | ([.. | objects | select(.nodeType? == "Repetition")] | [length, (map(select(.result == "Passed")) | length)]) as [$all, $ok]

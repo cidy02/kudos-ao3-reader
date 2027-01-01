@@ -1,6 +1,18 @@
 [
  {
   "kind": "ios",
+  "name": "w2-scroll-look",
+  "ref": "cefb3fa017ba48375e659e06bc599a6d5ffc098e",
+  "runtime": "27.3",
+  "suites": [
+   "ReaderOpeningPlaceTests/aLineReadInScrollModeIsBelowTheTop()"
+  ],
+  "probe": "scroll-look",
+  "times": 40,
+  "lint": false
+ },
+ {
+  "kind": "ios",
   "name": "w2-two-looks",
   "ref": "cefb3fa017ba48375e659e06bc599a6d5ffc098e",
   "runtime": "27.2",
