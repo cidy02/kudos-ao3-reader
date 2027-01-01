@@ -53,8 +53,10 @@ struct HTMLCopySafetyTests {
         let work = try await htmlWork(920_000_001, in: context)
         defer { AO3HTMLLibraryStore.removeCopy(forWorkID: work.id) }
 
-        // Clear Reading History deletes works without a copy, on every device.
+        // Clear Reading History deletes read works without a copy, on every device.
+        work.lastReadDate = Date()
         #expect(LocalDataClearDialogs.freedHistory(from: [work]).isEmpty)
+        work.lastReadDate = nil
         #expect(DownloadQueue.disposition(for: work) == .skip)
         // Closing Add to Queue drops a record nothing uses: this one has a copy.
         ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context)
