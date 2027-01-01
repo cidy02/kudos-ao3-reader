@@ -129,12 +129,45 @@ build and the tests are running since January 1, 7:25 AM ET.
 
 ### 3. The HTML reader on top of the four: `claude/w2-rehearsal-html`
 
-**Started December 31, 2026, 2:30 PM ET.** `claude/html-reader-parity` 6578b1c78 is merged onto 284a7771, commit 3d899fb9. Twelve files
-conflicted, all settled; its first Mac run waits behind job 2's. A reader who didn't do the merge checks every conflict.
+**Started December 31, 2026, 2:30 PM ET.** `claude/html-reader-parity` 6578b1c78 is merged onto 284a7771: merge 3d899fb9, two small fixes after
+it, last commit 8c57cb7a. Not built yet: its run is next.
+
+Conflicts, in twelve files. "Screens" is the four branches, "HTML" is `claude/html-reader-parity`.
+
+| File | Screens wanted | HTML wanted | Kept |
+|---|---|---|---|
+| `Models.swift` | progress and Resume only while a reader holds a place (`hasReadingPosition`, `startedReadingProgress`) | the place in the HTML copy, which stays on the device | the rule asks the copy that opens; `hasEPUBPlace` is the old EPUB half |
+| `LocalDataClearing.swift` **(deletes)** | pick works by that rule | an HTML place counts and is cleared too | a place in either copy counts, and both are cleared. The fields that sync change only where an EPUB place was |
+| `LocalDataClearDialogs.swift` **(deletes)** | history is only what was read and nothing else holds | spare works with an HTML copy, here or maybe on another device | every limit of both, so a clear takes the fewest works |
+| `ReadingLogService.swift` **(saves)** | never save a guessed ending | HTML chapter name and place | both |
+| `ReadingInsights.swift`, `ReadingInsightsSheets.swift` | a chapter only while a place is held | the HTML copy's own chapter | both |
+| `HomeResumeHero.swift` | `startedReadingProgress` | HTML chapter name | both |
+| `HomeView.swift` | two rows moved to files of their own | `newChapterCount` and `hasLocalCopy` in those rows | the moved files, with HTML's changes in them |
+| `ReadingQueues.swift` (storage page) | covered rows; in Hide mode none | sizes of HTML copies, and a cover of its own | the screens' rows with HTML's sizes. HTML's cover would show a reveal in Hide mode, which a test of the screens forbids |
+| `ReadiumReaderView.swift` | open where the reader was, one flag for the end note | open either copy | both |
+| `AO3WriteActionsTests.swift` | a new test | a new test | both |
+| `.swiftlint-baseline.json` | | | made again with SwiftLint 0.65.1 |
+
+Merged by themselves and didn't fit, all repaired: `ReadiumBook` had `hidesTrailingEndNotes` twice; `trailingEndNoteHolds` didn't know HTML copies;
+My copy's progress in `WorkDetailSections` ignored the new rule; Clear Reading Positions promised to reach places that never sync (8c57cb7a).
+Three HTML tests asked Clear Reading History about works nobody had opened, which the screens no longer clear: they have a read date now. Two
+tests are new, for the merged rules.
+
+**Second reader:** an agent that didn't do the merge (Claude Opus 5.6) read every settled conflict and both sides' tests for it. It found nothing
+that loses data and nothing that stops the build. Its two small finds are the two fixes above.
+
+**For Yan and for landing:**
+- `AO3HTMLLibraryGate.isEnabled` is true on `claude/html-reader-parity`. Its own comment and `docs/html-library/before-landing.md` say what has to
+  happen before it may land like that (a trial on the Mac, an outside review, Yan's yes). The comment is out of date in one point: backups do
+  carry HTML copies.
+- The HTML branch uses the time since start (`ProcessInfo.systemUptime` in `AO3Client`). Once both land, job 2's privacy file needs the category
+  for that, reason 35F9.1. Its test fails until it has it.
+- No conflict needed a product decision.
 
 ### 4. Tests that fail now and then: `claude/w2-steady-tests`
 
-**Started December 31, 2026, 2:40 PM ET**, on 284a7771. First repairs are written, not pushed or run yet.
+**Started December 31, 2026, 2:40 PM ET**, on 284a7771. First repairs are in 16622f1e, not run yet. The `.reader` case that stands still gets a run
+of its own first: alone, the app started anew each time.
 
 ## Job 1: the four screen branches
 
