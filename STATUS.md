@@ -168,7 +168,7 @@ one fails when the code gains a kind of call that the file doesn't name.
 
 ### 3. The HTML reader on top of the four: `claude/w2-rehearsal-html`
 
-**Started December 31, 2026, 2:30 PM ET.** `claude/html-reader-parity` 6578b1c78 is merged onto 284a7771: merge 3d899fb9, two small fixes after
+**Done January 1, 2027, 11:20 AM ET** (started December 31, 2:30 PM). `claude/html-reader-parity` 6578b1c78 is merged onto 284a7771: merge 3d899fb9, two small fixes after
 it, last commit 8c57cb7a.
 
 **iPhone, iOS 27.3** ([run 53155309983](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53155309983)): 5,726 tests passed, none
@@ -176,7 +176,7 @@ failed, none needed a second try; 15 skipped (9 need a disk that tells capitals 
 of either side is there, but for two that their own branch had replaced before. The run before it (53141912223, same commit) never finished its
 tests: I stopped it after 92 minutes, and its log doesn't say where it stood. Later runs say so; a second full run follows, to see if it comes
 back.
-**Mac:** running.
+**Mac** (same run): the app and its tests build, and the 21 reader tests that are written for the Mac passed.
 
 Conflicts, in twelve files. "Screens" is the four branches, "HTML" is `claude/html-reader-parity`.
 
@@ -209,6 +209,7 @@ that loses data and nothing that stops the build. Its two small finds are the tw
 - The HTML branch uses the time since start (`ProcessInfo.systemUptime` in `AO3Client`). Once both land, job 2's privacy file needs the category
   for that, reason 35F9.1. Its test fails until it has it.
 - No conflict needed a product decision.
+- One fault, told to Yan. It comes from the reader branch, not from this merge.
 
 ### 4. Tests that fail now and then: `claude/w2-steady-tests`
 
