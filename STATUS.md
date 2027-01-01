@@ -169,7 +169,14 @@ one fails when the code gains a kind of call that the file doesn't name.
 ### 3. The HTML reader on top of the four: `claude/w2-rehearsal-html`
 
 **Started December 31, 2026, 2:30 PM ET.** `claude/html-reader-parity` 6578b1c78 is merged onto 284a7771: merge 3d899fb9, two small fixes after
-it, last commit 8c57cb7a. Not built yet: its run is next.
+it, last commit 8c57cb7a.
+
+**iPhone, iOS 27.3** ([run 53155309983](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53155309983)): 5,726 tests passed, none
+failed, none needed a second try; 15 skipped (9 need a disk that tells capitals apart, 6 are run by hand), 1 known issue (T-615). Every test
+of either side is there, but for two that their own branch had replaced before. The run before it (53141912223, same commit) never finished its
+tests: I stopped it after 92 minutes, and its log doesn't say where it stood. Later runs say so; a second full run follows, to see if it comes
+back.
+**Mac:** running.
 
 Conflicts, in twelve files. "Screens" is the four branches, "HTML" is `claude/html-reader-parity`.
 
