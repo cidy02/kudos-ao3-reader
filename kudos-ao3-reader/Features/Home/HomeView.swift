@@ -661,7 +661,16 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
 
     // MARK: Sections
 
+    #if DEBUG
+    /// How often the dashboard was built. A pull of the sidebar must not build it (`HomeDrawerStageTests`).
+    static var dashboardBuilds = 0
+    #endif
+
+    @ViewBuilder
     private var statsLine: some View {
+        #if DEBUG
+        let _ = Self.dashboardBuilds += 1
+        #endif
         NavigationLink(value: ReadingInsightsDestination()) {
             HStack(spacing: 4) {
                 Self.statsText(readingStats)

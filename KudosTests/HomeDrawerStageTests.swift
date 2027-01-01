@@ -201,6 +201,66 @@ struct HomeDrawerStageTests {
         }
     }
 
+    /// The same on the real Home, with the real sidebar.
+    /// Revert line: `if hasSidebar, let last, …  { return last }` in `DashboardPlace.keep`.
+    @Test func aPullDoesNotBuildTheRealHomeAgain() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .home)
+        defer { fixture.cleanUp() }
+        var layout = DuoLayoutSignal()
+        layout.width = 393
+        let host = try SweepWindow(
+            root: AnyView(fixture.root(hosting: HomeView().homeDrawerHost().environment(\.duoLayout, layout))),
+            size: CGSize(width: 393, height: 852)
+        )
+        defer { host.close() }
+        fixture.router.selection = .home
+        let builtBefore = HomeView.dashboardBuilds
+        _ = try await host.read(until: "Open Sidebar", attempts: 40)
+        var builds = -1, quiet = 0
+        for _ in 0..<200 where quiet < 20 {
+            try await Task.sleep(for: .milliseconds(50))
+            quiet = HomeView.dashboardBuilds == builds ? quiet + 1 : 0
+            builds = HomeView.dashboardBuilds
+        }
+        try #require(quiet >= 20, "Home is never quiet, before anything has moved")
+        try #require(builds > builtBefore, "The count does not count Home")
+
+        let opened = try await host.activate("Open Sidebar")
+        try #require(opened)
+        let out = try await host.read(until: "Close Sidebar", attempts: 40)
+        try #require(out.contains("Close Sidebar"))
+        try await Task.sleep(for: .milliseconds(900))
+        let closed = try await host.activate("Close Sidebar")
+        try #require(closed)
+        let back = try await host.read(until: "Open Sidebar", attempts: 40)
+        try #require(back.contains("Open Sidebar"))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(HomeView.dashboardBuilds == builds, "Home was built \(HomeView.dashboardBuilds - builds) more times")
+    }
+
+    /// The readings of a turn to landscape and back, as they came on an iPhone with a Dynamic Island: the
+    /// first one in the new size still has the camera at the side. The next one counts.
+    /// Revert line: `last.regions.panes == new.regions.panes` in `DashboardPlace.keep`.
+    @Test func aReadingFromTheMiddleOfATurnIsNotKept() {
+        func reading(camera: CGRect?, x: CGFloat = 0) -> DashboardPlace.Reading {
+            .init(
+                regions: AdaptiveContentRegions(
+                    bounds: CGRect(x: 0, y: 0, width: 402, height: 675),
+                    reservations: camera.map { [.init(frame: $0, kind: .occlusion)] } ?? []
+                ),
+                globalMinX: x
+            )
+        }
+        let place = DashboardPlace()
+        let turning = place.keep(reading(camera: CGRect(x: 0, y: 11, width: 62, height: 148)), hasSidebar: true)
+        #expect(turning.regions.viewport.minX == 62)
+        let upright = place.keep(reading(camera: nil), hasSidebar: true)
+        #expect(upright.regions.viewport == CGRect(x: 0, y: 0, width: 402, height: 675))
+        // A pull moves the page and leaves it the same room: the reading stays, and Home is not built.
+        #expect(place.keep(reading(camera: nil, x: 200), hasSidebar: true).globalMinX == 0)
+        #expect(place.keep(reading(camera: nil, x: 200), hasSidebar: false).globalMinX == 200)
+    }
+
     private struct DashboardProbe: View {
         let page: Page
         var body: some View {

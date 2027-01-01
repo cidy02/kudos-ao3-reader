@@ -231,11 +231,14 @@ struct DashboardRegionHost<Content: View>: View {
 /// The last reading of a dashboard's place in the window.
 ///
 /// Where it stands across the window counts only with a fold in it. A window that has Home's sidebar has
-/// none, and there the page is somewhere else on every frame of a pull. So such a window is read once for
-/// each size, and the works on the page are not gathered and sorted again for each step of a finger.
-private final class DashboardPlace {
+/// none, and there the page is somewhere else on every frame of a pull. So such a window keeps its reading
+/// while the page has the same room, and the works on the page are not gathered and sorted again for each
+/// step of a finger.
+///
+/// The size alone does not say that it is the same room. In the middle of a turn the window has its new size
+/// and, for one reading, the camera where it was before.
+final class DashboardPlace {
     struct Reading {
-        let size: CGSize
         let regions: AdaptiveContentRegions
         let globalMinX: CGFloat
     }
@@ -249,14 +252,18 @@ private final class DashboardPlace {
     }
 
     func read(_ proxy: GeometryProxy, hasSidebar: Bool) -> Reading {
-        if hasSidebar, let last, last.size == proxy.size { return last }
         let regions = AdaptiveContentRegions(viewport: proxy)
-        let reading = Reading(
-            size: proxy.size, regions: regions,
-            globalMinX: proxy.frame(in: .global).minX + regions.viewport.minX
+        return keep(
+            Reading(regions: regions, globalMinX: proxy.frame(in: .global).minX + regions.viewport.minX),
+            hasSidebar: hasSidebar
         )
-        last = reading
-        return reading
+    }
+
+    func keep(_ new: Reading, hasSidebar: Bool) -> Reading {
+        if hasSidebar, let last, last.regions.safeBounds == new.regions.safeBounds,
+           last.regions.panes == new.regions.panes { return last }
+        last = new
+        return new
     }
 }
 
