@@ -1,37 +1,46 @@
 [
-  {
-    "kind": "release",
-    "name": "w2-privacy-manifest",
-    "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db"
-  },
-  {
-    "kind": "ios",
-    "name": "w2-rehearsal-html",
-    "ref": "3d899fb9084cefb85a2f502a083f15932a7a153e",
-    "runtime": "27.3"
-  },
-  {
-    "kind": "ios",
-    "name": "w2-privacy-manifest",
-    "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db",
-    "runtime": "27.3"
-  },
-  {
-    "kind": "mactest",
-    "name": "w2-privacy-manifest",
-    "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db",
-    "suites": [
-      "PrivacyManifestTests"
-    ]
-  },
-  {
-    "kind": "mactest",
-    "name": "w2-rehearsal-html",
-    "ref": "3d899fb9084cefb85a2f502a083f15932a7a153e",
-    "suites": [
-      "ReaderControllerSkeletonTests",
-      "ReaderControllerM8Tests",
-      "ReaderOpeningFadeTests"
-    ]
-  }
+ {
+  "kind": "ios",
+  "name": "w2-rehearsal-html",
+  "ref": "8c57cb7ab799b9cdaec3a62eec472f6619772275",
+  "runtime": "27.3"
+ },
+ {
+  "kind": "ios",
+  "name": "w2-reader-look",
+  "ref": "16622f1eaffff07fd719f01e7ba1108dd45d6d7a",
+  "runtime": "27.2",
+  "suites": [
+   "ConcealedWorkSweepTests/concealedAndRelocked(_:)"
+  ],
+  "probe": "only-the-reader",
+  "times": 25,
+  "fresh": true,
+  "load": 4,
+  "lint": false
+ },
+ {
+  "kind": "ios",
+  "name": "w2-privacy-manifest",
+  "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db",
+  "runtime": "27.3"
+ },
+ {
+  "kind": "mactest",
+  "name": "w2-privacy-manifest",
+  "ref": "09445f8f5e5efba7a94b10dc64157b3f951db2db",
+  "suites": [
+   "PrivacyManifestTests"
+  ]
+ },
+ {
+  "kind": "mactest",
+  "name": "w2-rehearsal-html",
+  "ref": "8c57cb7ab799b9cdaec3a62eec472f6619772275",
+  "suites": [
+   "ReaderControllerSkeletonTests",
+   "ReaderControllerM8Tests",
+   "ReaderOpeningFadeTests"
+  ]
+ }
 ]

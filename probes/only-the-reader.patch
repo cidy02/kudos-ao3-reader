@@ -1,0 +1,15 @@
+diff --git a/KudosTests/ConcealedWorkSweepTests.swift b/KudosTests/ConcealedWorkSweepTests.swift
+index 24c963792..549b73f21 100644
+--- a/KudosTests/ConcealedWorkSweepTests.swift
++++ b/KudosTests/ConcealedWorkSweepTests.swift
+@@ -17,9 +17,7 @@ private nonisolated let slowMac = Duration.seconds(30)
+ @MainActor
+ @Suite(.serialized)
+ struct ConcealedWorkSweepTests {
+-    @Test(arguments: ConcealedWorkSweepScreen.allCases.filter {
+-        !ConcealedWorkSweepScreen.independentlyDrivenScreens.contains($0)
+-    })
++    @Test(arguments: [ConcealedWorkSweepScreen.reader])
+     func concealedAndRelocked(_ screen: ConcealedWorkSweepScreen) async throws {
+         try await exerciseConcealment(screen, mode: .obscure)
+     }

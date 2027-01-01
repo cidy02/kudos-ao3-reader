@@ -12,6 +12,9 @@
 #   runtime optional: an iOS runtime to download before testing
 #   patches optional: folder under mutations/
 #   times   optional, for ios: run the suites this often, and count each test's passes
+#   fresh   optional, with times: the app starts anew for each
+#   load    optional, with times: keep this many processor cores busy meanwhile
+#   probe   optional: a patch under probes/ to apply first (a look at one case, never a result)
 set -uo pipefail
 get() { jq -r "$1 // empty" <<< "$TARGET"; }
 KIND="$(get .kind)"
@@ -118,10 +121,15 @@ while IFS= read -r suite; do [ -n "$suite" ] && only+=("-only-testing:KudosTests
 many() { # <udid> <label> <times> -only-testing…: each test that often in a row, then its passes
   local label="$2" times="$3"; shift 3
   local bundle="$OUT/$label.xcresult" log="$OUT/$label.log" json="$OUT/$label.json"
-  step "testing $label, $times times"
+  local fresh=() hogs=()
+  [ "$(get .fresh)" != true ] || fresh=(-test-repetition-relaunch-enabled YES)
+  local load i; load="$(get .load)"
+  for ((i = 0; i < ${load:-0}; i++)); do yes > /dev/null & hogs+=($!); done
+  step "testing $label, $times times, $(sysctl -n hw.ncpu) cores, ${#hogs[@]} kept busy"
   xcodebuild test-without-building -destination "$DEST" -derivedDataPath "$DERIVED" "${common[@]}" \
     "${minimum[@]+"${minimum[@]}"}" -parallel-testing-enabled NO -test-iterations "$times" \
-    -resultBundlePath "$bundle" "$@" > "$log" 2>&1
+    "${fresh[@]+"${fresh[@]}"}" -resultBundlePath "$bundle" "$@" > "$log" 2>&1
+  [ ${#hogs[@]} = 0 ] || kill "${hogs[@]}" 2> /dev/null
   failures "$bundle" "$json" || { tail -40 "$log"; return 1; }
   grep -E "recorded an issue|^ *↳" "$log" | cut -c1-900 | awk '!seen[$0]++' | head -120
   xcrun xcresulttool get test-results tests --path "$bundle" --format json > "$OUT/$label-tests.json"
@@ -129,9 +137,17 @@ many() { # <udid> <label> <times> -only-testing…: each test that often in a ro
     | ([.. | objects | select(.nodeType? == "Repetition")] | [length, (map(select(.result == "Passed")) | length)]) as [$all, $ok]
     | "TIMES \(.nodeIdentifier // .name): \(.result), \($ok) of \($all) passed, \(.duration // "?")"' \
     "$OUT/$label-tests.json" | sort -u
-  jq '[limit(3; .. | objects | select(.nodeType? == "Repetition"))]' "$OUT/$label-tests.json" | head -30
+  jq -c '[limit(2; .. | objects | select(.nodeType? == "Repetition"))]' "$OUT/$label-tests.json" | cut -c1-600
+  if [ "$(get .probe)" != "" ] && [ "$(jq -r .failedTests "$json")" != 0 ]; then
+    step "what WebKit said"
+    xcrun simctl spawn "${DEST#id=}" log show --last 60m --style compact \
+      --predicate 'subsystem BEGINSWITH "com.apple.WebKit" AND (messageType == error OR messageType == fault OR category == "Process" OR category == "ProcessSuspension")' \
+      2> /dev/null | cut -c1-260 | awk '{k=$0; sub(/^[^ ]+ [^ ]+ /, "", k); gsub(/0x[0-9a-f]+|[0-9]+/, "#", k); if (n[k]++ < 6) print}' | tail -150
+  fi
   [ "$(jq -r .failedTests "$json")" = 0 ] && [ "$(jq -r .totalTestCount "$json")" -gt 0 ]
 }
+
+[ -z "$(get .probe)" ] || { git apply "$TOOL/probes/$(get .probe).patch" && echo "probe: $(get .probe)"; } || exit 1
 
 case "$KIND" in
 mac)
