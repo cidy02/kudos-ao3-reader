@@ -221,9 +221,10 @@ struct ConcealedWorkSweepTests {
             nil
         }
         // What VoiceOver says once the screen is done. It can lag the picture, and the Library's own header counts
-        // in the pass after the one that covers the rows.
+        // in the pass after the one that covers the rows. The queue list is read from its picture alone.
         let countsInHeader = mode == .hide && (screen == .libraryQueueCard || screen == .libraryQueueLedger)
-        let coveredForVoiceOver = countsInHeader ? "All Works, 0 works" : coveredAnchor
+        let coveredForVoiceOver = countsInHeader ? "All Works, 0 works"
+            : screen == .queueOrganizer ? nil : coveredAnchor
         let initiallyCovered = try await host.read(
             until: coveredAnchor, alsoContaining: queueCount, spoken: coveredForVoiceOver, attempts: 4,
             minimumSheetDepth: minimumDepth

@@ -544,7 +544,7 @@ struct ReaderOpeningPlaceTests {
                         ).get() as? [Double])
                         let shown = page.scrollView.contentOffset.y
                         top = place[0] + place[1] - shown
-                        lag = abs(place[1] - shown - page.scrollView.adjustedContentInset.top)
+                        lag = abs(place[1] - shown)
                     } while lag > 1 && ContinuousClock.now < end
                     #expect(lag <= 1, "#p\(index): the scroll view is \(lag) points behind its page")
                     tops.append(top)
