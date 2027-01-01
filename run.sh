@@ -42,6 +42,28 @@ warnings() { # <log>: the app's own warnings, counted by file and text
   echo "WARNINGS-START"; gzip -9 -c "$OUT/warnings.txt" | base64 -b 4000; echo "WARNINGS-END"
 }
 
+watch_log() { # <log>: says every five minutes how far the tests are, and ends a run in which no test ends for 15
+  local log="$1" now quiet=0 minutes=0 done=-1
+  while sleep 60; do
+    minutes=$((minutes + 1))
+    now="$(grep -cE "Test .* (passed|failed) after" "$log" || true)"
+    [ "$now" -gt 3 ] || now="0, $(wc -c < "$log" | tr -d ' ') bytes" # such lines may be missing: then any output counts
+    if [ "$now" = "$done" ]; then quiet=$((quiet + 1)); else quiet=0; done="$now"; fi
+    [ $((minutes % 5)) -ne 0 ] || echo "after $minutes min: $now lines of tests that ended; $(tail -1 "$log" | cut -c1-160)"
+    [ "$quiet" -ge 15 ] || continue
+    echo "STOOD STILL: no test ended for 15 minutes. The last tests that started and didn't end:"
+    grep -E "Test .* started" "$log" | sed 's/^.*Test /Test /; s/ started.*//' | sort -u > "$OUT/began"
+    grep -E "Test .* (passed|failed) after" "$log" | sed -E 's/^.*Test /Test /; s/ (passed|failed) after.*//' \
+      | sort -u > "$OUT/ended"
+    comm -23 "$OUT/began" "$OUT/ended" | tail -15
+    tail -40 "$log" | cut -c1-400
+    local app; app="$(pgrep -f 'CoreSimulator/.*kudos-ao3-reader.app/kudos-ao3-reader' | head -1)"
+    [ -z "$app" ] || { echo "WHERE IT STANDS"; sample "$app" 2 2> /dev/null | sed -n '/^Call graph/,/^Total number/p' \
+      | cut -c1-220 | head -110; }
+    pkill -INT xcodebuild; sleep 60; pkill -KILL xcodebuild
+    return
+  done
+}
 build_tests() { # <log> <derived data> [extra settings]
   local log="$1" derived="$2"; shift 2
   xcodebuild build-for-testing -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" \
@@ -58,10 +80,12 @@ run_tests() { # <udid> <label> [-only-testing…]: runs, prints, then tries only
   local udid="$1" label="$2"; shift 2
   local bundle="$OUT/$label.xcresult" log="$OUT/$label.log" json="$OUT/$label.json" status=0
   step "testing $label"
+  : > "$log"; watch_log "$log" & local watcher=$!
   xcodebuild test-without-building -destination "$DEST" -derivedDataPath "$DERIVED" "${common[@]}" \
     "${minimum[@]+"${minimum[@]}"}" \
     -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 900 \
-    -resultBundlePath "$bundle" "$@" > "$log" 2>&1 || status=$?
+    -resultBundlePath "$bundle" "$@" >> "$log" 2>&1 || status=$?
+  kill "$watcher" 2> /dev/null
   failures "$bundle" "$json" || { echo "no result bundle ($status)"; tail -40 "$log"; return 1; }
   grep -E "Test run with|Restarting after|crashed|Fatal error" "$log" | cut -c1-300 | sort -u | head -20
   # The arguments of a failing case and the test's own comment are only in the log.
@@ -126,9 +150,11 @@ many() { # <udid> <label> <times> -only-testing…: each test that often in a ro
   local load i; load="$(get .load)"
   for ((i = 0; i < ${load:-0}; i++)); do yes > /dev/null & hogs+=($!); done
   step "testing $label, $times times, $(sysctl -n hw.ncpu) cores, ${#hogs[@]} kept busy"
+  : > "$log"; watch_log "$log" & local watcher=$!
   xcodebuild test-without-building -destination "$DEST" -derivedDataPath "$DERIVED" "${common[@]}" \
     "${minimum[@]+"${minimum[@]}"}" -parallel-testing-enabled NO -test-iterations "$times" \
-    "${fresh[@]+"${fresh[@]}"}" -resultBundlePath "$bundle" "$@" > "$log" 2>&1
+    "${fresh[@]+"${fresh[@]}"}" -resultBundlePath "$bundle" "$@" >> "$log" 2>&1
+  kill "$watcher" 2> /dev/null
   [ ${#hogs[@]} = 0 ] || kill "${hogs[@]}" 2> /dev/null
   failures "$bundle" "$json" || { tail -40 "$log"; return 1; }
   grep -E "recorded an issue|^ *↳" "$log" | cut -c1-900 | awk '!seen[$0]++' | head -120
