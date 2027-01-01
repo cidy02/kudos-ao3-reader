@@ -238,7 +238,10 @@ struct HomeDrawerModelTests {
 
     /// The place counts at rest, and a flick counts more than the place.
     @Test(arguments: [
-        (0.4, 0.0, false), (0.6, 0.0, true), (0.1, 3.0, true), (0.9, -3.0, false), (0.4, 1.0, true), (0.55, -1.0, false)
+        (0.4, 0.0, false), (0.6, 0.0, true), (0.1, 3.0, true), (0.9, -3.0, false),
+        (0.4, 1.0, true), (0.55, -1.0, false),
+        // A light flick over a quarter of the way, and the same way at a crawl.
+        (0.25, 1.2, true), (0.75, -1.2, false), (0.25, 0.3, false), (0.75, -0.3, true)
     ])
     func aReleaseLooksAhead(position: Double, velocity: Double, opens: Bool) {
         #expect(HomeDrawerMotion.settlesOpen(at: position, velocity: velocity) == opens)

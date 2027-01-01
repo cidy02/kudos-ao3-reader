@@ -68,8 +68,9 @@ enum HomeDrawerReach {
 
 /// How the page settles once the finger lets go, or a button was pressed.
 enum HomeDrawerMotion {
-    /// How far ahead a release looks, in seconds: a flick decides more than the place it ended.
-    static let lookAhead: CGFloat = 0.2
+    /// How far ahead a release looks, in seconds: a flick decides more than the place it ended. As far as a
+    /// scroll view would glide, so a short, light flick is enough here too.
+    static let lookAhead: CGFloat = 0.5
     /// Closer than this is there: half a point.
     static let near: CGFloat = 0.0015
 
