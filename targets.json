@@ -1,6 +1,17 @@
 [
  {
   "kind": "ios",
+  "name": "w2-steady-scroll",
+  "ref": "8dc770278fd0c633e5bc652ce89d310f722bc6ee",
+  "runtime": "27.3",
+  "times": 30,
+  "suites": [
+   "ReaderOpeningPlaceTests/aLineReadInScrollModeIsBelowTheTop()"
+  ],
+  "lint": false
+ },
+ {
+  "kind": "ios",
   "name": "w2-rehearsal-html",
   "ref": "8c57cb7ab799b9cdaec3a62eec472f6619772275",
   "runtime": "27.3",
