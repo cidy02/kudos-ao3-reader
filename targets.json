@@ -2,7 +2,7 @@
   {
     "kind": "ios",
     "name": "sidebar",
-    "ref": "dd0637a0b33d0d350259bea016433ad557295ac7",
+    "ref": "11e10e81877dbec74f6cef8b5bc34ac9a6985881",
     "quiet": "5",
     "suites": [
       "HomeDrawerModelTests",
@@ -13,14 +13,14 @@
   },
   {
     "kind": "touch",
-    "name": "every touch with the ideas",
-    "ref": "dd0637a0b33d0d350259bea016433ad557295ac7",
+    "name": "every touch",
+    "ref": "11e10e81877dbec74f6cef8b5bc34ac9a6985881",
     "lint": false
   },
   {
     "kind": "ios",
-    "name": "everything with the ideas",
-    "ref": "dd0637a0b33d0d350259bea016433ad557295ac7",
+    "name": "everything",
+    "ref": "11e10e81877dbec74f6cef8b5bc34ac9a6985881",
     "quiet": "10",
     "lint": false
   }

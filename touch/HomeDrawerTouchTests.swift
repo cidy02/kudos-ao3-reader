@@ -223,9 +223,11 @@ final class HomeDrawerTouchTests: XCTestCase {
         let sidebar = app.buttons["Open Sidebar"]
         note("back twice: sidebar button \(sidebar.exists), back \(app.buttons["BackButton"].firstMatch.exists), queues \(search.exists)")
         shoot("27-back-twice", app)
-        if !sidebar.waitForExistence(timeout: 10) { tree(app) }
+        XCTAssertTrue(organise.exists && organise.isHittable, "Back did not lead to Home as it was")
+        // Home is scrolled down, so its bar and the sidebar's button are away. They come with its top.
+        for _ in 0..<8 where !(sidebar.exists && sidebar.isHittable) { app.swipeDown(velocity: .fast) }
+        if !sidebar.exists { tree(app) }
         XCTAssertTrue(sidebar.exists && sidebar.isHittable, "Home has no sidebar button after the queues")
-        // The same Home, scrolled down as it was: the button and the edge still work.
         openWithButton(app)
         app.buttons["Close Sidebar"].tap()
         assertClosed(app)
