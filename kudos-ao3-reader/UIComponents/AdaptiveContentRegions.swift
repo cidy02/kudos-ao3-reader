@@ -236,11 +236,16 @@ struct DashboardRegionHost<Content: View>: View {
 /// step of a finger.
 ///
 /// The size alone does not say that it is the same room. In the middle of a turn the window has its new size
-/// and, for one reading, the camera where it was before.
+/// and, for one reading, the camera where it was before. That counts for a page in its place only: while the
+/// page is moved aside, the camera is somewhere else in it on every frame, and that says nothing.
 final class DashboardPlace {
     struct Reading {
         let regions: AdaptiveContentRegions
-        let globalMinX: CGFloat
+        /// Where the page itself stands. In a window with the sidebar that is 0, unless it is moved aside.
+        let pageMinX: CGFloat
+
+        var globalMinX: CGFloat { pageMinX + regions.viewport.minX }
+        var isMovedAside: Bool { abs(pageMinX) > 0.01 }
     }
 
     private var last: Reading?
@@ -252,16 +257,15 @@ final class DashboardPlace {
     }
 
     func read(_ proxy: GeometryProxy, hasSidebar: Bool) -> Reading {
-        let regions = AdaptiveContentRegions(viewport: proxy)
-        return keep(
-            Reading(regions: regions, globalMinX: proxy.frame(in: .global).minX + regions.viewport.minX),
+        keep(
+            Reading(regions: AdaptiveContentRegions(viewport: proxy), pageMinX: proxy.frame(in: .global).minX),
             hasSidebar: hasSidebar
         )
     }
 
     func keep(_ new: Reading, hasSidebar: Bool) -> Reading {
         if hasSidebar, let last, last.regions.safeBounds == new.regions.safeBounds,
-           last.regions.panes == new.regions.panes { return last }
+           new.isMovedAside || last.regions.panes == new.regions.panes { return last }
         last = new
         return new
     }

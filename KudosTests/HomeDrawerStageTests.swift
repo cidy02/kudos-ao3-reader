@@ -64,6 +64,12 @@ struct HomeDrawerStageTests {
             window.rootViewController = nil
         }
 
+        /// What the page measures itself by, for a failure to tell.
+        var surroundings: String {
+            let turned = window.windowScene?.effectiveGeometry.interfaceOrientation.rawValue ?? -1
+            return "window \(window.frame), safe area \(window.safeAreaInsets), orientation \(turned)"
+        }
+
         var hasScrollView: Bool {
             func holdsOne(_ view: UIView) -> Bool { view is UIScrollView || view.subviews.contains(where: holdsOne) }
             return holdsOne(window)
@@ -216,7 +222,7 @@ struct HomeDrawerStageTests {
         try await stage.wait("closed") { !stage.model.isPresented && stage.page.frame.minX < 0.5 }
         let more = stage.page.gathered - gathered
         if knowsOfTheSidebar {
-            #expect(more == 0, "Home was built \(more) more times")
+            #expect(more == 0, "Home was built \(more) more times: \(stage.surroundings)")
         } else {
             #expect(more > 2, "This test can no longer see the page being built again")
         }
@@ -261,7 +267,7 @@ struct HomeDrawerStageTests {
 
     /// The readings of a turn to landscape and back, as they came on an iPhone with a Dynamic Island: the
     /// first one in the new size still has the camera at the side. The next one counts.
-    /// Revert line: `last.regions.panes == new.regions.panes` in `DashboardPlace.keep`.
+    /// Revert line: `new.isMovedAside || last.regions.panes == new.regions.panes` in `DashboardPlace.keep`.
     @Test func aReadingFromTheMiddleOfATurnIsNotKept() {
         func reading(camera: CGRect?, x: CGFloat = 0) -> DashboardPlace.Reading {
             .init(
@@ -269,7 +275,7 @@ struct HomeDrawerStageTests {
                     bounds: CGRect(x: 0, y: 0, width: 402, height: 675),
                     reservations: camera.map { [.init(frame: $0, kind: .occlusion)] } ?? []
                 ),
-                globalMinX: x
+                pageMinX: x
             )
         }
         let place = DashboardPlace()
@@ -279,6 +285,12 @@ struct HomeDrawerStageTests {
         #expect(upright.regions.viewport == CGRect(x: 0, y: 0, width: 402, height: 675))
         // A pull moves the page and leaves it the same room: the reading stays, and Home is not built.
         #expect(place.keep(reading(camera: nil, x: 200), hasSidebar: true).globalMinX == 0)
+        // Nor does it matter where the camera is in a page that is moved aside. Back in its place, it does.
+        let seen = place.keep(reading(camera: CGRect(x: -38, y: 11, width: 62, height: 148), x: 200), hasSidebar: true)
+        #expect(seen.regions == upright.regions && seen.globalMinX == 0)
+        let turned = place.keep(reading(camera: CGRect(x: 0, y: 11, width: 62, height: 148)), hasSidebar: true)
+        #expect(turned.regions.viewport.minX == 62)
+        #expect(place.keep(reading(camera: nil), hasSidebar: true).regions == upright.regions)
         #expect(place.keep(reading(camera: nil, x: 200), hasSidebar: false).globalMinX == 200)
     }
 
