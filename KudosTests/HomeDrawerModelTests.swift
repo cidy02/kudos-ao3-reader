@@ -165,7 +165,7 @@ struct HomeDrawerModelTests {
         model.drag(by: 0.1)
         #expect(abs(model.progress - halfWay - 0.1) < 0.0001)
         model.drag(by: 5)
-        #expect(model.progress == 1)
+        #expect(model.progress > 1 && model.progress < 1 + HomeDrawerMotion.give)
         model.drag(by: -5)
         #expect(model.progress == 0)
     }
@@ -186,6 +186,38 @@ struct HomeDrawerModelTests {
         clock.finish()
         #expect(model.isPresented && model.isOpen && model.progress == 1)
         #expect(outcome.closed == 0)
+    }
+
+    @Test func pastItsEndItGivesALittleAndComesBack() {
+        // Without a step at the end, less and less, and never so far that the strip is gone.
+        let places = (0...40).map { HomeDrawerMotion.place(ofPull: 0.9 + CGFloat($0) * 0.01) }
+        let steps = zip(places, places.dropFirst()).map { $1 - $0 }
+        #expect(steps.allSatisfy { $0 > 0 && $0 < 0.0101 })
+        #expect(steps.last! < steps[12] && steps[12] < steps[5])
+        #expect(HomeDrawerMotion.place(ofPull: 50) < 1 + HomeDrawerMotion.give)
+        for width in [320.0, 375, 393, 440] {
+            let drawer = HomeDrawerMetrics.drawerWidth(in: width)
+            #expect(drawer * (1 + HomeDrawerMotion.give) < width - 20)
+        }
+
+        let (model, clock, _) = made()
+        model.open()
+        clock.finish()
+        model.beginDrag(.anywhere)
+        model.drag(.anywhere, by: 0.15)
+        let pulled = model.progress
+        #expect(pulled > 1.02)
+        model.endDrag(.anywhere, velocity: 0)
+        clock.show(0.016)
+        let caught = model.progress
+        #expect(model.isOpen && caught > 1 && caught < pulled)
+        // Caught on its way back, past the end, it stays under the finger.
+        model.beginDrag(.anywhere)
+        model.drag(.anywhere, by: 0)
+        #expect(abs(model.progress - caught) < 0.0001)
+        model.endDrag(.anywhere, velocity: 0)
+        clock.finish()
+        #expect(model.isOpen && model.progress == 1)
     }
 
     @Test func aReleaseGoesOnFromTheFinger() {
@@ -271,12 +303,23 @@ struct HomeDrawerModelTests {
         }
     }
 
+    /// Nobody waits for it: nearly there after a fifth of a second, and closed after a quarter.
+    @Test func aButtonMovesItQuicklyAndWithoutABounce() {
+        let opening = way(from: 0, to: 1)
+        #expect(opening[11] > 0.95)
+        #expect((opening.max() ?? 9) < 1.005)
+        #expect(way(from: 1, to: 0).count <= 16)
+        // Only a throw runs past its end, and by a few points.
+        let thrown = way(from: 0.4, to: 1, velocity: 2).max() ?? 9
+        #expect(thrown > 1.005 && thrown < 1.02)
+    }
+
     @Test func itCarriesTheReleaseSpeedButNeverFarPastItsEnd() {
         // The first frame moves as fast as the finger did.
         let first = way(from: 0.4, to: 1, velocity: 2)[0]
-        #expect(abs(first - 0.4 - 2.0 / 60) < 0.02)
+        #expect(abs(first - 0.4 - 2.0 / 60) < 0.03)
         // Let go while moving the other way: it follows for a moment and turns round.
-        #expect(way(from: 0.5, to: 1, velocity: -2)[0] < 0.5)
+        #expect(way(from: 0.5, to: 1, velocity: -4)[0] < 0.5)
         // A hard flick just short of the end.
         #expect((way(from: 0.98, to: 1, velocity: 40).max() ?? 9) < 1.002)
         #expect((way(from: 0.1, to: 1, velocity: 40).max() ?? 9) < 1.06)

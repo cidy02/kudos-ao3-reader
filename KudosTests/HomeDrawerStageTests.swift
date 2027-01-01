@@ -350,7 +350,7 @@ struct HomeDrawerStageTests {
         #expect(!hand.gestureRecognizer(edge, shouldReceive: UITouch()))
         #expect(hand.gestureRecognizer(anywhere, shouldReceive: UITouch()))
         model.letGoAndClose()
-        clock.show(0.3)
+        clock.show(0.1)
         #expect(!hand.gestureRecognizer(edge, shouldReceive: UITouch()))
         clock.finish()
         #expect(hand.gestureRecognizer(edge, shouldReceive: UITouch()))

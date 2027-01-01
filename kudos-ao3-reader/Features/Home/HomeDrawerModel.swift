@@ -73,14 +73,38 @@ enum HomeDrawerMotion {
     static let lookAhead: CGFloat = 0.5
     /// Closer than this is there: half a point.
     static let near: CGFloat = 0.0015
+    /// The most the page gives past the open end, however far the finger goes. Less than the strip has.
+    static let give: CGFloat = 0.12
+    /// How closely it follows the finger there at first.
+    static let following: CGFloat = 0.55
+
+    /// Where the page is under a finger that has come this far. Past the open end it follows less and less.
+    /// At the other end is its own place, and it goes no further.
+    static func place(ofPull pull: CGFloat) -> CGFloat {
+        guard pull > 1 else { return max(0, pull) }
+        let over = (pull - 1) * following
+        return 1 + over * give / (give + over)
+    }
+
+    /// And back: how far a finger has come that takes hold of the page here.
+    static func pull(at place: CGFloat) -> CGFloat {
+        guard place > 1 else { return place }
+        let over = min(place - 1, give * 0.99)
+        return 1 + over * give / (give - over) / following
+    }
 
     static func settlesOpen(at progress: CGFloat, velocity: CGFloat) -> Bool {
         progress + velocity * lookAhead > 0.5
     }
 
+    private static func releaseSpring(for velocity: CGFloat) -> Spring {
+        velocity == 0 ? AppMotion.drawerSpring : AppMotion.thrownDrawerSpring
+    }
+
     /// Held to what the spring can take without shooting far past its end.
     static func releaseVelocity(from start: CGFloat, to target: CGFloat, velocity: CGFloat) -> CGFloat {
-        let decay = 2 * Double.pi / AppMotion.growSpring.response * AppMotion.growSpring.dampingRatio
+        let spring = releaseSpring(for: velocity)
+        let decay = 2 * Double.pi / spring.response * spring.dampingRatio
         let most = CGFloat(decay) * abs(target - start)
         return min(most, max(-most, velocity))
     }
@@ -89,7 +113,7 @@ enum HomeDrawerMotion {
     static func position(
         from start: CGFloat, to target: CGFloat, velocity: CGFloat, after time: TimeInterval
     ) -> CGFloat? {
-        let spring = AppMotion.growSpring, way = target - start
+        let spring = releaseSpring(for: velocity), way = target - start
         let speed = releaseVelocity(from: start, to: target, velocity: velocity)
         let position = start + spring.value(target: way, initialVelocity: speed, time: time)
         // Home again: it goes no further, however fast it came.
@@ -121,7 +145,7 @@ final class HomeDrawerModel {
     private(set) var isPresented = false
     /// Open, or on its way there.
     private(set) var isOpen = false
-    /// 0 is closed and 1 is open. This is what is on screen, also half way.
+    /// 0 is closed and 1 is open. This is what is on screen, also half way and a little past the end.
     private(set) var progress: CGFloat = 0
 
     @ObservationIgnored var reduceMotion = false
@@ -203,16 +227,17 @@ final class HomeDrawerModel {
         halt()
         hand = reach
         // Reduce Motion: nothing follows the finger. The release fades it one way or the other.
-        dragStart = reduceMotion ? (isOpen ? 1 : 0) : progress
+        let place: CGFloat = reduceMotion ? (isOpen ? 1 : 0) : progress
+        dragStart = HomeDrawerMotion.pull(at: place)
         dragged = dragStart
-        show(dragStart)
+        show(place)
     }
 
     /// `distance` since the drag began, as a share of the sidebar's width, positive towards open.
     func drag(_ reach: HomeDrawerReach = .fromEdge, by distance: CGFloat) {
         guard hand == reach else { return }
-        dragged = min(1, max(0, dragStart + distance))
-        if !reduceMotion { show(dragged) }
+        dragged = max(0, dragStart + distance)
+        if !reduceMotion { show(HomeDrawerMotion.place(ofPull: dragged)) }
     }
 
     /// `velocity` in sidebar widths a second, positive towards open.
