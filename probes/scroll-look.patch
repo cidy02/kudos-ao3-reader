@@ -1,8 +1,8 @@
 diff --git a/KudosTests/ReaderOpeningPlaceTests.swift b/KudosTests/ReaderOpeningPlaceTests.swift
-index 88fa46462..c65a96a3b 100644
+index 88fa46462..624e624a9 100644
 --- a/KudosTests/ReaderOpeningPlaceTests.swift
 +++ b/KudosTests/ReaderOpeningPlaceTests.swift
-@@ -525,7 +525,31 @@ struct ReaderOpeningPlaceTests {
+@@ -525,7 +525,37 @@ struct ReaderOpeningPlaceTests {
                      navigator.view.bounds.contains($0.convert(CGPoint(x: 100, y: 100), to: navigator.view))
                  })
                  var tops: [Double] = []
@@ -18,6 +18,12 @@ index 88fa46462..c65a96a3b 100644
 +                      note(name + ' ' + JSON.stringify(given) + ' from ' + before.toFixed(2));
 +                    };
 +                  }
++                  const root = document.scrollingElement, rootScrollTo = root.scrollTo.bind(root);
++                  root.scrollTo = function (...given) {
++                    const before = window.scrollY;
++                    rootScrollTo(...given);
++                    note('root.scrollTo ' + JSON.stringify(given) + ' from ' + before.toFixed(2));
++                  };
 +                  window.addEventListener('scroll', () => note('event'));
 +                })();
 +                """)
@@ -34,7 +40,7 @@ index 88fa46462..c65a96a3b 100644
                      book.goForSpeech(to: Locator(
                          href: chapter.href, mediaType: .xhtml,
                          locations: Locator.Locations(otherLocations: ["cssSelector": .string("#p\(index)")]),
-@@ -548,6 +572,20 @@ struct ReaderOpeningPlaceTests {
+@@ -548,6 +578,20 @@ struct ReaderOpeningPlaceTests {
                      } while lag > 1 && ContinuousClock.now < end
                      #expect(lag <= 1, "#p\(index): the scroll view is \(lag) points behind its page")
                      tops.append(top)
@@ -55,7 +61,7 @@ index 88fa46462..c65a96a3b 100644
                  }
                  #expect(tops.allSatisfy { $0 > 58 && $0 < 800 }, "\(tops)")
                  #expect(tops[0] < 80 && abs(tops[0] - tops[1]) < 1)
-@@ -557,4 +595,8 @@ struct ReaderOpeningPlaceTests {
+@@ -557,4 +601,8 @@ struct ReaderOpeningPlaceTests {
          )
      }
  }
