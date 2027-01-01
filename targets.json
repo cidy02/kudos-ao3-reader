@@ -1,13 +1,17 @@
 [
   {
     "kind": "touch",
-    "name": "every touch",
-    "ref": "8a267a042bc258c83197956522b8c06f318a53fe"
+    "name": "queues from home",
+    "ref": "1e3dd0a9ac587b6e39b153b6db2e8ea543e9c4f1",
+    "touches": [
+      "testWhatFitsOpensFromHomesOwnQueues",
+      "testInsightsRowsOpen"
+    ]
   },
   {
     "kind": "ios",
     "name": "everything",
-    "ref": "8a267a042bc258c83197956522b8c06f318a53fe",
+    "ref": "1e3dd0a9ac587b6e39b153b6db2e8ea543e9c4f1",
     "quiet": "10",
     "lint": false
   }

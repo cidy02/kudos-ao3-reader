@@ -213,10 +213,50 @@ final class HomeDrawerTouchTests: XCTestCase {
         sleep(1)
         search.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 72)).tap()
         XCTAssertTrue(half.waitForExistence(timeout: 10), "The second tap opened nothing")
+        sleep(2)
         app.buttons["BackButton"].firstMatch.tap()
-        sleep(1)
+        sleep(2)
+        note("back once: queues \(search.exists && search.isHittable), What Fits \(half.exists)")
+        shoot("26-back-once", app)
         app.buttons["BackButton"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Open Sidebar"].waitForExistence(timeout: 10), "Home is not under the queues")
+        sleep(2)
+        let sidebar = app.buttons["Open Sidebar"]
+        note("back twice: sidebar button \(sidebar.exists), back \(app.buttons["BackButton"].firstMatch.exists), queues \(search.exists)")
+        shoot("27-back-twice", app)
+        if !sidebar.waitForExistence(timeout: 10) { tree(app) }
+        XCTAssertTrue(sidebar.exists && sidebar.isHittable, "Home has no sidebar button after the queues")
+        // The same Home, scrolled down as it was: the button and the edge still work.
+        openWithButton(app)
+        app.buttons["Close Sidebar"].tap()
+        assertClosed(app)
+    }
+
+    /// Not the sidebar's: a page that says itself what its rows open, in the same way What Fits was lost. Only a note.
+    func testInsightsRowsOpen() {
+        let app = openedApp()
+        let stats = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'this week'")).firstMatch
+        XCTAssertTrue(stats.waitForExistence(timeout: 20), "No reading time on Home")
+        stats.tap()
+        XCTAssertTrue(app.navigationBars["Reading Insights"].waitForExistence(timeout: 20), "No Insights")
+        sleep(2)
+        shoot("28-insights", app)
+        for (index, words) in ["Downloads", "Finished", "See all"].enumerated() {
+            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", words)).firstMatch
+            for _ in 0..<14 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
+            guard row.exists, row.isHittable else {
+                note("Insights, \(words): not found")
+                for _ in 0..<5 { app.swipeDown(velocity: .fast) }
+                continue
+            }
+            let label = row.label.prefix(60), enabled = row.isEnabled
+            row.tap()
+            sleep(3)
+            let left = !app.navigationBars["Reading Insights"].exists
+            note("Insights, \(words): '\(label)' enabled \(enabled), opened a page \(left)")
+            shoot("29-insights-\(index)", app)
+            if left { app.buttons["BackButton"].firstMatch.tap(); sleep(2) }
+            for _ in 0..<5 { app.swipeDown(velocity: .fast) }
+        }
     }
 
     // MARK: Cards
