@@ -1,10 +1,14 @@
 [
   {
     "kind": "touch",
-    "name": "what fits",
-    "ref": "78bb65d06ce9d4259159b5f9f5b5990102bc4955",
-    "touches": [
-      "testWhatFitsStaysUnderTheNextShortcut"
-    ]
+    "name": "every touch",
+    "ref": "8a267a042bc258c83197956522b8c06f318a53fe"
+  },
+  {
+    "kind": "ios",
+    "name": "everything",
+    "ref": "8a267a042bc258c83197956522b8c06f318a53fe",
+    "quiet": "10",
+    "lint": false
   }
 ]

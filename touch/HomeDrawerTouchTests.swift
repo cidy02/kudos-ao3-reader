@@ -178,6 +178,47 @@ final class HomeDrawerTouchTests: XCTestCase {
         XCTAssertTrue(search.isHittable, "The first queues are gone")
     }
 
+    /// The same row from Home's own way to the queues: another stack, and nothing of Library's under it.
+    func testWhatFitsOpensFromHomesOwnQueues() {
+        let app = openedApp()
+        let organise = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Organise'")).firstMatch
+        for _ in 0..<12 where !(organise.exists && organise.isHittable) { app.swipeUp(velocity: .slow) }
+        if !organise.exists { tree(app) }
+        XCTAssertTrue(organise.exists && organise.isHittable, "Home's queues can't be reached")
+        note("Home's way to the queues: \(organise.label)")
+        organise.tap()
+        let search = app.textFields["Search queues"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 20), "No queues")
+        XCTAssertTrue(app.tabBars.buttons["Home"].isSelected, "These are Library's queues")
+        // On the words, where a finger goes. The button VoiceOver finds is a small one behind the row.
+        search.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 72)).tap()
+        let half = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '30 min'")).firstMatch
+        if !half.waitForExistence(timeout: 10) { shoot("failed-what-fits-from-home", app); tree(app) }
+        XCTAssertTrue(half.exists, "What Fits did not open from Home's queues")
+        shoot("23-what-fits-from-home", app)
+        // One of its books opens as well, and every Back leads one page down.
+        let book = app.staticTexts["Winter Garden"].firstMatch
+        if book.waitForExistence(timeout: 5), book.isHittable {
+            book.tap()
+            sleep(4)
+            shoot("24-a-book-from-what-fits", app)
+            note("a book from What Fits: What Fits still on screen \(half.exists && half.isHittable)")
+            if !(half.exists && half.isHittable) { drag(app, from: (0, 0.5), to: (0.9, 0.5)); sleep(2) }
+        } else { note("no Winter Garden to tap") }
+        note("What Fits after the book: \(half.exists && half.isHittable)")
+        guard half.exists, half.isHittable else { shoot("25-after-the-book", app); return }
+        app.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 10), "Back did not lead to the queues")
+        // And a second time.
+        sleep(1)
+        search.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 72)).tap()
+        XCTAssertTrue(half.waitForExistence(timeout: 10), "The second tap opened nothing")
+        app.buttons["BackButton"].firstMatch.tap()
+        sleep(1)
+        app.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Open Sidebar"].waitForExistence(timeout: 10), "Home is not under the queues")
+    }
+
     // MARK: Cards
 
     func testACollectionGrowsOutOfItsCardAndClosesIntoIt() {
