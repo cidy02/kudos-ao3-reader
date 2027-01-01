@@ -249,7 +249,17 @@ extension View {
 }
 
 struct WhatFitsOrganizerRow: View {
+    /// The row itself is the link. An invisible link behind a row that VoiceOver can't see opens under
+    /// a finger, but did not answer when it was activated the way VoiceOver does it.
     var body: some View {
+        NavigationLink(value: WhatFitsDestination()) { row }
+            .buttonStyle(.plain)
+            .navigationLinkIndicatorVisibility(.hidden)
+            .accessibilityLabel("What Fits, see what you can finish across your queues")
+            .accessibilityAddTraits(.isButton)
+    }
+
+    private var row: some View {
         HStack(spacing: 10) {
             Image(systemName: "clock")
                 .font(.system(size: 15, weight: .semibold))
@@ -275,9 +285,5 @@ struct WhatFitsOrganizerRow: View {
         .padding(.vertical, 12)
         .subjectPanel()
         .contentShape(Rectangle())
-        .accessibilityHidden(true)
-        .subjectRowNavigation(
-            to: WhatFitsDestination(), accessibilityLabel: "What Fits, see what you can finish across your queues"
-        )
     }
 }
