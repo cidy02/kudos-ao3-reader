@@ -1,5 +1,5 @@
 diff --git a/KudosTests/ReaderOpeningPlaceTests.swift b/KudosTests/ReaderOpeningPlaceTests.swift
-index 88fa46462..26d02752a 100644
+index 88fa46462..c65a96a3b 100644
 --- a/KudosTests/ReaderOpeningPlaceTests.swift
 +++ b/KudosTests/ReaderOpeningPlaceTests.swift
 @@ -525,7 +525,31 @@ struct ReaderOpeningPlaceTests {
@@ -21,15 +21,15 @@ index 88fa46462..26d02752a 100644
 +                  window.addEventListener('scroll', () => note('event'));
 +                })();
 +                """)
-+                var offsets: [(Double, String)] = []
++                let steps = ScrollSteps()
 +                let watch = page.scrollView.observe(\.contentOffset, options: [.new]) { view, _ in
 +                    MainActor.assumeIsolated {
-+                        offsets.append((Date().timeIntervalSince1970 * 1000, "view y=\(view.contentOffset.y)"))
++                        steps.all.append((Date().timeIntervalSince1970 * 1000, "view y=\(view.contentOffset.y)"))
 +                    }
 +                }
 +                defer { watch.invalidate() }
                  for index in [60, 60] + Array(145 ..< 160) {
-+                    offsets = []
++                    steps.all = []
 +                    _ = await navigator.evaluateJavaScript("window.looks = [];")
                      book.goForSpeech(to: Locator(
                          href: chapter.href, mediaType: .xhtml,
@@ -45,7 +45,7 @@ index 88fa46462..26d02752a 100644
 +                        ).get() as? Double
 +                        let looks = try await navigator.evaluateJavaScript("JSON.stringify(window.looks)").get() as? String
 +                        let calls = try JSONSerialization.jsonObject(with: Data((looks ?? "[]").utf8)) as? [[Any]] ?? []
-+                        let all = offsets + calls.map { (($0[0] as? Double) ?? 0, "page \($0[1])") }
++                        let all: [(Double, String)] = steps.all + calls.map { (($0[0] as? Double) ?? 0, "page \($0[1])") }
 +                        let first = all.map(\.0).min() ?? 0
 +                        let view = page.scrollView
 +                        print("LOOK #p\(index) top=\(top) two seconds later=\(later ?? -1) size=\(view.contentSize.height)",
@@ -55,3 +55,12 @@ index 88fa46462..26d02752a 100644
                  }
                  #expect(tops.allSatisfy { $0 > 58 && $0 < 800 }, "\(tops)")
                  #expect(tops[0] < 80 && abs(tops[0] - tops[1]) < 1)
+@@ -557,4 +595,8 @@ struct ReaderOpeningPlaceTests {
+         )
+     }
+ }
++
++@MainActor private final class ScrollSteps {
++    var all: [(Double, String)] = []
++}
+ #endif
