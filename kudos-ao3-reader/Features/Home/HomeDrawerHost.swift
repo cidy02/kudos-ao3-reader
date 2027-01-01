@@ -263,46 +263,17 @@ private struct HomeDrawerPanel: View {
     let coversPage: Bool
 
     @Environment(ThemeManager.self) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let isLargest = dynamicTypeSize.isAccessibilitySize
-        ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 8) {
-                    Text("Reading")
-                        .font(.title2.bold())
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
-                    Button { model.close() } label: {
-                        Label("Close Sidebar", systemImage: "xmark")
-                            .labelStyle(.iconOnly)
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.secondaryInk)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.cardPress)
-                    .keyboardShortcut(.cancelAction)
-                }
-                .padding(.leading, HomeDrawerMetrics.rowInset(isAccessibilitySize: isLargest))
-                .padding(.bottom, 8)
-
-                ForEach(HomeDrawerShortcut.allCases) { shortcut in
-                    Button { model.choose(shortcut) } label: {
-                        HomeDrawerRow(shortcut: shortcut)
-                    }
-                    .buttonStyle(HomeDrawerRowStyle())
-                }
-            }
-            .padding(.horizontal, HomeDrawerMetrics.listInset(isAccessibilitySize: isLargest))
-            .padding(.top, 8)
-            .padding(.bottom, 24)
+        // A scroll view keeps a touch to itself for a moment, in case it is a scroll, and the row under the
+        // finger lights up late. So there is one only where the list is taller than the window.
+        ViewThatFits(in: .vertical) {
+            HomeDrawerList(model: model)
+            ScrollView { HomeDrawerList(model: model) }
+                .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollBounceBehavior(.basedOnSize)
         .frame(width: width)
-        .frame(maxHeight: .infinity)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background {
             theme.appTheme.contentBackdrop
                 .overlay(alignment: .trailing) {
@@ -315,6 +286,46 @@ private struct HomeDrawerPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { model.close() }
+    }
+}
+
+private struct HomeDrawerList: View {
+    let model: HomeDrawerModel
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let isLargest = dynamicTypeSize.isAccessibilitySize
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("Reading")
+                    .font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button { model.close() } label: {
+                    Label("Close Sidebar", systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.secondaryInk)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.cardPress)
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(.leading, HomeDrawerMetrics.rowInset(isAccessibilitySize: isLargest))
+            .padding(.bottom, 8)
+
+            ForEach(HomeDrawerShortcut.allCases) { shortcut in
+                Button { model.choose(shortcut) } label: {
+                    HomeDrawerRow(shortcut: shortcut)
+                }
+                .buttonStyle(HomeDrawerRowStyle())
+            }
+        }
+        .padding(.horizontal, HomeDrawerMetrics.listInset(isAccessibilitySize: isLargest))
+        .padding(.top, 8)
+        .padding(.bottom, 24)
     }
 }
 

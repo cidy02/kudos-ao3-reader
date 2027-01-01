@@ -40,19 +40,21 @@ struct HomeDrawerStageTests {
 
         init(
             direction: LayoutDirection = .leftToRight, reduceMotion: Bool = false,
-            width: CGFloat = 393, clock: (any HomeDrawerClock)? = nil, front: ((Page) -> AnyView)? = nil
+            size: CGSize = CGSize(width: 393, height: 852), typeSize: DynamicTypeSize = .large,
+            clock: (any HomeDrawerClock)? = nil, front: ((Page) -> AnyView)? = nil
         ) throws {
             model = HomeDrawerModel(clock: clock ?? HomeDrawerDisplayClock())
             model.setOffered(true)
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             window = UIWindow(windowScene: scene)
-            window.frame = CGRect(x: 0, y: 0, width: width, height: 852)
+            window.frame = CGRect(origin: .zero, size: size)
             let shown = front?(page) ?? AnyView(FrontPage(page: page))
             window.rootViewController = UIHostingController(rootView: HomeDrawerStage(
-                model: model, windowWidth: width, canPull: true, reduceMotion: reduceMotion
+                model: model, windowWidth: size.width, canPull: true, reduceMotion: reduceMotion
             ) { shown }
                 .environment(ThemeManager())
-                .environment(\.layoutDirection, direction))
+                .environment(\.layoutDirection, direction)
+                .dynamicTypeSize(typeSize))
             window.isHidden = false
             window.layoutIfNeeded()
         }
@@ -60,6 +62,11 @@ struct HomeDrawerStageTests {
         func close() {
             window.isHidden = true
             window.rootViewController = nil
+        }
+
+        var hasScrollView: Bool {
+            func holdsOne(_ view: UIView) -> Bool { view is UIScrollView || view.subviews.contains(where: holdsOne) }
+            return holdsOne(window)
         }
 
         /// The first layout, and then nothing new for a while.
@@ -348,6 +355,19 @@ struct HomeDrawerStageTests {
         stage.model.close()
         try await stage.wait("closed") { !stage.model.isPresented }
         #expect(stage.page.frame == atRest)
+    }
+
+    /// A row lights up as soon as the finger is on it, which it can't do in a scroll view. On the smallest
+    /// screen at the largest text size the list needs one all the same.
+    @Test(arguments: [DynamicTypeSize.large, .accessibility5])
+    func theListScrollsOnlyWhereItMust(typeSize: DynamicTypeSize) async throws {
+        let stage = try Stage(size: CGSize(width: 320, height: 568), typeSize: typeSize)
+        defer { stage.close() }
+        try await stage.settle()
+        #expect(!stage.hasScrollView, "The page in front has one, so this test sees nothing")
+        stage.model.open()
+        try await stage.wait("open") { stage.model.progress == 1 }
+        #expect(stage.hasScrollView == typeSize.isAccessibilitySize)
     }
 
     /// "Collections" is the longest single word in the list, and it stays in one piece.
