@@ -554,7 +554,7 @@ struct BackupSettingsSection: View {
                         .frame(width: 22)
                         .accessibilityHidden(true)
                     Text("Export Backup…")
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                     if isPreparingExport {
                         Spacer()
                         ProgressView().accentFill()
@@ -571,7 +571,7 @@ struct BackupSettingsSection: View {
                         .frame(width: 22)
                         .accessibilityHidden(true)
                     Text("Import Backup…")
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                     if isImporting {
                         Spacer()
                         ProgressView().accentFill()
