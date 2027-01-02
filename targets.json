@@ -1,22 +1,14 @@
 [
   {
     "kind": "ios",
-    "name": "audit16",
-    "ref": "74b9e35a3c5b8084bb65b38baf8bcd6578789a31",
-    "quiet": "10",
-    "suites": [
-      "T609ConcealedBulkTests",
-      "ConcealedWorkSweepTests",
-      "ReadingQueueFactsTests",
-      "ReadingQueueSectionsTests",
-      "ReadingQueueTests",
-      "T623QueueCollectionPrivacyTests"
-    ]
+    "name": "audit20",
+    "ref": "b7edf2a6a3c7d921434e366ac5d2badb09ef1447",
+    "quiet": "10"
   },
   {
     "kind": "mac",
-    "name": "audit16-mac",
-    "ref": "74b9e35a3c5b8084bb65b38baf8bcd6578789a31",
+    "name": "audit20-mac",
+    "ref": "b7edf2a6a3c7d921434e366ac5d2badb09ef1447",
     "lint": false
   }
 ]
