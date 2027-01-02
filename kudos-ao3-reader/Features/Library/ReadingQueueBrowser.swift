@@ -60,6 +60,7 @@ struct ReadingQueueBrowserView: View {
     /// preserved), not a new destination's worth of new data.
     @State private var showingQueueDetails = false
     @State private var filters = LibraryFilters()
+    @State private var search = ""
     @State private var showingFilters = false
     /// 1h's All · Unread · Offline · WIP, applied before `filters`.
     @State private var quickFilter: QueueQuickFilter = .all
@@ -165,13 +166,16 @@ struct ReadingQueueBrowserView: View {
 
     private func resolvedSmartVisible(unfilteredVisible: [SavedWork]) -> [SavedWork] {
         let filters = filters.keepingUncoveredWorkFacets(in: unfilteredVisible, gate: gate, hideMature: hideMature)
-        guard quickFilter != .all || filters.hasActiveFilters else { return unfilteredVisible }
+        guard quickFilter != .all || filters.hasActiveFilters || LibrarySearch.isSearching(search) else {
+            return unfilteredVisible
+        }
         // From the visible list: a downloaded visible work that hidden matches
         // pushed past the unfiltered limit is still offline.
         let visible = actionable(unfilteredVisible)
         let preservedIDs = Set(visible.filter { WorkReaderPreparation.hasReadableEPUB(for: $0) }.map(\.id))
         let quick = quickFilter.apply(to: visible, preservedIDs: preservedIDs)
-        return filters.hasActiveFilters ? filters.apply(to: quick) : quick
+        let filtered = filters.hasActiveFilters ? filters.apply(to: quick) : quick
+        return LibrarySearch.narrow(filtered, to: search, gate: gate, hideMature: hideMature)
     }
 
     private var works: [SavedWork] {
@@ -185,11 +189,14 @@ struct ReadingQueueBrowserView: View {
         let filters = filters.keepingUncoveredWorkFacets(
             in: shown.compactMap(\.work), gate: gate, hideMature: hideMature
         )
-        guard quickFilter != .all || filters.hasActiveFilters else { return shown }
+        guard quickFilter != .all || filters.hasActiveFilters || LibrarySearch.isSearching(search) else {
+            return shown
+        }
         let shownWorks = actionable(shown.compactMap(\.work))
         let quick = quickFilter.apply(to: shownWorks, preservedIDs: Set(preservedWorks.map(\.id)))
         let filtered = filters.hasActiveFilters ? filters.apply(to: quick) : quick
-        let allowedIDs = Set(filtered.map(\.id))
+        let found = LibrarySearch.narrow(filtered, to: search, gate: gate, hideMature: hideMature)
+        let allowedIDs = Set(found.map(\.id))
         return shown.filter { membership in
             membership.work.map { allowedIDs.contains($0.id) } ?? false
         }
@@ -225,7 +232,7 @@ struct ReadingQueueBrowserView: View {
     private var actionableInLineIDs: [UUID] { actionableInLine.map(\.id) }
 
     private var isNarrowed: Bool {
-        filters.hasActiveFilters || quickFilter != .all
+        filters.hasActiveFilters || quickFilter != .all || LibrarySearch.isSearching(search)
     }
 
     private var canReorder: Bool {
@@ -233,7 +240,11 @@ struct ReadingQueueBrowserView: View {
     }
 
     private var reorderMenu: (title: String, isEnabled: Bool) {
-        ReadingQueueFacts.reorderMenu(inLineCount: actionableInLine.count, isNarrowed: isNarrowed)
+        // With only a search on, say it is the search to clear.
+        if LibrarySearch.isSearching(search), !filters.hasActiveFilters, quickFilter == .all {
+            return ("Clear Search to Reorder", false)
+        }
+        return ReadingQueueFacts.reorderMenu(inLineCount: actionableInLine.count, isNarrowed: isNarrowed)
     }
 
     private var isDragLive: Bool {
@@ -772,6 +783,7 @@ struct ReadingQueueBrowserView: View {
                 }
             }
             .pruneCoveredLibraryFacets($filters) { pageWorks }
+            .librarySearch($search)
             .filterPanelPresentation(isPresented: $showingFilters) {
                 LibraryFilterPanel(
                     filters: $filters,
@@ -886,10 +898,11 @@ extension ReadingQueueBrowserView {
                 preservedIDs: header.preservedIDs,
                 palette: subjectPalette,
                 arrangement: arrangement,
-                isNarrowed: quickFilter != .all || filters.hasActiveFilters,
+                isNarrowed: isNarrowed,
                 onClearFilters: {
                     filters = LibraryFilters()
                     quickFilter = .all
+                    search = ""
                 },
                 onEditRules: { editAsk.ask(from: "editRules") },
                 onAddTag: { showingQueueTags = true },
@@ -958,7 +971,9 @@ extension ReadingQueueBrowserView {
             }
             .cancelRefreshOnTabChange($refreshTask)
             .overlay {
-                if visibleWorks.isEmpty, !works.isEmpty, !isReordering {
+                if visibleWorks.isEmpty, !works.isEmpty, !isReordering, LibrarySearch.isSearching(search) {
+                    ContentUnavailableView.search(text: search)
+                } else if visibleWorks.isEmpty, !works.isEmpty, !isReordering {
                     ContentUnavailableView {
                         Label("No matching works", systemImage: "line.3.horizontal.decrease.circle")
                     } description: {

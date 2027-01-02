@@ -10,6 +10,12 @@ struct LibraryCollectionIndexView: View {
     @Environment(\.workCardTransitionNamespace) private var zoomNamespace
     /// This visit to the page, for its rows' zoom.
     @State private var page = UUID()
+    /// Collections are found by name.
+    @State private var search = ""
+
+    private var shown: [WorkCollection] {
+        collections.filter { LibrarySearch.matches(name: $0.name, query: search) }
+    }
 
     var body: some View {
         List {
@@ -17,7 +23,7 @@ struct LibraryCollectionIndexView: View {
                 ContentUnavailableView(BrowseBoardCopy.emptyCollections, systemImage: "square.stack")
                     .bareListRow()
             } else {
-                ForEach(collections) { collection in
+                ForEach(shown) { collection in
                     let route = CollectionCardRoute(collection: collection, place: .collectionsIndex(page: page))
                     NavigationLink(value: route) {
                         LibraryCollectionIndexRow(collection: collection)
@@ -31,6 +37,7 @@ struct LibraryCollectionIndexView: View {
         .listStyle(.plain)
         .appThemedScroll()
         .subjectScreenWash(title: "Collections", palette: themeManager.scopePalette, role: .content)
+        .librarySearch($search, noMatches: !collections.isEmpty && shown.isEmpty)
         .toolbar {
             ActionToolbar(items: [
                 AnyView(ToolbarIconButton(title: "New Collection", systemImage: "plus", action: onNew))

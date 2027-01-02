@@ -198,6 +198,7 @@ struct CollectionDetailView: View {
     @State private var pendingRemoval: SavedWork?
     /// Filters scoped to this one collection, applied live to its works.
     @State private var filters = LibraryFilters()
+    @State private var search = ""
     @State private var showingFilters = false
     @State private var isSelecting = false
     @State private var selection = Set<UUID>()
@@ -218,7 +219,18 @@ struct CollectionDetailView: View {
     /// The collection's works after the active filters. With no filter set, the default
     /// newest-first order is kept rather than re-sorted by the filter's default sort.
     private var visibleWorks: [SavedWork] {
-        privacySafeFilters.apply(to: listedWorks, gate: gate, hideMature: hideMature)
+        let filtered = privacySafeFilters.apply(to: listedWorks, gate: gate, hideMature: hideMature)
+        return LibrarySearch.narrow(filtered, to: search, gate: gate, hideMature: hideMature)
+    }
+
+    private var reorderTitle: String {
+        if filters.hasActiveFilters { return "Clear Filters to Reorder" }
+        return LibrarySearch.isSearching(search) ? "Clear Search to Reorder" : "Reorder Works"
+    }
+
+    /// Filtered or searched: the list is not the whole collection.
+    private var isNarrowed: Bool {
+        filters.hasActiveFilters || LibrarySearch.isSearching(search)
     }
 
     /// Hide mode drops Mature/Explicit works here, as every other works list does — the
@@ -534,7 +546,7 @@ struct CollectionDetailView: View {
                                 .pageBodyRow(top: 12, gutter: SubjectMetrics.gutter)
                         }
                     }
-                    if filters.hasActiveFilters {
+                    if isNarrowed {
                         Section {
                             workRows
                         } header: {
@@ -566,7 +578,7 @@ struct CollectionDetailView: View {
                         } actions: {
                             MatureRevealToggle()
                         }
-                    } else if visibleWorks.isEmpty {
+                    } else if visibleWorks.isEmpty, !LibrarySearch.isSearching(search) {
                         ContentUnavailableView {
                             Label("No matching works", systemImage: "line.3.horizontal.decrease.circle")
                         } description: {
@@ -597,6 +609,7 @@ struct CollectionDetailView: View {
             )
         }
             .pruneCoveredLibraryFacets($filters) { listedWorks }
+            .librarySearch($search, noMatches: !listedWorks.isEmpty && visibleWorks.isEmpty)
             .filterPanelPresentation(isPresented: $showingFilters) {
                 LibraryFilterPanel(
                     filters: $filters, works: listedWorks, userTagNames: allTags.map(\.name)
@@ -656,16 +669,12 @@ struct CollectionDetailView: View {
                             }
                             if previewWorks.count > 1 {
                                 Button {
-                                    guard !filters.hasActiveFilters, selectableWorks.count > 1 else { return }
+                                    guard !isNarrowed, selectableWorks.count > 1 else { return }
                                     showingReorder = true
                                 } label: {
-                                    Label(
-                                        filters.hasActiveFilters ? "Clear Filters to Reorder"
-                                            : "Reorder Works",
-                                        systemImage: "arrow.up.arrow.down"
-                                    )
+                                    Label(reorderTitle, systemImage: "arrow.up.arrow.down")
                                 }
-                                .disabled(filters.hasActiveFilters || selectableWorks.count < 2)
+                                .disabled(isNarrowed || selectableWorks.count < 2)
                             }
                             if !works.isEmpty {
                                 ListGridMenuPicker(arrangement: $arrangement)

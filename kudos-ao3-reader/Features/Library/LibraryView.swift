@@ -52,6 +52,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         duoLayout.usesSingleRailActionGroup ? nil : cardZoomNamespace
     }
     @State private var filters = LibraryFilters()
+    @State private var librarySearch = ""
     @State private var newCollectionAsk = SheetAsk()
     @State private var newQueueAsk = SheetAsk()
     @State private var editShelvesAsk = SheetAsk()
@@ -231,6 +232,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 .navigationDestination(for: AllReadingQueuesDestination.self, destination: queuesDestination)
                 .navigationDestination(for: LibraryCatalogueDestination.self, destination: catalogueDestination)
                 .libraryCardDestinations()
+                .librarySearch($librarySearch, alwaysShown: true)
                 .toolbar { toolbarContent }
                 #if os(iOS)
                 .modifier(LocalSelectModeActions(
@@ -530,7 +532,10 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     + (pageArrangement.buttons.isEmpty ? [] : ["Shelves"]),
                 showFilterChips: true
             ) {
-                if showsEmptyLibrary {
+                if LibrarySearch.isSearching(librarySearch) {
+                    LibrarySearchResults(works: selectionRows, query: librarySearch, row: { ledgerRow($0) })
+                        .dashboardLeadingRegion(fillsHeight: true)
+                } else if showsEmptyLibrary {
                     emptyLibraryView
                 } else {
                     realDashboard
@@ -1433,8 +1438,12 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         LibraryWorkSwipePrivacy.actionableWorks(selectionRows, gate: gate, hideMature: hideMature)
     }
 
+    /// The whole Library as a list, narrowed by the page's filters and search.
     private var selectionRows: [SavedWork] {
-        privacySafeFilters.apply(to: Array(visibleLibraryWorks), gate: gate, hideMature: hideMature)
+        LibrarySearch.narrow(
+            privacySafeFilters.apply(to: Array(visibleLibraryWorks), gate: gate, hideMature: hideMature),
+            to: librarySearch, gate: gate, hideMature: hideMature
+        )
     }
 
     private func allowsSelection(_ work: SavedWork) -> Bool {

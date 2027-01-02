@@ -64,6 +64,7 @@ struct LibrarySectionListView: View {
     /// default, which is how the artboard draws it — All carries the solid accent
     /// and the other three are plain pills.
     @AppStorage("library.favorites.quickFilter") private var favoriteQuickFilter: FavoriteQuickFilter = .all
+    @State private var search = ""
     /// 1ak's Authors-only rail. It is separate from the Works rail because an
     /// author needs a fetched newest-work answer while a saved work does not.
     @AppStorage("library.favorites.authorQuickFilter")
@@ -302,6 +303,7 @@ struct LibrarySectionListView: View {
                     .inspectorColumnWidth(min: 280, ideal: 320, max: 380)
             }
             .libraryWorkRemovalConfirmations(pendingDelete: $pendingDelete, pendingRemoval: $pendingRemoval)
+            .librarySearch($search, noMatches: searchFoundNothing(snapshot))
     }
 
     @ViewBuilder
@@ -751,6 +753,7 @@ struct LibrarySectionListView: View {
         // the rail can never describe a list the rows below it do not match.
         let authorsReady = authorNewestWorkFilterReady(for: allRows)
         let rows = displayedAffinityRows(from: allRows, ready: authorsReady)
+            .filter { LibrarySearch.matches(name: $0.name, query: search) }
         return List {
             Section {
                 affinityHeader(count: rows.count)
@@ -770,6 +773,7 @@ struct LibrarySectionListView: View {
                         someUnchecked: favoriteScope == .authors && allRows.contains { $0.username == nil }
                     )
                         .pageBodyRow(top: 14, gutter: SubjectMetrics.gutter)
+                        .opacity(LibrarySearch.isSearching(search) ? 0 : 1)
                 }
             } else {
                 Section {
@@ -783,6 +787,7 @@ struct LibrarySectionListView: View {
             }
         }
         .cardList()
+        .noSearchMatches(rows.isEmpty, query: search)
         .subjectScreenWash(palette: scopePalette, role: .content)
         .task(id: authorNewestWorkPrefetchKey(for: allRows)) {
             await prefetchAuthorNewestWorks(rows: allRows)
@@ -1237,7 +1242,7 @@ private extension LibrarySectionListView {
         let currentItems = items
         let safeFilters = filters.keepingUncoveredWorkFacets(in: currentItems, gate: gate, hideMature: hideMature)
         let filtered = safeFilters.apply(to: currentItems, gate: gate, hideMature: hideMature)
-        let visibleItems = applyFavoriteChips(to: filtered)
+        let visibleItems = searched(applyFavoriteChips(to: filtered))
         let selectableItems = LibraryWorkSwipePrivacy.actionableWorks(visibleItems, gate: gate, hideMature: hideMature)
         let selectedWorks = LibraryWorkSwipePrivacy.actionableWorks(
             visibleItems, selectedIDs: selection, gate: gate, hideMature: hideMature
@@ -1271,6 +1276,17 @@ private extension LibrarySectionListView {
         guard showsFavoriteWorks, favoriteQuickFilter != .all else { return works }
         let uncovered = gate.worksExposingMetadata(in: works, enabled: hideMature)
         return favoriteQuickFilter.apply(to: uncovered, finishCounts: finishCounts)
+    }
+}
+
+extension LibrarySectionListView {
+    private func searched(_ works: [SavedWork]) -> [SavedWork] {
+        LibrarySearch.narrow(works, to: search, gate: gate, hideMature: hideMature)
+    }
+
+    /// The page has works, and the search left none of them on it.
+    private func searchFoundNothing(_ snapshot: BodySnapshot) -> Bool {
+        snapshot.hasAnyContent && !showsAffinityList && snapshot.visibleItems.isEmpty
     }
 }
 

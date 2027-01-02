@@ -29,6 +29,11 @@ struct LibraryCatalogueListView: View {
     @State private var selection = Set<UUID>()
     /// This visit to the page, for its cards' zoom. See `WorkZoomShelf`.
     @State private var zoomPage = UUID()
+    @Query(sort: \Tag.name) private var allTags: [Tag]
+    @State private var search = ""
+    /// The shelves' filters and sort, scoped to this visit.
+    @State private var filters = LibraryFilters()
+    @State private var showingFilters = false
 
     init(kind: LibraryCatalogueDestination.Kind) {
         self.kind = kind
@@ -46,7 +51,16 @@ struct LibraryCatalogueListView: View {
         kind == .allWorks ? "All Works" : "Imported"
     }
 
+    /// What the page lists: the filtered, sorted and searched works.
     private var items: [SavedWork] {
+        let held = pageWorks
+        let safe = filters.keepingUncoveredWorkFacets(in: held, gate: gate, hideMature: hideMature)
+        let filtered = safe.apply(to: held, gate: gate, hideMature: hideMature)
+        return LibrarySearch.narrow(filtered, to: search, gate: gate, hideMature: hideMature)
+    }
+
+    /// Everything the page holds, before filters and search.
+    private var pageWorks: [SavedWork] {
         works.filter { work in
             guard !work.isQueueOnlyWork, passesPrivacy(work) else { return false }
             if kind == .imported {
@@ -58,13 +72,21 @@ struct LibraryCatalogueListView: View {
 
     var body: some View {
         Group {
-            if items.isEmpty {
+            if pageWorks.isEmpty {
                 ContentUnavailableView {
                     Label(title, systemImage: kind == .imported ? "doc" : "books.vertical")
                 } description: {
                     Text(kind == .imported
                         ? "Works you import, or bring in from another site, appear here."
                         : "Works you save appear here.")
+                }
+            } else if items.isEmpty, !LibrarySearch.isSearching(search) {
+                ContentUnavailableView {
+                    Label("No works match", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    Text("No works here match the current filters.")
+                } actions: {
+                    Button("Clear Filters") { filters = LibraryFilters() }
                 }
             } else if arrangement == .grid {
                 grid
@@ -102,11 +124,15 @@ struct LibraryCatalogueListView: View {
                     }
                     #endif
                 } else {
-                    ToolbarItem(placement: .primaryAction) {
-                        WorkListMoreMenu {
+                    ActionToolbar(items: [
+                        AnyView(filterButton),
+                        AnyView(WorkListMoreMenu {
+                            Menu("Sort by", systemImage: "arrow.up.arrow.down") {
+                                LibrarySortPicker(sort: $filters.sort)
+                            }
                             ListGridMenuPicker(arrangement: $arrangement)
-                        }
-                    }
+                        })
+                    ])
                 }
             }
         #if os(iOS)
@@ -116,6 +142,25 @@ struct LibraryCatalogueListView: View {
                 pendingDelete: $pendingDelete,
                 pendingRemoval: $pendingRemoval
             )
+            .pruneCoveredLibraryFacets($filters) { pageWorks }
+            .filterPanelPresentation(isPresented: $showingFilters) {
+                LibraryFilterPanel(filters: $filters, works: pageWorks, userTagNames: allTags.map(\.name))
+                    #if os(iOS)
+                    .modifier(ScopeSurfaceAccent())
+                    #endif
+                    .inspectorColumnWidth(min: 280, ideal: 320, max: 380)
+            }
+            .librarySearch($search, noMatches: !pageWorks.isEmpty && items.isEmpty)
+    }
+
+    private var filterButton: some View {
+        FilterButton(
+            filtersActive: filters.hasActiveFilters,
+            showingFilters: $showingFilters,
+            filterHelp: "Filter the works on this page",
+            onClearFilters: { filters = LibraryFilters() },
+            badgeCount: filters.summaryLabels(includesSort: false).count
+        )
     }
 
     private var list: some View {
@@ -123,10 +168,10 @@ struct LibraryCatalogueListView: View {
             Section {
                 Text(LibraryShelfHeaderCopy.tallyLine(
                     visibleCount: items.count,
-                    totalCount: items.count,
+                    totalCount: pageWorks.count,
                     orderDescription: "newest first",
                     arrangement: .list,
-                    hasActiveFilters: false,
+                    hasActiveFilters: filters.hasActiveFilters,
                     isSelecting: isSelecting,
                     selectedCount: selectedWorks.count
                 ))
@@ -167,10 +212,10 @@ struct LibraryCatalogueListView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(LibraryShelfHeaderCopy.tallyLine(
                     visibleCount: items.count,
-                    totalCount: items.count,
+                    totalCount: pageWorks.count,
                     orderDescription: "newest first",
                     arrangement: .grid,
-                    hasActiveFilters: false,
+                    hasActiveFilters: filters.hasActiveFilters,
                     isSelecting: isSelecting,
                     selectedCount: selectedWorks.count
                 ))
