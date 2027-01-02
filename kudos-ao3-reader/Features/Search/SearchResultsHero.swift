@@ -321,6 +321,7 @@ struct SearchResultsHero: View {
                 .foregroundStyle(Color.primary)
                 .clipShape(SubjectMetrics.controlShape(dynamicTypeSize))
             }
+            .menuOrder(.fixed)
             .buttonStyle(.plain)
             .accessibilityLabel("Sort by: \(sortLabelText)")
         } else if !sortLabelText.isEmpty {

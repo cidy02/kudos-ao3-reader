@@ -1123,12 +1123,18 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         if filters.isSearchable {
             runSearch()
         } else {
-            results = []
-            phase = .idle
-            startFreshHandoffs()
-            forgetSearch()
-            router.panel = .none
+            showIdle()
         }
+    }
+
+    /// Nothing left to search for, so no old results stay up.
+    private func showIdle() {
+        filterHistory.removeAll()
+        results = []
+        phase = .idle
+        startFreshHandoffs()
+        forgetSearch()
+        router.panel = .none
     }
 
     func resultsHeroView(_ heroSummary: AO3ResultSummary) -> some View {
@@ -1169,7 +1175,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 SearchWaysToFind.toggle(preset, in: &filters)
                 dockedDraftFilters = filters
                 bulkSelection.selection.removeAll()
-                runSearch()
+                // Turning off the only criterion leaves nothing to run.
+                if filters.isSearchable { runSearch() } else { showIdle() }
             },
             query: filters.query,
             showsOnAO3Header: hasLibrarySections,

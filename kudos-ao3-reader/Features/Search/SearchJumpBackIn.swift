@@ -23,8 +23,10 @@ struct SearchJumpBackIn: View {
 
     private var contentKey: String {
         let read = library.compactMap(\.lastReadDate).max()?.timeIntervalSince1970 ?? 0
+        // A rating, favourite or fandom change counts too, as on Browse.
+        let changed = library.map(\.lastModifiedAt).max()?.timeIntervalSince1970 ?? 0
         let visited = visits.map(\.lastVisitedAt).max()?.timeIntervalSince1970 ?? 0
-        return "\(privacyKey):\(library.count):\(read):\(visits.count):\(visited):\(catalog.revision)"
+        return "\(privacyKey):\(library.count):\(changed):\(read):\(visits.count):\(visited):\(catalog.revision)"
     }
 
     var body: some View {
