@@ -564,13 +564,13 @@ struct AllReadingQueuesGridView: View {
             Button(role: .destructive) {
                 pendingSwipeDelete = queue
             } label: {
-                Label("Delete", systemImage: "trash")
+                Label("Delete Queue", systemImage: "trash")
             }
             Button {
                 editOrigin = row
                 pendingEdit = queue
             } label: {
-                Label("Edit", systemImage: "pencil")
+                Label(queue.kind == .smart ? "Edit Rules" : "Edit Queue", systemImage: "pencil")
             }
             .tint(.blue)
         }

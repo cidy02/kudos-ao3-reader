@@ -13,7 +13,7 @@ struct ShellQuestionTests {
         defer { fixture.cleanUp() }
         let page = NavigationStack { CollectionDetailView(collection: fixture.collection) }
         try await askAndDelete(
-            on: AnyView(page), row: "Delete Collection",
+            on: AnyView(page), row: "Delete Collection…",
             question: "Delete “\(fixture.collection.name)”?", fixture: fixture
         ) { fixture.collection.isPendingDeletion }
     }

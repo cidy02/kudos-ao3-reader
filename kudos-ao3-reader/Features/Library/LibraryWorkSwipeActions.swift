@@ -213,7 +213,10 @@ private struct LibraryWorkSwipeActions: ViewModifier {
                                 work: work, fromHistory: kind == .history, twin: twin
                             )
                         } label: {
-                            Label("Remove", systemImage: kind == .history ? "clock.badge.xmark" : "minus.circle")
+                            Label(
+                                ScopedRemoval.libraryShelfTitle(fromHistory: kind == .history),
+                                systemImage: kind == .history ? "clock.badge.xmark" : "minus.circle"
+                            )
                         }
                     } else {
                         Button(role: .destructive) {

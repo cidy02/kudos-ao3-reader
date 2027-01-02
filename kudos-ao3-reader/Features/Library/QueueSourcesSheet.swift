@@ -294,14 +294,14 @@ struct QueueSourcesSheet: View {
             count: link.newResultCount,
             filters: link.search?.filters
         ))
-        .accessibilityAction(named: "Remove") {
+        .accessibilityAction(named: "Remove Source") {
             ReadingQueueService.removeSource(link, from: queue, in: context)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
                 ReadingQueueService.removeSource(link, from: queue, in: context)
             } label: {
-                Label("Remove", systemImage: "trash")
+                Label("Remove Source", systemImage: "trash")
             }
         }
         .contextMenu {

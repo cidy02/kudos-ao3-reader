@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import TipKit
 
 @main struct MyApp: App {
     #if os(iOS)
@@ -34,6 +35,8 @@ import SwiftUI
         // First thing: nothing may reach AO3 in a demo-library run.
         DemoNetworkBlock.installGlobally()
         #endif
+        // The hold-menu tip remembers that it was shown.
+        try? Tips.configure()
         #if os(iOS)
         FolderSyncBackgroundTask.register(container: Self.sharedModelContainer)
         // iOS-only: `Kudos-iOS.entitlements` carries the KVS identifier,

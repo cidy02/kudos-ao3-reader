@@ -500,6 +500,7 @@ struct ReadingQueueBrowserView: View {
                 showsFullLedgerStats: true,
                 showsSummary: false,
                 showsSeparator: !hasFootnote,
+                scopedRemoval: ScopedRemoval(title: "Remove from Queue") { askToRemove(work) },
                 queueMenu: queueMenu(for: entry)
             )
             if hasFootnote {
@@ -529,7 +530,7 @@ struct ReadingQueueBrowserView: View {
                     Button {
                         moveWork(work, toIndex: 0, requireDragLive: false)
                     } label: {
-                        Label("Read Next", systemImage: "arrow.up.to.line")
+                        Label("To Top", systemImage: "arrow.up.to.line")
                     }
                     .tint(accentFill)
                 }
@@ -540,7 +541,7 @@ struct ReadingQueueBrowserView: View {
                 Button(role: .destructive) {
                     askToRemove(work)
                 } label: {
-                    Label("Remove", systemImage: "minus.circle")
+                    Label("Remove from Queue", systemImage: "minus.circle")
                 }
             }
         }
@@ -1080,7 +1081,7 @@ extension ReadingQueueBrowserView {
                                 Button(role: .destructive) {
                                     askToRemove(upNextEntry.work)
                                 } label: {
-                                    Label("Remove", systemImage: "minus.circle")
+                                    Label("Remove from Queue", systemImage: "minus.circle")
                                 }
                             }
                         }

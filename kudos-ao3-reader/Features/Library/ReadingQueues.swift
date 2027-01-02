@@ -241,7 +241,7 @@ struct ReadingQueueStorageView: View {
                                     Button(role: .destructive) {
                                         pendingQueueRemoval = work
                                     } label: {
-                                        Label("Remove from Reading Queues", systemImage: "minus.circle")
+                                        Label("Remove from Queues", systemImage: "minus.circle")
                                     }
                                 }
                         }

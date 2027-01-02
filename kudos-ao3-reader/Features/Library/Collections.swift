@@ -458,7 +458,7 @@ struct CollectionDetailView: View {
                             SensitiveWorkCoverCard(work: work)
                         }
                         .buttonStyle(.plain)
-                        .localWorkContextMenu(work: work)
+                        .localWorkContextMenu(work: work, scopedRemoval: removal(of: work))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -481,6 +481,20 @@ struct CollectionDetailView: View {
         )
     }
 
+    /// The swipe's removal, which the row's and the card's hold menus share.
+    private func askToRemove(_ work: SavedWork) {
+        guard allows(work) else { return }
+        if confirmBeforeDelete {
+            pendingRemoval = work
+        } else {
+            remove(work)
+        }
+    }
+
+    private func removal(of work: SavedWork) -> ScopedRemoval {
+        ScopedRemoval(title: "Remove from Collection") { askToRemove(work) }
+    }
+
     @ViewBuilder
     private var workRows: some View {
         ForEach(visibleWorks) { work in
@@ -494,19 +508,15 @@ struct CollectionDetailView: View {
                 presentation: .ledger,
                 showsFavoriteStar: true,
                 showsFullLedgerStats: true,
-                showsSummary: false
+                showsSummary: false,
+                scopedRemoval: removal(of: work)
             )
             .swipeActions(edge: .trailing) {
                 if !isSelecting && canAct {
                     Button(role: .destructive) {
-                        guard allows(work) else { return }
-                        if confirmBeforeDelete {
-                            pendingRemoval = work
-                        } else {
-                            remove(work)
-                        }
+                        askToRemove(work)
                     } label: {
-                        Label("Remove", systemImage: "minus.circle")
+                        Label("Remove from Collection", systemImage: "minus.circle")
                     }
                 }
             }
@@ -703,7 +713,7 @@ struct CollectionDetailView: View {
                             Button(role: .destructive) {
                                 confirmDelete = true
                             } label: {
-                                Label("Delete Collection", systemImage: "trash")
+                                Label("Delete Collection…", systemImage: "trash")
                             }
                         }
                         // On the ••• that asks it.
@@ -1126,7 +1136,7 @@ private struct CollectionCardMenu: ViewModifier {
         content
             .contextMenu {
                 Button(role: .destructive) { confirmDelete = true } label: {
-                    Label("Delete Collection", systemImage: "trash")
+                    Label("Delete Collection…", systemImage: "trash")
                 }
             }
             // Centred: a press-and-hold leaves no button to open from.

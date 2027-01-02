@@ -978,6 +978,7 @@ struct LibrarySectionListView: View {
                     .localWorkContextMenu(
                         work: work,
                         onSelect: { select(work) },
+                        scopedRemoval: removal(of: work),
                         shelf: .page(zoomPage)
                     )
                 }
@@ -1060,6 +1061,7 @@ struct LibrarySectionListView: View {
                 showsFullLedgerStats: showsShelfLedgerFacts,
                 showsSummary: false,
                 showsSeparator: false,
+                scopedRemoval: removal(of: work),
                 onOpen: showsInlineDetail ? {
                     guard !isSelecting, !router.shouldSuppressCardNavigation, !isConcealed(work) else { return }
                     previewedWorkID = work.id
@@ -1134,6 +1136,10 @@ extension LibrarySectionListView {
 }
 
 private extension LibrarySectionListView {
+    func removal(of work: SavedWork) -> ScopedRemoval? {
+        .libraryShelf(work, kind: kind, isFavoritesList: showsFavoriteWorks) { pendingRemoval = $0 }
+    }
+
     func select(_ work: SavedWork) {
         guard !isConcealed(work) else { return }
         selection = [work.id]
@@ -1184,11 +1190,7 @@ private extension LibrarySectionListView {
 
     func uprightGridRow(_ work: SavedWork, summary: WorkReadingSummary?) -> some View {
         let isSelected = isSelecting && !isConcealed(work) && selection.contains(work.id)
-        let queueRemoval: ScopedRemoval? = !showsFavoriteWorks && work.isQueueOnlyWork
-            ? ScopedRemoval(title: "Remove from Queues") {
-                pendingRemoval = PendingLibraryRemoval(work: work, fromHistory: false)
-            }
-            : nil
+        let queueRemoval = removal(of: work)
         return VStack(alignment: .leading, spacing: 8) {
             SensitiveWorkRow(
                 work: work,

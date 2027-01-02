@@ -580,6 +580,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         let duoSplit = pageArrangement.duoPaneSections()
         let isDuoSplitLandscape = duoLayout.isFoldSplitLandscape(rightToLeft: layoutDirection == .rightToLeft)
         return DuoFoldAdaptiveScrollHost(onRefresh: { await refreshLibraryDashboard() }) {
+            HoldMenuTipRow()
             libraryHeaderLink
                 .duoScrollAnchor("libraryHeader")
             fandomFilterBar
@@ -610,6 +611,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     .duoScrollAnchor("recentlyDeleted")
             }
         } fallback: {
+            HoldMenuTipRow()
+                .dashboardLeadingRegion()
             libraryHeaderLink
                 .duoScrollAnchor("libraryHeader")
             fandomFilterBar

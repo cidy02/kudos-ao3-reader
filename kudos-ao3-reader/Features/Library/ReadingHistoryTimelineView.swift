@@ -533,7 +533,8 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
                     isSelected: LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
                         && selection.contains(work.id),
                     onToggleSelection: { toggle(work) },
-                    presentation: .ledger
+                    presentation: .ledger,
+                    scopedRemoval: .libraryShelf(work, kind: .history, isFavoritesList: false) { pendingRemoval = $0 }
                 )
                 // Chapters and minutes describe the work, so a covered row shows none (T-609).
                 if !gate.isConcealed(work, enabled: hideMature) {

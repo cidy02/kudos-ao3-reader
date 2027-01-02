@@ -190,7 +190,8 @@ struct LibraryCatalogueListView: View {
                         presentation: .ledger,
                         showsFavoriteStar: true,
                         showsFullLedgerStats: true,
-                        showsSummary: false
+                        showsSummary: false,
+                        scopedRemoval: removal(of: work)
                     )
                     .libraryWorkSwipeActions(
                         work,
@@ -205,6 +206,10 @@ struct LibraryCatalogueListView: View {
         }
         .cardList()
         .subjectScreenWash(palette: themeManager.scopePalette, role: .content)
+    }
+
+    private func removal(of work: SavedWork) -> ScopedRemoval? {
+        .libraryShelf(work, kind: .downloaded, isFavoritesList: false) { pendingRemoval = $0 }
     }
 
     private var grid: some View {
@@ -244,6 +249,7 @@ struct LibraryCatalogueListView: View {
                             .localWorkContextMenu(
                                 work: work,
                                 onSelect: { select(work) },
+                                scopedRemoval: removal(of: work),
                                 shelf: .page(zoomPage)
                             )
                         }
