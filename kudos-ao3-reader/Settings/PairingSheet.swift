@@ -183,7 +183,7 @@ struct TombstoneTrustSettingsSection: View {
                         .frame(width: 22)
                         .accessibilityHidden(true)
                     Text(TrustedDeviceCopy.addDevice)
-                        .foregroundStyle(.accentInk)
+                        .foregroundStyle(.primary)
                 }
             }
             .accessibilityLabel(TrustedDeviceCopy.addDevice)

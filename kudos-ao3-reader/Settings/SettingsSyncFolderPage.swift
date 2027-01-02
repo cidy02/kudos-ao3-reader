@@ -338,7 +338,7 @@ struct FolderSyncSettingsSection: View {
                             .frame(width: 22)
                             .accessibilityHidden(true)
                         Text("Choose Sync Folder")
-                            .foregroundStyle(.accentInk)
+                            .foregroundStyle(.primary)
                     }
                 }
                 .disabled(isSyncing || isPreparing)
@@ -385,7 +385,7 @@ private struct FolderSyncMetadataSection: View {
                     Text(
                         persistenceStatus.migrationState == .completed ? "Check Metadata" : "Retry Metadata Prep"
                     )
-                    .foregroundStyle(.accentInk)
+                    .foregroundStyle(.primary)
                 }
             }
             .disabled(isPreparing || isSyncing)
