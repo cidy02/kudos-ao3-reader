@@ -525,9 +525,10 @@ struct ContentView: View {
         // Darker track, lighter chosen segment, dark words (ReaderStyle.swift).
         proxy.backgroundColor = Color(hex: ReaderTheme.sepiaSegmentTrackHex).map(UIColor.init)
         proxy.selectedSegmentTintColor = readerTheme.appBaseBackground.map(UIColor.init)
-        let brown = UIColor(readerTheme.appPrimaryInk ?? readerTheme.textColor)
-        proxy.setTitleTextAttributes([.foregroundColor: brown], for: .normal)
-        proxy.setTitleTextAttributes([.foregroundColor: brown], for: .selected)
+        // The chosen word in the dark ink, the others a step lighter (5.9:1).
+        let chosen = UIColor(readerTheme.appPrimaryInk ?? readerTheme.textColor)
+        proxy.setTitleTextAttributes([.foregroundColor: UIColor(readerTheme.textColor)], for: .normal)
+        proxy.setTitleTextAttributes([.foregroundColor: chosen], for: .selected)
         #endif
     }
 

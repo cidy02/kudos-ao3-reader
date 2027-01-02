@@ -81,6 +81,7 @@ struct ReaderThemeTests {
         let chosen = try #require(ReaderTheme.sepia.appBaseBackground)
         let words = try #require(ReaderTheme.sepia.appPrimaryInk)
         #expect(words.contrastRatio(on: track) >= 4.5)
+        #expect(ReaderTheme.sepia.textColor.contrastRatio(on: track) >= 4.5)
         #expect(words.contrastRatio(on: chosen) >= words.contrastRatio(on: track))
     }
 
