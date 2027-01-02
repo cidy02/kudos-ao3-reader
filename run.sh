@@ -50,7 +50,8 @@ watch_log() { # <log>: says every five minutes how far the tests are, and ends a
     now="$(grep -cE "Test .* (passed|failed) after|started \(repetition" "$log" || true)"
     [ "$now" -gt 3 ] || now="0, $(wc -c < "$log" | tr -d ' ') bytes" # such lines may be missing: then any output counts
     if [ "$now" = "$done" ]; then quiet=$((quiet + 1)); else quiet=0; done="$now"; fi
-    [ $((minutes % 5)) -ne 0 ] || echo "after $minutes min: $now lines of tests that ended; $(tail -1 "$log" | cut -c1-160)"
+    [ $((minutes % 5)) -ne 0 ] || echo "after $minutes min: $now lines; $(grep -oE "repetition [0-9]+" "$log" | tail -1)," \
+      "$(grep -c "recorded an issue" "$log") issues; $(grep -E "Test .* started" "$log" | tail -1 | cut -c1-140)"
     [ "$quiet" -ge 15 ] || continue
     echo "STOOD STILL: no test ended for 15 minutes. The last tests that started and didn't end:"
     grep -E "Test .* started" "$log" | sed 's/^.*Test /Test /; s/ started.*//' | sort -u > "$OUT/began"
