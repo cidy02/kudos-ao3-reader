@@ -76,6 +76,10 @@ struct SubscriptionsView: View {
     @Environment(MailSubscriptionDriver.self) private var mailDriver
     #endif
 
+    @State private var showingScanPage = false
+    #if os(iOS)
+    @State private var showingMailConnection = false
+    #endif
     @Query(sort: \FollowedTag.followedAt) private var followedTags: [FollowedTag]
 
     @State private var selectedTab: Tab
@@ -370,6 +374,19 @@ struct SubscriptionsView: View {
                 await loadFollowedLists()
             }
             .sheet(isPresented: $showingLogin) { AO3LoginView() }
+            .navigationDestination(isPresented: $showingScanPage) {
+                SubscriptionScanPage {
+                    // As on Update sources: signed out, the page says to log in.
+                    if auth.isLoggedIn { startScan() }
+                }
+            }
+            #if os(iOS)
+            .sheet(isPresented: $showingMailConnection) {
+                MailConnectionView { address, password in
+                    try await mailDriver.connect(address: address, appPassword: password)
+                }
+            }
+            #endif
             .alert(
                 "AO3",
                 isPresented: Binding(
@@ -582,14 +599,32 @@ struct SubscriptionsView: View {
         SubscriptionScanLaunch.start(scan: scan, auth: auth, modelContext: modelContext)
     }
 
+    private static var nothingCheckedMessage: String {
+        #if os(iOS)
+        "Scan AO3 to check what you follow, or connect the mail AO3 writes to."
+        #else
+        "Scan AO3 to check what you follow."
+        #endif
+    }
+
     private var disconnectedWaiting: some View {
         WaitingListView(updates: [], showsEmptyState: false)
             .overlay {
                 ContentUnavailableView {
-                    Label("Mail source not connected", systemImage: "envelope")
+                    Label("No updates checked yet", systemImage: "envelope")
                 } description: {
-                    Text("Kudos has no Waiting updates to show until a mail source is connected.")
+                    Text(Self.nothingCheckedMessage)
                 } actions: {
+                    // AO3 is asked only after a tap.
+                    Button("Scan AO3") {
+                        if auth.isLoggedIn { startScan() }
+                        showingScanPage = true
+                    }
+                    .buttonStyle(.kudosPrimary)
+                    #if os(iOS)
+                    Button("Connect mail") { showingMailConnection = true }
+                        .buttonStyle(.kudosSecondary)
+                    #endif
                     NavigationLink("Update sources") {
                         SubscriptionsSourcesView()
                     }
@@ -885,17 +920,7 @@ private struct SubscriptionsSourcesView: View {
     var body: some View {
         updateSources
             .navigationDestination(isPresented: $showingScan) {
-                ColdStartScanView(
-                    progress: ColdStartScanView.Progress(scan),
-                    unavailableReason: auth.isLoggedIn
-                        ? nil
-                        : "Log in to AO3 to scan subscriptions.",
-                    notice: scan.statusNote,
-                    onStart: { startScan() },
-                    onPause: { scan.pause() },
-                    onResume: { scan.resume() },
-                    onCancel: { scan.cancel() }
-                )
+                SubscriptionScanPage { startScan() }
             }
     }
 
@@ -924,6 +949,26 @@ private struct SubscriptionsSourcesView: View {
             showingScan = true
         })
         #endif
+    }
+}
+
+/// AO3's scan screen, from Update sources and from Waiting's Scan AO3.
+private struct SubscriptionScanPage: View {
+    let onStart: () -> Void
+
+    @Environment(AO3AuthService.self) private var auth
+    @Environment(SubscriptionScanService.self) private var scan
+
+    var body: some View {
+        ColdStartScanView(
+            progress: ColdStartScanView.Progress(scan),
+            unavailableReason: auth.isLoggedIn ? nil : "Log in to AO3 to scan subscriptions.",
+            notice: scan.statusNote,
+            onStart: onStart,
+            onPause: { scan.pause() },
+            onResume: { scan.resume() },
+            onCancel: { scan.cancel() }
+        )
     }
 }
 

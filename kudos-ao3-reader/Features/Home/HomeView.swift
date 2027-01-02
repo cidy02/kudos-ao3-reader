@@ -1224,7 +1224,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         SectionEmptyState(
                             message: HomeSubscriptionsCopy.emptyMessage(
                                 isLoggedIn: auth.isLoggedIn,
-                                loadFailed: subscriptions.loadFailed
+                                loadFailed: subscriptions.loadFailed,
+                                failure: subscriptions.refreshFailure
                             ),
                             systemImage: "bell"
                         )

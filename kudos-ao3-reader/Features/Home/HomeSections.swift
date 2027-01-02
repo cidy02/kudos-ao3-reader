@@ -125,13 +125,24 @@ enum HomeSubscriptionsCount {
 /// empty list: saying "not subscribed" there tells a reader with fifty
 /// subscriptions that they have none.
 enum HomeSubscriptionsCopy {
-    static func emptyMessage(isLoggedIn: Bool, loadFailed: Bool) -> String {
+    static func emptyMessage(isLoggedIn: Bool, loadFailed: Bool, failure: String? = nil) -> String {
         guard isLoggedIn else {
             return "Log in to AO3 to see updates from works and series you subscribe to."
         }
         return loadFailed
-            ? "Couldn't load your subscriptions."
+            ? failure ?? "Couldn't load your subscriptions."
             : "You have no work or series subscriptions yet. When you subscribe on AO3, updates appear here."
+    }
+
+    /// The app's sentence for the cause, in Subscriptions' own words when offline.
+    static func failureMessage(for error: Error) -> String {
+        let nsError = error as NSError
+        let code = (error as? URLError)?.code
+            ?? (nsError.domain == NSURLErrorDomain ? URLError.Code(rawValue: nsError.code) : nil)
+        if let code, UserFacingError.isOffline(code) {
+            return "You're offline. Subscriptions update when you're back."
+        }
+        return UserFacingError.message(for: error)
     }
 }
 

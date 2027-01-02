@@ -110,7 +110,7 @@ final class HomeSubscriptionsLoader {
             // says the load failed instead.
             loadFailed = works.isEmpty
             // Kept either way: updates from mail can be on screen without the account's list.
-            refreshFailure = UserFacingError.message(for: error)
+            refreshFailure = HomeSubscriptionsCopy.failureMessage(for: error)
         }
         hasAnswer = true
     }

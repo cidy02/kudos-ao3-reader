@@ -309,7 +309,7 @@ struct AccountView: View {
 
             if auth.isLoggedIn {
                 accountProfileCountStrip
-                accountLatestSection
+                AccountLatestSection(model: profileModel)
                 accountInboxSection
                 accountAO3Section
             }
@@ -599,33 +599,6 @@ struct AccountView: View {
                 topSpacing: 14,
                 stripAccessibilityLabel: AccountSheetCopy.accountCountsAccessibilityLabel
             )
-        }
-    }
-
-    private var accountLatestSection: some View {
-        Section {
-            if let work = profileModel?.latestWork {
-                if !gate.isHidden(work, enabled: hideMature, mode: matureMode) {
-                    SectionRuleHeader(title: "Your Latest")
-                        .pageBodyRow(top: 22, gutter: 0)
-                    SensitiveRemoteWorkCard(work: work) {
-                        AuthorProfileLatestCard(work: work, discSymbol: "chevron.right", style: .account)
-                    }
-                    .pageBodyRow(top: 8, gutter: SubjectMetrics.accountGutter)
-                }
-            } else {
-                SectionRuleHeader(title: "Your Latest")
-                    .pageBodyRow(top: 22, gutter: 0)
-                Text(profileModel?.header?.recentWorks == nil
-                    ? "Couldn't read your latest work. Open Works to try again."
-                    : "No recent works visible on AO3.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondaryInk)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .accountSheetPanel()
-                    .pageBodyRow(top: 8, gutter: SubjectMetrics.accountGutter)
-            }
         }
     }
 
