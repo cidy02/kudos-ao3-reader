@@ -729,7 +729,8 @@ struct ReadingLogTests {
         let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 8, day: 4, hour: 12)))
         let week = try #require(calendar.dateInterval(of: .weekOfYear, for: now))
         let workID = UUID()
-        let start = week.start
+        // A reading day starts at 4:00, so the week's first reading does too.
+        let start = week.start.addingTimeInterval(4 * 60 * 60)
         let current = ReadingSession(
             workID: workID, startedAt: start, endedAt: start.addingTimeInterval(120), durationSeconds: 120
         )
