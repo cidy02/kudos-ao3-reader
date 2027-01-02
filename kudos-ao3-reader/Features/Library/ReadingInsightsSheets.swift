@@ -1010,7 +1010,7 @@ struct HowInsightsAreCountedSheet: View {
                 "Where the Words Went: Words read by each work’s first-listed fandom so the shares add up to the total (top 4, then the rest folded together); the count above them is every fandom read.",
                 "Reading and Listening: Time split by reading mode, with Read Aloud’s weighted playback rate and works listened to.",
                 "Typical sitting and Pace: Typical sitting is the median sitting duration. Pace is reading-mode words divided by reading-mode time (Read Aloud is left out); character-counted languages get their own pace in characters an hour beside it.",
-                "Length of What You Read: Works with a sitting in the period by AO3 word count: under 5k, 5k–50k, 50k–150k, and 150k+."
+                "Length of What You Read: Works with a sitting in the period by AO3 word count: under 5K, 5K–50K, 50K–150K, and 150K+."
             ]
         ),
         MetricRuleSection(
