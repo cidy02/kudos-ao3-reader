@@ -629,7 +629,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         let freshChapters = localWork.map {
             max(0, $0.postedChapterCount - $0.knownChapterCount)
         } ?? 0
-        return ResumeCardModel(
+        var model = ResumeCardModel(
             coverRecipe: coverRecipe,
             title: displayTitle,
             authors: displayAuthorList,
@@ -650,6 +650,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             newChapterCount: freshChapters,
             lastReadLabel: opened
         )
+        model.isFinished = localWork?.isFinished ?? false
+        return model
     }
 
     var resumeCard: some View {
