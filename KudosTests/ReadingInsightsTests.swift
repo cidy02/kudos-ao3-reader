@@ -177,7 +177,7 @@ struct ReadingInsightsTests {
         #expect(ReadingInsights.signedHoursLabel(-0.6 * 3600) == "−0.6")
         #expect(ReadingInsights.durationLabel(31 * 60) == "31 min")
         #expect(ReadingInsights.durationLabel(72 * 60) == "1 h 12 min")
-        #expect(ReadingInsights.durationLabel(120 * 60) == "2h")
+        #expect(ReadingInsights.durationLabel(120 * 60) == "2 h")
     }
 
     // MARK: Redesign Figures (T-497)

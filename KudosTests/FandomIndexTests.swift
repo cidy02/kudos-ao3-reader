@@ -57,7 +57,7 @@ struct FandomIndexTests {
 
     @Test func subtitleLargeNumbersUseCompactNotation() {
         let text = FandomSubtitle.text(fandomsCount: 8_106, worksCount: 1_400_000, downloadedCount: 25)
-        #expect(text == "8,106 fandoms · about 1.4m works · 25 downloaded")
+        #expect(text == "8,106 fandoms · about 1.4M works · 25 downloaded")
     }
 
     // MARK: - Letter Grouping (FandomFamily.letterGroup)
