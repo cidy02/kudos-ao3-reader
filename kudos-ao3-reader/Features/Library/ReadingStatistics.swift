@@ -101,7 +101,7 @@ nonisolated struct ReadingStatistics: Equatable, Sendable {
 }
 
 /// Figures for Home's stats line under the title (T-487):
-/// "4 h 10 m this week · 2 finished · 9-day streak"
+/// "4 h 10 m this week · 2 finished"
 struct HomeReadingStats: Equatable, Sendable {
     var durationSeconds: Double
     var finishedCount: Int
@@ -147,7 +147,14 @@ struct HomeReadingStats: Equatable, Sendable {
 
     /// Spoken label for VoiceOver accessibility
     var accessibilityLabel: String {
-        "\(spokenDuration) this week, \(finishedCount) finished, \(streakDays)-day streak"
+        accessibilityLabel(hidingTime: false)
+    }
+
+    /// `hidingTime` is 'Hide Reading Time'.
+    func accessibilityLabel(hidingTime: Bool) -> String {
+        hidingTime
+            ? "\(finishedCount) finished this week"
+            : "\(spokenDuration) this week, \(finishedCount) finished"
     }
 
     /// Calculates the weekly duration, works finished this week, and current streak

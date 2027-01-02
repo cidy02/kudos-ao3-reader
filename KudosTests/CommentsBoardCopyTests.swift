@@ -216,7 +216,7 @@ struct CommentsBoardCopyTests {
             scope: .week, containing: oct28, facts: facts, now: oct28, calendar: cal
         )
         #expect(week.streakDays == 2)
-        #expect(week.summaryLine(locale: Self.usLocale) == "2 works · 1 finished · 2-day streak")
+        #expect(week.summaryLine(locale: Self.usLocale) == "2 works · 1 finished")
 
         let month = ReadingHistoryTimeline.make(
             scope: .month, containing: oct28, facts: facts, now: oct28, calendar: cal

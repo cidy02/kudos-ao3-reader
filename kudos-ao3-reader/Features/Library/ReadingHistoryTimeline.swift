@@ -121,10 +121,13 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
         }
 
         /// Board 02's "Chapters 3–4 · 35 min · 58% through".
-        var detailLine: String {
+        var detailLine: String { detailLine(hidingTime: false) }
+
+        /// `hidingTime` is 'Hide Reading Time': the minutes are left out.
+        func detailLine(hidingTime: Bool) -> String {
             var parts: [String] = []
             if let chapters { parts.append(chapters.label) }
-            parts.append(ReadingInsights.durationLabel(durationSeconds))
+            if !hidingTime { parts.append(ReadingInsights.durationLabel(durationSeconds)) }
             if !didFinish, endingProgress > 0 {
                 parts.append("\(Int((min(1, endingProgress) * 100).rounded()))% through")
             }
@@ -529,9 +532,8 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
         ]
         switch scope {
         case .week:
-            if streakDays > 0 {
-                parts.append("\(streakDays)-day streak")
-            }
+            // The streak is Reading Insights' to show.
+            break
         case .month:
             let dayUnit = daysElapsed == 1 ? "day" : "days"
             parts.append("read on \(daysRead) of \(daysElapsed) \(dayUnit)")
@@ -563,9 +565,10 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
 
     /// The chart as one sentence for VoiceOver ("This week: 4 hours 10 minutes,
     /// most on Tuesday"), instead of a stop per bar.
-    func chartSummary(periodName: String, calendar: Calendar) -> String {
+    func chartSummary(periodName: String, calendar: Calendar, hidingTime: Bool = false) -> String {
         guard totalSeconds > 0, let peak = peakBucket else { return "\(periodName): no reading" }
-        let total = Self.spokenDuration(totalSeconds)
+        let total = hidingTime ? "reading time hidden" : Self.spokenDuration(totalSeconds)
+        let peakTime = hidingTime ? "" : " (\(Self.spokenDuration(peak.seconds)))"
         switch scope {
         case .week:
             let weekday = Self.symbol(calendar.weekdaySymbols, calendar.component(.weekday, from: peak.start))
@@ -574,11 +577,11 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
             let month = Self.symbol(calendar.monthSymbols, calendar.component(.month, from: peak.start))
             let day = calendar.component(.day, from: peak.start)
             return "\(periodName): \(total), read on \(daysRead) of \(daysElapsed) days, "
-                + "most on \(month) \(day) (\(Self.spokenDuration(peak.seconds)))"
+                + "most on \(month) \(day)\(peakTime)"
         case .year:
             let month = Self.symbol(calendar.monthSymbols, calendar.component(.month, from: peak.start))
             let works = "\(finishedCount) \(finishedCount == 1 ? "work" : "works") finished"
-            return "\(periodName): \(total), most in \(month) (\(Self.spokenDuration(peak.seconds))), \(works)"
+            return "\(periodName): \(total), most in \(month)\(peakTime), \(works)"
         }
     }
 

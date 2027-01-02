@@ -40,7 +40,10 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("hideMatureContent") private var hideMature = true
-    @AppStorage("library.history.scope") private var scope: ReadingHistoryScope = .week
+    @AppStorage("library.history.scope") private var savedScope: ReadingHistoryScope = .week
+    @AppStorage(InsightsOptions.Keys.hideReadingTime) private var hideReadingTime = false
+    /// The scope on screen. Home's weekly line starts it on Week without saving that.
+    @State private var scope: ReadingHistoryScope
     /// Any moment in the period on screen; the arrows step it a period at a time.
     @State private var anchor = Date()
     @State private var sessionRevision = 0
@@ -103,6 +106,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
     /// bindings arrive as bindings.
     init(
         works: [SavedWork],
+        opensOnWeek: Bool = false,
         isSelecting: Bool,
         selection: Binding<Set<UUID>>,
         pendingDelete: Binding<PendingLibraryDelete?>,
@@ -119,6 +123,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
         self.onSelect = onSelect
         self.header = header
         self.offTimelineRow = offTimelineRow
+        _scope = State(initialValue: opensOnWeek ? .week : _savedScope.wrappedValue)
     }
 
     var body: some View {
@@ -156,6 +161,8 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
             timeline, byID: byID, abandoned: abandoned, unlogged: unlogged, covered: covered,
             summaries: offTimeline?.summaries ?? [:], hasLoadedPeriod: current != nil
         )
+        .onChange(of: scope) { _, picked in savedScope = picked }
+        .onChange(of: savedScope) { _, saved in scope = saved }
         .task(id: timelineRequest) {
             guard !Task.isCancelled else { return }
             loadTimeline(window: window, reference: reference, now: now, byID: byID)
@@ -201,7 +208,10 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
                     .pageBodyRow(top: 4, gutter: SubjectMetrics.gutter)
                 ReadingHistoryChart(
                     timeline: timeline,
-                    summary: timeline.chartSummary(periodName: spokenPeriodName(timeline), calendar: calendar)
+                    summary: timeline.chartSummary(
+                        periodName: spokenPeriodName(timeline), calendar: calendar, hidingTime: hideReadingTime
+                    ),
+                    hidesTime: hideReadingTime
                 )
                 .pageBodyRow(top: 22, gutter: SubjectMetrics.gutter)
                 if scope == .month {
@@ -226,7 +236,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
                 Section {
                     dayHeader(
                         title: dayTitle(day.start),
-                        duration: ReadingInsights.durationLabel(day.totalSeconds)
+                        duration: timeLabel(day.totalSeconds)
                     )
                     .pageBodyRow(top: 22, gutter: 0)
                     ForEach(day.sittings) { sitting in
@@ -295,10 +305,13 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
                     Text(periodName(timeline))
                         .font(.footnote)
                         .foregroundStyle(.secondaryInk)
-                    Text(ReadingInsights.durationLabel(timeline.totalSeconds))
+                    Text(timeLabel(timeline.totalSeconds))
                         .font(.title.bold())
                         .monospacedDigit()
                         .contentTransition(.numericText())
+                        .accessibilityLabel(
+                            hideReadingTime ? "Reading time hidden" : timeLabel(timeline.totalSeconds)
+                        )
                     Text(timeline.summaryLine(locale: locale))
                         .font(.footnote)
                         .foregroundStyle(.secondaryInk)
@@ -380,7 +393,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
     private func mostReadRow(
         _ entry: ReadingHistoryTimeline.WorkTime, rank: Int, work: SavedWork, showsSeparator: Bool
     ) -> some View {
-        let time = ReadingInsights.durationLabel(entry.seconds)
+        let time = timeLabel(entry.seconds)
         return VStack(alignment: .leading, spacing: 0) {
             if showsSeparator {
                 SubjectRowSeparator(inset: 0)
@@ -422,7 +435,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
         .contentShape(Rectangle())
         .subjectRowNavigation(
             to: LocalWorkDestination.reader(work),
-            accessibilityLabel: "\(rank). \(entry.title), \(time)"
+            accessibilityLabel: hideReadingTime ? "\(rank). \(entry.title)" : "\(rank). \(entry.title), \(time)"
         )
     }
 
@@ -556,7 +569,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
         let spoken = [
             "Read at \(time)",
             sitting.chapters?.accessibilityLabel,
-            sitting.detailLine,
+            sitting.detailLine(hidingTime: hideReadingTime),
             sitting.badge?.title
         ]
         return VStack(alignment: .leading, spacing: 6) {
@@ -564,7 +577,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
                 ChapterCells(span: chapters, current: themeManager.accentInk)
             }
             layout {
-                Text(sitting.detailLine)
+                Text(sitting.detailLine(hidingTime: hideReadingTime))
                     .font(.footnote)
                     .monospacedDigit()
                     .foregroundStyle(.secondaryInk)
@@ -614,6 +627,10 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
     }
 
     // MARK: Labels
+
+    private func timeLabel(_ seconds: Double) -> String {
+        hideReadingTime ? "—" : ReadingInsights.durationLabel(seconds)
+    }
 
     private func toggle(_ work: SavedWork) {
         // A covered row asks to be revealed before it can be picked.
@@ -671,6 +688,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
 private struct ReadingHistoryChart: View {
     let timeline: ReadingHistoryTimeline
     let summary: String
+    let hidesTime: Bool
 
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.calendar) private var calendar
@@ -713,9 +731,11 @@ private struct ReadingHistoryChart: View {
                     .foregroundStyle(.secondaryInk)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .annotation(position: .top, alignment: .trailing, spacing: 2) {
-                        Text("avg \(ReadingInsights.durationLabel(average))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondaryInk)
+                        if !hidesTime {
+                            Text("avg \(ReadingInsights.durationLabel(average))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondaryInk)
+                        }
                     }
             }
         }
@@ -774,7 +794,7 @@ private struct ReadingHistoryChart: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(bucket.isFuture ? AnyShapeStyle(.tertiary) : AnyShapeStyle(strong
                     ? ThemeManager.label(on: themeManager.accentInk) : Color.primary))
-            if bucket.seconds > 0, !dynamicTypeSize.isAccessibilitySize {
+            if bucket.seconds > 0, !hidesTime, !dynamicTypeSize.isAccessibilitySize {
                 Text("\(Int((bucket.seconds / 60).rounded()))m")
                     .font(.caption2)
                     .foregroundStyle(strong ? AnyShapeStyle(ThemeManager.label(on: themeManager.accentInk).opacity(0.85)) : AnyShapeStyle(.secondaryInk))

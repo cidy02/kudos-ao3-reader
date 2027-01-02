@@ -202,6 +202,10 @@ struct ReadingInsightsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    NavigationLink(value: LibrarySectionRoute(kind: .history, originKicker: "Library")) {
+                        Label("Reading History", systemImage: LibrarySectionKind.history.emptyIcon)
+                    }
+
                     Button {
                         showingOptionsSheet = true
                     } label: {
@@ -236,7 +240,7 @@ struct ReadingInsightsView: View {
                 }
                 // Neutral dots like every other toolbar "…" (WorkListMoreMenu).
                 .tint(Color.primary)
-                .accessibilityLabel("More: options, export, how this is counted")
+                .accessibilityLabel("More: Reading History, options, export, how this is counted")
             }
         }
         .task(id: reloadKey) {

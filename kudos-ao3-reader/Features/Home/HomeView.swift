@@ -28,6 +28,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
+    @AppStorage(InsightsOptions.Keys.hideReadingTime) private var hideReadingTime = false
     @AppStorage(WorkSymbolPlacement.storageKey) private var symbolPlacement: WorkSymbolPlacement = .defaultValue
     @Environment(SubscriptionScanService.self) private var subscriptionScan
     @Environment(FollowedTagUpdateStore.self) private var followedTagUpdates
@@ -657,9 +658,9 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         #if DEBUG
         let _ = Self.dashboardBuilds += 1
         #endif
-        NavigationLink(value: ReadingInsightsDestination()) {
+        NavigationLink(value: LibrarySectionRoute(kind: .history, originKicker: "Home", opensOnWeek: true)) {
             HStack(spacing: 4) {
-                Self.statsText(readingStats)
+                Self.statsText(readingStats, hidingTime: hideReadingTime)
 
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))
@@ -670,27 +671,29 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             .frame(maxWidth: .infinity, alignment: .leading)
             .dashboardLeadingRegion()
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(readingStats.accessibilityLabel)
-            .accessibilityHint("Opens reading insights")
+            .accessibilityLabel(readingStats.accessibilityLabel(hidingTime: hideReadingTime))
+            .accessibilityHint("Opens reading history")
         }
         .buttonStyle(.plain)
     }
 
-    static func statsText(_ stats: HomeReadingStats) -> some View {
+    static func statsText(_ stats: HomeReadingStats, hidingTime: Bool = false) -> some View {
         // The Text overload derives hierarchical run ink from the primary colour.
         // The explicit style reads ink2 from the theme and falls back to .secondary in Light.
         let detailInk = SecondaryInkStyle()
-        return (
-            Text(stats.formattedDuration).fontWeight(.semibold).foregroundStyle(.primary)
-            + Text(" this week · ").foregroundStyle(detailInk)
-            + Text("\(stats.finishedCount)").fontWeight(.semibold).foregroundStyle(.primary)
-            + Text(" finished · ").foregroundStyle(detailInk)
-            + Text(stats.formattedStreak).fontWeight(.semibold).foregroundStyle(.primary)
-            + Text(" streak").foregroundStyle(detailInk)
-        )
-        .font(.subheadline)
-        .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)
+        let finished = Text("\(stats.finishedCount)").fontWeight(.semibold).foregroundStyle(.primary)
+        let line: Text
+        if hidingTime {
+            line = finished + Text(" finished this week").foregroundStyle(detailInk)
+        } else {
+            let time = Text(stats.formattedDuration).fontWeight(.semibold).foregroundStyle(.primary)
+            let lead = time + Text(" this week · ").foregroundStyle(detailInk)
+            line = lead + finished + Text(" finished").foregroundStyle(detailInk)
+        }
+        return line
+            .font(.subheadline)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var duoLeadingHomeSections: some View {
@@ -1457,7 +1460,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             kind: route.kind,
             originKicker: route.originKicker,
             initialSelecting: isSelecting,
-            initialSelection: selection
+            initialSelection: selection,
+            opensOnWeek: route.opensOnWeek
         )
         .id(route)
     }

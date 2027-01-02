@@ -73,21 +73,26 @@ struct ReadingHistoryFactsStrip: View {
     let postedChapterCount: Int
     let palette: SubjectPalette
     var style: Style = .history
+    /// 'Hide Reading Time', which Reading History follows.
+    var hidesTime = false
 
     @ScaledMetric(relativeTo: .caption) private var factSize: CGFloat = 11.5
 
     /// 1ah: "What this page adds sits on a hairline underneath" — tinted
     /// words on the rule, not boxed chips.
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SubjectRowSeparator(inset: 0)
-            facts
+        // With the time hidden, a row with nothing else to say draws nothing.
+        if !hidesTime || summary.finishCount > 1 || (style == .history && newChapterCount > 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                SubjectRowSeparator(inset: 0)
+                facts
+            }
         }
     }
 
     private var facts: some View {
         FlowLayout(spacing: 12, rowSpacing: 6) {
-            if summary.totalSeconds > 0 {
+            if summary.totalSeconds > 0, !hidesTime {
                 fact(ReadingInsights.durationLabel(summary.totalSeconds))
             }
             // "Read ×2" is the *finish* count, not the visit count: two sittings of

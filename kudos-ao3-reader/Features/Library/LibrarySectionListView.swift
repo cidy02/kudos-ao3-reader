@@ -30,6 +30,9 @@ struct LibrarySectionListView: View {
     /// a HOME kicker. Hardcoding "Library" made a Home chevron land on a page
     /// announcing a tab the reader had not opened.
     let originKicker: String
+    /// History only: show Week first without changing the saved scope.
+    private let opensOnWeek: Bool
+    @AppStorage(InsightsOptions.Keys.hideReadingTime) private var hideReadingTime = false
 
     /// List or Grid, per shelf. History keeps its timeline and does not read this.
     @AppStorage private var arrangement: WorkListArrangement
@@ -93,10 +96,12 @@ struct LibrarySectionListView: View {
         originKicker: String = "Library",
         initialSelecting: Bool = false,
         initialSelection: Set<UUID> = [],
-        initialFilters: LibraryFilters = LibraryFilters()
+        initialFilters: LibraryFilters = LibraryFilters(),
+        opensOnWeek: Bool = false
     ) {
         self.kind = kind
         self.originKicker = originKicker
+        self.opensOnWeek = opensOnWeek
         let needsFinishingSessions = kind == .favorites
         _finishingSessions = Query(filter: #Predicate<ReadingSession> {
             needsFinishingSessions && $0.didFinish
@@ -260,8 +265,10 @@ struct LibrarySectionListView: View {
                         )
                     }
                     #endif
-                } else if !showsListActionsInHeader(snapshot), snapshot.hasAnyContent || hideMature {
-                    // An empty fold list still needs the toolbar's Reveal All action.
+                } else if !showsListActionsInHeader(snapshot),
+                          snapshot.hasAnyContent || hideMature || kind == .history {
+                    // An empty fold list still needs the toolbar's Reveal All action,
+                    // and an empty History the way to Reading Insights.
                     ActionToolbar(items: [
                         snapshot.hasAnyContent ? AnyView(sectionFilterButton(snapshot)) : nil,
                         AnyView(WorkListMoreMenu { sectionListMenuItems(hasAnyContent: snapshot.hasAnyContent) })
@@ -491,6 +498,11 @@ struct LibrarySectionListView: View {
             }
         }
         if kind != .history { ListGridMenuPicker(arrangement: $arrangement) }
+        if kind == .history {
+            NavigationLink(value: ReadingInsightsDestination()) {
+                Label("Reading Insights", systemImage: "chart.bar")
+            }
+        }
     }
 
     private func foldListHeaderActions(_ snapshot: BodySnapshot) -> some View {
@@ -791,6 +803,7 @@ struct LibrarySectionListView: View {
     private func historyTimeline(_ snapshot: BodySnapshot) -> some View {
         ReadingHistoryTimelineList(
             works: snapshot.visibleItems,
+            opensOnWeek: opensOnWeek,
             isSelecting: isSelecting,
             selection: $selection,
             pendingDelete: $pendingDelete,
@@ -1025,7 +1038,8 @@ struct LibrarySectionListView: View {
                 summary: summary,
                 postedChapterCount: work.postedChapterCount,
                 palette: scopePalette,
-                style: kind == .history ? .history : .favorites
+                style: kind == .history ? .history : .favorites,
+                hidesTime: kind == .history && hideReadingTime
             )
             .padding(.horizontal, WorkRowMetrics.horizontalPadding)
         }

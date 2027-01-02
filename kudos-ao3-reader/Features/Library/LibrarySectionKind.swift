@@ -177,6 +177,8 @@ enum LibrarySectionKind: String, Identifiable, Hashable, CaseIterable {
 nonisolated struct LibrarySectionRoute: Hashable, Sendable {
     let kind: LibrarySectionKind
     let originKicker: String
+    /// Home's weekly line opens Reading History on Week, whatever scope is saved.
+    var opensOnWeek = false
 }
 
 /// Board copy for Favourites cover card footers (`Library` board):

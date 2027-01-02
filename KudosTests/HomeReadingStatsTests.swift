@@ -12,7 +12,7 @@ struct HomeReadingStatsTests {
         #expect(stats.formattedDuration == "0 m")
         #expect(stats.spokenDuration == "0 minutes")
         #expect(stats.formattedStreak == "0-day")
-        #expect(stats.accessibilityLabel == "0 minutes this week, 0 finished, 0-day streak")
+        #expect(stats.accessibilityLabel == "0 minutes this week, 0 finished")
     }
 
     @Test func formattedDurationRoundsToMinutesAndFormatsHours() {
@@ -46,7 +46,7 @@ struct HomeReadingStatsTests {
 
     @Test func accessibilityLabelCombinesSpokenFacts() {
         let stats = HomeReadingStats(durationSeconds: 15000, finishedCount: 2, streakDays: 9)
-        #expect(stats.accessibilityLabel == "4 hours 10 minutes this week, 2 finished, 9-day streak")
+        #expect(stats.accessibilityLabel == "4 hours 10 minutes this week, 2 finished")
     }
 
     @Test func calculateSumsWeekDurationAndDeduplicatesFinishedWorks() {
