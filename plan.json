@@ -1,5 +1,5 @@
 {
- "ref": "9414888d72e021a3279f0800914e6188a70b712f",
+ "ref": "4fb4f38e3b15bda9dcf63d2f19f1fbea756f1c59",
  "jobs": [
   {
    "name": "audit",
@@ -8,115 +8,6 @@
      "name": "light",
      "appearance": "light",
      "captures": [
-      {
-       "name": "home",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-selectedAppTab",
-        "home"
-       ],
-       "steps": [
-        "wait:2",
-        "shot:a",
-        "scroll",
-        "shot:b"
-       ]
-      },
-      {
-       "name": "library",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "library"
-       ],
-       "steps": [
-        "wait:2",
-        "shot:a",
-        "scroll",
-        "shot:b"
-       ]
-      },
-      {
-       "name": "downloaded",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "section:downloaded"
-       ],
-       "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
-      {
-       "name": "collections",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "collections"
-       ],
-       "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
-      {
-       "name": "collection",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "collection:Comfort reads"
-       ],
-       "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
       {
        "name": "queues",
        "args": [
@@ -134,7 +25,7 @@
         "queues"
        ],
        "steps": [
-        "wait:2",
+        "wait:7",
         "shot"
        ]
       },
@@ -155,9 +46,10 @@
         "queue:Neon reread"
        ],
        "steps": [
-        "wait:2",
+        "wait:7",
         "shot:a",
         "scroll",
+        "wait:2",
         "shot:b"
        ]
       },
@@ -178,139 +70,7 @@
         "account"
        ],
        "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
-      {
-       "name": "settings",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings"
-       ],
-       "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
-      {
-       "name": "appearance",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:appearance"
-       ],
-       "steps": [
-        "wait:2",
-        "shot:a",
-        "tapif:Customize Theme",
-        "tapif:Customize\u2026",
-        "wait:1",
-        "shot:b"
-       ]
-      },
-      {
-       "name": "work",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:Sodium Lights"
-       ],
-       "steps": [
-        "wait:2",
-        "shot:a",
-        "scroll",
-        "shot:b"
-       ]
-      },
-      {
-       "name": "work-wip",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:Every Door in Hades"
-       ],
-       "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
-      {
-       "name": "sortby",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:sortby"
-       ],
-       "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
-      {
-       "name": "filters",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "shot:searchfilters"
-       ],
-       "steps": [
-        "wait:2",
+        "wait:7",
         "shot"
        ]
       },
@@ -335,49 +95,21 @@
         "sepia"
        ],
        "steps": [
-        "wait:2",
-        "wait:2",
-        "point:0.5,0.45",
-        "tapif:More",
-        "wait:1",
-        "shot"
-       ]
-      }
-     ]
-    },
-    {
-     "name": "dark",
-     "appearance": "dark",
-     "captures": [
-      {
-       "name": "home",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-selectedAppTab",
-        "home",
-        "-appTheme",
-        "dark",
-        "-readerTheme",
-        "dark"
-       ],
-       "steps": [
-        "wait:2",
+        "wait:7",
         "shot:a",
-        "scroll",
-        "shot:b"
+        "tapif:More",
+        "wait:2",
+        "shot:b",
+        "point:0.5,0.45",
+        "wait:2",
+        "tapif:More",
+        "wait:2",
+        "shot:c",
+        "labels"
        ]
       },
       {
-       "name": "library",
+       "name": "insights",
        "args": [
         "-KudosDemoLibrary",
         "YES",
@@ -390,17 +122,46 @@
         "-KudosFixtureDir",
         "FIXTURES",
         "-KudosDebugRoute",
-        "library",
-        "-appTheme",
-        "dark",
-        "-readerTheme",
-        "dark"
+        "insights"
        ],
        "steps": [
-        "wait:2",
-        "shot"
+        "wait:7",
+        "shot:a",
+        "scroll",
+        "wait:1",
+        "shot:b"
        ]
       },
+      {
+       "name": "history",
+       "args": [
+        "-KudosDemoLibrary",
+        "YES",
+        "-hasCompletedOnboarding",
+        "YES",
+        "-hasPermanentlyDismissedSyncFolderOnboarding",
+        "YES",
+        "-KudosDemoSignedIn",
+        "YES",
+        "-KudosFixtureDir",
+        "FIXTURES",
+        "-KudosDebugRoute",
+        "section:history"
+       ],
+       "steps": [
+        "wait:7",
+        "shot:a",
+        "scroll",
+        "wait:1",
+        "shot:b"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "dark",
+     "appearance": "dark",
+     "captures": [
       {
        "name": "work",
        "args": [
@@ -422,32 +183,7 @@
         "dark"
        ],
        "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
-      {
-       "name": "appearance",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:appearance",
-        "-appTheme",
-        "dark",
-        "-readerTheme",
-        "dark"
-       ],
-       "steps": [
-        "wait:2",
+        "wait:7",
         "shot"
        ]
       },
@@ -472,12 +208,17 @@
         "oled"
        ],
        "steps": [
-        "wait:2",
-        "wait:2",
-        "point:0.5,0.45",
+        "wait:7",
+        "shot:a",
         "tapif:More",
-        "wait:1",
-        "shot"
+        "wait:2",
+        "shot:b",
+        "point:0.5,0.45",
+        "wait:2",
+        "tapif:More",
+        "wait:2",
+        "shot:c",
+        "labels"
        ]
       }
      ]
@@ -487,73 +228,6 @@
      "appearance": "light",
      "size": "accessibility-extra-extra-extra-large",
      "captures": [
-      {
-       "name": "home",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-selectedAppTab",
-        "home"
-       ],
-       "steps": [
-        "wait:2",
-        "shot:a",
-        "scroll",
-        "shot:b"
-       ]
-      },
-      {
-       "name": "library",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "library"
-       ],
-       "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
-      {
-       "name": "work",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "work:Sodium Lights"
-       ],
-       "steps": [
-        "wait:2",
-        "shot:a",
-        "scroll",
-        "shot:b"
-       ]
-      },
       {
        "name": "queue",
        "args": [
@@ -571,32 +245,10 @@
         "queue:Neon reread"
        ],
        "steps": [
-        "wait:2",
-        "shot"
-       ]
-      },
-      {
-       "name": "appearance",
-       "args": [
-        "-KudosDemoLibrary",
-        "YES",
-        "-hasCompletedOnboarding",
-        "YES",
-        "-hasPermanentlyDismissedSyncFolderOnboarding",
-        "YES",
-        "-KudosDemoSignedIn",
-        "YES",
-        "-KudosFixtureDir",
-        "FIXTURES",
-        "-KudosDebugRoute",
-        "acct:settings:appearance"
-       ],
-       "steps": [
-        "wait:2",
+        "wait:7",
         "shot:a",
-        "tapif:Customize Theme",
-        "tapif:Customize\u2026",
-        "wait:1",
+        "scroll",
+        "wait:2",
         "shot:b"
        ]
       },
@@ -617,12 +269,17 @@
         "read:Sodium Lights"
        ],
        "steps": [
-        "wait:2",
-        "wait:2",
-        "point:0.5,0.45",
+        "wait:7",
+        "shot:a",
         "tapif:More",
-        "wait:1",
-        "shot"
+        "wait:2",
+        "shot:b",
+        "point:0.5,0.45",
+        "wait:2",
+        "tapif:More",
+        "wait:2",
+        "shot:c",
+        "labels"
        ]
       }
      ]
