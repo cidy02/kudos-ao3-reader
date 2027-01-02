@@ -54,15 +54,15 @@ struct SearchBoardCopyTests {
         #expect(AO3FilterPanel.ratingActiveLabel(rating: .teen, match: .orHigher) == "Teen And Up+")
         #expect(AO3FilterPanel.ratingActiveLabel(rating: .teen, match: .orLower) == "Teen And Up−")
 
-        #expect(AO3FilterPanel.compactFilterNumber("10000") == "10k")
-        #expect(AO3FilterPanel.compactFilterNumber("60000") == "60k")
-        #expect(AO3FilterPanel.compactFilterNumber("1000") == "1k")
+        #expect(AO3FilterPanel.compactFilterNumber("10000") == "10K")
+        #expect(AO3FilterPanel.compactFilterNumber("60000") == "60K")
+        #expect(AO3FilterPanel.compactFilterNumber("1000") == "1K")
         #expect(AO3FilterPanel.compactFilterNumber("1500") == 1_500.formatted())
 
-        #expect(AO3FilterPanel.wordsActiveLabel(from: "10000", to: "60000") == "10k–60k words")
-        #expect(AO3FilterPanel.wordsActiveLabel(from: "10000", to: "") == "10k+ words")
-        #expect(AO3FilterPanel.wordsActiveLabel(from: "", to: "1000") == "Under 1k words")
-        #expect(AO3FilterPanel.wordsActiveLabel(from: "", to: "100000") == "Under 100k words")
+        #expect(AO3FilterPanel.wordsActiveLabel(from: "10000", to: "60000") == "10K–60K words")
+        #expect(AO3FilterPanel.wordsActiveLabel(from: "10000", to: "") == "10K+ words")
+        #expect(AO3FilterPanel.wordsActiveLabel(from: "", to: "1000") == "Under 1K words")
+        #expect(AO3FilterPanel.wordsActiveLabel(from: "", to: "100000") == "Under 100K words")
         #expect(AO3FilterPanel.wordsActiveLabel(from: "", to: "") == nil)
 
         #expect(AO3FilterPanel.popularityActiveLabel(name: "kudos", from: "100", to: "") == "100+ kudos")

@@ -17,13 +17,9 @@ nonisolated enum InsightsBoardCopy {
         }
     }
 
-    /// Board format: `"24 min"` under an hour; `"14 h 10 m"` or `"2 h"` at or above an hour.
+    /// `"24 min"` under an hour; `"14 h 10 min"` or `"2 h"` at or above an hour.
     static func durationLabel(_ seconds: Double) -> String {
-        let totalMinutes = Int((max(0, seconds) / 60).rounded())
-        if totalMinutes < 60 { return "\(totalMinutes) min" }
-        let hours = totalMinutes / 60
-        let minutes = totalMinutes % 60
-        return minutes == 0 ? "\(hours) h" : "\(hours) h \(minutes) m"
+        ReadingQueueFacts.durationText(minutes: Int((max(0, seconds) / 60).rounded()))
     }
 
     /// Spelled-out duration for VoiceOver accessibility labels (e.g. `"12 hours 25 minutes"`).
@@ -316,8 +312,8 @@ nonisolated enum InsightsBoardCopy {
         let lengthPhrase: String?
         if taste.usualLengthBand.isEmpty || taste.usualLengthBand == "varied" {
             lengthPhrase = nil
-        } else if taste.usualLengthBand == "Under 5k" {
-            lengthPhrase = "under 5k words long"
+        } else if taste.usualLengthBand == "Under 5K" {
+            lengthPhrase = "under 5K words long"
         } else {
             lengthPhrase = "\(taste.usualLengthBand) words long"
         }
@@ -483,7 +479,7 @@ nonisolated enum InsightsBoardCopy {
     /// (`412.0k`). Same rounding, trailing `.0` dropped; formats only.
     static func compactWords(_ words: Int) -> String {
         ReadingInsights.compactWordsLabel(words)
-            .replacingOccurrences(of: ".0k", with: "k")
+            .replacingOccurrences(of: ".0K", with: "K")
             .replacingOccurrences(of: ".0M", with: "M")
     }
 
@@ -1640,10 +1636,10 @@ struct LengthOfWhatYouReadCard: View {
 
     @ViewBuilder
     private func tierItems(colors: [Color]) -> some View {
-        tierItem(label: "Under 5k", count: mix.under5k, color: colors[0])
-        tierItem(label: "5k–50k", count: mix.from5kTo50k, color: colors[1])
-        tierItem(label: "50k–150k", count: mix.from50kTo150k, color: colors[2])
-        tierItem(label: "150k+", count: mix.over150k, color: colors[3])
+        tierItem(label: "Under 5K", count: mix.under5k, color: colors[0])
+        tierItem(label: "5K–50K", count: mix.from5kTo50k, color: colors[1])
+        tierItem(label: "50K–150K", count: mix.from50kTo150k, color: colors[2])
+        tierItem(label: "150K+", count: mix.over150k, color: colors[3])
     }
 
     private func tierItem(label: String, count: Int, color: Color) -> some View {

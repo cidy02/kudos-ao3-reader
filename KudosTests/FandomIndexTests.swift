@@ -13,10 +13,10 @@ struct FandomIndexTests {
 
     @Test func subtitleWithAllThreeParts() {
         let text = FandomSubtitle.text(fandomsCount: 6, worksCount: 9_000, downloadedCount: 14)
-        #expect(text == "6 fandoms · about 9k works · 14 downloaded")
+        #expect(text == "6 fandoms · about 9K works · 14 downloaded")
 
         let text2 = FandomSubtitle.text(fandomsCount: 11, worksCount: 30_000, downloadedCount: 9)
-        #expect(text2 == "11 fandoms · about 30k works · 9 downloaded")
+        #expect(text2 == "11 fandoms · about 30K works · 9 downloaded")
     }
 
     @Test func rowSubtitleKeepsTheExactCount() {
@@ -26,7 +26,7 @@ struct FandomIndexTests {
 
     @Test func subtitleSingleFandomOmitsFandomCount() {
         let text = FandomSubtitle.text(fandomsCount: 1, worksCount: 1_100, downloadedCount: 2)
-        #expect(text == "about 1.1k works · 2 downloaded")
+        #expect(text == "about 1.1K works · 2 downloaded")
     }
 
     @Test func subtitleZeroDownloadedOmitsDownloaded() {

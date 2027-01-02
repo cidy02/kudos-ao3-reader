@@ -27,7 +27,6 @@ nonisolated enum StudioStatsWorksFormatting {
                     .notation(.compactName)
                     .precision(.fractionLength(0...1))
             )
-            .lowercased()
         }
         return value.formatted(.number.locale(locale))
     }

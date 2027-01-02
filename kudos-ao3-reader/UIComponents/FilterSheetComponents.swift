@@ -353,13 +353,13 @@ struct ActiveFiltersBlock: View {
 
 // MARK: - Length Presets & Word Range
 
-/// Six length presets (boards 03, 12): Any, <1k, 1k–10k, 10k+, 50k+, Custom.
+/// Six length presets (boards 03, 12): Any, <1K, 1K–10K, 10K+, 50K+, Custom.
 enum FilterLengthPreset: String, CaseIterable, Identifiable {
     case any = "Any"
-    case under1k = "Under 1k"
-    case oneTo10k = "1k–10k"
-    case tenPlus = "10k+"
-    case fiftyPlus = "50k+"
+    case under1k = "Under 1K"
+    case oneTo10k = "1K–10K"
+    case tenPlus = "10K+"
+    case fiftyPlus = "50K+"
     case custom = "Custom"
 
     var id: String { rawValue }

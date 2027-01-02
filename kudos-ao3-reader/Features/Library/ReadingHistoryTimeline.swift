@@ -517,18 +517,13 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
         return name.isEmpty ? nil : name
     }
 
-    /// Compact word figure matching `History-Year` ("4.1M", "118k", "850"):
-    /// lowercase `k` for thousands, uppercase `M` for millions.
+    /// Compact word figure matching `History-Year` ("4.1M", "118K", "850").
     static func compactWordCount(_ words: Int, locale: Locale = .autoupdatingCurrent) -> String {
-        let raw = max(0, words).formatted(
+        max(0, words).formatted(
             .number
                 .locale(locale)
                 .notation(.compactName)
         )
-        if raw.hasSuffix("K") {
-            return String(raw.dropLast()) + "k"
-        }
-        return raw
     }
 
     /// The period summary line under the total duration:

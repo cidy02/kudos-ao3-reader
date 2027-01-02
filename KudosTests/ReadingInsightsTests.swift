@@ -176,7 +176,7 @@ struct ReadingInsightsTests {
         #expect(ReadingInsights.hoursLabel(18.4 * 3600) == "18.4")
         #expect(ReadingInsights.signedHoursLabel(-0.6 * 3600) == "−0.6")
         #expect(ReadingInsights.durationLabel(31 * 60) == "31 min")
-        #expect(ReadingInsights.durationLabel(72 * 60) == "1h 12m")
+        #expect(ReadingInsights.durationLabel(72 * 60) == "1 h 12 min")
         #expect(ReadingInsights.durationLabel(120 * 60) == "2h")
     }
 
@@ -1079,7 +1079,7 @@ struct ReadingInsightsTests {
         #expect(byWords.statuses.first?.label == "Complete")
         #expect(byWords.usualStatus == "Complete")
         #expect(byWords.usualTopTag == "Heavy")
-        #expect(byWorks.usualLengthBand == "Under 5k")
+        #expect(byWorks.usualLengthBand == "Under 5K")
         #expect(taste.categories.reduce(0) { $0 + $1.count } == 10)
         #expect(taste.warnings.reduce(0) { $0 + $1.count } == 10)
     }
@@ -1095,7 +1095,7 @@ struct ReadingInsightsTests {
         let four = ReadingTasteInsights.make(works: works, facts: Array(facts.prefix(4)))
         #expect(four.usualChips.isEmpty)
         let five = ReadingTasteInsights.make(works: works, facts: facts).ranked(byWorks: true)
-        #expect(five.usualLengthBand == "5–50k")
+        #expect(five.usualLengthBand == "5–50K")
         #expect(five.usualTopTag != nil)
         #expect(five.usualSecondTag != nil)
         #expect(ReadingTasteInsights.make(works: works, facts: []).usualChips.isEmpty)
@@ -1488,7 +1488,7 @@ struct ReadingInsightsTests {
         #expect(byWorks.usualTopFandom == "Epsilon")
 
         #expect(ReadingInsights.compactWordsLabel(850) == "850")
-        #expect(ReadingInsights.compactWordsLabel(12_400) == "12.4k")
+        #expect(ReadingInsights.compactWordsLabel(12_400) == "12.4K")
         #expect(ReadingInsights.compactWordsLabel(1_250_000) == "1.2M" || ReadingInsights.compactWordsLabel(1_250_000) == "1.3M")
     }
 
@@ -1943,8 +1943,8 @@ struct ReadingInsightsTests {
         )
         #expect(gathered.insights.lengthMix.from50kTo150k == 1)
         #expect(gathered.insights.lengthMix.from5kTo50k == 0)
-        #expect(gathered.taste?.lengthBands.first { $0.label == "50–150k" }?.count == 1)
-        #expect(gathered.taste?.lengthBands.first { $0.label == "5–50k" } == nil)
+        #expect(gathered.taste?.lengthBands.first { $0.label == "50–150K" }?.count == 1)
+        #expect(gathered.taste?.lengthBands.first { $0.label == "5–50K" } == nil)
     }
 
     @MainActor

@@ -506,7 +506,7 @@ struct StudioSelectCommentsAndStatsBoardCopyTests {
         #expect(labels == ["Sep 7", "Oct 5", "Nov 2", "This week"])
         #expect(StudioStatsHistory.axisLabels(for: [], now: now, calendar: cal, locale: locale).isEmpty)
 
-        #expect(StudioStatsWorksFormatting.figureText(19_200, metric: .hits, locale: locale) == "19.2k")
+        #expect(StudioStatsWorksFormatting.figureText(19_200, metric: .hits, locale: locale) == "19.2K")
         #expect(StudioStatsWorksFormatting.figureText(850, metric: .hits, locale: locale) == "850")
         #expect(StudioStatsWorksFormatting.figureText(1_804, metric: .kudos, locale: locale) == "1,804")
         #expect(StudioStatsWorksFormatting.figureText(nil, metric: .comments, locale: locale) == "–")

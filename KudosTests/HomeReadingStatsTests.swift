@@ -9,7 +9,7 @@ struct HomeReadingStatsTests {
         #expect(stats.durationSeconds == 0)
         #expect(stats.finishedCount == 0)
         #expect(stats.streakDays == 0)
-        #expect(stats.formattedDuration == "0 m")
+        #expect(stats.formattedDuration == "0 min")
         #expect(stats.spokenDuration == "0 minutes")
         #expect(stats.formattedStreak == "0-day")
         #expect(stats.accessibilityLabel == "0 minutes this week, 0 finished")
@@ -18,7 +18,7 @@ struct HomeReadingStatsTests {
     @Test func formattedDurationRoundsToMinutesAndFormatsHours() {
         // Less than 1 hour
         let thirtyFiveM = HomeReadingStats(durationSeconds: 2100)
-        #expect(thirtyFiveM.formattedDuration == "35 m")
+        #expect(thirtyFiveM.formattedDuration == "35 min")
         #expect(thirtyFiveM.spokenDuration == "35 minutes")
 
         // Exact hours
@@ -32,7 +32,7 @@ struct HomeReadingStatsTests {
 
         // Hours and minutes
         let fourHTenM = HomeReadingStats(durationSeconds: 15000)
-        #expect(fourHTenM.formattedDuration == "4 h 10 m")
+        #expect(fourHTenM.formattedDuration == "4 h 10 min")
         #expect(fourHTenM.spokenDuration == "4 hours 10 minutes")
     }
 
@@ -107,7 +107,7 @@ struct HomeReadingStatsTests {
 
         // Weekly duration: 7200 + 7800 + 600 = 15600 seconds = 4 h 20 m
         #expect(stats.durationSeconds == 15600)
-        #expect(stats.formattedDuration == "4 h 20 m")
+        #expect(stats.formattedDuration == "4 h 20 min")
 
         // Finished count: work1 and work2 = 2 unique works finished this week
         #expect(stats.finishedCount == 2)

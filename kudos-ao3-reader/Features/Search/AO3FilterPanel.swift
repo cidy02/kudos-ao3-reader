@@ -863,7 +863,7 @@ extension AO3FilterPanel {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
         guard let value = Int(trimmed) else { return trimmed }
         if value >= 1_000, value.isMultiple(of: 1_000) {
-            return "\(value / 1_000)k"
+            return "\(value / 1_000)K"
         }
         return value.formatted()
     }

@@ -234,7 +234,7 @@ struct CommentsBoardCopyTests {
 
     @Test func historyYearFactsAndCompactWordCountMatchHistoryYearBoard() throws {
         #expect(ReadingHistoryTimeline.compactWordCount(950, locale: Self.usLocale) == "950")
-        #expect(ReadingHistoryTimeline.compactWordCount(118_000, locale: Self.usLocale) == "118k")
+        #expect(ReadingHistoryTimeline.compactWordCount(118_000, locale: Self.usLocale) == "118K")
         #expect(ReadingHistoryTimeline.compactWordCount(4_100_000, locale: Self.usLocale) == "4.1M")
 
         let cal = Self.utcCalendar()

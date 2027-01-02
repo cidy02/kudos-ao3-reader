@@ -75,13 +75,9 @@ nonisolated enum ReaderTimeEstimate {
         return (duration, elapsed)
     }
 
-    /// "12 min" / "1 hr 5 min" — the bare duration, no "left" suffix.
+    /// "12 min" / "1 h 5 min" — the bare duration, no "left" suffix.
     static func durationLabel(minutes: Int) -> String {
-        let minutes = max(0, minutes)
-        guard minutes >= 60 else { return "\(minutes) min" }
-        let hours = minutes / 60
-        let mins = minutes % 60
-        return mins == 0 ? "\(hours) hr" : "\(hours) hr \(mins) min"
+        ReadingQueueFacts.durationText(minutes: minutes)
     }
 
     /// "12 min left in chapter" — the top-line chapter estimate.

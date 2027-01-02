@@ -36,12 +36,7 @@ enum ReaderEndOfWorkFacts {
     static func durationString(seconds: Double) -> String? {
         guard seconds > 0 else { return nil }
         let totalMinutes = seconds >= 60 ? Int((seconds / 60).rounded()) : 1
-        let hours = totalMinutes / 60
-        let minutes = totalMinutes % 60
-        if hours > 0 {
-            return minutes > 0 ? "\(hours) h \(minutes) min" : "\(hours) h"
-        }
-        return "\(totalMinutes) min"
+        return ReadingQueueFacts.durationText(minutes: totalMinutes)
     }
 
     /// Subtitle under the title on the End of Work screen, or nil when there is nothing to say.

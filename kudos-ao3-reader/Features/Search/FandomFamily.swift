@@ -595,7 +595,7 @@ nonisolated enum FandomSubtitle {
             let label = worksCount == 1 ? "work" : "works"
             parts.append(exactWorks
                 ? "\(worksCount.formatted()) \(label)"
-                : "about \(worksCount.compactCount.lowercased()) \(label)")
+                : "about \(worksCount.compactCount) \(label)")
         }
 
         if let downloadedCount, downloadedCount > 0 {

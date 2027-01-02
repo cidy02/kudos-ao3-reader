@@ -806,7 +806,7 @@ private struct ReadingHistoryChart: View {
                 .foregroundStyle(bucket.isFuture ? AnyShapeStyle(.tertiary) : AnyShapeStyle(strong
                     ? ThemeManager.label(on: themeManager.accentInk) : Color.primary))
             if bucket.seconds > 0, !hidesTime, !dynamicTypeSize.isAccessibilitySize {
-                Text("\(Int((bucket.seconds / 60).rounded()))m")
+                Text("\(Int((bucket.seconds / 60).rounded())) min")
                     .font(.caption2)
                     .foregroundStyle(strong ? AnyShapeStyle(ThemeManager.label(on: themeManager.accentInk).opacity(0.85)) : AnyShapeStyle(.secondaryInk))
             }

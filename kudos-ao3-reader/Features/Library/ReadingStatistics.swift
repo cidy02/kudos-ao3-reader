@@ -113,15 +113,10 @@ struct HomeReadingStats: Equatable, Sendable {
         self.streakDays = streakDays
     }
 
-    /// "4 h 10 m", "35 m", "2 h", or "0 m"
+    /// "4 h 10 min", "35 min", "2 h", or "0 min"
     var formattedDuration: String {
         let totalMinutes = Int((max(0, durationSeconds) / 60).rounded())
-        if totalMinutes < 60 {
-            return "\(totalMinutes) m"
-        }
-        let hours = totalMinutes / 60
-        let minutes = totalMinutes % 60
-        return minutes == 0 ? "\(hours) h" : "\(hours) h \(minutes) m"
+        return ReadingQueueFacts.durationText(minutes: totalMinutes)
     }
 
     /// "4 hours 10 minutes" for VoiceOver

@@ -125,7 +125,7 @@ enum QualitySignalTones {
             }
 
         case .kudosPerThousandWords:
-            let label = "\(decimal(shown)) kudos/1k words"
+            let label = "\(decimal(shown)) kudos/1K words"
             let tone: WorkSignal.Tone = shown >= 15 ? .high : .neutral
             return WorkSignal(label: label, note: confidenceWord, tone: tone)
         }

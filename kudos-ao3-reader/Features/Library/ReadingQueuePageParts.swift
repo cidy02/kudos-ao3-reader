@@ -172,6 +172,14 @@ enum ReadingQueueFacts {
         return total > 0 ? total : nil
     }
 
+    /// A length of time as the app writes it: "14 min", "2 h", "1 h 19 min".
+    nonisolated static func durationText(minutes: Int) -> String {
+        let minutes = max(0, minutes)
+        guard minutes >= 60 else { return "\(minutes) min" }
+        let remainder = minutes % 60
+        return "\(minutes / 60) h" + (remainder > 0 ? " \(remainder) min" : "")
+    }
+
     static func readingTimeEstimate(wordCount: Int) -> String? {
         guard let rawMinutes = estimatedMinutes(wordCount: wordCount) else { return nil }
         return readingTimeEstimate(minutes: rawMinutes)
@@ -180,12 +188,7 @@ enum ReadingQueueFacts {
     static func readingTimeEstimate(minutes rawMinutes: Double) -> String? {
         guard rawMinutes > 0 else { return nil }
         let minutes = max(5, Int((rawMinutes / 5).rounded()) * 5)
-        let hours = minutes / 60
-        let remainder = minutes % 60
-        if hours > 0 {
-            return "about \(hours) h" + (remainder > 0 ? " \(remainder) min" : "")
-        }
-        return "about \(minutes) min"
+        return "about " + durationText(minutes: minutes)
     }
 
     /// 1h's strip and its legend. Three buckets that always sum to the queue's

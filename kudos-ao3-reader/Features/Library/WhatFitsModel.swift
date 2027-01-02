@@ -136,11 +136,7 @@ enum WhatFitsPlanner {
     /// Formats a reading-time duration in minutes as `"8 min"`, `"1 h"`, or `"1 h 15 min"`.
     static func durationLabel(minutes rawMinutes: Double) -> String {
         guard rawMinutes >= 0.5 else { return "< 1 min" }
-        let totalMinutes = Int(rawMinutes.rounded())
-        if totalMinutes < 60 { return "\(totalMinutes) min" }
-        let hours = totalMinutes / 60
-        let remainder = totalMinutes % 60
-        return remainder > 0 ? "\(hours) h \(remainder) min" : "\(hours) h"
+        return ReadingQueueFacts.durationText(minutes: Int(rawMinutes.rounded()))
     }
 
     /// VoiceOver-friendly duration (`"19 minutes"`, `"1 hour 15 minutes"`).

@@ -719,8 +719,8 @@ struct AccentInkTests {
     @MainActor @Test func homeStatsWordsDrawBoardInk() throws {
         let stats = HomeReadingStats(durationSeconds: 15_000, finishedCount: 2, streakDays: 9)
         let scale = 3
-        // At the default text size, these columns sit inside "this week" for 4 h 10 m.
-        let wordColumns = (75 * scale) ..< (100 * scale)
+        // At the default text size, these columns sit inside "this week" for 4 h 10 min.
+        let wordColumns = (85 * scale) ..< (110 * scale)
         let themes: [(ReaderTheme, [Int])] = [
             (.sepia, [107, 100, 90]), (.dark, [174, 174, 178]), (.oled, [174, 174, 178])
         ]

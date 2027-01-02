@@ -14,7 +14,7 @@ struct ReaderContentsSheetTests {
     @Test func progressIncludesExistingWorkEstimateWhenAvailable() {
         #expect(
             ReaderContentsLabels.progress(percent: 22, remainingPositions: 273)
-                == "22% of the work · about 4 hr 10 min left"
+                == "22% of the work · about 4 h 10 min left"
         )
     }
 

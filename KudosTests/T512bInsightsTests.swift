@@ -51,9 +51,9 @@ struct T512bInsightsTests {
 
     @Test func chipCountsAreShortened() {
         #expect(InsightsCountFormat.short(86) == "86")
-        #expect(InsightsCountFormat.short(1234) == "1.2k")
-        #expect(InsightsCountFormat.short(14210) == "14.2k")
-        #expect(InsightsCountFormat.short(48000) == "48k")
+        #expect(InsightsCountFormat.short(1234) == "1.2K")
+        #expect(InsightsCountFormat.short(14210) == "14.2K")
+        #expect(InsightsCountFormat.short(48000) == "48K")
         #expect(InsightsCountFormat.short(1_250_000) == "1.2M")
     }
 

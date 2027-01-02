@@ -111,8 +111,8 @@ struct InsightsBoardCopyTests {
         #expect(InsightsBoardCopy.durationLabel(0) == "0 min")
         #expect(InsightsBoardCopy.durationLabel(24 * 60) == "24 min")
         #expect(InsightsBoardCopy.durationLabel(2 * 3600) == "2 h")
-        #expect(InsightsBoardCopy.durationLabel((14 * 60 + 10) * 60) == "14 h 10 m")
-        #expect(InsightsBoardCopy.durationLabel((1 * 60 + 47) * 60) == "1 h 47 m")
+        #expect(InsightsBoardCopy.durationLabel((14 * 60 + 10) * 60) == "14 h 10 min")
+        #expect(InsightsBoardCopy.durationLabel((1 * 60 + 47) * 60) == "1 h 47 min")
 
         #expect(
             InsightsBoardCopy.readingAndListeningBarLabel(
@@ -224,18 +224,18 @@ struct InsightsBoardCopyTests {
         taste.usualStatus = "Complete"
         taste.usualRating = "Teen"
         taste.usualCategory = "F/M"
-        taste.usualLengthBand = "50–150k"
+        taste.usualLengthBand = "50–150K"
         taste.usualTopFandom = "Persuasion"
         taste.usualTopRelationship = "Anne Elliot/Frederick Wentworth"
         taste.usualTopTag = "Slow Burn"
         taste.usualSecondTag = "Pining"
-        taste.usualFicTags = ["Complete", "Teen", "F/M", "50–150k", "Persuasion", "Anne Elliot/Frederick Wentworth", "Slow Burn", "Pining"]
+        taste.usualFicTags = ["Complete", "Teen", "F/M", "50–150K", "Persuasion", "Anne Elliot/Frederick Wentworth", "Slow Burn", "Pining"]
 
         let normal = InsightsBoardCopy.usualFicText(taste: taste)
         #expect(normal.boldFandom == "Persuasion")
         #expect(
             normal.plainText
-                == "A complete, Teen-rated F/M fic in Persuasion, 50–150k words long, with Anne Elliot/Frederick Wentworth, Slow Burn and Pining."
+                == "A complete, Teen-rated F/M fic in Persuasion, 50–150K words long, with Anne Elliot/Frederick Wentworth, Slow Burn and Pining."
         )
 
         var builder = InsightsDiscreetMasker.Builder()
@@ -267,11 +267,11 @@ struct InsightsBoardCopyTests {
         wip.usualStatus = "Work in Progress"
         wip.usualRating = "Explicit"
         wip.usualCategory = "varied"
-        wip.usualLengthBand = "Under 5k"
+        wip.usualLengthBand = "Under 5K"
         wip.usualFicTags = ["Work in Progress", "Explicit"]
         #expect(
             InsightsBoardCopy.usualFicText(taste: wip).plainText
-                == "An in-progress, Explicit-rated fic, under 5k words long."
+                == "An in-progress, Explicit-rated fic, under 5K words long."
         )
     }
 
@@ -306,7 +306,7 @@ struct InsightsBoardCopyTests {
 
         #expect(
             InsightsBoardCopy.lateNightSummary(durationSeconds: 107 * 60, hideReadingTime: false, isYear: false)
-                == "Late night, 1:00–5:00: 1 h 47 m this month"
+                == "Late night, 1:00–5:00: 1 h 47 min this month"
         )
         #expect(
             InsightsBoardCopy.lateNightSummary(durationSeconds: 107 * 60, hideReadingTime: true, isYear: true)
@@ -317,7 +317,7 @@ struct InsightsBoardCopyTests {
 
         #expect(
             InsightsBoardCopy.rereadDetail(fandom: "Persuasion", totalWordsAcrossReads: 87_500)
-                == "Persuasion · 87.5k words across reads"
+                == "Persuasion · 87.5K words across reads"
         )
         #expect(
             InsightsBoardCopy.rereadDetail(fandom: "", totalWordsAcrossReads: 900)
@@ -350,11 +350,11 @@ struct InsightsBoardCopyTests {
 
         #expect(
             InsightsBoardCopy.authorDetail(works: 9, words: 412_000, finished: 7)
-                == "9 read · 412k words · 7 finished"
+                == "9 read · 412K words · 7 finished"
         )
         // The boards write 412k, 87.5k and 1.1M: trailing ".0" goes, real decimals stay, small counts are untouched.
-        #expect(InsightsBoardCopy.compactWords(412_000) == "412k")
-        #expect(InsightsBoardCopy.compactWords(87_500) == "87.5k")
+        #expect(InsightsBoardCopy.compactWords(412_000) == "412K")
+        #expect(InsightsBoardCopy.compactWords(87_500) == "87.5K")
         #expect(InsightsBoardCopy.compactWords(1_100_000) == "1.1M")
         #expect(InsightsBoardCopy.compactWords(2_000_000) == "2M")
         #expect(InsightsBoardCopy.compactWords(850) == "850")

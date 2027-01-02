@@ -843,14 +843,9 @@ nonisolated extension ReadingInsights {
         return (hours < 0 ? "−" : "+") + String(format: "%.1f", abs(hours))
     }
 
-    /// The spec's `31 min` below an hour, then its compact `3h 20m` (1ah's
-    /// facts, 1ak's log line) — the reader keeps its own spelled-out sentence.
+    /// "31 min", "3 h 20 min" (1ah's facts, 1ak's log line).
     static func durationLabel(_ seconds: Double) -> String {
-        let totalMinutes = Int((max(0, seconds) / 60).rounded())
-        if totalMinutes < 60 { return "\(totalMinutes) min" }
-        let hours = totalMinutes / 60
-        let minutes = totalMinutes % 60
-        return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
+        ReadingQueueFacts.durationText(minutes: Int((max(0, seconds) / 60).rounded()))
     }
 
     /// UTC Gregorian calendar for AO3 posting dates (`WorkStat.date(from:)` produces UTC midnight).
@@ -866,7 +861,7 @@ nonisolated extension ReadingInsights {
         let clamped = max(0, words)
         if clamped < 1_000 { return clamped.formatted() }
         if clamped < 1_000_000 {
-            return String(format: "%.1fk", Double(clamped) / 1_000.0)
+            return String(format: "%.1fK", Double(clamped) / 1_000.0)
         }
         return String(format: "%.1fM", Double(clamped) / 1_000_000.0)
     }
@@ -2009,10 +2004,10 @@ nonisolated struct ReadingTasteInsights: Equatable, Sendable {
 
             let band: String
             switch work.wordCount {
-            case ..<5_000: band = "Under 5k"
-            case ..<50_000: band = "5–50k"
-            case ..<150_000: band = "50–150k"
-            default: band = "150k+"
+            case ..<5_000: band = "Under 5K"
+            case ..<50_000: band = "5–50K"
+            case ..<150_000: band = "50–150K"
+            default: band = "150K+"
             }
             lengthCounts[band, default: 0] += 1
             lengthWords[band, default: 0] += workWords

@@ -142,13 +142,13 @@ struct ReaderTimeEstimateTests {
     }
 
     @Test func durationAtWholeHoursOmitsTheMinutes() {
-        #expect(ReaderTimeEstimate.durationLabel(minutes: 60) == "1 hr")
-        #expect(ReaderTimeEstimate.durationLabel(minutes: 120) == "2 hr")
+        #expect(ReaderTimeEstimate.durationLabel(minutes: 60) == "1 h")
+        #expect(ReaderTimeEstimate.durationLabel(minutes: 120) == "2 h")
     }
 
     @Test func durationOverAnHourCombinesBothUnits() {
-        #expect(ReaderTimeEstimate.durationLabel(minutes: 65) == "1 hr 5 min")
-        #expect(ReaderTimeEstimate.durationLabel(minutes: 195) == "3 hr 15 min")
+        #expect(ReaderTimeEstimate.durationLabel(minutes: 65) == "1 h 5 min")
+        #expect(ReaderTimeEstimate.durationLabel(minutes: 195) == "3 h 15 min")
     }
 
     @Test func durationClampsNegativeMinutes() {
@@ -182,7 +182,7 @@ struct ReaderTimeEstimateTests {
     @Test func fullyPopulatedSummaryBuildsAllThreeLines() {
         let result = summary()
         #expect(result.chapterTimeLabel == "8 min left in chapter")
-        #expect(result.workLine == "Chapter 2 of 10 · 34% of work · 1 hr 5 min left")
+        #expect(result.workLine == "Chapter 2 of 10 · 34% of work · 1 h 5 min left")
     }
 
     @Test func missingRemainingCountsDropTheTimeEstimates() {
@@ -224,7 +224,7 @@ struct ReaderTimeEstimateTests {
 
     @Test func unrecognizedSectionShowsPercentWithoutADanglingSeparator() {
         let result = summary(place: .other)
-        #expect(result.workLine == "34% of work · 1 hr 5 min left")
+        #expect(result.workLine == "34% of work · 1 h 5 min left")
         #expect(!result.workLine.hasPrefix(" · "))
     }
 

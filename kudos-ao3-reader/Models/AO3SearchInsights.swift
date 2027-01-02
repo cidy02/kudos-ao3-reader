@@ -99,7 +99,7 @@ extension AO3SearchFilters {
     }
 }
 
-/// "14.2k" for a chip (truncated, not rounded); the exact figure stays in the accessibility label.
+/// "14.2K" for a chip (truncated, not rounded); the exact figure stays in the accessibility label.
 nonisolated enum InsightsCountFormat {
     static func short(_ count: Int) -> String {
         func scaled(_ unit: Int, _ suffix: String) -> String {
@@ -107,6 +107,6 @@ nonisolated enum InsightsCountFormat {
             return tenths % 10 == 0 ? "\(tenths / 10)\(suffix)" : "\(tenths / 10).\(tenths % 10)\(suffix)"
         }
         if count >= 1_000_000 { return scaled(1_000_000, "M") }
-        return count >= 1000 ? scaled(1000, "k") : String(count)
+        return count >= 1000 ? scaled(1000, "K") : String(count)
     }
 }
