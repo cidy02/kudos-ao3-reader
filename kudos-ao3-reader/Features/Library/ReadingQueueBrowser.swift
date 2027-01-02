@@ -899,6 +899,7 @@ extension ReadingQueueBrowserView {
                 palette: subjectPalette,
                 arrangement: arrangement,
                 isNarrowed: isNarrowed,
+                search: search,
                 onClearFilters: {
                     filters = LibraryFilters()
                     quickFilter = .all

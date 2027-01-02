@@ -741,8 +741,8 @@ private func reorderCustomQueues(_ orderedIDs: [UUID], context: ModelContext) {
 /// fixtures.
 @MainActor
 enum QueueOrganizerSelection {
-    /// A queue answers a search by its name, a tag, or a member work's title or
-    /// author. Covered works do not answer by title or author in either mode.
+    /// A queue answers a search by its name, a tag, or a member work's title,
+    /// author, fandom or the reader's tags. Covered works do not answer in either mode.
     static func matchesSearch(
         _ queue: ReadingQueue,
         term rawTerm: String,
@@ -758,8 +758,8 @@ enum QueueOrganizerSelection {
         let resolvedWorks = works ?? ReadingQueueService.orderedWorks(in: queue)
         return resolvedWorks.contains { work in
             guard mayAnswer(work) else { return false }
-            return work.title.localizedCaseInsensitiveContains(term)
-                || work.author.localizedCaseInsensitiveContains(term)
+            return ([work.title, work.author] + work.workFandoms + work.tags.map(\.name))
+                .contains { $0.localizedCaseInsensitiveContains(term) }
         }
     }
 

@@ -454,7 +454,7 @@ struct LibrarySectionListView: View {
     private func headerTallyLine(_ snapshot: BodySnapshot) -> String {
         LibraryShelfHeaderCopy.tallyLine(
             visibleCount: isSelecting ? snapshot.selectableItems.count : snapshot.visibleItems.count,
-            totalCount: snapshot.items.count,
+            totalCount: LibrarySearch.isSearching(search) ? snapshot.visibleItems.count : snapshot.items.count,
             orderDescription: kind.orderDescription,
             arrangement: arrangement,
             hasActiveFilters: snapshot.safeFilters.hasActiveFilters,
@@ -878,7 +878,7 @@ struct LibrarySectionListView: View {
                         }
                     }
                 }
-            } else if snapshot.safeFilters.hasActiveFilters {
+            } else if snapshot.safeFilters.hasActiveFilters, !LibrarySearch.isSearching(search) {
                 Section {
                     filterCollisionCard(snapshot)
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 16, trailing: 16))
@@ -905,7 +905,7 @@ struct LibrarySectionListView: View {
                 if showsFavoriteScopes {
                     favoriteScopeStrip(authorsReady: false)
                 }
-                if items.isEmpty, snapshot.safeFilters.hasActiveFilters {
+                if items.isEmpty, snapshot.safeFilters.hasActiveFilters, !LibrarySearch.isSearching(search) {
                     filterCollisionCard(snapshot).padding(.horizontal, 16)
                 } else {
                     let groups = groupedItems(items)
@@ -1166,7 +1166,7 @@ private extension LibrarySectionListView {
                 if showsFavoriteScopes {
                     favoriteScopeStrip(authorsReady: false)
                 }
-                if items.isEmpty, snapshot.safeFilters.hasActiveFilters {
+                if items.isEmpty, snapshot.safeFilters.hasActiveFilters, !LibrarySearch.isSearching(search) {
                     filterCollisionCard(snapshot).padding(.horizontal, 16)
                 } else {
                     ForEach(groups) { group in

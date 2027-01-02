@@ -1440,8 +1440,11 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
 
     /// The whole Library as a list, narrowed by the page's filters and search.
     private var selectionRows: [SavedWork] {
-        LibrarySearch.narrow(
-            privacySafeFilters.apply(to: Array(visibleLibraryWorks), gate: gate, hideMature: hideMature),
+        // A search also finds what only a shelf lists, such as Want to Read.
+        let shelved = LibrarySearch.isSearching(librarySearch) ? Set(sectionCache.values.joined().map(\.id)) : []
+        let held = works.filter { (!$0.isQueueOnlyWork || shelved.contains($0.id)) && passesPrivacy($0) }
+        return LibrarySearch.narrow(
+            privacySafeFilters.apply(to: held, gate: gate, hideMature: hideMature),
             to: librarySearch, gate: gate, hideMature: hideMature
         )
     }

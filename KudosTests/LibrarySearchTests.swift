@@ -59,6 +59,17 @@ struct LibrarySearchTests {
         withExtendedLifetime(context) {}
     }
 
+    @Test func aQueueAnswersByAMembersFandomAndTags() throws {
+        let (works, context) = try library()
+        let queue = ReadingQueue(name: "Later")
+        context.insert(queue)
+        for term in ["lighthouse", "bedtime"] {
+            #expect(QueueOrganizerSelection.matchesSearch(queue, term: term, works: works) { _ in true })
+            #expect(!QueueOrganizerSelection.matchesSearch(queue, term: term, works: works) { _ in false })
+        }
+        withExtendedLifetime(context) {}
+    }
+
     @Test func namesAreMatchedWordByWord() {
         #expect(LibrarySearch.matches(name: "Comfort reads", query: "reads comf"))
         #expect(!LibrarySearch.matches(name: "Comfort reads", query: "rainy"))

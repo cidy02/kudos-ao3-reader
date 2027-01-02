@@ -168,7 +168,7 @@ struct LibraryCatalogueListView: View {
             Section {
                 Text(LibraryShelfHeaderCopy.tallyLine(
                     visibleCount: items.count,
-                    totalCount: pageWorks.count,
+                    totalCount: LibrarySearch.isSearching(search) ? items.count : pageWorks.count,
                     orderDescription: "newest first",
                     arrangement: .list,
                     hasActiveFilters: filters.hasActiveFilters,
@@ -212,7 +212,7 @@ struct LibraryCatalogueListView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(LibraryShelfHeaderCopy.tallyLine(
                     visibleCount: items.count,
-                    totalCount: pageWorks.count,
+                    totalCount: LibrarySearch.isSearching(search) ? items.count : pageWorks.count,
                     orderDescription: "newest first",
                     arrangement: .grid,
                     hasActiveFilters: filters.hasActiveFilters,

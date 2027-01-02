@@ -13,6 +13,7 @@ struct SmartQueueWorksPage<FilterRail: View>: View {
     let palette: SubjectPalette
     let arrangement: WorkListArrangement
     let isNarrowed: Bool
+    let search: String
     let onClearFilters: () -> Void
     let onEditRules: () -> Void
     let onAddTag: () -> Void
@@ -56,7 +57,9 @@ struct SmartQueueWorksPage<FilterRail: View>: View {
 
     @ViewBuilder
     private var emptyVisibleState: some View {
-        if isNarrowed {
+        if LibrarySearch.isSearching(search) {
+            ContentUnavailableView.search(text: search)
+        } else if isNarrowed {
             ContentUnavailableView {
                 Label("No matching works", systemImage: "line.3.horizontal.decrease.circle")
             } description: {
