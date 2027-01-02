@@ -26,7 +26,9 @@ struct HomeCountedWorksTests {
         removed.hiddenFromHistoryAt = now
         let mature = SavedWork(title: "Mature", author: "A")
         mature.rating = "Explicit"
-        for work in [listed, removed, mature] {
+        let unrated = SavedWork(title: "Rating not known", author: "A")
+        unrated.ao3WorkID = 1
+        for work in [listed, removed, mature, unrated] {
             work.isFinished = true
             context.insert(work)
             context.insert(ReadingSession(
@@ -34,11 +36,15 @@ struct HomeCountedWorksTests {
             ))
         }
         try context.save()
-        let works = [listed, removed, mature]
+        let works = [listed, removed, mature, unrated]
 
-        let counted = HomeReadingStats.countedWorkIDs(from: works, hideMature: true)
+        let gate = PrivacyGate()
+        let counted = HomeReadingStats.countedWorkIDs(from: works, gate: gate, hideMature: true)
         #expect(counted == [listed.id])
-        #expect(HomeReadingStats.countedWorkIDs(from: works, hideMature: false) == [listed.id, mature.id])
+        #expect(
+            HomeReadingStats.countedWorkIDs(from: works, gate: gate, hideMature: false)
+                == [listed.id, mature.id, unrated.id]
+        )
 
         let home = try HomeReadingStats.calculate(in: context, now: now, calendar: calendar, counting: counted)
         #expect(home.durationSeconds == 600)

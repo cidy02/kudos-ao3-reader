@@ -220,7 +220,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     }
 
     private func updateReadingStats() {
-        let counted = HomeReadingStats.countedWorkIDs(from: works, hideMature: hideMature)
+        let counted = HomeReadingStats.countedWorkIDs(from: works, gate: gate, hideMature: hideMature)
         if let next = try? HomeReadingStats.calculate(in: context, counting: counted) {
             readingStats = next
         }

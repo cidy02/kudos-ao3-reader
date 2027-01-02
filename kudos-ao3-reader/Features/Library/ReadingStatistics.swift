@@ -208,11 +208,9 @@ struct HomeReadingStats: Equatable, Sendable {
         )
     }
 
-    /// The works Home's week counts: those Reading History lists, without the mature
-    /// works the settings hide.
-    static func countedWorkIDs(from works: [SavedWork], hideMature: Bool) -> Set<UUID> {
-        let hidden = insightsHiddenWorkIDs(from: works, hideMature: hideMature)
-        return Set(LibrarySectionKind.history.works(from: works) { !hidden.contains($0.id) }.map(\.id))
+    /// The works Home's week counts: those Reading History counts, by the same rule.
+    static func countedWorkIDs(from works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> Set<UUID> {
+        Set(LibrarySectionKind.history.works(from: works) { !gate.isConcealed($0, enabled: hideMature) }.map(\.id))
     }
 
     /// Library and Home Reading Insights visible work filter.

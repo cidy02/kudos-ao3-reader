@@ -30,8 +30,8 @@ struct LibrarySectionListView: View {
     /// a HOME kicker. Hardcoding "Library" made a Home chevron land on a page
     /// announcing a tab the reader had not opened.
     let originKicker: String
-    /// History only: show Week first without changing the saved scope.
-    private let opensOnWeek: Bool
+    /// History only: show Week, without changing the saved scope, until one is picked.
+    @State private var opensOnWeek: Bool
     @AppStorage(InsightsOptions.Keys.hideReadingTime) private var hideReadingTime = false
 
     /// List or Grid, per shelf. History keeps its timeline and does not read this.
@@ -101,7 +101,7 @@ struct LibrarySectionListView: View {
     ) {
         self.kind = kind
         self.originKicker = originKicker
-        self.opensOnWeek = opensOnWeek
+        _opensOnWeek = State(initialValue: opensOnWeek)
         let needsFinishingSessions = kind == .favorites
         _finishingSessions = Query(filter: #Predicate<ReadingSession> {
             needsFinishingSessions && $0.didFinish
@@ -803,7 +803,7 @@ struct LibrarySectionListView: View {
     private func historyTimeline(_ snapshot: BodySnapshot) -> some View {
         ReadingHistoryTimelineList(
             works: snapshot.visibleItems,
-            opensOnWeek: opensOnWeek,
+            opensOnWeek: $opensOnWeek,
             isSelecting: isSelecting,
             selection: $selection,
             pendingDelete: $pendingDelete,

@@ -44,6 +44,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
     @AppStorage(InsightsOptions.Keys.hideReadingTime) private var hideReadingTime = false
     /// The scope on screen. Home's weekly line starts it on Week without saving that.
     @State private var scope: ReadingHistoryScope
+    @Binding private var opensOnWeek: Bool
     /// Any day in the period on screen; the arrows step it a period at a time.
     @State private var anchor = ReadingInsights.currentReadingDay(at: Date(), calendar: .current)
     @State private var sessionRevision = 0
@@ -106,7 +107,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
     /// bindings arrive as bindings.
     init(
         works: [SavedWork],
-        opensOnWeek: Bool = false,
+        opensOnWeek: Binding<Bool> = .constant(false),
         isSelecting: Bool,
         selection: Binding<Set<UUID>>,
         pendingDelete: Binding<PendingLibraryDelete?>,
@@ -123,7 +124,8 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
         self.onSelect = onSelect
         self.header = header
         self.offTimelineRow = offTimelineRow
-        _scope = State(initialValue: opensOnWeek ? .week : _savedScope.wrappedValue)
+        _opensOnWeek = opensOnWeek
+        _scope = State(initialValue: opensOnWeek.wrappedValue ? .week : _savedScope.wrappedValue)
     }
 
     var body: some View {
@@ -162,7 +164,10 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
             timeline, byID: byID, abandoned: abandoned, unlogged: unlogged, covered: covered,
             summaries: offTimeline?.summaries ?? [:], hasLoadedPeriod: current != nil
         )
-        .onChange(of: scope) { _, picked in savedScope = picked }
+        .onChange(of: scope) { _, picked in
+            savedScope = picked
+            opensOnWeek = false
+        }
         .onChange(of: savedScope) { _, saved in scope = saved }
         .task(id: timelineRequest) {
             guard !Task.isCancelled else { return }
