@@ -91,14 +91,15 @@ struct SubjectHueSwatchRow: View {
     private var autoDot: some View {
         let isAuto = selection == nil && pickedHex == nil
         return Button {
+            guard !isAuto else { return }
             selection = nil
             pickedHex = nil
         } label: {
             Text("Auto")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.4)
                 .frame(width: 28, height: 28)
                 .background(themeManager.appTheme.glassFill(0.09), in: Circle())
                 .overlay(Circle().strokeBorder(Color.primary.opacity(isAuto ? 0.9 : 0.25),

@@ -100,6 +100,13 @@ struct ReadingQueueSettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// The ground of the queue's cover: the same hue the cover's recipe takes.
+    private var coverColour: Color {
+        let fallback = queue.hue.map { Int($0 * 360) } ?? GeneratedCoverRecipe.collectionHue(for: queue.id)
+        let ground = GeneratedCoverRecipe.collectionSwatch(queue.colorHex, fallback: fallback)
+        return GeneratedCoverView.oklch(0.4, ground.chroma, Double(ground.hue))
+    }
+
     /// 1h's queue tags: "the tags as removable chips ... with Manage all tags as
     /// the way out to the shared vocabulary". × takes a tag off this queue only
     /// (`ReadingQueue.removeTag`, `QueueTagSheet`'s own path); "Add tag" opens
@@ -235,9 +242,7 @@ struct ReadingQueueSettingsView: View {
             } label: {
                 SubjectFormRow(label: "Colour", showsDisclosure: true) {
                     Circle()
-                        // A picked "+" colour shows as itself.
-                        .fill(queue.colorHex.flatMap(Color.init(hex:))
-                            ?? themeManager.appTheme.subjectPalette(hue: queue.displayHue).accent)
+                        .fill(coverColour)
                         .frame(width: 22, height: 22)
                         .accessibilityHidden(true)
                 }

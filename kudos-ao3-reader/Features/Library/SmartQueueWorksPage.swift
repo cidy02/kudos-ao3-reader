@@ -92,7 +92,7 @@ struct SmartQueueWorksPage<FilterRail: View>: View {
                     onRemoveSource: { _ in },
                     filterRail: filterRail
                 )
-                .bareListRow()
+                .selfInsetListRow()
                 .padding(.horizontal, SubjectMetrics.gutter)
                 .padding(.top, 16)
                 .padding(.bottom, 8)

@@ -913,6 +913,7 @@ extension ReadingQueueBrowserView {
                 filterRail: {
                     if filters.hasActiveFilters || quickFilter != .all {
                         filterChipRail(works: smartHeader)
+                            .padding(.horizontal, -SubjectMetrics.gutter)
                     }
                 }
             )
@@ -1240,6 +1241,7 @@ extension ReadingQueueBrowserView {
         return Group {
             if entries.isEmpty {
                 queueSectionHeader("New")
+                    .padding(.horizontal, -SubjectMetrics.gutter)
             } else if canSort {
                 VStack(alignment: .leading, spacing: 8) {
                     Button {
