@@ -41,7 +41,8 @@ struct ReaderThemeTests {
         #expect(ReaderTheme.light.appBaseBackground == nil)
         #expect(ReaderTheme.light.appElevatedBackground == nil)
         #expect(ReaderTheme.light.appPrimaryInk == nil)
-        #expect(ReaderTheme.light.appSecondaryInk == nil)
+        // The one Light ink of its own: the system grey is too faint on white.
+        #expect(ReaderTheme.light.appSecondaryInk?.hexString == "#636366")
         #expect(ReaderTheme.light.appSeparator == nil)
     }
 
@@ -63,6 +64,15 @@ struct ReaderThemeTests {
             #expect(theme.appSecondaryInk?.hexString == row.muted)
             let separator = theme == .sepia ? sepiaSeparator.opacity(0.14) : Color.white.opacity(0.10)
             #expect(theme.appSeparator == separator)
+        }
+    }
+
+    @Test func lightGreyTextClearsFourPointFiveToOne() throws {
+        let grey = try #require(ReaderTheme.light.appSecondaryInk)
+        // White cards, the grouped page behind them, and a quaternary fill.
+        for hex in ["#FFFFFF", "#F2F2F7", "#E9E9EB"] {
+            let surface = try #require(Color(hex: hex))
+            #expect(grey.contrastRatio(on: surface) >= 4.5, "\(hex)")
         }
     }
 

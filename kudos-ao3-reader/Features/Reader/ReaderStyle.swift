@@ -226,7 +226,10 @@ enum ReaderTheme: String, CaseIterable, Identifiable {
 
     var appSecondaryInk: Color? {
         switch self {
-        case .light: nil
+        // The system's own secondary grey is about 3.4:1 on white. This one is
+        // the shade it uses under Increase Contrast: 6.0:1 on white, 5.3:1 on
+        // the grouped background, 4.9:1 on a quaternary fill.
+        case .light: Color(hex: "#636366")
         case .sepia: Color(hex: "#6B645A")
         case .dark, .oled: Color(hex: "#AEAEB2")
         }

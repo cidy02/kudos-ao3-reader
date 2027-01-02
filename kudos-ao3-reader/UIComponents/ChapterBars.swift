@@ -108,6 +108,12 @@ struct ChapterBarLayout: Equatable {
         bars.isEmpty && trackFill == nil
     }
 
+    /// Nothing read and nothing new: a bar with nothing filled in it.
+    var isUnread: Bool {
+        trackFill == nil && !bars.isEmpty
+            && bars.allSatisfy { $0.role == .postedUnread || $0.role == .notPosted }
+    }
+
     init(
         bars: [ChapterBarItem] = [],
         trackFill: Double? = nil,

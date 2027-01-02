@@ -97,7 +97,8 @@ struct StudioCommentsThreadView: View {
         let remaining = StudioCommentsModel.remainingCharacters(for: trimmed)
         let fieldShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let appTheme = theme.appTheme
-        let fieldBorder = appTheme.appSecondaryInk
+        // Light keeps the glass hairline; the other themes outline in their ink.
+        let fieldBorder = appTheme == .light ? nil : appTheme.appSecondaryInk
         return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Your reply to \(item.commenterName)")

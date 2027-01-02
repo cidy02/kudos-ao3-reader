@@ -482,7 +482,8 @@ struct AO3WorkRow: View {
                 newChapterCount: badgeCount,
                 scale: .row
             ),
-            label: nil
+            label: nil,
+            saysNotStarted: !Self.saysStarted(badgeTitle)
         )
     }
 
@@ -655,6 +656,12 @@ struct AO3WorkRow: View {
         if queueNames.count > 1 { return "In \(queueNames.count) queues" }
         if isWantToRead { return "Want to Read" }
         return isInLibrary ? "In Library" : nil
+    }
+
+    /// Whether a row's status says the work has been opened. These rows are
+    /// not told how far, so their bar is empty either way.
+    static func saysStarted(_ status: String?) -> Bool {
+        status == "Finished" || status?.hasPrefix("Reading") == true
     }
 
     static func localStatus(for work: SavedWork?) -> String? {

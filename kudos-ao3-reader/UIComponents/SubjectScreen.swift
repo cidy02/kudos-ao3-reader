@@ -648,12 +648,15 @@ extension WorkPlainRow where Trailing == EmptyView {
 struct WorkChapterBarLine: View {
     var layout: ChapterBarLayout
     var label: String?
+    /// False where the row knows the work was started but not how far.
+    var saysNotStarted = true
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(layout: ChapterBarLayout, label: String? = nil) {
+    init(layout: ChapterBarLayout, label: String? = nil, saysNotStarted: Bool = true) {
         self.layout = layout
         self.label = label
+        self.saysNotStarted = saysNotStarted
     }
 
     init(items: [ChapterBarItem], label: String? = nil) {
@@ -663,7 +666,11 @@ struct WorkChapterBarLine: View {
 
     var body: some View {
         if !layout.isEmpty {
-            if WorkProgressLineLayout.stacksLabel(dynamicTypeSize) {
+            if saysNotStarted, label == nil, layout.isUnread {
+                Text("Not started")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if WorkProgressLineLayout.stacksLabel(dynamicTypeSize) {
                 VStack(alignment: .leading, spacing: 6) {
                     ChapterBars(layout: layout, scale: .row, accessibilityLabel: spoken)
                         .frame(maxWidth: .infinity, alignment: .leading)
