@@ -741,13 +741,13 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     /// Want to Read's own queue is made at launch, so only the reader's queues count.
     private var showsQueues: Bool { !isBare || readingQueues.contains(where: \.isUserQueue) }
 
-    /// Signed out with nothing followed, Subscriptions would only ask for a log in,
-    /// which the empty shelf already does.
+    /// Signed out with nothing followed and no updates to show, Subscriptions would
+    /// only ask for a log in, which the empty shelf already does.
     private var showsSubscriptions: Bool {
         #if os(iOS)
         if mailDriver.isConnected { return true }
         #endif
-        return !isBare || auth.isLoggedIn || !followedTags.isEmpty
+        return !isBare || auth.isLoggedIn || !followedTags.isEmpty || !recentSubscriptionUpdates.isEmpty
     }
 
     @ViewBuilder
