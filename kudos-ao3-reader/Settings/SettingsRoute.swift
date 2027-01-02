@@ -101,10 +101,30 @@ enum SettingsRoute: Hashable, CaseIterable {
         return Color(hex: iconTileHex) ?? .gray
     }
 
-    /// Checks if this route matches a search query against title, page title, current value, or keywords.
+    /// Checks if this route matches a search query against its title, page title, current
+    /// value, keywords or the rows on its page.
     func matches(query: String, currentValue: String) -> Bool {
+        searchMatch(query: query, currentValue: currentValue) != nil
+    }
+
+    /// What `query` found on this page, or nil. Every typed word must be found; a page
+    /// found only through one of its rows names that row.
+    func searchMatch(query: String, currentValue: String) -> SettingsSearchMatch? {
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return SettingsSearchMatch() }
+        let page = "\(title) \(pageTitle)"
+        if words.allSatisfy({ page.localizedStandardContains($0) }) { return SettingsSearchMatch() }
+        let row = searchRows.first { row in
+            let own = row.searchText
+            return words.contains { own.localizedStandardContains($0) }
+                && words.allSatisfy { own.localizedStandardContains($0) || page.localizedStandardContains($0) }
+        }
+        if let row { return SettingsSearchMatch(row: row.label) }
+        return matchesPage(query: query, currentValue: currentValue) ? SettingsSearchMatch() : nil
+    }
+
+    private func matchesPage(query: String, currentValue: String) -> Bool {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return true }
         if title.localizedCaseInsensitiveContains(trimmed)
             || pageTitle.localizedCaseInsensitiveContains(trimmed) {
             return true
@@ -156,6 +176,12 @@ enum SettingsRoute: Hashable, CaseIterable {
             SettingsHubGroup(title: "About", routes: [.about])
         ]
     }()
+}
+
+/// A page found by the Settings search. `row` is the control that matched, shown in grey
+/// under the page's name; nil when the page itself matched.
+struct SettingsSearchMatch: Equatable {
+    var row: String?
 }
 
 struct SettingsHubGroup: Identifiable {

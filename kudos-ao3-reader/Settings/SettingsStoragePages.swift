@@ -61,6 +61,8 @@ struct SettingsDownloadsPage: View {
                 Toggle("Confirm before deleting", isOn: $confirmBeforeDelete).accentFill()
             } header: {
                 Text("Library")
+            } footer: {
+                Text("\(SettingsLibraryPage.librarySwitchesFooter) The same switches are in Settings › Library.")
             }
             Section {
                 Button {
@@ -159,7 +161,6 @@ struct SettingsPreservationPage: View {
 struct SettingsLibraryPage: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(PrivacyGate.self) private var gate
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }) private var works: [SavedWork]
     @Query(filter: #Predicate<WorkCollection> { !$0.isPendingDeletion }) private var collections: [WorkCollection]
@@ -175,7 +176,12 @@ struct SettingsLibraryPage: View {
 
     @State private var showingEditShelves = false
 
-    static let workListsFooter = "Row puts the four symbols under the title. Grid keeps them in a square beside it."
+    static let workListsFooter = WorkSymbolPlacement.settingsExplanation
+        + " The same switch is in Settings › Appearance."
+
+    /// Said on both pages that hold these two switches.
+    static let librarySwitchesFooter = "Confirm before deleting asks before a swipe removes a work from your "
+        + "Library. Show zero counts keeps empty stats on work cards; turn it off to hide them."
 
     /// Board `Settings-Library`: "6 shown".
     static func shelvesShownLabel(count: Int) -> String {
@@ -211,14 +217,13 @@ struct SettingsLibraryPage: View {
         }
     }
 
+    /// The same control, name and choices as Settings › Appearance.
     private var symbolsPicker: some View {
-        Picker("Symbols", selection: $symbolPlacement) {
-            Text("Row").tag(WorkSymbolPlacement.underTitle)
-            Text("Grid").tag(WorkSymbolPlacement.beside)
+        Picker("Work Symbols", selection: $symbolPlacement) {
+            ForEach(WorkSymbolPlacement.allCases) { placement in
+                Text(placement.title).tag(placement)
+            }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .accentFill()
     }
 
     private var shelvesSection: some View {
@@ -255,18 +260,7 @@ struct SettingsLibraryPage: View {
             shelvesSection
 
             Section {
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Symbols")
-                            .fixedSize(horizontal: false, vertical: true)
-                        symbolsPicker
-                    }
-                } else {
-                    LabeledContent("Symbols") {
-                        symbolsPicker
-                            .fixedSize()
-                    }
-                }
+                symbolsPicker
             } header: {
                 Text("Work lists")
             } footer: {
@@ -297,12 +291,7 @@ struct SettingsLibraryPage: View {
                 Toggle("Confirm before deleting", isOn: $confirmBeforeDelete).accentFill()
                 Toggle("Show zero counts", isOn: $showsZeroStats).accentFill()
             } footer: {
-                Text(
-                    """
-                    Confirm before deleting asks before a swipe removes a work from your Library. \
-                    Show zero counts keeps empty stats on work cards; turn it off to hide them.
-                    """
-                )
+                Text(Self.librarySwitchesFooter)
             }
             Section {
                 Toggle("Check saved series weekly", isOn: $checksSavedSeriesWeekly).accentFill()

@@ -8,6 +8,8 @@ struct SettingsHubSearchSection: Equatable {
     var title: String
     var routes: [SettingsRoute]
     var showsReportBug: Bool
+    /// The row a search found, by page.
+    var matchedRows: [SettingsRoute: String] = [:]
 }
 
 /// Search for the Settings hub, including the Report a Bug row.
@@ -32,12 +34,18 @@ enum SettingsHubFilter {
             }
         }
         return SettingsRoute.hubGroups.compactMap { group in
-            let matching = group.routes.filter { route in
-                route.matches(query: trimmed, currentValue: valueFor(route))
+            var matching: [SettingsRoute] = []
+            var matchedRows: [SettingsRoute: String] = [:]
+            for route in group.routes {
+                guard let match = route.searchMatch(query: trimmed, currentValue: valueFor(route)) else { continue }
+                matching.append(route)
+                matchedRows[route] = match.row
             }
             let showsReportBug = group.routes.contains(.about) && showsBug
             guard !matching.isEmpty || showsReportBug else { return nil }
-            return SettingsHubSearchSection(title: group.title, routes: matching, showsReportBug: showsReportBug)
+            return SettingsHubSearchSection(
+                title: group.title, routes: matching, showsReportBug: showsReportBug, matchedRows: matchedRows
+            )
         }
     }
 }
@@ -116,7 +124,7 @@ struct SettingsHubView: View {
                     ForEach(section.routes, id: \.self) { route in
                         let value = SettingsHubValue.row(route, inputs)
                         NavigationLink(value: route) {
-                            SettingsHubRow(route: route, value: value)
+                            SettingsHubRow(route: route, value: value, matchedRow: section.matchedRows[route])
                         }
                     }
                     if section.showsReportBug {
@@ -327,6 +335,8 @@ struct SettingsHubView: View {
 struct SettingsHubRow: View {
     let route: SettingsRoute
     let value: String
+    /// The control a search found on this page, shown under its name.
+    var matchedRow: String?
 
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -345,6 +355,7 @@ struct SettingsHubRow: View {
                         .lineLimit(route.title.contains(where: \.isWhitespace) ? nil : 1)
                         .minimumScaleFactor(route.title.contains(where: \.isWhitespace) ? 1 : 0.5)
                         .fixedSize(horizontal: false, vertical: true)
+                    matchedRowText
                     if !value.isEmpty {
                         Text(value)
                             .font(.subheadline)
@@ -353,7 +364,7 @@ struct SettingsHubRow: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(route.title)
+            .accessibilityLabel(accessibilityTitle)
             .accessibilityValue(value)
         } else {
             HStack(spacing: 12) {
@@ -361,9 +372,12 @@ struct SettingsHubRow: View {
                     color: route.iconTileColor(accent: themeManager.effectiveTint),
                     systemImage: route.iconTileSystemImage
                 )
-                Text(route.title)
-                    .font(.body)
-                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(route.title)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    matchedRowText
+                }
                 Spacer()
                 if !value.isEmpty {
                     Text(value)
@@ -373,9 +387,23 @@ struct SettingsHubRow: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(route.title)
+            .accessibilityLabel(accessibilityTitle)
             .accessibilityValue(value)
         }
+    }
+
+    @ViewBuilder
+    private var matchedRowText: some View {
+        if let matchedRow {
+            Text(matchedRow)
+                .font(.subheadline)
+                .foregroundStyle(.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var accessibilityTitle: String {
+        [route.title, matchedRow].compactMap { $0 }.joined(separator: ", ")
     }
 }
 

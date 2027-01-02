@@ -224,6 +224,7 @@ struct AccountView: View {
                 }
                 .ao3AuthorNavigation(path: $router.accountNavigationPath, tab: .account)
                 .toolbar {
+                    AccountSettingsGear { path.append(Route.settings) }
                     if !inInspector {
                         // `.primaryAction`, not `.confirmationAction`: iOS 26 fills a
                         // confirmation button with the tint; board 35 shows the plain glass check.

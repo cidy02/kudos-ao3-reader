@@ -71,9 +71,10 @@ struct SettingsBoardCopyTests {
     @Test func libraryCopyMatchesBoard() {
         #expect(SettingsLibraryPage.shelvesShownLabel(count: 6) == "6 shown")
         #expect(SettingsLibraryPage.shelvesShownLabel(count: 0) == "0 shown")
+        // One switch on two pages: the same explanation, and where the first one is.
         #expect(
             SettingsLibraryPage.workListsFooter
-                == "Row puts the four symbols under the title. Grid keeps them in a square beside it."
+                == WorkSymbolPlacement.settingsExplanation + " The same switch is in Settings › Appearance."
         )
         #expect(PreservedWorkService.recoveryWindowText == "90 days")
     }

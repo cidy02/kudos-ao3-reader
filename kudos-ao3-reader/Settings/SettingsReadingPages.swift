@@ -10,6 +10,12 @@ import AppKit
 // Listening are the same sections the reader's options sheet shows
 // (`ReaderOptionsForm`), so the two can never drift apart.
 
+extension WorkSymbolPlacement {
+    /// Said on both pages that hold this switch.
+    static let settingsExplanation = "Where work lists show the rating, category, warnings and status symbols. "
+        + "Under the Title puts them in a row under the title and gives the text the full width."
+}
+
 /// App-wide theme, accent colour, and text size. The reader's own theme picker
 /// stays in the reader's sheet.
 struct SettingsAppearancePage: View {
@@ -23,6 +29,9 @@ struct SettingsAppearancePage: View {
     @State private var pickerBridge = AccentColorPickerBridge()
     @AppStorage(WorkSymbolPlacement.storageKey) private var symbolPlacement: WorkSymbolPlacement = .defaultValue
     @AppStorage("useEmbeddedCoverArt") private var useEmbeddedCoverArt = true
+    #if os(iOS)
+    @AppStorage("readerFontPt") private var readerFontPt: Double = ReaderTextStyle.defaultFontSizePt
+    #endif
 
     /// Bindings into the central ThemeManager (an @Observable in the environment).
     private var appThemeBinding: Binding<ReaderTheme> {
@@ -58,9 +67,13 @@ struct SettingsAppearancePage: View {
                 // Labelled like "Reader Theme" above: this slider is bound to
                 // `readerFontPt`, so it sizes the reader's text, not the app's.
                 // Unlabelled under a "Theme" header it read as app-wide.
-                Text("Reader Text Size")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondaryInk)
+                LabeledContent("Reader Text Size") {
+                    Text("\(Int(readerFontPt.rounded())) pt")
+                        .monospacedDigit()
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondaryInk)
+                .accessibilityElement(children: .combine)
                 TextSizeSlider()
                 #endif
             } header: {
@@ -70,6 +83,27 @@ struct SettingsAppearancePage: View {
                     ? "Choose Light, Sepia, Dark, or OLED for Kudos and the reader."
                     : "You can choose different themes for Kudos and the reader.")
             }
+
+            #if os(iOS)
+            Section {
+                Button {
+                    showCustomize = true
+                } label: {
+                    HStack {
+                        Text("Customize Theme")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Customize Theme")
+            }
+            #endif
 
             Section {
                 AccentColourPicker(
@@ -93,8 +127,7 @@ struct SettingsAppearancePage: View {
             } header: {
                 Text("Lists")
             } footer: {
-                Text("Where work lists show the rating, category, warnings and status symbols. "
-                    + "Under the Title puts them in a row under the title and gives the text the full width.")
+                Text(WorkSymbolPlacement.settingsExplanation)
             }
             // Backed up like the Library layout (UserDefaults, which the folder-sync
             // observer does not query), so it marks the sync folder dirty the same way.
@@ -145,27 +178,6 @@ struct SettingsAppearancePage: View {
             .onChange(of: useEmbeddedCoverArt) { _, _ in
                 NotificationCenter.default.post(name: .kudosSyncRelevantSettingChanged, object: nil)
             }
-
-            #if os(iOS)
-            Section {
-                Button {
-                    showCustomize = true
-                } label: {
-                    HStack {
-                        Text("Customize Theme")
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Customize Theme")
-            }
-            #endif
         }
         .alert("Use a Custom Colour?", isPresented: $showCustomWarning) {
             Button("Choose a Colour") {
