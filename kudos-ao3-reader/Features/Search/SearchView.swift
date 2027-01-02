@@ -308,6 +308,11 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 .navigationBarTitleDisplayMode(.inline)
             #endif
                 .duoVerticalCompressionPrefersTabBar(duoLayout.hasVerticalBar)
+                .navigationDestination(for: BrowseView.FandomRoute.self) { route in
+                    FandomWorksView(
+                        fandom: route.title, includedFandoms: route.names, previousVisit: route.previousVisit
+                    )
+                }
                 .navigationDestination(for: AO3WorkSummary.self) { work in
                     WorkDetailView(remote: work)
                 }
@@ -370,7 +375,13 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                         }
                         #endif
                         if !isFiltersDocked {
-                            ToolbarItem(placement: .principal) { searchField }
+                            // Its own capsule, a full 44 pt, apart from the bar's buttons.
+                            ToolbarItem(placement: .principal) {
+                                searchField
+                                    .frame(minHeight: 44)
+                                    .glassEffect(.regular.interactive(), in: .capsule)
+                            }
+                            .sharedBackgroundVisibility(.hidden)
                         }
                         // Save and Filter sit directly visible after the search field —
                         // everything else (Select, Expand/Collapse) lives behind "...".
@@ -716,6 +727,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     .font(.footnote)
                     .foregroundStyle(.secondaryInk)
                     .bareListRow()
+                SearchJumpBackIn { fandom in
+                    path.append(BrowseView.visiting([fandom], fandom, in: context))
+                }
+                .pageBodyRow(top: 8, gutter: 0)
             }
             .cardList()
             #if os(iOS)
@@ -1149,6 +1164,13 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             // Same column order as Sort By. The hero's own default is `Sort.allCases`,
             // which lists Creator before the dates.
             sortOptions: SearchSortByView.displayedColumns(allowsRelevanceSort: true),
+            appliedWayToFind: SearchWaysToFind.applied(in: filters),
+            onToggleWayToFind: { preset in
+                SearchWaysToFind.toggle(preset, in: &filters)
+                dockedDraftFilters = filters
+                bulkSelection.selection.removeAll()
+                runSearch()
+            },
             query: filters.query,
             showsOnAO3Header: hasLibrarySections,
             rankedResultCount: showsRankedResults ? results.count : nil
@@ -1727,60 +1749,5 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         } onCancel: {
             task?.cancel()
         }
-    }
-}
-
-/// Which page Try Again reloads after a failed search load. With results on
-/// screen the failure was a next-page load or refresh, so the page asked for (or,
-/// failing that, the one showing) is retried; `runSearch` would drop the reader
-/// back on page 1. With nothing on screen the first load failed, and nil tells
-/// the caller to run the search again from the top.
-/// What closing the filter panel without Apply puts back: the filters of the results on
-/// screen or, during a search's first load, of the request on its way. The typed query is
-/// not the panel's, and stays. In Browse there is no search to go back to, so the panel's
-/// edits stand: nil.
-enum SearchPanelClose {
-    static func restored(
-        live: AO3SearchFilters, loaded: AO3SearchFilters?, requested: AO3SearchFilters?,
-        isIdle: Bool
-    ) -> AO3SearchFilters? {
-        guard !isIdle, var restored = loaded ?? requested else { return nil }
-        restored.query = live.query
-        return restored
-    }
-}
-
-enum SearchRetry {
-    static func page(requested: Int?, current: Int, hasResults: Bool) -> Int? {
-        guard hasResults else { return nil }
-        return requested ?? current
-    }
-}
-
-/// Pure rules separating the docked Duo Filters draft from the applied search on screen:
-/// panel edits stay in `draft` until Show Works commits them, while results, pagination,
-/// refresh and results-toolbar Save remain bound to `applied`.
-enum SearchDockedFilterDraft {
-    static func syncedDraft(_ draft: AO3SearchFilters, query: String) -> AO3SearchFilters {
-        var updated = draft
-        updated.query = query
-        return updated
-    }
-
-    static func committed(draft: AO3SearchFilters, query: String) -> AO3SearchFilters {
-        var committed = draft
-        committed.query = query
-        return committed
-    }
-
-    static func resetDraft(query: String) -> AO3SearchFilters {
-        AO3SearchFilters(query: query)
-    }
-
-    /// Result filter chips open `.searchFilters` when Filters is presented on demand,
-    /// but never claim router panel ownership in the Duo's docked layout
-    /// (which would leave `AppRouter.openAO3Link` waiting for a dismissal).
-    static func shouldOpenRouterPanel(isFiltersDocked: Bool) -> Bool {
-        !isFiltersDocked
     }
 }

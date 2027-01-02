@@ -119,6 +119,10 @@ struct SearchResultsHero: View {
     /// The orders the menu offers. A tag listing has no relevance order, so
     /// Browse's pages leave Best Match out.
     var sortOptions: [AO3SearchFilters.Sort] = AO3SearchFilters.Sort.allCases
+    /// Ways to Find, the preset searches the sort menu offers first: the one that is
+    /// on, and what a tap does. A nil action leaves them out.
+    var appliedWayToFind: SearchWaysToFind?
+    var onToggleWayToFind: ((SearchWaysToFind) -> Void)?
     /// Query string for search results title display.
     var query: String?
     /// Redesigned header variant: when library sections are shown above on the combined
@@ -286,6 +290,16 @@ struct SearchResultsHero: View {
     private var sortControl: some View {
         if let sortSelection {
             Menu {
+                if let onToggleWayToFind {
+                    Section("Ways to Find") {
+                        ForEach(SearchWaysToFind.allCases) { preset in
+                            Toggle(isOn: wayToFind(preset, toggle: onToggleWayToFind)) {
+                                Text(preset.title)
+                                Text(preset.subtitle)
+                            }
+                        }
+                    }
+                }
                 Picker("Sort", selection: sortSelection) {
                     ForEach(sortOptions) { option in
                         Text(option.title).tag(option)
@@ -322,6 +336,12 @@ struct SearchResultsHero: View {
             .foregroundStyle(Color.primary)
             .clipShape(SubjectMetrics.controlShape(dynamicTypeSize))
         }
+    }
+
+    private func wayToFind(
+        _ preset: SearchWaysToFind, toggle: @escaping (SearchWaysToFind) -> Void
+    ) -> Binding<Bool> {
+        Binding(get: { appliedWayToFind == preset }, set: { _ in toggle(preset) })
     }
 
     @ViewBuilder

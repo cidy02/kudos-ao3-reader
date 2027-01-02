@@ -481,7 +481,7 @@ struct FilterLengthSection: View {
                 .padding(.horizontal, 16)
             }
             .frame(minHeight: 48)
-            .background(theme.appTheme.cardSurface)
+            .background(theme.appTheme.cardBackdrop)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .padding(.vertical, 4)

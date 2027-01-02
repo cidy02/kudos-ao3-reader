@@ -341,18 +341,18 @@ struct AO3FilterPanel: View {
                     textAndCrossoversSection
                 }
 
-                // MARK: 4. Length and status
+                // MARK: 4. Completion, length, and the rest
+                if Self.showsPageCompletionFacet(worksSort: worksSort) {
+                    completionSection
+                }
+
+                Section {
+                    FilterLengthSection(wordsFrom: $filters.wordsFrom, wordsTo: $filters.wordsTo)
+                } header: {
+                    groupLabel("Length")
+                }
+
                 lengthAndStatusSection
-            }
-            .appThemedRows()
-
-            Section {
-                FilterLengthSection(wordsFrom: $filters.wordsFrom, wordsTo: $filters.wordsTo)
-            }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-
-            Group {
                 // MARK: 5. Popularity
                 if mode == .search {
                     popularitySection
@@ -629,10 +629,6 @@ extension AO3FilterPanel {
 
     private var lengthAndStatusSection: some View {
         Section {
-            if Self.showsPageCompletionFacet(worksSort: worksSort) {
-                completionRow
-            }
-
             HStack(spacing: 12) {
                 SettingsIconTile(
                     color: Color(red: 0x7B / 255.0, green: 0x3F / 255.0, blue: 0xA0 / 255.0),
@@ -653,8 +649,8 @@ extension AO3FilterPanel {
                         ForEach(AO3SearchFilters.Updated.allCases) { Text($0.title).tag($0) }
                     }
                 }
-                dateBound("After", date: $filters.dateFrom)
-                dateBound("Before", date: $filters.dateTo)
+                dateBound("Updated after", date: $filters.dateFrom)
+                dateBound("Updated before", date: $filters.dateTo)
             }
 
             if isDocked {
@@ -677,37 +673,20 @@ extension AO3FilterPanel {
                 }
             }
         } header: {
-            groupLabel("Length and status")
+            groupLabel(mode == .search ? "Chapters, dates and language" : "Chapters and language")
         }
     }
 
-    @ViewBuilder
-    private var completionRow: some View {
-        let tile = SettingsIconTile(
-            color: Color(red: 0x2F / 255.0, green: 0x8F / 255.0, blue: 0x3A / 255.0),
-            systemImage: "checkmark.circle"
-        )
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    tile
-                    Text("Completion")
-                        .foregroundStyle(.primary)
-                        .accessibilityHidden(true)
-                }
+    private var completionSection: some View {
+        Section {
+            // Three segments cut their words off at the largest text, so a menu there.
+            if dynamicTypeSize.isAccessibilitySize {
                 completionPicker
+            } else {
+                completionPicker.pickerStyle(.segmented)
             }
-        } else {
-            HStack(spacing: 12) {
-                tile
-                Text("Completion")
-                    .foregroundStyle(.primary)
-                    .accessibilityHidden(true)
-                Spacer(minLength: 8)
-                completionPicker
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-            }
+        } header: {
+            groupLabel("Completion")
         }
     }
 
@@ -1230,7 +1209,7 @@ extension AO3FilterPanel {
         if let df = filters.dateFrom {
             items.append(ActiveFilterItem(
                 id: "dateFrom",
-                label: "After \(AO3SearchFilters.dateBoundFormatter.string(from: df))",
+                label: "Updated after \(AO3SearchFilters.dateBoundFormatter.string(from: df))",
                 kind: .facetValue,
                 onRemove: { filters.dateFrom = nil }
             ))
@@ -1238,7 +1217,7 @@ extension AO3FilterPanel {
         if let dt = filters.dateTo {
             items.append(ActiveFilterItem(
                 id: "dateTo",
-                label: "Before \(AO3SearchFilters.dateBoundFormatter.string(from: dt))",
+                label: "Updated before \(AO3SearchFilters.dateBoundFormatter.string(from: dt))",
                 kind: .facetValue,
                 onRemove: { filters.dateTo = nil }
             ))

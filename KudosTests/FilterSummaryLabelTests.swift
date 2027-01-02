@@ -122,7 +122,7 @@ struct FilterSummaryLabelTests {
         filters.dateFrom = try #require(Calendar.current.date(
             from: DateComponents(year: 2024, month: 1, day: 31, hour: 0, minute: 30)
         ))
-        #expect(filters.summaryLabels().map(\.text).contains("After 2024-01-31"))
+        #expect(filters.summaryLabels().map(\.text).contains("Updated after 2024-01-31"))
     }
 
     @Test func chipOrderPutsTagsFirstAndSortLast() {

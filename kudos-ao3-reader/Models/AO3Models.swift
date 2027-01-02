@@ -593,8 +593,8 @@ nonisolated struct AO3SearchFilters: Equatable, Codable, Sendable {
         }
 
         if updated != .any { add(updated.title) }
-        if let dateFrom { add("After \(Self.dateBoundFormatter.string(from: dateFrom))") }
-        if let dateTo { add("Before \(Self.dateBoundFormatter.string(from: dateTo))") }
+        if let dateFrom { add("Updated after \(Self.dateBoundFormatter.string(from: dateFrom))") }
+        if let dateTo { add("Updated before \(Self.dateBoundFormatter.string(from: dateTo))") }
         if language != .any { add(language.title) }
 
 // Sort last, and unconditionally where it applies: unlike every entry

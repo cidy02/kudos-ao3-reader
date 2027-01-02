@@ -14,6 +14,9 @@ struct FilterLanguagePicker: View {
     var isInlinePane = false
     @Environment(ThemeManager.self) private var themeManager
     @State private var query = ""
+    @AppStorage(SuggestedLanguages.storageKey) private var recentLanguages = ""
+    /// Fixed while the list is open, so a pick does not move the rows under the finger.
+    @State private var suggested: [AO3SearchFilters.Language] = []
 
     var body: some View {
         if isInlinePane {
@@ -69,34 +72,48 @@ struct FilterLanguagePicker: View {
 
     private var languageList: some View {
         List {
-            Section {
-                ForEach(Self.matching(query)) { language in
-                    Button {
-                        selection = language
-                    } label: {
-                        HStack {
-                            Text(language.title)
-                                .foregroundStyle(.primary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer()
-                            if language == selection {
-                                Image(systemName: "checkmark")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(.tint)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(language == selection ? .isSelected : [])
+            if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                Section {
+                    ForEach(suggested) { row($0) }
+                } header: {
+                    Text("Suggested").textCase(nil)
                 }
+                .appThemedRows()
+            }
+            Section {
+                ForEach(Self.matching(query)) { row($0) }
             } header: {
                 Text("All languages").textCase(nil)
             }
             .appThemedRows()
         }
         .appThemedScroll()
+        .onAppear {
+            suggested = SuggestedLanguages.rows(preferred: Locale.preferredLanguages, recent: recentLanguages)
+        }
+    }
+
+    private func row(_ language: AO3SearchFilters.Language) -> some View {
+        Button {
+            selection = language
+            recentLanguages = SuggestedLanguages.recording(language, in: recentLanguages)
+        } label: {
+            HStack {
+                Text(language.title)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                if language == selection {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(language == selection ? .isSelected : [])
     }
 
     private var searchPrompt: String {

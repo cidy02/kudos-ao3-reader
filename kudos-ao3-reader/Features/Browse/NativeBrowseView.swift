@@ -32,7 +32,7 @@ struct BrowseView: View {
     /// A pushed fandom (or sibling family) → its native work results.
     /// `names` are the raw original tags included in the search; `title` is
     /// display only and is never sent as a filter.
-    private struct FandomRoute: Hashable {
+    struct FandomRoute: Hashable {
         let names: [String]
         let title: String
         /// The reader's visit before this one, for the "New since" divider.
@@ -41,14 +41,19 @@ struct BrowseView: View {
 
     // ponytail: a sibling family records only its first tag; give families their
     // own Jump Back In card if that reads wrong.
-    /// Opens a fandom's works and records the visit, which orders Jump Back In.
-    private func openFandom(_ names: [String], _ title: String) {
+    /// Records the visit, which orders Jump Back In, and returns the page to push.
+    /// Search's Jump Back In opens the same page.
+    static func visiting(_ names: [String], _ title: String, in context: ModelContext) -> FandomRoute {
         var previousVisit: Date?
         if let first = names.first {
-            previousVisit = ReadingLogService.lastVisit(fandom: first, in: modelContext)
-            ReadingLogService.markVisited(fandom: first, newestWork: nil, in: modelContext)
+            previousVisit = ReadingLogService.lastVisit(fandom: first, in: context)
+            ReadingLogService.markVisited(fandom: first, newestWork: nil, in: context)
         }
-        path.append(FandomRoute(names: names, title: title, previousVisit: previousVisit))
+        return FandomRoute(names: names, title: title, previousVisit: previousVisit)
+    }
+
+    private func openFandom(_ names: [String], _ title: String) {
+        path.append(Self.visiting(names, title, in: modelContext))
     }
 
     var body: some View {
@@ -248,6 +253,8 @@ struct FandomWorksView: View {
                                 presentation: .subjectPage,
                                 sortSelection: sortSelection,
                                 sortOptions: AO3SearchFilters.Sort.allCases.filter { $0 != .relevance },
+                                appliedWayToFind: SearchWaysToFind.applied(in: filters),
+                                onToggleWayToFind: toggleWayToFind,
                                 query: nil,
                                 rankedResultCount: showsRankedResults ? results.count : nil,
                                 followTagLabel: canFollowTag
@@ -771,6 +778,13 @@ struct FandomWorksView: View {
         reload()
     }
 
+    /// Ways to Find from the sort menu; off puts back the listing's own order.
+    private func toggleWayToFind(_ preset: SearchWaysToFind) {
+        SearchWaysToFind.toggle(preset, in: &filters, defaultSort: .dateUpdated)
+        bulkSelection.selection.removeAll()
+        reload()
+    }
+
     /// Reset back to the page's fandom-only filters (keeping the panel open).
     private func resetFilters() {
         filters = Self.baseline(for: includedFandoms)
@@ -949,6 +963,8 @@ struct TagWorksView: View {
                                 presentation: .subjectPage,
                                 sortSelection: sortSelection,
                                 sortOptions: AO3SearchFilters.Sort.allCases.filter { $0 != .relevance },
+                                appliedWayToFind: SearchWaysToFind.applied(in: filters),
+                                onToggleWayToFind: toggleWayToFind,
                                 query: nil,
                                 rankedResultCount: showsRankedResults ? results.count : nil,
                                 followTagLabel: canFollowTag
@@ -1312,6 +1328,12 @@ struct TagWorksView: View {
     /// number past the filtered end with nothing at all.
     private func applyFilters() {
         showingFilters = false
+        reload()
+    }
+
+    /// Ways to Find from the sort menu; off puts back this listing's own order.
+    private func toggleWayToFind(_ preset: SearchWaysToFind) {
+        SearchWaysToFind.toggle(preset, in: &filters, defaultSort: .dateUpdated)
         reload()
     }
 
