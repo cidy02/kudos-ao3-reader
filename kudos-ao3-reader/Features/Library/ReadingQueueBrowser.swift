@@ -389,9 +389,9 @@ struct ReadingQueueBrowserView: View {
                     hasNewChapter: entry.hasNewChapter,
                     originLine: entry.originDisplayLine
                 )
-                .padding(.horizontal, SubjectMetrics.gutter)
             }
         }
+        .padding(.horizontal, SubjectMetrics.gutter)
     }
 
     @ViewBuilder
@@ -1001,14 +1001,14 @@ extension ReadingQueueBrowserView {
                 // `.onMove` promotes any item into Up next cleanly.
                 if !unfilteredVisiblePartition.new.isEmpty {
                     newSectionHeader(unfilteredVisiblePartition.new)
-                        .bareListRow()
+                        .selfInsetListRow()
                     ForEach(unfilteredVisiblePartition.new) { entry in
                         ledgerRow(entry, position: nil)
                     }
                 }
                 if !unfilteredVisiblePartition.inLineAll.isEmpty {
                     queueSectionHeader("In line")
-                        .bareListRow()
+                        .selfInsetListRow()
                     ForEach(unfilteredVisiblePartition.inLineAll) { entry in
                         ledgerRow(entry, position: positions[entry.id])
                             .environment(\.ledgerPositionNumber, positions[entry.id])
@@ -1017,14 +1017,14 @@ extension ReadingQueueBrowserView {
                 }
                 if !unfilteredVisiblePartition.waiting.isEmpty {
                     waitingSectionHeader()
-                        .bareListRow()
+                        .selfInsetListRow()
                     ForEach(unfilteredVisiblePartition.waiting) { entry in
                         ledgerRow(entry, position: nil)
                     }
                 }
                 if !unfilteredVisiblePartition.finished.isEmpty {
                     finishedSectionHeader(unfilteredVisiblePartition.finished)
-                        .bareListRow()
+                        .selfInsetListRow()
                     if isFinishedExpanded {
                         ForEach(unfilteredVisiblePartition.finished) { entry in
                             ledgerRow(entry, position: nil)
@@ -1035,14 +1035,14 @@ extension ReadingQueueBrowserView {
                 subjectHeaderSection
                 if !visiblePartition.new.isEmpty {
                     newSectionHeader(visiblePartition.new)
-                        .bareListRow()
+                        .selfInsetListRow()
                     ForEach(visiblePartition.new) { entry in
                         ledgerRow(entry, position: nil)
                     }
                 }
                 if !visiblePartition.inLineAll.isEmpty {
                     queueSectionHeader("In line")
-                        .bareListRow()
+                        .selfInsetListRow()
                     ForEach(visiblePartition.inLineAll) { entry in
                         ledgerRow(entry, position: positions[entry.id])
                             .environment(\.ledgerPositionNumber, positions[entry.id])
@@ -1051,14 +1051,14 @@ extension ReadingQueueBrowserView {
                 }
                 if !visiblePartition.waiting.isEmpty {
                     waitingSectionHeader()
-                        .bareListRow()
+                        .selfInsetListRow()
                     ForEach(visiblePartition.waiting) { entry in
                         ledgerRow(entry, position: nil)
                     }
                 }
                 if !visiblePartition.finished.isEmpty {
                     finishedSectionHeader(visiblePartition.finished)
-                        .bareListRow()
+                        .selfInsetListRow()
                     if isFinishedExpanded {
                         ForEach(visiblePartition.finished) { entry in
                             ledgerRow(entry, position: nil)
@@ -1069,14 +1069,14 @@ extension ReadingQueueBrowserView {
                 subjectHeaderSection
                 if !visiblePartition.new.isEmpty {
                     newSectionHeader(visiblePartition.new)
-                        .bareListRow()
+                        .selfInsetListRow()
                     ForEach(visiblePartition.new) { entry in
                         ledgerRow(entry, position: nil)
                     }
                 }
                 if let upNextEntry {
                     upNextLinked(upNextEntry)
-                        .bareListRow(verticalPadding: 8, interCardSpacing: 8)
+                        .selfInsetListRow(verticalPadding: 8, interCardSpacing: 8)
                         .padding(.bottom, inLineEntries.isEmpty ? 8 : 4)
                         .swipeActions(edge: .trailing) {
                             if !isSelecting && !isConcealed(upNextEntry.work) {
@@ -1090,7 +1090,7 @@ extension ReadingQueueBrowserView {
                 }
                 if !inLineEntries.isEmpty {
                     queueSectionHeader("In line")
-                        .bareListRow()
+                        .selfInsetListRow()
                     ForEach(inLineEntries) { entry in
                         ledgerRow(entry, position: positions[entry.id])
                             .environment(\.ledgerPositionNumber, positions[entry.id])
@@ -1098,14 +1098,14 @@ extension ReadingQueueBrowserView {
                 }
                 if !visiblePartition.waiting.isEmpty {
                     waitingSectionHeader()
-                        .bareListRow()
+                        .selfInsetListRow()
                     ForEach(visiblePartition.waiting) { entry in
                         ledgerRow(entry, position: nil)
                     }
                 }
                 if !visiblePartition.finished.isEmpty {
                     finishedSectionHeader(visiblePartition.finished)
-                        .bareListRow()
+                        .selfInsetListRow()
                     if isFinishedExpanded {
                         ForEach(visiblePartition.finished) { entry in
                             ledgerRow(entry, position: nil)
@@ -1144,17 +1144,19 @@ extension ReadingQueueBrowserView {
                         filterRail: {
                             if filters.hasActiveFilters || quickFilter != .all {
                                 filterChipRail(works: header.population.counted)
+                                    // The header has the margin already; the rail brings its own.
+                                    .padding(.horizontal, -SubjectMetrics.gutter)
                             }
                         }
                     )
-                    .bareListRow()
+                    .selfInsetListRow()
                     .padding(.horizontal, SubjectMetrics.gutter)
                     .padding(.top, 16)
                     .padding(.bottom, 8)
                 }
             } else {
                 selectionStatusRow
-                    .bareListRow()
+                    .selfInsetListRow()
                     .padding(.horizontal, SubjectMetrics.gutter)
                     .padding(.top, 12)
                     .padding(.bottom, 8)
@@ -1419,6 +1421,8 @@ extension ReadingQueueBrowserView {
                             filterRail: {
                                 if filters.hasActiveFilters || quickFilter != .all {
                                     filterChipRail(works: header.population.counted)
+                                        // The header has the margin already; the rail brings its own.
+                                        .padding(.horizontal, -SubjectMetrics.gutter)
                                 }
                             }
                         )

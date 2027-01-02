@@ -101,7 +101,7 @@ private struct LibraryCollectionIndexRow: View {
                 hue: collection.hue,
                 pickedHex: collection.colorHex,
                 backs: pileBacks,
-                size: CGSize(width: 56, height: 52)
+                size: CGSize(width: 44, height: 56)
             )
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {

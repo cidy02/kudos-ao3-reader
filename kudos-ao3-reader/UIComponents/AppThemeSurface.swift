@@ -476,6 +476,22 @@ extension View {
             .listRowBackground(Color.clear)
     }
 
+    /// `bareListRow` for a view that brings the page margin itself: the row adds
+    /// none, so the margin is not drawn twice.
+    func selfInsetListRow(
+        verticalPadding: CGFloat = CardListMetrics.innerVertical,
+        interCardSpacing: CGFloat = CardListMetrics.interCardSpacing
+    ) -> some View {
+        var insets = CardListMetrics.rowInsets(
+            verticalPadding: verticalPadding, interCardSpacing: interCardSpacing
+        )
+        insets.leading = 0
+        insets.trailing = 0
+        return listRowSeparator(.hidden)
+            .listRowInsets(insets)
+            .listRowBackground(Color.clear)
+    }
+
     /// Value-based row navigation **without** the trailing disclosure chevron — the
     /// `>` clutters the rounded work cards. The List still makes the whole card
     /// tappable, and inner controls (tag / fandom / expand buttons) keep their own
