@@ -10,7 +10,9 @@ struct ReaderSettingLabel: View {
         Label {
             Text(title).foregroundStyle(.primary)
         } icon: {
-            Image(systemName: systemImage).foregroundStyle(.tint)
+            // The ink, not the tint: under `.accentFill()` the tint is the dark red,
+            // which is faint on Dark and OLED.
+            Image(systemName: systemImage).foregroundStyle(.accentInk)
                 .frame(minWidth: 22) // one icon column, so titles line up row to row
         }
     }
@@ -311,7 +313,7 @@ private struct ReaderThemeTile: View {
     let isSelected: Bool
     let onSelect: () -> Void
 
-    @Environment(\.accentFill) private var accentFill
+    @Environment(\.accentInk) private var accentInk
 
     var body: some View {
         Button(action: onSelect) {
@@ -324,7 +326,7 @@ private struct ReaderThemeTile: View {
                     .overlay {
                         RoundedRectangle(cornerRadius: 16)
                             .strokeBorder(
-                                isSelected ? accentFill : Color.secondary.opacity(0.3),
+                                isSelected ? accentInk : Color.secondary.opacity(0.3),
                                 lineWidth: isSelected ? 2.5 : 0.5
                             )
                     }

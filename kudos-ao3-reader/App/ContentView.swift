@@ -522,12 +522,10 @@ struct ContentView: View {
             proxy.setTitleTextAttributes(nil, for: .selected)
             return
         }
-        // Recessed warm track + raised light-cream selected segment + brown text —
-        // the same appBaseBackground/appElevatedBackground/textColor pairing every
-        // other Sepia surface already uses (ReaderStyle.swift).
-        proxy.backgroundColor = readerTheme.appBaseBackground.map(UIColor.init)
-        proxy.selectedSegmentTintColor = readerTheme.appElevatedBackground.map(UIColor.init)
-        let brown = UIColor(readerTheme.textColor)
+        // Darker track, lighter chosen segment, dark words (ReaderStyle.swift).
+        proxy.backgroundColor = Color(hex: ReaderTheme.sepiaSegmentTrackHex).map(UIColor.init)
+        proxy.selectedSegmentTintColor = readerTheme.appBaseBackground.map(UIColor.init)
+        let brown = UIColor(readerTheme.appPrimaryInk ?? readerTheme.textColor)
         proxy.setTitleTextAttributes([.foregroundColor: brown], for: .normal)
         proxy.setTitleTextAttributes([.foregroundColor: brown], for: .selected)
         #endif

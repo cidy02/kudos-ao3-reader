@@ -207,6 +207,10 @@ enum ReaderTheme: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Sepia's segmented switch: a track darker than the page and its cards, and
+    /// the chosen part in the page's own paper, so it reads as the raised one.
+    static let sepiaSegmentTrackHex = "#E4D0B0"
+
     /// Hairline separators on the app's themed surfaces.
     var appSeparator: Color? {
         switch self {

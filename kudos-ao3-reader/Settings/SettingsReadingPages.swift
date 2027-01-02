@@ -263,7 +263,7 @@ struct ThemePreviewTile: View {
     let isSelected: Bool
     let onSelect: () -> Void
 
-    @Environment(\.accentFill) private var accentFill
+    @Environment(\.accentInk) private var accentInk
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -273,7 +273,7 @@ struct ThemePreviewTile: View {
                     .overlay {
                         RoundedRectangle(cornerRadius: 12)
                             .strokeBorder(
-                                isSelected ? accentFill : Color.secondary.opacity(0.3),
+                                isSelected ? accentInk : Color.secondary.opacity(0.3),
                                 lineWidth: isSelected ? 2.5 : 0.5
                             )
                     }

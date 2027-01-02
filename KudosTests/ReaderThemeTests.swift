@@ -76,6 +76,14 @@ struct ReaderThemeTests {
         }
     }
 
+    @Test func sepiaSwitchHasADarkerTrackAndReadableWords() throws {
+        let track = try #require(Color(hex: ReaderTheme.sepiaSegmentTrackHex))
+        let chosen = try #require(ReaderTheme.sepia.appBaseBackground)
+        let words = try #require(ReaderTheme.sepia.appPrimaryInk)
+        #expect(words.contrastRatio(on: track) >= 4.5)
+        #expect(words.contrastRatio(on: chosen) >= words.contrastRatio(on: track))
+    }
+
     @Test func appTextClearsFourPointFiveToOneOnCanvasAndCards() throws {
         for theme in [ReaderTheme.sepia, .dark, .oled] {
             let primary = try #require(theme.appPrimaryInk)
