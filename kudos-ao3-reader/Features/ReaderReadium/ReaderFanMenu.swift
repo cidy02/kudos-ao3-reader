@@ -375,9 +375,9 @@ struct ReaderPhoneFanMenu: View {
     }
 
     /// One word under each round button's symbol.
-    static func shortName(id: String, label: String) -> String {
+    static func shortName(id: String, label: String, isActive: Bool = false) -> String {
         switch id {
-        case "readAloud": "Listen"
+        case "readAloud": isActive ? "Stop" : "Listen"
         case "rotationLock": "Rotation"
         case "original": "Original"
         case "kudos": "Kudos"
@@ -392,7 +392,7 @@ struct ReaderPhoneFanMenu: View {
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .foregroundStyle(color)
             .lineLimit(1)
-            .minimumScaleFactor(0.7)
+            .minimumScaleFactor(0.45)
             .padding(.horizontal, 3)
     }
 
@@ -427,7 +427,8 @@ struct ReaderPhoneFanMenu: View {
         return LongPressableRoundAction(action: action, settings: settings) {
             VStack(spacing: 3) {
                 roundActionGlyph(action, color: glyphColor)
-                actionName(Self.shortName(id: action.id, label: action.accessibilityLabel), color: glyphColor)
+                actionName(Self.shortName(id: action.id, label: action.accessibilityLabel,
+                                          isActive: action.isEmphasized), color: glyphColor)
             }
             .frame(width: widths.round)
             .frame(minHeight: Self.namedActionHeight)

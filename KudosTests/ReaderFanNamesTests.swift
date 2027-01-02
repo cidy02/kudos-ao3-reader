@@ -11,6 +11,7 @@ import Testing
         ].map { ReaderPhoneFanMenu.shortName(id: $0.0, label: $0.1) }
         #expect(names == ["Listen", "Rotation", "Original", "Kudos", "Bookmark", "Find", "Comments"])
         #expect(names.allSatisfy { !$0.contains(" ") })
+        #expect(ReaderPhoneFanMenu.shortName(id: "readAloud", label: "Stop reading aloud", isActive: true) == "Stop")
     }
 }
 #endif

@@ -322,6 +322,8 @@ struct ReaderThemeTile: View {
             VStack(spacing: 6) {
                 Text("Aa")
                     .font(.system(.title2, design: .serif))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
                     .foregroundStyle(theme.textColor)
                     .frame(maxWidth: .infinity, minHeight: 64)
                     .background(theme.backgroundColor, in: RoundedRectangle(cornerRadius: 16))
@@ -346,7 +348,7 @@ struct ReaderThemeTile: View {
                     .font(.footnote.weight(isSelected ? .bold : .regular))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+                    .minimumScaleFactor(0.4)
             }
             .contentShape(Rectangle())
         }
