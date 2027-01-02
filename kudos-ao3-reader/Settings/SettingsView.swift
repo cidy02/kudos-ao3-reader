@@ -308,12 +308,14 @@ struct ReaderThemePicker: View {
 }
 
 #if os(iOS)
-private struct ReaderThemeTile: View {
+/// The theme tile of Themes & Settings and of Customize Theme.
+struct ReaderThemeTile: View {
     let theme: ReaderTheme
     let isSelected: Bool
     let onSelect: () -> Void
 
     @Environment(\.accentInk) private var accentInk
+    @Environment(\.accentFill) private var accentFill
 
     var body: some View {
         Button(action: onSelect) {
@@ -329,6 +331,16 @@ private struct ReaderThemeTile: View {
                                 isSelected ? accentInk : Color.secondary.opacity(0.3),
                                 lineWidth: isSelected ? 2.5 : 0.5
                             )
+                    }
+                    // A cue that does not rest on colour.
+                    .overlay(alignment: .topTrailing) {
+                        if isSelected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 16))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, accentFill)
+                                .padding(4)
+                        }
                     }
                 Text(theme.title)
                     .font(.footnote.weight(isSelected ? .bold : .regular))

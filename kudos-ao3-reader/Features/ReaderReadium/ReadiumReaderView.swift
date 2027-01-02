@@ -1527,7 +1527,8 @@ struct ReadiumReaderView: View {
                         accessibilityHidden: !chromeVisible
                     ),
                     reduceMotion: reduceMotion,
-                    availableWidth: phoneFanAvailableWidth
+                    availableWidth: phoneFanAvailableWidth,
+                    pageFill: readerPageColors.background
                 )
                 .padding(.trailing, ReaderChromeTopBar.edgeInset)
                 .padding(.top, book.pageBoxChromeSafeTop)

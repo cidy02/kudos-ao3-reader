@@ -196,55 +196,10 @@ struct CustomizeThemeView: View {
 
     private func swatch(_ option: ReaderTheme) -> some View {
         // A custom paper is the selection; the preset it was picked on top of is not.
-        let selected = !page.isCustom && option == theme
-        return Button {
+        ReaderThemeTile(theme: option, isSelected: !page.isCustom && option == theme) {
             themeManager.readerTheme = option
-        } label: {
-            VStack(spacing: 7) {
-                ZStack(alignment: .topTrailing) {
-                    ZStack {
-                        Circle().fill(option.backgroundColor)
-                        Text("Aa")
-                            .font(.system(size: 18, weight: .semibold, design: .serif))
-                            .foregroundStyle(option.textColor)
-                            .accessibilityHidden(true)
-                    }
-                    .frame(width: 54, height: 54)
-                    .overlay {
-                        Circle().strokeBorder(
-                            selected ? themeManager.effectiveTint : Color.primary.opacity(0.12),
-                            lineWidth: selected ? 3 : 1
-                        )
-                    }
-                    // A non-color selection cue — the accent ring alone doesn't
-                    // read for color-vision-deficient users. Laid out normally
-                    // (no `.offset`), so it stays inside the swatch's own bounds
-                    // and can't be clipped by the row or spill onto a neighbour.
-                    // Palette rendering fills the badge's circle with the accent
-                    // colour, so it needs no backing shape — the hardcoded white
-                    // one it used to have read as a bright ring in Dark/OLED.
-                    if selected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 16))
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, themeManager.effectiveTint)
-                    }
-                }
-                // Keeps the badge from crowding the neighbouring swatch.
-                .padding(4)
-                Text(option.title)
-                    .font(.caption2.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondaryInk))
-                    // A quarter of the row: at the largest sizes a name broke mid-word ("Ligh/t").
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(option.title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .frame(maxWidth: .infinity)
     }
 
     /// The row's last swatch: any page colour. Stored as `#RRGGBB` on the reader

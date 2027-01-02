@@ -236,11 +236,15 @@ struct ReaderPhoneFanMenu: View {
     /// The width the fan may take: a six-button row (an AO3 work converted from a file) is wider
     /// than a 320 pt screen, so the buttons narrow to fit.
     var availableWidth: CGFloat = .infinity
+    /// The reading page's colour, laid inside the glass so words over text can be read.
+    var pageFill: Color?
 
     @Namespace private var glassNamespace
 
     private static let roundActionWidth: CGFloat = 52
     private static let roundActionHeight: CGFloat = 46
+    /// A round button with its one-word name under the symbol.
+    private static let namedActionHeight: CGFloat = 58
     private static let rowSpacing: CGFloat = 9
     /// The button shares this with the first pill, so the system morphs one into the other.
     private static let rootGlassID = "reader-fan-root"
@@ -313,6 +317,12 @@ struct ReaderPhoneFanMenu: View {
                     // while open, so a closed ••• does not swallow the reader's own escape.
                     Group {
                         ForEach(items.pills) { pill(for: $0) }
+                        // Speaking, the mini player holds these; idle, they get a named row.
+                        if let readAloud = items.round.first(where: { $0.id == "readAloud" }),
+                           !readAloud.isEmphasized, let settings = readAloud.settingsAction {
+                            pill(for: ReaderFanMenuPill(id: "readAloudSettings", title: "Read Aloud Settings",
+                                                        systemImage: "gearshape", action: settings))
+                        }
                         HStack(spacing: Self.rowSpacing) {
                             if let shareURL = menu.shareURL { shareButton(shareURL) }
                             ForEach(items.round) { roundActionButton($0) }
@@ -350,6 +360,7 @@ struct ReaderPhoneFanMenu: View {
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .background { pageWash }
         .glassEffect(.regular, in: .capsule)
         .glassEffectID(pill.id == items.pills.first?.id ? Self.rootGlassID : pill.id, in: glassNamespace)
         .disabled(!pill.isEnabled)
@@ -358,15 +369,45 @@ struct ReaderPhoneFanMenu: View {
         .accessibilityShowsLargeContentViewer { Label(pill.title, systemImage: pill.systemImage) }
     }
 
+    /// The page's colour at 80% inside a pill's glass. The page is not dimmed.
+    @ViewBuilder private var pageWash: some View {
+        if let pageFill { Capsule().fill(pageFill.opacity(0.8)) }
+    }
+
+    /// One word under each round button's symbol.
+    static func shortName(id: String, label: String) -> String {
+        switch id {
+        case "readAloud": "Listen"
+        case "rotationLock": "Lock"
+        case "original": "Original"
+        case "kudos": "Kudos"
+        case "bookmark": "Bookmark"
+        default: label.split(separator: " ").first.map(String.init) ?? label
+        }
+    }
+
+    private func actionName(_ name: String, color: Color) -> some View {
+        Text(name)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 3)
+    }
+
     private func shareButton(_ url: URL) -> some View {
         ShareLink(item: url) {
-            Image(systemName: "square.and.arrow.up")
-                .font(.system(size: 17))
-                .foregroundStyle(Color.primary)
-                .frame(width: widths.round, height: Self.roundActionHeight)
-                .contentShape(.capsule)
+            VStack(spacing: 3) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 17))
+                    .foregroundStyle(Color.primary)
+                actionName("Share", color: .primary)
+            }
+            .frame(width: widths.round, height: Self.namedActionHeight)
+            .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .background { pageWash }
         .glassEffect(.regular, in: .capsule)
         .glassEffectID("share", in: glassNamespace)
         .accessibilityLabel("Share")
@@ -382,11 +423,14 @@ struct ReaderPhoneFanMenu: View {
         // The fan folds as the settings sheet starts, as it does for a pill.
         let settings = action.settingsAction.map { open in { close(); open() } }
         return LongPressableRoundAction(action: action, settings: settings) {
-            roundActionGlyph(action, color: glyphColor)
-                .frame(width: widths.round, height: Self.roundActionHeight)
-                .contentShape(.capsule)
+            VStack(spacing: 3) {
+                roundActionGlyph(action, color: glyphColor)
+                actionName(Self.shortName(id: action.id, label: action.accessibilityLabel), color: glyphColor)
+            }
+            .frame(width: widths.round, height: Self.namedActionHeight)
+            .contentShape(.capsule)
         }
-        .background { if action.isEmphasized { Capsule().fill(menu.accentColor) } }
+        .background { if action.isEmphasized { Capsule().fill(menu.accentColor) } else { pageWash } }
         .glassEffect(action.isEmphasized ? .clear : .regular, in: .capsule)
         .glassEffectID(action.id, in: glassNamespace)
         // Read Aloud stays pressable while it can't speak: its long press is the way to the voice
