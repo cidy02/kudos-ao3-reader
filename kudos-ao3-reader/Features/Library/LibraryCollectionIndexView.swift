@@ -59,7 +59,6 @@ private struct LibraryCollectionIndexRow: View {
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @Environment(PrivacyGate.self) private var gate
-    @Environment(ThemeManager.self) private var themeManager
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var layout: AnyLayout {
@@ -85,18 +84,26 @@ private struct LibraryCollectionIndexRow: View {
         )
     }
 
+    /// The pile's covers behind the collection's own, as on Library: newest
+    /// first, and never a blurred or hidden mature one.
+    private var pileBacks: [SavedWork] {
+        let listed = collection.works.filter { !$0.isPendingDeletion }.sorted { $0.dateAdded > $1.dateAdded }
+        return Array(LibraryWorkSwipePrivacy.actionableWorks(listed, gate: gate, hideMature: hideMature)
+            .prefix(CoverStackLayout.maxBacks))
+    }
+
     var body: some View {
         layout {
-            let palette = themeManager.appTheme.subjectPalette(hue: collection.displayHue)
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(palette.accent)
-                .frame(width: 40, height: 40)
-                .overlay {
-                    Text(String(collection.name.prefix(1)).uppercased())
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                }
-                .accessibilityHidden(true)
+            StackedWorkCover(
+                kind: .collection,
+                name: collection.name,
+                identity: collection.id,
+                hue: collection.hue,
+                pickedHex: collection.colorHex,
+                backs: pileBacks,
+                size: CGSize(width: 56, height: 52)
+            )
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(collection.name)
                     .font(.body.weight(.semibold))

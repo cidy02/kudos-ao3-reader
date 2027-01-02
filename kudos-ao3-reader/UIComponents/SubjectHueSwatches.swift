@@ -66,7 +66,9 @@ struct SubjectHueSwatchRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        // Seven 44 pt targets: any wider a gap and the row outgrows a phone.
+        HStack(spacing: 2) {
+            autoDot
             ForEach(SubjectHueSwatches.all) { swatch in
                 Button {
                     selection = isSelected(swatch) ? nil : swatch.hue
@@ -82,6 +84,31 @@ struct SubjectHueSwatchRow: View {
             customWell
             Spacer(minLength: 0)
         }
+    }
+
+    /// No colour picked: the name chooses one. First, and what a new queue or
+    /// collection starts on.
+    private var autoDot: some View {
+        let isAuto = selection == nil && pickedHex == nil
+        return Button {
+            selection = nil
+            pickedHex = nil
+        } label: {
+            Text("Auto")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: 28, height: 28)
+                .background(themeManager.appTheme.glassFill(0.09), in: Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(isAuto ? 0.9 : 0.25),
+                                               lineWidth: isAuto ? 2.5 : 0.5))
+                .padding(3)
+        }
+        .buttonStyle(.plain)
+        .minimumHitTarget()
+        .accessibilityLabel("Automatic colour")
+        .accessibilityAddTraits(isAuto ? [.isButton, .isSelected] : .isButton)
     }
 
     /// The row's last swatch (T-471): a `ColorPicker` well for any colour. The
@@ -102,18 +129,15 @@ struct SubjectHueSwatchRow: View {
         .minimumHitTarget()
     }
 
-    /// A preset is drawn as the wash it paints.
+    /// A preset is drawn in the colour its cover will have: the recipe's ground
+    /// at the collection lightness, at the recipe's nearest hue.
     private func swatchCircle(hue: Double, isSelected: Bool) -> some View {
-        Circle()
-            .fill(themeManager.appTheme.carouselQueueTint(hue: hue))
+        let ground = GeneratedCoverRecipe.collectionSwatch(nil, fallback: Int(hue * 360))
+        return Circle()
+            .fill(GeneratedCoverView.oklch(0.4, ground.chroma, Double(ground.hue)))
             .frame(width: 28, height: 28)
-            .overlay(
-                Circle()
-                    .strokeBorder(
-                        themeManager.appTheme.subjectPalette(hue: hue).accent,
-                        lineWidth: isSelected ? 2.5 : 0.5
-                    )
-            )
+            .overlay(Circle().strokeBorder(Color.primary.opacity(isSelected ? 0.9 : 0.25),
+                                           lineWidth: isSelected ? 2.5 : 0.5))
             .padding(3)
     }
 }

@@ -553,11 +553,12 @@ struct ReadingQueueBrowserView: View {
         })
         .cardRow(
             isSelected: isSelecting && !concealed && selection.contains(work.id),
-            leadingNumber: concealed ? nil : position,
+            // A covered work keeps its number, so the line stays in order.
+            leadingNumber: position,
             chrome: .plain
         )
         // The number is drawn in the row's background, outside the card.
-        .accessibilityValue(concealed ? "" : (position.map { "Position \($0)" } ?? ""))
+        .accessibilityValue(position.map { "Position \($0)" } ?? "")
         .moveDisabled(concealed)
     }
 
