@@ -3,7 +3,9 @@ import Testing
 
 @MainActor struct NotStartedTests {
     private func layout(_ chapters: String, progress: Double?, new: Int = 0) -> ChapterBarLayout {
-        ChapterBarModel.layout(chapters: chapters, progress: progress, newChapterCount: new, scale: .row)
+        ChapterBarModel.layout(
+            chapters: chapters, progress: progress, weights: nil, newChapterCount: new, scale: .row
+        )
     }
 
     @Test func aBarWithNothingFilledIsUnread() {

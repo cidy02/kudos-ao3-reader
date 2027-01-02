@@ -3,7 +3,7 @@ import Testing
 
 @MainActor struct WorkPageExplainsTests {
     private func key(_ chapters: String, progress: Double?) -> Set<ChapterBarLayout.KeyPart> {
-        ChapterBarModel.layout(chapters: chapters, progress: progress, scale: .card).keyParts
+        ChapterBarModel.layout(chapters: chapters, progress: progress, weights: nil, scale: .card).keyParts
     }
 
     @Test func theKeyNamesOnlyWhatTheBarsDraw() {
