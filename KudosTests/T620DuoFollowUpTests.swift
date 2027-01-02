@@ -212,7 +212,8 @@ struct T620DuoFollowUpTests {
         )
         #expect(afterReveal.accessibility.contains("1 Selected"))
         #expect(!afterReveal.accessibility.contains("2 Selected"))
-        #expect(afterReveal.labels == ["1 Selected"])
+        // The page's search field is UIKit text too: its empty value and its prompt.
+        #expect(afterReveal.labels == ["1 Selected", "", "Search"])
         #expect(try host.accessibilityValue(labeled: ConcealedWorkSweepFixture.title) == "Not selected")
         #expect(try host.accessibilityValue(labeled: "Safe Upright Work") == "Selected")
     }
