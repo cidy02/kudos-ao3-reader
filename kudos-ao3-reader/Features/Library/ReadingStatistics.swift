@@ -190,18 +190,29 @@ struct HomeReadingStats: Equatable, Sendable {
     static func calculate(
         in context: ModelContext,
         now: Date = Date(),
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        counting workIDs: Set<UUID>? = nil
     ) throws -> HomeReadingStats {
         let today = ReadingInsights.currentReadingDay(at: now, calendar: calendar)
         let sessions = try calendar.dateInterval(of: .weekOfYear, for: today).map {
             try ReadingLogService.sessions(readingDaysIn: $0, calendar: calendar, in: context)
+                .filter { workIDs?.contains($0.workID) ?? true }
         } ?? []
-        let streakDays = try ReadingLogService.streak(through: now, isToday: true, calendar: calendar, in: context)
+        let streakDays = try ReadingLogService.streak(
+            through: now, isToday: true, calendar: calendar, in: context, visibleWorkIDs: workIDs
+        )
         return HomeReadingStats(
             durationSeconds: sessions.reduce(0) { $0 + $1.durationSeconds },
             finishedCount: Set(sessions.lazy.filter(\.didFinish).map(\.workID)).count,
             streakDays: streakDays
         )
+    }
+
+    /// The works Home's week counts: those Reading History lists, without the mature
+    /// works the settings hide.
+    static func countedWorkIDs(from works: [SavedWork], hideMature: Bool) -> Set<UUID> {
+        let hidden = insightsHiddenWorkIDs(from: works, hideMature: hideMature)
+        return Set(LibrarySectionKind.history.works(from: works) { !hidden.contains($0.id) }.map(\.id))
     }
 
     /// Library and Home Reading Insights visible work filter.

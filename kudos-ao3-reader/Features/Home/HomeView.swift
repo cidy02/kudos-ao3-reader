@@ -220,7 +220,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     }
 
     private func updateReadingStats() {
-        if let next = try? HomeReadingStats.calculate(in: context) {
+        let counted = HomeReadingStats.countedWorkIDs(from: works, hideMature: hideMature)
+        if let next = try? HomeReadingStats.calculate(in: context, counting: counted) {
             readingStats = next
         }
     }
@@ -396,6 +397,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 .task(id: homeSectionsRevision) {
                     await Task.yield()
                     rebuildHomeSectionCache()
+                    updateReadingStats()
                 }
                 .task(id: ReadingInsights.currentReadingDay(at: Date(), calendar: .current)) {
                     updateReadingStats()
