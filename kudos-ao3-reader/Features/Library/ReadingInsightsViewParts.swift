@@ -693,7 +693,7 @@ struct WordsPerDayCard: View {
     }
 
     private var avgWordsK: String {
-        String(format: "%.1fk", avgWords / 1000.0)
+        String(format: "%.1fK", avgWords / 1000.0)
     }
 
     var body: some View {
