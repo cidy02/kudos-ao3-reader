@@ -378,7 +378,7 @@ struct ReaderPhoneFanMenu: View {
     static func shortName(id: String, label: String) -> String {
         switch id {
         case "readAloud": "Listen"
-        case "rotationLock": "Lock"
+        case "rotationLock": "Rotation"
         case "original": "Original"
         case "kudos": "Kudos"
         case "bookmark": "Bookmark"
@@ -388,7 +388,8 @@ struct ReaderPhoneFanMenu: View {
 
     private func actionName(_ name: String, color: Color) -> some View {
         Text(name)
-            .font(.system(size: 10, weight: .medium))
+            .font(.caption2.weight(.medium))
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .foregroundStyle(color)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
@@ -403,7 +404,8 @@ struct ReaderPhoneFanMenu: View {
                     .foregroundStyle(Color.primary)
                 actionName("Share", color: .primary)
             }
-            .frame(width: widths.round, height: Self.namedActionHeight)
+            .frame(width: widths.round)
+            .frame(minHeight: Self.namedActionHeight)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
@@ -427,7 +429,8 @@ struct ReaderPhoneFanMenu: View {
                 roundActionGlyph(action, color: glyphColor)
                 actionName(Self.shortName(id: action.id, label: action.accessibilityLabel), color: glyphColor)
             }
-            .frame(width: widths.round, height: Self.namedActionHeight)
+            .frame(width: widths.round)
+            .frame(minHeight: Self.namedActionHeight)
             .contentShape(.capsule)
         }
         .background { if action.isEmphasized { Capsule().fill(menu.accentColor) } else { pageWash } }

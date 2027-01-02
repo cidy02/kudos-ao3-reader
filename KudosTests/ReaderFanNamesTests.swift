@@ -9,7 +9,7 @@ import Testing
             ("kudos", "Give kudos"), ("bookmark", "Bookmark this page"), ("find", "Find in work"),
             ("comments", "Comments"),
         ].map { ReaderPhoneFanMenu.shortName(id: $0.0, label: $0.1) }
-        #expect(names == ["Listen", "Lock", "Original", "Kudos", "Bookmark", "Find", "Comments"])
+        #expect(names == ["Listen", "Rotation", "Original", "Kudos", "Bookmark", "Find", "Comments"])
         #expect(names.allSatisfy { !$0.contains(" ") })
     }
 }
