@@ -911,7 +911,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 title: HomeBoardCopy.alsoReadingTitle,
                 count: counts.sectionCount,
                 actionTitle: decision.headerLinkLabel,
-                onSeeAll: decision.headerLinkLabel != nil ? openReadingNow : nil,
+                onSeeAll: decision.headerLinkLabel != nil ? { openReadingNow() } : nil,
                 onOpen: openReadingNow
             )
             .dashboardLeadingRegion()
