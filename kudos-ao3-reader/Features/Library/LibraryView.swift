@@ -53,6 +53,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     }
     @State private var filters = LibraryFilters()
     @State private var newCollectionAsk = SheetAsk()
+    @State private var newQueueAsk = SheetAsk()
     @State private var editShelvesAsk = SheetAsk()
     @State private var isChoosingImportFiles = false
     @State private var isImportingFiles = false
@@ -256,6 +257,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     NewCollectionSheet()
                         .sheetOriginDestination(newCollectionAsk.origin)
                 }
+                .newQueueSheet($newQueueAsk)
                 .sheet(isPresented: $editShelvesAsk.isPresented) {
                     LibraryEditShelvesSheet(
                         arrangement: $pageArrangement,
@@ -716,7 +718,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             actionTitle: "See All",
             onSeeAll: !sectionWorks.isEmpty
                 ? { openShelf(shelf) }
-                : nil
+                : nil,
+            onOpen: { openShelf(shelf) }
         ) {
             ForEach(sectionWorks.prefix(12)) { work in
                 localCarouselCard(
@@ -741,7 +744,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             cardWidth: CarouselCardMetrics.stackWidth,
             visibleCount: min(collections.count, 12),
             actionTitle: "See All",
-            onSeeAll: !collections.isEmpty ? { openShelf(.collections) } : nil
+            onSeeAll: !collections.isEmpty ? { openShelf(.collections) } : nil,
+            onOpen: { openShelf(.collections) }
         ) {
             // The "New collection" card is the toolbar's "+" now (owner,
             // 2026-10-01: global actions live in the top-right chrome).
@@ -928,7 +932,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             actionTitle: "See All",
             onSeeAll: sectionWorks.isEmpty
                 ? nil
-                : { openShelf(shelf) }
+                : { openShelf(shelf) },
+            onOpen: { openShelf(shelf) }
         ) {
             if sectionWorks.isEmpty {
                 SectionEmptyState(message: emptyCopy(for: shelf), systemImage: kind.emptyIcon)
@@ -960,7 +965,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             actionTitle: "See All",
             onSeeAll: sectionWorks.isEmpty
                 ? nil
-                : { openShelf(.imported) }
+                : { openShelf(.imported) },
+            onOpen: { openShelf(.imported) }
         ) {
             if sectionWorks.isEmpty {
                 SectionEmptyState(message: emptyCopy(for: .imported), systemImage: "doc")
@@ -1025,7 +1031,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             title: LibraryShelfID.collections.title,
             count: collections.count,
             actionTitle: "See All",
-            onSeeAll: collections.isEmpty ? nil : { openShelf(.collections) }
+            onSeeAll: collections.isEmpty ? nil : { openShelf(.collections) },
+            onOpen: { openShelf(.collections) }
         ) {
             if collections.isEmpty {
                 Text(emptyCopy(for: .collections))
@@ -1075,7 +1082,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             cardWidth: ReadingQueueCard.width,
             visibleCount: shownQueues.count,
             actionTitle: "See All",
-            onSeeAll: !shelfQueues.isEmpty ? { openShelf(.queues) } : nil
+            onSeeAll: !shelfQueues.isEmpty ? { openShelf(.queues) } : nil,
+            onOpen: { openShelf(.queues) }
         ) {
             ForEach(shownQueues) { queue in
                 NavigationLink(value: AllReadingQueuesDestination(initialQueueID: queue.id)) {
@@ -1112,7 +1120,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             title: LibraryShelfID.queues.title,
             count: shelfQueues.count,
             actionTitle: "See All",
-            onSeeAll: shelfQueues.isEmpty ? nil : { openShelf(.queues) }
+            onSeeAll: shelfQueues.isEmpty ? nil : { openShelf(.queues) },
+            onOpen: { openShelf(.queues) }
         ) {
             if shelfQueues.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -1292,18 +1301,15 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                                      onClearFilters: { filters = LibraryFilters() })
                             .labelStyle(.iconOnly)
                     }
-                    ToolbarIconButton(title: "New Collection", systemImage: "plus") {
-                        newCollectionAsk.ask(from: toolbarOrigin("newCollection"))
-                    }
-                    .labelStyle(.iconOnly)
+                    LibraryAddMenu(queueFirst: false, isImporting: isImportingFiles, perform: add)
                     if showsMoreMenu {
                         libraryMoreMenu(showsMature: showsMature, showsSelect: showsSelect, showsStatistics: showsStatistics)
                     }
                 }
             } else {
-                // Board 01: the filter, then + and ••• as one pill (adjacent items in one placement
-                // share a glass pill; the spacer keeps the filter out of it). Select lives in •••
-                // (owner, 2026-11-09), in the app's menu order: Mature · Select · page items.
+                // The filter, + and ••• share one pill: adjacent items in one placement do.
+                // Select lives in ••• (owner, 2026-11-09), in the app's menu order:
+                // Mature · Select · page items.
                 if showsFilters {
                     ToolbarItem(placement: .primaryAction) {
                         FilterButton(filtersActive: filters.hasActiveFilters,
@@ -1312,15 +1318,11 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                             .labelStyle(.iconOnly)
                     }
                     .toolbarZoomSource("filters", in: cardZoomNamespace)
-                    ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
-                // Two items, not a group, so New Collection's sheet can grow out of the +
+                // Items, not a group, so the sheets the menu opens grow out of the +
                 // alone (audit #4); adjacent items in one placement still share the pill.
                 ToolbarItem(placement: .primaryAction) {
-                    ToolbarIconButton(title: "New Collection", systemImage: "plus") {
-                        newCollectionAsk.ask(from: toolbarOrigin("newCollection"))
-                    }
-                    .labelStyle(.iconOnly)
+                    LibraryAddMenu(queueFirst: false, isImporting: isImportingFiles, perform: add)
                 }
                 .toolbarZoomSource("newCollection", in: cardZoomNamespace)
                 if showsMoreMenu {
@@ -1331,6 +1333,17 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     .toolbarZoomSource("libraryMenu", in: cardZoomNamespace)
                 }
             }
+        }
+    }
+
+    private func add(_ action: LibraryAddAction) {
+        switch action {
+        case .newCollection:
+            newCollectionAsk.ask(from: toolbarOrigin("newCollection"))
+        case .newQueue:
+            newQueueAsk.ask(from: toolbarOrigin("newCollection"))
+        case .importFiles:
+            isChoosingImportFiles = true
         }
     }
 

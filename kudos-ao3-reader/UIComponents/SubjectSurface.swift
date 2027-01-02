@@ -680,6 +680,9 @@ struct SectionRuleHeader: View {
     /// When nil and `onSeeAll` is non-nil, defaults to "See All".
     var actionTitle: String?
     var onSeeAll: (() -> Void)?
+    /// A section with a page of its own (Home, Library): the title and a small grey
+    /// chevron become one button that opens it. The trailing link stays as it was.
+    var onOpen: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -687,14 +690,14 @@ struct SectionRuleHeader: View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
-                    titleBlock
+                    heading
                     if let onSeeAll {
                         actionButton(onSeeAll)
                     }
                 }
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    titleBlock
+                    heading
                     Spacer(minLength: 8)
                     if let onSeeAll {
                         actionButton(onSeeAll)
@@ -703,6 +706,28 @@ struct SectionRuleHeader: View {
             }
         }
         .padding(.horizontal, SubjectMetrics.gutter)
+    }
+
+    @ViewBuilder
+    private var heading: some View {
+        if let onOpen {
+            Button(action: onOpen) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    titleBlock
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(SecondaryInkStyle(fallback: AnyShapeStyle(Color.secondary)))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .layoutFreeHitTarget(action: onOpen)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityHint("Opens this section")
+        } else {
+            titleBlock
+        }
     }
 
     @ViewBuilder

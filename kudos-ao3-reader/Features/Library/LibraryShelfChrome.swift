@@ -256,6 +256,7 @@ struct LibraryCollapsingShelf<Content: View>: View {
     var countText: String?
     var actionTitle: String?
     var onSeeAll: (() -> Void)?
+    var onOpen: (() -> Void)?
     @ViewBuilder var content: () -> Content
 
     init(
@@ -264,6 +265,7 @@ struct LibraryCollapsingShelf<Content: View>: View {
         countText: String? = nil,
         actionTitle: String? = nil,
         onSeeAll: (() -> Void)? = nil,
+        onOpen: (() -> Void)? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
@@ -271,6 +273,7 @@ struct LibraryCollapsingShelf<Content: View>: View {
         self.countText = countText
         self.actionTitle = actionTitle
         self.onSeeAll = onSeeAll
+        self.onOpen = onOpen
         self.content = content
     }
 
@@ -281,7 +284,8 @@ struct LibraryCollapsingShelf<Content: View>: View {
                 count: count,
                 countText: countText,
                 actionTitle: actionTitle ?? (onSeeAll != nil ? "See All" : nil),
-                onSeeAll: onSeeAll
+                onSeeAll: onSeeAll,
+                onOpen: onOpen
             )
             content()
         }

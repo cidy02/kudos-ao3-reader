@@ -46,7 +46,8 @@ struct HomeCollectionShelf: View {
                 headerSymbol: "pin.fill",
                 headerSymbolLabel: "Pinned to Home",
                 visibleCount: min(works.count, limit),
-                onSeeAll: onSeeAll
+                onSeeAll: onSeeAll,
+                onOpen: onSeeAll
             ) {
                 ForEach(works.prefix(limit)) { work in
                     NavigationLink(value: LocalWorkDestination.reader(work).from(.homeCollection(collection.id))) {
@@ -81,7 +82,8 @@ struct HomeCollectionShelf: View {
                 trailingSymbol: "pin.fill",
                 trailingSymbolLabel: "Pinned to Home",
                 actionTitle: decision.headerLinkLabel,
-                onSeeAll: !works.isEmpty && decision.headerLinkLabel != nil ? onSeeAll : nil
+                onSeeAll: !works.isEmpty && decision.headerLinkLabel != nil ? onSeeAll : nil,
+                onOpen: onSeeAll
             )
             .dashboardLeadingRegion()
 

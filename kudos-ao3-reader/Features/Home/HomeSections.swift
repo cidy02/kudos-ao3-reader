@@ -135,6 +135,23 @@ enum HomeSubscriptionsCopy {
     }
 }
 
+/// Where Home's Subscriptions heading and its link lead: the tab that holds what the
+/// rows show, and Waiting when there is nothing to show yet.
+enum HomeSubscriptionsDestination {
+    static func route(hasUpdates: Bool, hasEntries: Bool, hasFollowedTags: Bool) -> SubscriptionsRoute {
+        if hasUpdates {
+            return SubscriptionsRoute(tab: .waiting)
+        }
+        if hasEntries {
+            return SubscriptionsRoute(tab: .following)
+        }
+        if hasFollowedTags {
+            return SubscriptionsRoute(tab: .following, kind: .tags)
+        }
+        return SubscriptionsRoute(tab: .waiting)
+    }
+}
+
 /// Board copy and visible limits for Home (`Home-Launchpad` / `HomeSections`).
 enum HomeBoardCopy {
     static let alsoReadingTitle = "Also Reading"

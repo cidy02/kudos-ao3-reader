@@ -92,6 +92,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     @State private var subscriptionsHandoff = LoadingHandoffModel()
     @State private var subscriptionsPacing = AO3PacingWaitToken()
     @State private var newQueueAsk = SheetAsk()
+    @State private var newCollectionAsk = SheetAsk()
+    @State private var isChoosingImportFiles = false
+    @State private var isImportingFiles = false
+    @State private var importFilesProgress: String?
     @State private var newQueueName = ""
     /// 1j's colour swatch for the queue being created.
     @State private var newQueueHue: Double?
@@ -345,12 +349,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 }
                 .navigationDestination(for: ShelfWorkRoute.self, destination: shelfWorkPage)
                 .whatFitsDestination()
-                // Still live for New Chapters (`newChaptersSection` → path.append(kind)).
-                // Resume "See all" intentionally does NOT use this: it deep-links into
-                // Library via `router.showLibrarySection(.readingNow)` so the full list
-                // lives on Library's stack (Phase A contract). `.readingNow` remains a
-                // valid HomeSectionKind for section cache / empty copy; the destination
-                // case is simply unreached from current Home chrome, not orphaned wiring.
+                // Reading Now opens over Home, on Library's own Reading Now page
+                // (`openReadingNow`). The HomeSectionKind destination below is still
+                // live for New Chapters; `.readingNow` stays a valid kind for the
+                // section cache and empty copy.
+                .navigationDestination(for: LibrarySectionRoute.self, destination: librarySectionPage)
                 .navigationDestination(for: HomeSectionKind.self) { kind in
                     HomeSectionListView(kind: kind, initialSelecting: isSelecting, initialSelection: selection)
                 }
@@ -530,36 +533,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         #if os(iOS)
                         HomeDrawerToolbarItem()
                         #endif
-                        let hasMature = hideMature
-                        // Gated as a whole, not just its inner pieces — an empty HStack
-                        // still reserves an (empty-looking) toolbar slot, which is
-                        // exactly what showed a blank button when the Library was empty.
-                        // WorkListMoreMenu's own gate widened to
-                        // `!allLocalSectionWorks.isEmpty || hasMature` — Privacy now
-                        // lives inside it, so it needs a home even with no local works.
-                        ActionToolbar(items: [
-                            // Was the Reading Queues shelf's first card (owner,
-                            // 2026-10-01): the top chrome holds the create action.
-                            AnyView(ToolbarIconButton(title: "New Queue", systemImage: "plus") {
-                                newQueueName = ""
-                                newQueueAsk.ask(from: "newQueue")
-                            }),
-                            (!allLocalSectionWorks.isEmpty || hasMature)
-                                ? AnyView(WorkListMoreMenu {
-                                    if hasMature {
-                                        MatureRevealToggle()
-                                    }
-                                    if !allLocalSectionWorks.isEmpty {
-                                        Button {
-                                            enterSelectMode()
-                                        } label: {
-                                            Label("Select", systemImage: "checklist")
-                                        }
-                                    }
-                                })
-                                : nil
-                        ].compactMap { $0 }, firstItemZoom: ("newQueue", cardZoomNamespace))
-                        // The Account button is the right-most control (owner, 2026-11-02).
+                        homePageActions
+                        // The Account button is the right-most control (owner, 2026-11-02),
+                        // alone: the page's own buttons share the capsule before it.
+                        ToolbarSpacer(.fixed, placement: .primaryAction)
                         ToolbarItem(placement: .primaryAction) {
                             profileButton
                         }
@@ -588,6 +565,15 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     // Reading Queues header, which holds New Queue there.
                     .sheetOriginDestination(newQueueAsk.origin)
                 }
+                .sheet(isPresented: $newCollectionAsk.isPresented) {
+                    NewCollectionSheet()
+                        .sheetOriginDestination(newCollectionAsk.origin)
+                }
+                .workFileImporter(
+                    isPresented: $isChoosingImportFiles,
+                    isImporting: $isImportingFiles,
+                    progressText: $importFilesProgress
+                )
         }
         .sheetOriginScope(cardZoomNamespace)
         // Declared on the stack itself so the cards inside it and the screens
@@ -763,7 +749,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 countText: HomeReadingNowCount.duoHeaderCount(
                     readingNow, gate: gate, hideMature: hideMature, mode: matureMode).formatted(),
                 visibleCount: counts.visibleCount,
-                onSeeAll: { router.showLibrarySection(.readingNow, from: "Home") }
+                onSeeAll: openReadingNow,
+                onOpen: openReadingNow
             ) {
                 readingNowCarouselCards(carouselWorks)
             } emptyState: {
@@ -789,7 +776,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         // Strong empty state (Synthesis v2): section chrome + CTAs, not a
         // dead hero-shaped hole. Same header weight as other Home rows.
         VStack(alignment: .leading, spacing: 11) {
-            SectionRuleHeader(title: "Continue Reading")
+            SectionRuleHeader(title: "Continue Reading", onOpen: openReadingNow)
                 .dashboardLeadingRegion()
 
             SectionEmptyState(
@@ -887,7 +874,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         nextSectionTitle: HomeBoardCopy.alsoReadingTitle,
                         nextSectionCount: counts.sectionCount,
                         nextSectionVisibleCount: counts.visibleCount,
-                        onSeeAll: { router.showLibrarySection(.readingNow, from: "Home") }
+                        onSeeAll: openReadingNow,
+                        onOpen: openReadingNow
                     ) {
                         HomeResumeHero(
                             work: heroWork,
@@ -923,9 +911,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 title: HomeBoardCopy.alsoReadingTitle,
                 count: counts.sectionCount,
                 actionTitle: decision.headerLinkLabel,
-                onSeeAll: decision.headerLinkLabel != nil
-                    ? { router.showLibrarySection(.readingNow, from: "Home") }
-                    : nil
+                onSeeAll: decision.headerLinkLabel != nil ? openReadingNow : nil,
+                onOpen: openReadingNow
             )
             .dashboardLeadingRegion()
 
@@ -952,7 +939,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         count: decision.hiddenCount,
                         sectionTitle: HomeBoardCopy.alsoReadingTitle,
                         leadingInset: WorkRowMetrics.screenInset,
-                        action: { router.showLibrarySection(.readingNow, from: "Home") }
+                        action: openReadingNow
                     )
                 }
             }
@@ -968,7 +955,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 title: "New Chapters",
                 count: sectionWorks.count,
                 actionTitle: sectionWorks.count > 3 ? "See All" : nil,
-                onSeeAll: sectionWorks.isEmpty ? nil : { path.append(HomeSectionKind.recentlyUpdated) }
+                onSeeAll: sectionWorks.isEmpty ? nil : { path.append(HomeSectionKind.recentlyUpdated) },
+                onOpen: { path.append(HomeSectionKind.recentlyUpdated) }
             )
             .dashboardLeadingRegion()
 
@@ -1048,7 +1036,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             newQueueName = ""
                             newQueueAsk.ask(from: "queuesHeader")
                         }
-                        : nil)
+                        : nil),
+                onOpen: { path.append(AllReadingQueuesDestination(initialQueueID: nil)) }
             )
             .sheetOrigin("queuesHeader")
             .dashboardLeadingRegion()
@@ -1135,6 +1124,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let adultRatings = visible.adultRatingsByWork
         let updateRows = Array(updates.prefix(limit))
         let rowCount = updateRows.isEmpty ? visibleRows.count : updateRows.count
+        let headingRoute = HomeSubscriptionsDestination.route(
+            hasUpdates: !updates.isEmpty,
+            hasEntries: !visibleEntries.isEmpty,
+            hasFollowedTags: !followedTags.isEmpty
+        )
         let handoff = subscriptionsHandoff
         let phase = HomeSubscriptionsHandoff.phase(
             isLoggedIn: auth.isLoggedIn, hasRows: rowCount > 0,
@@ -1155,15 +1149,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     : (!followedTags.isEmpty && updates.isEmpty && visibleEntries.isEmpty ? "Tags" : nil),
                 onSeeAll: visibleEntries.isEmpty && updates.isEmpty && followedTags.isEmpty
                     ? nil
-                    : {
-                        if !updates.isEmpty {
-                            path.append(SubscriptionsRoute(tab: .waiting))
-                        } else if !visibleEntries.isEmpty {
-                            path.append(SubscriptionsRoute(tab: .following))
-                        } else {
-                            path.append(SubscriptionsRoute(tab: .following, kind: .tags))
-                        }
-                    }
+                    : { path.append(headingRoute) },
+                onOpen: { path.append(headingRoute) }
             )
             .dashboardLeadingRegion()
 
@@ -1424,6 +1411,62 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         return works.filter { seen.insert($0.id).inserted }
     }
 
+    /// The + and ••• of Home, one capsule. The + was New Queue alone (the Reading Queues
+    /// shelf's first card, owner 2026-10-01); it is a menu now. The ••• is gated as a
+    /// whole, not just its inner pieces: an empty slot showed a blank button when the
+    /// Library was empty, and Privacy lives inside it, so it needs a home with no works.
+    @ToolbarContentBuilder
+    private var homePageActions: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            LibraryAddMenu(queueFirst: true, isImporting: isImportingFiles, perform: add)
+        }
+        .toolbarZoomSource("homeAdd", in: cardZoomNamespace)
+        if !allLocalSectionWorks.isEmpty || hideMature {
+            ToolbarItem(placement: .primaryAction) {
+                WorkListMoreMenu {
+                    if hideMature {
+                        MatureRevealToggle()
+                    }
+                    if !allLocalSectionWorks.isEmpty {
+                        Button {
+                            enterSelectMode()
+                        } label: {
+                            Label("Select", systemImage: "checklist")
+                        }
+                    }
+                }
+                .labelStyle(.iconOnly)
+            }
+        }
+    }
+
+    private func add(_ action: LibraryAddAction) {
+        switch action {
+        case .newQueue:
+            newQueueName = ""
+            newQueueAsk.ask(from: "homeAdd")
+        case .newCollection:
+            newCollectionAsk.ask(from: "homeAdd")
+        case .importFiles:
+            isChoosingImportFiles = true
+        }
+    }
+
+    private func librarySectionPage(_ route: LibrarySectionRoute) -> some View {
+        LibrarySectionListView(
+            kind: route.kind,
+            originKicker: route.originKicker,
+            initialSelecting: isSelecting,
+            initialSelection: selection
+        )
+        .id(route)
+    }
+
+    /// Reading Now, over Home rather than on the Library tab.
+    private func openReadingNow() {
+        path.append(LibrarySectionRoute(kind: .readingNow, originKicker: "Home"))
+    }
+
     private func markUpdateSeen(_ work: SavedWork) {
         guard work.hasUpdate else { return }
         work.knownChapterCount = work.postedChapterCount
@@ -1432,24 +1475,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
 
     /// False keeps the sheet open: the queue did not save (`NewReadingQueueSheet` says so).
     private func createQueue(_ options: NewQueueOptions) -> Bool {
-        let trimmed = newQueueName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        _ = ReadingQueueService.createQueue(
-            id: options.draftID,
-            named: trimmed,
-            hue: newQueueHue,
-            colorHex: options.colorHex,
-            keepsWorksOffline: options.keepsWorksOffline,
-            seededFrom: options.seed,
-            tagNames: options.tagNames,
-            seedWorkIDs: options.seedWorkIDs,
-            smartRulesJSON: options.isSmart ? options.smartRulesJSON : nil,
-            in: context
-        )
-        // `createQueue` saved best-effort; this asks whether that stuck (a no-op when it
-        // did). Unsaved, the half-made queue is dropped so a second Create can't make two.
-        guard context.saveBestEffort(reason: "Saving reading queue failed") else {
-            context.rollback()
+        guard NewQueueSaving.create(named: newQueueName, hue: newQueueHue, options: options, in: context) else {
             return false
         }
         newQueueName = ""

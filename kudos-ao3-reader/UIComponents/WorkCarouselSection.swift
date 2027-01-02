@@ -32,6 +32,8 @@ struct WorkCarouselSection<Cards: View, Empty: View>: View {
     /// Action label when everything fits (e.g. "Organise").
     private let actionTitle: String?
     private let onSeeAll: (() -> Void)?
+    /// Opens this section's own page from its heading.
+    private let onOpen: (() -> Void)?
     private let cards: () -> Cards
     private let emptyState: () -> Empty
 
@@ -47,6 +49,7 @@ struct WorkCarouselSection<Cards: View, Empty: View>: View {
         visibleCount: Int? = nil,
         actionTitle: String? = nil,
         onSeeAll: (() -> Void)? = nil,
+        onOpen: (() -> Void)? = nil,
         @ViewBuilder cards: @escaping () -> Cards,
         @ViewBuilder emptyState: @escaping () -> Empty
     ) {
@@ -61,6 +64,7 @@ struct WorkCarouselSection<Cards: View, Empty: View>: View {
         self.visibleCount = visibleCount
         self.actionTitle = actionTitle
         self.onSeeAll = onSeeAll
+        self.onOpen = onOpen
         self.cards = cards
         self.emptyState = emptyState
     }
@@ -112,7 +116,8 @@ struct WorkCarouselSection<Cards: View, Empty: View>: View {
             trailingSymbol: headerSymbol,
             trailingSymbolLabel: headerSymbolLabel,
             actionTitle: decision.headerLinkLabel,
-            onSeeAll: hasItems && decision.headerLinkLabel != nil ? onSeeAll : nil
+            onSeeAll: hasItems && decision.headerLinkLabel != nil ? onSeeAll : nil,
+            onOpen: onOpen
         )
         .dashboardLeadingRegion()
     }

@@ -1210,6 +1210,7 @@ struct HomeResumeComposition<Hero: View, Next: View>: View {
     var nextSectionCount: Int? = nil
     var nextSectionVisibleCount: Int? = nil
     var onSeeAll: (() -> Void)? = nil
+    var onOpen: (() -> Void)? = nil
     @ViewBuilder var hero: () -> Hero
     @ViewBuilder var next: () -> Next
     @Environment(\.dashboardContentRegions) private var regions
@@ -1236,7 +1237,8 @@ struct HomeResumeComposition<Hero: View, Next: View>: View {
                                 title: title,
                                 count: count,
                                 actionTitle: nextSectionDecision?.headerLinkLabel,
-                                onSeeAll: nextSectionDecision?.headerLinkLabel != nil ? onSeeAll : nil
+                                onSeeAll: nextSectionDecision?.headerLinkLabel != nil ? onSeeAll : nil,
+                                onOpen: onOpen
                             )
                         }
                         DashboardCardShelf(groupsInSinglePane: true) {
@@ -1287,7 +1289,8 @@ struct HomeResumeComposition<Hero: View, Next: View>: View {
                         hasItems: true,
                         itemCount: count,
                         visibleCount: nextSectionVisibleCount,
-                        onSeeAll: onSeeAll
+                        onSeeAll: onSeeAll,
+                        onOpen: onOpen
                     ) {
                         next()
                     } emptyState: {
