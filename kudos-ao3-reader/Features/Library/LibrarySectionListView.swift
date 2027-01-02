@@ -973,7 +973,7 @@ struct LibrarySectionListView: View {
                             metadataStyle: kind == .downloaded ? .downloaded : .standard
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cardPress)
                     .environment(\.workZoomShelf, .page(zoomPage))
                     .localWorkContextMenu(
                         work: work,

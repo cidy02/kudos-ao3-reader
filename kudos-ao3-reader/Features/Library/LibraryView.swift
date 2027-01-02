@@ -1557,7 +1557,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     metadataStyle: metadataStyle
                 )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cardPress)
             .environment(\.workZoomShelf, .library(shelf))
             .localWorkContextMenu(work: work, onSelect: selectAction(for: work), shelf: .library(shelf))
         }

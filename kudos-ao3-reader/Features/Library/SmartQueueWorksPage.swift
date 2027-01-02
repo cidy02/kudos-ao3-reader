@@ -149,7 +149,7 @@ struct SmartQueueWorksPage<FilterRail: View>: View {
                                 NavigationLink(value: LocalWorkDestination.reader(work)) {
                                     SensitiveWorkCoverCard(work: work)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.cardPress)
                                 .localWorkContextMenu(work: work)
                             }
                         }

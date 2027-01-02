@@ -244,7 +244,7 @@ struct LibraryCatalogueListView: View {
                             NavigationLink(value: LocalWorkDestination.reader(work).from(.page(zoomPage))) {
                                 SensitiveWorkCoverCard(work: work)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.cardPress)
                             .environment(\.workZoomShelf, .page(zoomPage))
                             .localWorkContextMenu(
                                 work: work,

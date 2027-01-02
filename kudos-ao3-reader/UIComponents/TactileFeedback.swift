@@ -12,7 +12,7 @@ struct CardPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.1), value: configuration.isPressed)
     }
 }
 

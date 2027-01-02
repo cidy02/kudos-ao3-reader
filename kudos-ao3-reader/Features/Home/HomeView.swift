@@ -871,7 +871,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         progress: progress(.readingNow, work)
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.cardPress)
                 .environment(\.workZoomShelf, .homeReading)
                 .localWorkContextMenu(work: work, onSelect: selectAction(for: work), shelf: .homeReading)
             }

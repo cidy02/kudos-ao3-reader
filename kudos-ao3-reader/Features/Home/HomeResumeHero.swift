@@ -386,7 +386,7 @@ struct HomeResumeHero: View {
             NavigationLink(value: LocalWorkDestination.reader(work).from(.homeReading)) {
                 resumeCard(interactive: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cardPress)
         } else {
             resumeCard(interactive: true)
         }

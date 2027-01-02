@@ -56,7 +56,7 @@ struct HomeCollectionShelf: View {
                             progress: work.isFinished ? nil : work.startedReadingProgress
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cardPress)
                     .environment(\.workZoomShelf, .homeCollection(collection.id))
                     .localWorkContextMenu(work: work, shelf: .homeCollection(collection.id))
                 }

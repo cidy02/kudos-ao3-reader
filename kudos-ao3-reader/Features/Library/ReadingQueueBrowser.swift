@@ -1583,7 +1583,7 @@ extension ReadingQueueBrowserView {
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cardPress)
             .localWorkContextMenu(
                 work: work,
                 scopedRemoval: ScopedRemoval(title: "Remove from Queue") { askToRemove(work) },
