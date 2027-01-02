@@ -164,10 +164,11 @@ struct HomeReadingStats: Equatable, Sendable {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> HomeReadingStats {
-        let weekInterval = calendar.dateInterval(of: .weekOfYear, for: now)
+        let today = ReadingInsights.currentReadingDay(at: now, calendar: calendar)
+        let weekInterval = calendar.dateInterval(of: .weekOfYear, for: today)
         let weekFacts = facts.filter { fact in
             guard let weekInterval else { return false }
-            return weekInterval.contains(fact.startedAt)
+            return ReadingInsights.isInPeriod(fact, period: weekInterval, calendar: calendar)
         }
         let durationSeconds = weekFacts.reduce(0) { $0 + $1.durationSeconds }
         let finishedCount = Set(weekFacts.filter(\.didFinish).map(\.workID)).count
@@ -191,8 +192,9 @@ struct HomeReadingStats: Equatable, Sendable {
         now: Date = Date(),
         calendar: Calendar = .current
     ) throws -> HomeReadingStats {
-        let sessions = try calendar.dateInterval(of: .weekOfYear, for: now).map {
-            try context.fetch(ReadingLogService.weeklySessionDescriptor(in: $0))
+        let today = ReadingInsights.currentReadingDay(at: now, calendar: calendar)
+        let sessions = try calendar.dateInterval(of: .weekOfYear, for: today).map {
+            try ReadingLogService.sessions(readingDaysIn: $0, calendar: calendar, in: context)
         } ?? []
         let streakDays = try ReadingLogService.streak(through: now, isToday: true, calendar: calendar, in: context)
         return HomeReadingStats(

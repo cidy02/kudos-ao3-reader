@@ -39,10 +39,10 @@ nonisolated enum ReadingHistoryScope: String, CaseIterable, Hashable, Sendable {
 /// sitting belongs to, where a streak breaks and which chapters a sitting read
 /// are rules, and a rule you can hand fixtures to is a rule you can check.
 ///
-/// **A sitting belongs to the day it started**, whole — the rule Insights' week
-/// bars already use. A sitting from 23:30 to 00:40 is the evening's, and its time
-/// is not split across midnight: `durationSeconds` leaves out pauses, so the log
-/// does not know how much of it fell on either side.
+/// **A sitting belongs to the reading day it started in**, whole — Insights' 4:00
+/// to 4:00 day. A sitting from 23:30 to 00:40, or one begun at 1:00, is the
+/// evening's, and its time is not split: `durationSeconds` leaves out pauses, so
+/// the log does not know how much of it fell on either side.
 nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
     var scope: ReadingHistoryScope
     var period: DateInterval
@@ -102,6 +102,8 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
         var title: String
         var fandom: String
         var startedAt: Date
+        /// The 4:00-to-4:00 day the sitting is listed and counted under.
+        var readingDay: Date
         var durationSeconds: Double
         var endingProgress: Double
         var didFinish: Bool
@@ -261,20 +263,21 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
     ) throws -> ReadingHistoryTimeline {
         let period = interval(for: scope, containing: reference, calendar: calendar)
         let visibleIDs = Set(works.map(\.id))
-        let sessions = try ReadingLogService.sessions(startingIn: period, in: context)
+        let sessions = try ReadingLogService.sessions(readingDaysIn: period, calendar: calendar, in: context)
         let periodSessions = sessions.filter { visibleIDs.contains($0.workID) }
         let readIDs = Set(periodSessions.map(\.workID))
         let history = try ReadingLogService.history(for: readIDs, in: context)
         // A later visit can validate the EPUB's chapter counts against its own
         // chapter and word totals. Keep it in the word-credit history even
         // though only earlier visits can affect rail labels and read-throughs.
-        let priorSessions = history.filter { $0.startedAt < period.start }
+        let priorSessions = history.filter { ReadingInsights.readingDay(for: $0, calendar: calendar) < period.start }
         let facts = ReadingLogService.facts(
             from: periodSessions + priorSessions,
             works: works.filter { readIDs.contains($0.id) },
             history: history
         )
-        let isCurrent = period.start <= now && now < period.end
+        let today = ReadingInsights.currentReadingDay(at: now, calendar: calendar)
+        let isCurrent = period.start <= today && today < period.end
         let streakDays = try ReadingLogService.streak(
             through: isCurrent ? now : period.end.addingTimeInterval(-1),
             isToday: isCurrent,
@@ -308,25 +311,30 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
         knownStreakDays: Int? = nil
     ) -> ReadingHistoryTimeline {
         let period = interval(for: scope, containing: reference, calendar: calendar)
+        let today = ReadingInsights.currentReadingDay(at: now, calendar: calendar)
         var timeline = ReadingHistoryTimeline(
-            scope: scope, period: period, isCurrent: period.start <= now && now < period.end
+            scope: scope, period: period, isCurrent: period.start <= today && today < period.end
         )
 
         // Half-open, so a sitting at the stroke of the next period is only in that one.
-        let periodFacts = facts.filter { period.start <= $0.startedAt && $0.startedAt < period.end }
+        let periodFacts = facts.filter { ReadingInsights.isInPeriod($0, period: period, calendar: calendar) }
         let workIDs = Set(periodFacts.map(\.workID))
-        let chronology = facts.filter { $0.startedAt < period.end && workIDs.contains($0.workID) }
+        let chronology = facts.filter {
+            ReadingInsights.readingDay(for: $0, calendar: calendar) < period.end && workIDs.contains($0.workID)
+        }
         let starts = ReadingInsights.startingProgress(of: chronology)
         let throughs = readThroughs(of: chronology)
         let sittings = chronology.indices.compactMap { index -> Sitting? in
             let fact = chronology[index]
-            guard period.start <= fact.startedAt else { return nil }
+            let readingDay = ReadingInsights.readingDay(for: fact, calendar: calendar)
+            guard period.start <= readingDay else { return nil }
             return Sitting(
                 id: fact.sessionID ?? UUID(),
                 workID: fact.workID,
                 title: fact.title,
                 fandom: fact.fandom,
                 startedAt: fact.startedAt,
+                readingDay: readingDay,
                 durationSeconds: fact.durationSeconds,
                 endingProgress: fact.endingProgress,
                 didFinish: fact.didFinish,
@@ -344,12 +352,12 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
         timeline.finishedCount = Set(sittings.filter(\.didFinish).map(\.workID)).count
         timeline.wordsRead = periodFacts.filter { $0.wordUnit == .words }.reduce(0) { $0 + $1.wordsRead }
         timeline.charactersRead = periodFacts.filter { $0.wordUnit == .characters }.reduce(0) { $0 + $1.wordsRead }
-        timeline.days = Dictionary(grouping: sittings) { calendar.startOfDay(for: $0.startedAt) }
+        timeline.days = Dictionary(grouping: sittings, by: \.readingDay)
             .sorted { $0.key > $1.key }
             .map { Day(start: $0.key, sittings: $0.value.sorted { $0.startedAt > $1.startedAt }) }
-        timeline.buckets = buckets(for: scope, period: period, sittings: sittings, now: now, calendar: calendar)
+        timeline.buckets = buckets(for: scope, period: period, sittings: sittings, now: today, calendar: calendar)
         timeline.daysRead = timeline.days.count
-        timeline.daysElapsed = elapsedDays(of: period, now: now, calendar: calendar)
+        timeline.daysElapsed = elapsedDays(of: period, now: today, calendar: calendar)
         timeline.streakDays = knownStreakDays ?? streak(
             through: timeline.isCurrent ? now : period.end.addingTimeInterval(-1),
             isToday: timeline.isCurrent,
@@ -398,7 +406,7 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
         )
         var finished: [Int: Set<UUID>] = [:]
         for sitting in sittings {
-            guard let start = calendar.dateInterval(of: scope.bucketComponent, for: sitting.startedAt)?.start,
+            guard let start = calendar.dateInterval(of: scope.bucketComponent, for: sitting.readingDay)?.start,
                   let position = index[start]
             else { continue }
             buckets[position].seconds += sitting.durationSeconds
@@ -429,7 +437,7 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
         facts: [ReadingSessionFacts],
         calendar: Calendar
     ) -> Int {
-        let readingDays = Set(facts.map { calendar.startOfDay(for: $0.startedAt) })
+        let readingDays = Set(facts.map { ReadingInsights.readingDay(for: $0, calendar: calendar) })
         return streak(through: lastDay, isToday: isToday, calendar: calendar) { readingDays.contains($0) }
     }
 
@@ -439,7 +447,9 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
         calendar: Calendar,
         hasReadingOn: (Date) throws -> Bool
     ) rethrows -> Int {
-        var day = calendar.startOfDay(for: lastDay)
+        var day = isToday
+            ? ReadingInsights.currentReadingDay(at: lastDay, calendar: calendar)
+            : calendar.startOfDay(for: lastDay)
         if isToday, try !hasReadingOn(day), let yesterday = calendar.date(byAdding: .day, value: -1, to: day) {
             day = calendar.startOfDay(for: yesterday)
         }

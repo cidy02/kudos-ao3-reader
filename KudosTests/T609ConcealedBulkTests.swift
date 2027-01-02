@@ -460,8 +460,9 @@ struct T609ConcealedBulkTests {
         calendar.timeZone = .gmt
         let reference = Date(timeIntervalSince1970: 1_800_000_000)
         let period = ReadingHistoryTimeline.interval(for: .week, containing: reference, calendar: calendar)
-        let start = period.start.addingTimeInterval(3600)
-        let priorStart = period.start.addingTimeInterval(-3600)
+        // Reading days turn at 4:00: 5:00 is this week's, 1:00 still last week's.
+        let start = period.start.addingTimeInterval(5 * 3600)
+        let priorStart = period.start.addingTimeInterval(3600)
         context.insert(ReadingSession(workID: within.id, startedAt: start, endedAt: start + 120, durationSeconds: 120))
         context.insert(ReadingSession(workID: earlier.id, startedAt: priorStart, endedAt: priorStart + 180,
                                       durationSeconds: 180))

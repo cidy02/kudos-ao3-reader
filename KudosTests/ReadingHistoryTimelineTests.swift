@@ -141,7 +141,7 @@ struct ReadingHistoryTimelineTests {
     }
 
     @Test func theMonthFollowsTheReadersTimeZone() {
-        // 23:30 UTC on 31 August is already 1 September in Berlin.
+        // 23:30 UTC on 31 August is already late morning on 1 September in Auckland.
         let late = sitting(at: date(31, 23, minute: 30))
         let utc = ReadingHistoryTimeline.make(
             scope: .month, containing: date(15), facts: [late], now: date(20, month: 9), calendar: calendar()
@@ -149,13 +149,13 @@ struct ReadingHistoryTimelineTests {
         #expect(utc.totalSeconds == 30 * 60)
         #expect(utc.buckets.count == 31)
 
-        let berlin = calendar(zone: "Europe/Berlin")
+        let auckland = calendar(zone: "Pacific/Auckland")
         let august = ReadingHistoryTimeline.make(
-            scope: .month, containing: date(15), facts: [late], now: date(20, month: 9), calendar: berlin
+            scope: .month, containing: date(15), facts: [late], now: date(20, month: 9), calendar: auckland
         )
         #expect(august.totalSeconds == 0)
         let september = ReadingHistoryTimeline.make(
-            scope: .month, containing: date(15, month: 9), facts: [late], now: date(20, month: 9), calendar: berlin
+            scope: .month, containing: date(15, month: 9), facts: [late], now: date(20, month: 9), calendar: auckland
         )
         #expect(september.totalSeconds == 30 * 60)
         #expect(september.buckets.count == 30)
@@ -164,7 +164,8 @@ struct ReadingHistoryTimelineTests {
     @Test func aYearIsTwelveMonthsAndEndsBeforeTheNextOneBegins() {
         let cal = calendar()
         let lastMinute = sitting(at: date(31, 23, minute: 59, month: 12))
-        let newYear = sitting(at: date(1, 0, month: 1, year: 2027))
+        // 4:00 is the first moment of the new reading day.
+        let newYear = sitting(at: date(1, 4, month: 1, year: 2027))
         let timeline = ReadingHistoryTimeline.make(
             scope: .year, containing: date(5), facts: [lastMinute, newYear], now: date(2, month: 2, year: 2027),
             calendar: cal

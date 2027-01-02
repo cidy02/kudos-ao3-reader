@@ -635,8 +635,11 @@ struct ReadingLogTests {
             return row
         }
 
+        // Reading days turn at 4:00, so each day's sitting is at 4:00.
+        let turn = 4 * 3600.0
         for day in -2...5 {
             let start = try #require(calendar.date(byAdding: .day, value: day, to: week.start))
+                .addingTimeInterval(turn)
             if day == -1 {
                 insert(reread.id, at: start, progress: 1, finished: true, words: 10_000, chapters: 5)
             } else if day == 0 {
@@ -646,16 +649,20 @@ struct ReadingLogTests {
             }
         }
         let beforeStreak = try #require(calendar.date(byAdding: .day, value: -3, to: week.start))
+            .addingTimeInterval(turn)
         insert(deletedID, at: beforeStreak)
         insert(excluded.id, at: beforeStreak)
         insert(deletedID, at: now, finished: true)
         insert(excluded.id, at: now, finished: true)
         let acrossMidnight = insert(
-            reread.id, at: week.end.addingTimeInterval(-300), seconds: 900,
+            reread.id, at: week.end.addingTimeInterval(turn - 300), seconds: 900,
             progress: 0.75, startProgress: 0, words: 10_000, chapters: 5
         )
         // This visit validates the EPUB's chapter counts for earlier visits.
-        let atEnd = insert(reread.id, at: week.end, progress: 1, finished: true, words: 10_000, chapters: 4)
+        let atEnd = insert(
+            reread.id, at: week.end.addingTimeInterval(turn), progress: 1,
+            finished: true, words: 10_000, chapters: 4
+        )
         try context.save()
 
         let all = try context.fetch(FetchDescriptor<ReadingSession>())
@@ -682,7 +689,8 @@ struct ReadingLogTests {
         let home = try HomeReadingStats.calculate(in: context, now: now, calendar: calendar)
         #expect(home == HomeReadingStats.calculate(facts: homeFacts, now: now, calendar: calendar))
         #expect(home.streakDays == 10)
-        #expect(home.finishedCount == 3)
+        // The sitting at the week's very end is next week's on Home too, as on History.
+        #expect(home.finishedCount == 2)
     }
 
     /// A streak longer than several lookback windows (7, 14, 28 … days) still counts every day, and stops at the gap.

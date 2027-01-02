@@ -661,6 +661,19 @@ extension ReadingLogService {
         }))
     }
 
+    /// The sittings whose 4:00-to-4:00 reading day falls in `period`. The fetch is two days
+    /// wider on each side, for sittings after midnight or read in another time zone.
+    static func sessions(
+        readingDaysIn period: DateInterval, calendar: Calendar, in context: ModelContext
+    ) throws -> [ReadingSession] {
+        try sessions(startingIn: widened(period), in: context)
+            .filter { ReadingInsights.isInPeriod($0, period: period, calendar: calendar) }
+    }
+
+    private static func widened(_ period: DateInterval) -> DateInterval {
+        DateInterval(start: period.start.addingTimeInterval(-172_800), end: period.end.addingTimeInterval(172_800))
+    }
+
     /// All sittings for the works selected by a period query. Small batches keep
     /// the predicate within the store's parameter limit when a year spans many works.
     static func history(for workIDs: Set<UUID>, in context: ModelContext) throws -> [ReadingSession] {
@@ -722,9 +735,9 @@ extension ReadingLogService {
                 let first = calendar.date(byAdding: .day, value: -(span - 1), to: day) ?? day
                 span *= 2
                 let interval = DateInterval(start: calendar.startOfDay(for: first), end: end)
-                let rows = try sessions(startingIn: interval, in: context)
+                let rows = try sessions(startingIn: widened(interval), in: context)
                 readingDays = Set(rows.lazy.filter { visibleWorkIDs?.contains($0.workID) ?? true }
-                    .map { calendar.startOfDay(for: $0.startedAt) })
+                    .map { ReadingInsights.readingDay(for: $0, calendar: calendar) })
                 window = interval
             }
             return readingDays.contains(day)

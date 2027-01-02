@@ -44,8 +44,8 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
     @AppStorage(InsightsOptions.Keys.hideReadingTime) private var hideReadingTime = false
     /// The scope on screen. Home's weekly line starts it on Week without saving that.
     @State private var scope: ReadingHistoryScope
-    /// Any moment in the period on screen; the arrows step it a period at a time.
-    @State private var anchor = Date()
+    /// Any day in the period on screen; the arrows step it a period at a time.
+    @State private var anchor = ReadingInsights.currentReadingDay(at: Date(), calendar: .current)
     @State private var sessionRevision = 0
     @State private var loadedTimeline: LoadedTimeline?
     @State private var loadedOffTimeline: (filter: OffTimelineFilter, value: ReadingHistoryTimeline.OffTimeline)?
@@ -137,7 +137,8 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
             workIDs: Set(byID.keys), coveredWorkIDs: Set(coveredWorks.map(\.id))
         )
         let timelineRequest = TimelineRequest(
-            window: window, calendar: calendar, day: calendar.startOfDay(for: now), sessionRevision: sessionRevision
+            window: window, calendar: calendar,
+            day: ReadingInsights.currentReadingDay(at: now, calendar: calendar), sessionRevision: sessionRevision
         )
         // Only draw a snapshot for the selected period and currently visible works.
         let current = loadedTimeline?.window == window ? loadedTimeline?.value : nil
@@ -676,8 +677,10 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
 
     /// Board 02's "Today" and "Yesterday", then the weekday and date.
     private func dayTitle(_ day: Date) -> String {
-        if calendar.isDateInToday(day) { return "Today" }
-        if calendar.isDateInYesterday(day) { return "Yesterday" }
+        let today = ReadingInsights.currentReadingDay(at: Date(), calendar: calendar)
+        if calendar.isDate(day, inSameDayAs: today) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: today),
+           calendar.isDate(day, inSameDayAs: yesterday) { return "Yesterday" }
         return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
     }
 }
@@ -788,7 +791,9 @@ private struct ReadingHistoryChart: View {
 
     private func monthCell(_ bucket: ReadingHistoryTimeline.Bucket) -> some View {
         let strong = bucket.seconds >= 3_600
-        let isToday = calendar.isDateInToday(bucket.start)
+        let isToday = calendar.isDate(
+            bucket.start, inSameDayAs: ReadingInsights.currentReadingDay(at: Date(), calendar: calendar)
+        )
         return VStack(spacing: 1) {
             Text("\(calendar.component(.day, from: bucket.start))")
                 .font(.footnote.weight(.semibold))

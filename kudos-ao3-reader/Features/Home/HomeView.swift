@@ -397,7 +397,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     await Task.yield()
                     rebuildHomeSectionCache()
                 }
-                .task(id: Calendar.current.startOfDay(for: Date())) {
+                .task(id: ReadingInsights.currentReadingDay(at: Date(), calendar: .current)) {
                     updateReadingStats()
                 }
                 .onReceive(
