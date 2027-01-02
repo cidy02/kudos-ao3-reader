@@ -60,7 +60,7 @@ struct ScrollAwayTopChrome: ViewModifier {
 
     /// Whether the chrome is hidden, and how far the scroll has gone since it last
     /// turned round: down counts up, up counts down.
-    struct Travel: Equatable {
+    nonisolated struct Travel: Equatable, Sendable {
         var isHidden = false
         var distance: CGFloat = 0
     }
