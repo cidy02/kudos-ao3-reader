@@ -49,6 +49,10 @@ struct SearchLocalResultsList: View {
                             isSelected: isSelected,
                             onToggleSelection: { toggle(work) },
                             leadingSelection: isSelecting,
+                            // The hold menu offers what the swipe does for a queue-only work.
+                            scopedRemoval: .libraryShelf(work, kind: .readingNow, isFavoritesList: false) {
+                                pendingRemoval = $0
+                            },
                             localSearchQuery: query
                         )
                         .cardRow(isSelected: isSelecting && isSelected, chrome: .plain)
@@ -158,15 +162,21 @@ extension SearchView {
                 .cardRow(chrome: .plain)
         } else {
             ForEach(localWorks.prefix(displayCount)) { work in
-                SensitiveWorkRow(work: work, localSearchQuery: localQuery)
-                    .cardRow(chrome: .plain)
-                    .libraryWorkSwipeActions(
-                        work,
-                        kind: .readingNow,
-                        isFavoritesList: false,
-                        pendingDelete: $pendingDelete,
-                        pendingRemoval: $pendingRemoval
-                    )
+                SensitiveWorkRow(
+                    work: work,
+                    scopedRemoval: .libraryShelf(work, kind: .readingNow, isFavoritesList: false) {
+                        pendingRemoval = $0
+                    },
+                    localSearchQuery: localQuery
+                )
+                .cardRow(chrome: .plain)
+                .libraryWorkSwipeActions(
+                    work,
+                    kind: .readingNow,
+                    isFavoritesList: false,
+                    pendingDelete: $pendingDelete,
+                    pendingRemoval: $pendingRemoval
+                )
             }
         }
     }
