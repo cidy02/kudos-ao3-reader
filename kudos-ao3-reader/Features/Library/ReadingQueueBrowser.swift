@@ -360,7 +360,7 @@ struct ReadingQueueBrowserView: View {
     /// 1h's numbered In line rows: the work's place within `In line`, so filtering
     /// narrows the list without renumbering it.
     private var queuePositions: [UUID: Int] {
-        ReadingQueueFacts.inLinePositions(actionableInLine)
+        ReadingQueueFacts.linePositions(privacyVisibleMemberships)
     }
 
     /// The Resume card's next variant. Start opens the reader. A tap on the

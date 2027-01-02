@@ -93,6 +93,12 @@ extension ReadingQueueFacts {
                                                 gate: gate, hideMature: hideMature)
     }
 
+    /// Every work the page lists in line has a number, covered ones too: a number
+    /// says nothing about the work, and the line stays in order.
+    static func linePositions(_ memberships: [ReadingQueueMembership]) -> [UUID: Int] {
+        inLinePositions(partition(memberships: memberships).inLineAll.map(\.work))
+    }
+
     static func inLinePositions(_ works: [SavedWork]) -> [UUID: Int] {
         Dictionary(works.enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { first, _ in first })
     }

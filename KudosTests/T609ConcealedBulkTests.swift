@@ -25,6 +25,18 @@ struct T609ConcealedBulkTests {
         return work
     }
 
+    @Test func aCoveredWorkKeepsItsNumberInLineAndAHiddenOneHasNone() {
+        let gate = PrivacyGate()
+        let first = work("First", rating: "General Audiences")
+        let covered = work("Covered", rating: "Explicit")
+        let second = work("Second", rating: "Teen And Up Audiences")
+        let ordered = [first, covered, second].map { ReadingQueueMembership(queue: nil, work: $0) }
+        let blurred = ReadingQueueFacts.pageMemberships(ordered, gate: gate, hideMature: true, mode: .obscure)
+        #expect(ReadingQueueFacts.linePositions(blurred) == [first.id: 1, covered.id: 2, second.id: 3])
+        let hidden = ReadingQueueFacts.pageMemberships(ordered, gate: gate, hideMature: true, mode: .hide)
+        #expect(ReadingQueueFacts.linePositions(hidden) == [first.id: 1, second.id: 2])
+    }
+
     private func allowRevealWithoutBiometrics() -> () -> Void {
         let defaults = UserDefaults.standard
         let key = "requireBiometricToReveal"
