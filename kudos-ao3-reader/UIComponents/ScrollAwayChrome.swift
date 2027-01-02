@@ -9,6 +9,8 @@ import SwiftUI
 struct ScrollAwayTopChrome: ViewModifier {
     var external: Binding<Bool>?
     @State private var own = false
+    /// How far the scroll has gone one way. Not read by `body`, so it redraws nothing.
+    @State private var distance: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isHidden: Bool { external?.wrappedValue ?? own }
@@ -37,10 +39,15 @@ struct ScrollAwayTopChrome: ViewModifier {
                     fromTop: geometry.contentOffset.y + geometry.contentInsets.top
                 )
             } action: { old, new in
-                let next = Self.hides(isHidden, from: old.offset, to: new.offset, fromTop: new.fromTop)
-                guard next != isHidden else { return }
-                withAnimationUnlessReduced(.easeInOut(duration: 0.22), reduceMotion: reduceMotion) {
-                    if let external { external.wrappedValue = next } else { own = next }
+                let next = Self.scrolled(
+                    Travel(isHidden: isHidden, distance: distance),
+                    from: old.offset, to: new.offset, fromTop: new.fromTop
+                )
+                distance = next.distance
+                guard next.isHidden != isHidden else { return }
+                // Reduce Motion keeps a short fade.
+                withAnimation(reduceMotion ? .linear(duration: 0.15) : .easeInOut(duration: 0.22)) {
+                    if let external { external.wrappedValue = next.isHidden } else { own = next.isHidden }
                 }
             }
     }
@@ -51,14 +58,27 @@ struct ScrollAwayTopChrome: ViewModifier {
         let fromTop: CGFloat
     }
 
-    /// Hides once you scroll down past the bar's own height; any deliberate
-    /// upward scroll, or being back near the top, shows it again.
-    nonisolated static func hides(_ hidden: Bool, from old: CGFloat, to new: CGFloat, fromTop: CGFloat) -> Bool {
-        if fromTop <= 44 { return false }
+    /// Whether the chrome is hidden, and how far the scroll has gone since it last
+    /// turned round: down counts up, up counts down.
+    struct Travel: Equatable {
+        var isHidden = false
+        var distance: CGFloat = 0
+    }
+
+    /// Hides after 32 points down and shows after 24 points up, slow or fast; near
+    /// the top it always shows.
+    nonisolated static func scrolled(
+        _ travel: Travel, from old: CGFloat, to new: CGFloat, fromTop: CGFloat
+    ) -> Travel {
+        guard fromTop > 44 else { return Travel() }
         let delta = new - old
-        if delta > 1 { return true }
-        if delta < -6 { return false }
-        return hidden
+        var next = travel
+        // A wobble of a point or less does not start the count again.
+        next.distance = delta * travel.distance < 0 && abs(delta) > 1 ? delta : travel.distance + delta
+        next.distance = min(32, max(-24, next.distance))
+        if next.distance >= 32 { next.isHidden = true }
+        if next.distance <= -24 { next.isHidden = false }
+        return next
     }
 }
 
