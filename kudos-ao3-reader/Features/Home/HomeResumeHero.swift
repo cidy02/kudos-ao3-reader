@@ -181,6 +181,14 @@ struct ResumeCardModel {
     }
     var postedChapters: Int { SavedWork.postedChapterCount(from: chapters) }
 
+    /// "About 11 h to read" on the page of a work never opened. A one-shot
+    /// already says its time.
+    var unopenedLine: String? {
+        guard progress == nil, !isFinished, oneShotLine == nil,
+              let time = ReadingQueueFacts.readingTimeEstimate(wordCount: words ?? 0) else { return nil }
+        return "\(time.prefix(1).uppercased())\(time.dropFirst()) to read"
+    }
+
     /// "One-shot · about 40 min left" for a work AO3 marks 1/1, else nil.
     var oneShotLine: String? {
         guard postedChapters == 1, SavedWork.totalChapterCount(from: chapters) == 1 else { return nil }
@@ -818,6 +826,12 @@ extension WorkResumeCard {
                     homeChapterCaptions
                 }
             }
+            if variant == .detail, let line = model.unopenedLine {
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(Color.white.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -921,9 +935,10 @@ extension WorkResumeCard {
 
     @ViewBuilder
     private var chapterLegendItems: some View {
-        legendItem("Read", fill: .white)
-        legendItem("Posted", fill: Color.white.opacity(0.3))
-        if model.totalChapters == nil, model.postedChapters > 0 {
+        let key = model.chapterBarLayout(lengths: chapterLengths).keyParts
+        if key.contains(.read) { legendItem("Read", fill: .white) }
+        if key.contains(.posted) { legendItem("Posted", fill: Color.white.opacity(0.3)) }
+        if key.contains(.moreToCome) {
             HStack(spacing: 5) {
                 HStack(spacing: 2) {
                     Circle().fill(Color.white).frame(width: 4, height: 4)
@@ -932,7 +947,8 @@ extension WorkResumeCard {
                 }
                 Text("More to come, total not set")
             }
-        } else if !model.isOneChapter {
+        }
+        if key.contains(.notPosted) {
             HStack(spacing: 5) {
                 RoundedRectangle(cornerRadius: 2)
                     .stroke(style: StrokeStyle(lineWidth: 1, dash: [2, 1.5]))

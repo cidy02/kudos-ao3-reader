@@ -158,6 +158,10 @@ extension WorkDetailView {
                         arrangement: .strip
                     )
                     .fixedSize(horizontal: true, vertical: false)
+                    .explainsOnTap(WorkStatusIconGrid.inlineLabels(
+                        rating: displayRating, categories: displayCategories, warnings: displayWarnings,
+                        completion: displayCompletionStatus, spellOutStatus: true
+                    ))
                     .padding(.horizontal, SubjectMetrics.gutter)
                     kudosStatsCard
                         .padding(.horizontal, SubjectMetrics.gutter)

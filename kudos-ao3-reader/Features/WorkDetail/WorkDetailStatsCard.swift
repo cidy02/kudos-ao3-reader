@@ -25,6 +25,12 @@ enum WorkDetailStats {
     /// leaving a blank ninth of the card that reads as a layout gap.
     static let emptyFigure = "—"
 
+    /// An imported file has no AO3 behind it, so a figure it lacks can never
+    /// arrive: leave it out rather than print a dash.
+    static func possibleCells(_ cells: [Cell], isImported: Bool) -> [Cell] {
+        isImported ? cells.filter { $0.value != emptyFigure } : cells
+    }
+
     /// The nine cells in the board's order, row by row. Every cell is always
     /// present: a work with no hits figure shows a dash, so the card keeps its
     /// 3×3 shape instead of reflowing from one work to the next.

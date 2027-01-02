@@ -600,6 +600,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     arrangement: .strip
                 )
                 .fixedSize(horizontal: true, vertical: false)
+                .explainsOnTap(WorkStatusIconGrid.inlineLabels(
+                    rating: displayRating, categories: displayCategories, warnings: displayWarnings,
+                    completion: displayCompletionStatus, spellOutStatus: true
+                ))
                 .pageBodyRow(top: 14)
             }
 

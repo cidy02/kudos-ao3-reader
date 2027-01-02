@@ -64,7 +64,7 @@ extension WorkDetailView {
         WorkDetailKudosStatsCard(
             workID: ao3WorkID, kudos: displayKudos, actions: workActions, savedWork: { localWork }
         ) { kudos, phase in
-            WorkDetailStats.cells(
+            WorkDetailStats.possibleCells(WorkDetailStats.cells(
                 words: displayWords,
                 chapters: displayChapters,
                 kudos: kudos,
@@ -76,9 +76,11 @@ extension WorkDetailView {
                 published: displayPublishedDate,
                 updated: displayUpdatedDate,
                 language: displayLanguage
-            )
+            ), isImported: isImportedFile)
         }
     }
+
+    var isImportedFile: Bool { localWork != nil && ao3WorkID == nil }
 
     /// The stats card under the Resume card.
     var statsSection: some View {

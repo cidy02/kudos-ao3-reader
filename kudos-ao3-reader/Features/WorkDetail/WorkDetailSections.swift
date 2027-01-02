@@ -182,9 +182,14 @@ extension WorkDetailView {
     private func libraryStatusSection(for work: SavedWork) -> some View {
         Group {
             myCopyHeader("Status")
-            let download = WorkDetailPresentation.downloadState(WorkDownload.action(for: work))
-            myCopyToggleRow(download.title, isOn: download.isOn, disabled: working || !download.isEnabled,
-                            action: toggleSaved)
+            if isImportedFile {
+                // The file came from this device: there is nothing to switch off.
+                myCopyToggleRow("On this \(ThisDevice.name)", isOn: true, disabled: true, action: {})
+            } else {
+                let download = WorkDetailPresentation.downloadState(WorkDownload.action(for: work))
+                myCopyToggleRow(download.title, isOn: download.isOn, disabled: working || !download.isEnabled,
+                                action: toggleSaved)
+            }
             savedForLaterRow(for: work)
             if work.isQueuedForLater,
                work.epubPreservationStatus == .failed || work.epubPreservationStatus == .missingFile {
@@ -216,29 +221,23 @@ extension WorkDetailView {
         _ title: String, isOn: Bool, value: String? = nil, busy: Bool = false,
         disabled: Bool, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        // The switch shows what is stored; the action changes it, sometimes after asking.
+        Toggle(isOn: Binding(get: { isOn }, set: { _ in action() })) {
             HStack(spacing: 10) {
                 Text(title)
                     .font(.system(size: myCopyRowTitleSize))
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if isOn {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.tint)
-                        .accessibilityHidden(true)
-                }
                 if busy {
                     ProgressView().controlSize(.small).accentFill()
                 } else if let value {
                     myCopyValue(value)
                 }
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .toggleStyle(.switch)
+        .accentFill()
         .disabled(disabled)
-        .accessibilityValue(isOn ? "On" : "Off")
         .myCopyRow()
     }
 

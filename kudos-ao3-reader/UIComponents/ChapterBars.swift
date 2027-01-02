@@ -108,6 +108,27 @@ struct ChapterBarLayout: Equatable {
         bars.isEmpty && trackFill == nil
     }
 
+    enum KeyPart: CaseIterable {
+        case read, posted, moreToCome, notPosted
+    }
+
+    /// What a key under these bars has to explain, and nothing else.
+    var keyParts: Set<KeyPart> {
+        var parts: Set<KeyPart> = []
+        if trackFill != nil { parts.insert(.read) }
+        for bar in bars {
+            switch bar.role {
+            case .read: parts.insert(.read)
+            case .current: parts.formUnion([.read, .posted])
+            case .postedUnread: parts.insert(.posted)
+            case .notPosted: parts.insert(.notPosted)
+            case .newChapter: break
+            }
+        }
+        if showsOpenTotalDots { parts.insert(.moreToCome) }
+        return parts
+    }
+
     /// Nothing read and nothing new: a bar with nothing filled in it.
     var isUnread: Bool {
         trackFill == nil && !bars.isEmpty
