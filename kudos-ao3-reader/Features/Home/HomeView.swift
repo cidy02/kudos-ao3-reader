@@ -738,7 +738,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         #endif
     }
 
-    private var showsQueues: Bool { !isBare || !readingQueues.isEmpty }
+    /// Want to Read's own queue is made at launch, so only the reader's queues count.
+    private var showsQueues: Bool { !isBare || readingQueues.contains(where: \.isUserQueue) }
 
     /// Signed out with nothing followed, Subscriptions would only ask for a log in,
     /// which the empty shelf already does.
