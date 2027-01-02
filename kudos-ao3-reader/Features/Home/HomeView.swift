@@ -304,16 +304,24 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         } trailing: {
                             duoTrailingHomeSections
                         } fallback: {
-                            statsLine
-                                .duoScrollAnchor("stats")
+                            if !isBare {
+                                statsLine
+                                    .duoScrollAnchor("stats")
+                            }
                             resumeSection
                                 .duoScrollAnchor("resume")
-                            subscriptionsSection
-                                .duoScrollAnchor("subscriptions")
-                            newChaptersSection
-                                .duoScrollAnchor("chapters")
-                            readingQueuesSection()
-                                .duoScrollAnchor("queues")
+                            if showsSubscriptions {
+                                subscriptionsSection
+                                    .duoScrollAnchor("subscriptions")
+                            }
+                            if !isBare {
+                                newChaptersSection
+                                    .duoScrollAnchor("chapters")
+                            }
+                            if showsQueues {
+                                readingQueuesSection()
+                                    .duoScrollAnchor("queues")
+                            }
                             pinnedCollectionShelves
                         }
                         #if os(iOS)
@@ -709,19 +717,43 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     @ViewBuilder
     private func duoHomeSection(_ section: HomeFoldSections.Section) -> some View {
         switch section {
-        case .stats: statsLine.duoScrollAnchor("stats")
+        case .stats: if !isBare { statsLine.duoScrollAnchor("stats") }
         case .resume: duoResumeSection.duoScrollAnchor("resume")
-        case .newChapters: newChaptersSection.duoScrollAnchor("chapters")
+        case .newChapters: if !isBare { newChaptersSection.duoScrollAnchor("chapters") }
         case .readingNow: duoReadingNowSection.duoScrollAnchor("readingNow")
-        case .readingQueues: readingQueuesSection(inFoldPane: true).duoScrollAnchor("queues")
+        case .readingQueues:
+            if showsQueues { readingQueuesSection(inFoldPane: true).duoScrollAnchor("queues") }
         case .pinnedCollections: pinnedCollectionShelves
-        case .subscriptions: subscriptionsSection.duoScrollAnchor("subscriptions")
+        case .subscriptions:
+            if showsSubscriptions { subscriptionsSection.duoScrollAnchor("subscriptions") }
         }
+    }
+
+    /// No work saved at all on an iPhone: Home offers a start instead of empty sections.
+    private var isBare: Bool {
+        #if os(iOS)
+        works.isEmpty
+        #else
+        false
+        #endif
+    }
+
+    private var showsQueues: Bool { !isBare || !readingQueues.isEmpty }
+
+    /// Signed out with nothing followed, Subscriptions would only ask for a log in,
+    /// which the empty shelf already does.
+    private var showsSubscriptions: Bool {
+        #if os(iOS)
+        if mailDriver.isConnected { return true }
+        #endif
+        return !isBare || auth.isLoggedIn || !followedTags.isEmpty
     }
 
     @ViewBuilder
     private var duoResumeSection: some View {
-        if let heroWork = readingNow.first {
+        if isBare {
+            HomeEmptyShelf()
+        } else if let heroWork = readingNow.first {
             HomeResumeHero(
                 work: heroWork,
                 isSelecting: isSelecting,
@@ -847,7 +879,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
 
     private var resumeSection: some View {
         Group {
-            if readingNow.isEmpty {
+            if isBare {
+                HomeEmptyShelf()
+                    .dashboardLeadingRegion()
+            } else if readingNow.isEmpty {
                 resumeEmptySection
             } else {
                 let heroWork = readingNow[0]

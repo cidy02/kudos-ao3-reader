@@ -351,13 +351,7 @@ struct LibrarySectionListView: View {
         }
     }
 
-    private var emptySection: some View {
-        ContentUnavailableView {
-            Label(kind.title, systemImage: kind.emptyIcon)
-        } description: {
-            Text(kind.emptyMessage)
-        }
-    }
+    private var emptySection: some View { EmptyShelfView(kind: kind) }
 
     #if os(iOS)
     private func foldDetailLayout(_ snapshot: BodySnapshot) -> some View {

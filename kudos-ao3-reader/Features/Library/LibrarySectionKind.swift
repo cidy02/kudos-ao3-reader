@@ -84,6 +84,39 @@ enum LibrarySectionKind: String, Identifiable, Hashable, CaseIterable {
         }
     }
 
+    /// The empty shelf page's heading, which says the state, and the line under it.
+    var emptyTitle: String {
+        switch self {
+        case .readingNow: "Nothing in progress"
+        case .savedForLater: "Nothing in Want to Read"
+        case .finished: "Nothing finished yet"
+        case .collections: "No collections yet"
+        case .downloaded: "Nothing downloaded"
+        case .history: "Nothing read yet"
+        case .favorites: "No favorites yet"
+        }
+    }
+
+    var emptyLine: String {
+        switch self {
+        case .readingNow: "Works you're partway through appear here."
+        case .savedForLater: "Add a work to Want to Read to see it here."
+        case .finished: "Works you mark as finished appear here."
+        case .collections: "Group works together in a collection."
+        case .downloaded: "Download a work to read it without an internet connection."
+        case .history: "Works you open appear here with your reading time and any new chapters."
+        case .favorites: "Swipe a work in your Library, or tap the star on its page."
+        }
+    }
+
+    /// Whether finding a work on AO3 is the way to fill the shelf.
+    var offersBrowse: Bool {
+        switch self {
+        case .readingNow, .savedForLater, .downloaded, .history: true
+        case .finished, .collections, .favorites: false
+        }
+    }
+
     var emptyIcon: String {
         switch self {
         case .readingNow: "book"

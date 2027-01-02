@@ -20,8 +20,15 @@ struct LibraryCollectionIndexView: View {
     var body: some View {
         List {
             if collections.isEmpty {
-                ContentUnavailableView(BrowseBoardCopy.emptyCollections, systemImage: "square.stack")
-                    .bareListRow()
+                ContentUnavailableView {
+                    Label(BrowseBoardCopy.emptyCollections, systemImage: "square.stack")
+                } description: {
+                    Text(LibrarySectionKind.collections.emptyLine)
+                } actions: {
+                    Button("New Collection", action: onNew)
+                        .buttonStyle(.kudosPrimary)
+                }
+                .bareListRow()
             } else {
                 ForEach(shown) { collection in
                     let route = CollectionCardRoute(collection: collection, place: .collectionsIndex(page: page))
