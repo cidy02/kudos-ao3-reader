@@ -13,6 +13,8 @@ struct GeneratedCoverView: View {
     var showsWords = true
     var showsArt = true
     var ink = 1.0
+    /// Black over the picture, under the words, for cards that print on a cover.
+    var scrim: CoverScrim?
     var cornerRadius: CGFloat?
     /// The work's own `coverArtPreferenceRaw`; nil follows the global setting.
     var coverArtPreference: String?
@@ -54,7 +56,7 @@ struct GeneratedCoverView: View {
     init(recipe: GeneratedCoverRecipe, width: CGFloat, epubURL: URL? = nil, epubWorkID: UUID? = nil,
          height: CGFloat? = nil,
          showsWords: Bool = true, showsArt: Bool = true, ink: Double = 1,
-         cornerRadius: CGFloat? = nil, coverArtPreference: String? = nil) {
+         cornerRadius: CGFloat? = nil, coverArtPreference: String? = nil, scrim: CoverScrim? = nil) {
         self.recipe = recipe
         self.width = width
         artCacheKey = "\(String(reflecting: recipe))|\(width)|\(height ?? width * 1.42)"
@@ -66,6 +68,7 @@ struct GeneratedCoverView: View {
         self.ink = ink
         self.cornerRadius = cornerRadius
         self.coverArtPreference = coverArtPreference
+        self.scrim = scrim
     }
 
     private var wantsEmbeddedArt: Bool {
@@ -90,6 +93,11 @@ struct GeneratedCoverView: View {
             if showsArt, wantsEmbeddedArt, loadedURL == epubURL, let embeddedImage {
                 embeddedImage.resizable().scaledToFill()
                     .frame(width: width, height: coverHeight).clipped().opacity(ink)
+            }
+            if let scrim {
+                let showsEmbedded = showsArt && CoverArtPreference.showsEmbeddedArt(
+                    override: coverArtPreference, global: useEmbeddedCoverArt, hasArt: hasLoadedArt)
+                Color.black.opacity(showsEmbedded ? scrim.art : scrim.drawn)
             }
             if showsWords { words }
         }
@@ -236,11 +244,13 @@ struct GeneratedCoverView: View {
     }
 
     private var words: some View {
-        let size: CGFloat = {
+        let designSize: CGFloat = {
             let count = recipe.title.count
             let base: CGFloat = count <= 12 && !recipe.title.contains(" ") ? 22 : count <= 32 ? 15 : count <= 64 ? 13 : 12
             return width / 112 * (recipe.titleStyle == 2 ? base * 0.8 : base)
         }()
+        let fit = CoverTitleFit.fit(recipe.title, style: recipe.titleStyle, designSize: designSize, width: width)
+        let size = fit.size
         let align: HorizontalAlignment = recipe.placement == 2 ? .trailing : .leading
         return VStack(alignment: align, spacing: width * 0.035) {
             if recipe.placement != 1 { fandomLabel }
@@ -252,7 +262,8 @@ struct GeneratedCoverView: View {
                         .system(size: size, weight: .semibold, design: .serif))
                 .textCase(recipe.titleStyle == 2 ? .uppercase : nil)
                 .tracking(recipe.titleStyle == 2 ? width / 112 * 0.6 : 0)
-                .lineLimit(3)
+                // A word too long even at the floor is cut with an ellipsis, not split.
+                .lineLimit(fit.wordsFit ? 3 : 1)
                 .multilineTextAlignment(recipe.placement == 2 ? .trailing : .leading)
             if !recipe.subtitle.isEmpty {
                 Text(recipe.subtitle).lineLimit(2)

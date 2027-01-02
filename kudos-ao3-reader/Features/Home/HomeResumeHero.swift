@@ -45,6 +45,7 @@ struct ResumeCardModel {
     /// Readium positions per chapter from the downloaded file, so the chapter number
     /// agrees with the bars (`ChapterLengthCache`). Nil counts chapters as equal.
     var chapterPositions: [Int]?
+    var isFinished = false
 
     @MainActor init(work: SavedWork) {
         coverRecipe = work.generatedCoverRecipe
@@ -64,6 +65,7 @@ struct ResumeCardModel {
         // Not `readingProgress` alone: it guesses 1/N for a work never opened, so an
         // Up next card said "Start" beside a filled Chapter 1 and "33 percent read".
         progress = work.startedReadingProgress.map { min(max($0, 0), 1) }
+        isFinished = work.isFinished
         chapterProgress = WorkReadingPosition.chapterProgress(from: work.readiumLocator)
         chapterName = WorkReadingPosition.title(from: work.readiumLocator)
         published = work.datePublished
@@ -178,6 +180,18 @@ struct ResumeCardModel {
             : "Resume"
     }
     var postedChapters: Int { SavedWork.postedChapterCount(from: chapters) }
+
+    /// "One-shot · about 40 min left" for a work AO3 marks 1/1, else nil.
+    var oneShotLine: String? {
+        guard postedChapters == 1, SavedWork.totalChapterCount(from: chapters) == 1 else { return nil }
+        let read = isFinished ? 1 : min(max(progress ?? 0, 0), 1)
+        guard read < 1 else { return "One-shot · finished" }
+        let minutes = ReadingQueueFacts.estimatedMinutes(wordCount: words ?? 0).map { $0 * (1 - read) }
+        guard let time = minutes.flatMap({ ReadingQueueFacts.readingTimeEstimate(minutes: $0) }) else {
+            return "One-shot"
+        }
+        return "One-shot · \(time) left"
+    }
     var totalChapters: Int? {
         guard let total = SavedWork.totalChapterCount(from: chapters),
               total >= postedChapters,
@@ -399,9 +413,15 @@ struct WorkCoverCardBackground: View {
     var epubWorkID: UUID?
     var coverArtPreference: String?
     var showsArt = true
+    /// The shade over a drawn cover. Embedded art and hidden works always take
+    /// `scrimOpacity`.
+    var drawnScrim = WorkCoverCardBackground.scrimOpacity
 
     static let ink = 0.4
     static let scrimOpacity = 0.6
+    /// Lets a drawn cover's colour show. White words, the buttons' pale fill and
+    /// the motif behind them still clear 4.5:1 on the lightest colour.
+    static let resumeScrimOpacity = 0.4
 
     @Environment(ThemeManager.self) private var themeManager
 
@@ -412,8 +432,9 @@ struct WorkCoverCardBackground: View {
                                epubWorkID: showsArt ? epubWorkID : nil,
                                height: geometry.size.height, showsWords: false,
                                showsArt: showsArt, ink: Self.ink, cornerRadius: 0,
-                               coverArtPreference: coverArtPreference)
-                .overlay(Color.black.opacity(Self.scrimOpacity))
+                               coverArtPreference: coverArtPreference,
+                               scrim: CoverScrim(drawn: showsArt ? drawnScrim : Self.scrimOpacity,
+                                                 art: Self.scrimOpacity))
             }
             .clipShape(RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
             .overlay(
@@ -521,13 +542,8 @@ struct WorkResumeCard: View {
         let size = dynamicTypeSize.isAccessibilitySize ? diameter * 1.35 : diameter
         return ZStack {
             Circle().stroke(Color.white.opacity(0.24), lineWidth: showsLabel ? 10 : 6)
-            Circle()
-                .trim(from: 0, to: clamped)
-                .stroke(
-                    Color.white,
-                    style: StrokeStyle(lineWidth: showsLabel ? 10 : 6, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
+            ResumeRingArc(fraction: clamped, lineWidth: showsLabel ? 10 : 6,
+                          isReading: accessibilityLabel == "Reading progress")
             if showsLabel {
                 VStack(spacing: 0) {
                     Text("\(percent)%")
@@ -556,7 +572,8 @@ struct WorkResumeCard: View {
             epubURL: localWork?.hasEPUB == true ? localWork?.fileURL : nil,
             epubWorkID: localWork?.id,
             coverArtPreference: localWork?.coverArtPreferenceRaw,
-            showsArt: showsContent
+            showsArt: showsContent,
+            drawnScrim: WorkCoverCardBackground.resumeScrimOpacity
         )
     }
 
@@ -779,6 +796,15 @@ extension WorkResumeCard {
                 if variant != .detail {
                     homeChapterCaptions
                 }
+            } else if let line = model.oneShotLine {
+                // One chapter: a bar of one says nothing, so the time left does.
+                if variant == .detail {
+                    Text(line)
+                        .font(.caption)
+                        .foregroundStyle(Color.white.opacity(0.85))
+                } else {
+                    homeChapterCaptions
+                }
             } else {
                 ChapterBars(
                     layout: model.chapterBarLayout(lengths: chapterLengths),
@@ -845,17 +871,21 @@ extension WorkResumeCard {
     }
 
     @ViewBuilder
+    private var leadCaption: String {
+        model.oneShotLine ?? shown.displayedChapterName + " · " + model.postedLabel
+    }
+
     private var homeChapterCaptions: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(wrappingCaption(shown.displayedChapterName + " · " + model.postedLabel))
+                Text(wrappingCaption(leadCaption))
                 Spacer(minLength: 4)
                 if let updatedCaption = model.updatedCaption {
                     Text(wrappingCaption(updatedCaption))
                 }
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(wrappingCaption(shown.displayedChapterName + " · " + model.postedLabel))
+                Text(wrappingCaption(leadCaption))
                 if let updatedCaption = model.updatedCaption {
                     Text(wrappingCaption(updatedCaption))
                 }
