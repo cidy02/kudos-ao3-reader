@@ -252,7 +252,8 @@ struct WorkRow: View {
                 }
                 WorkLedgerStatsLine(figures: ledgerFigures)
                 downloadStatusLine
-                WorkChapterBarLine(layout: chapterBarLayout, label: chapterProgressLabel)
+                WorkChapterBarLine(layout: chapterBarLayout, label: chapterProgressLabel,
+                                   saysNotStarted: !work.hasStartedReading)
                     .padding(.top, 2)
             }
         } trailing: {
