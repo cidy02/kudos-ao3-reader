@@ -220,7 +220,8 @@ that loses data and nothing that stops the build. Its two small finds are the tw
 
 ### 4. Tests that fail now and then: `claude/w2-steady-tests`
 
-**Started December 31, 2026, 2:40 PM ET**, on 284a7771. Last commit cefb3fa0, tests only. In work; where it stands on January 1, 5:15 PM ET:
+**Paused January 1, 2027, 10:35 PM ET, on Yan's word, until Yan says to go on.** Started December 31, 2:40 PM, on 284a7771. Last commit
+8dc77027, tests only. No run of mine is going, and I take no other job from `JOBS.md` meanwhile.
 
 | Test | What it really waited for | 30 times in a row | Notices the break |
 |---|---|---|---|
@@ -228,12 +229,23 @@ that loses data and nothing that stops the build. Its two small finds are the tw
 | `queuesInHideMode` | the Library's header, which counts one pass after the rows are covered | passed, all 10 screens | yes |
 | `theRealNavigatorReportsOnlyTheUserTurnsItLands` | the first web page, which took longer than the 10 s it had | passed | yes |
 | `openWiresProductionDirectionalInputPath…` | the same | passed | yes |
-| `aLineReadInScrollModeIsBelowTheTop` | the end of the seek | 26 of 30: one line near the chapter's end. Being looked into | yes |
-| `concealedAndRelocked` | share sheet: another process that has to start; reader: the first web page | not yet. `.reader` gets a look of its own first | yes |
+| `aLineReadInScrollModeIsBelowTheTop` | the line staying in place: page and scroll view tell each other late where they are. New in 8dc77027, not run yet | no: 26 of 30 before that. One fault, told to Yan, can still make it fail | yes |
+| `concealedAndRelocked` | share sheet: another process that has to start; reader: the first web page | not run | yes |
 
-Runs: [53166471183](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53166471183) (the first three to pass),
+**All tests** on cefb3fa0, the commit before the last: 5,438 passed at the first try, none failed, 15 skipped, 1 known issue
+([run 53201717633](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53201717633)).
+
+Other runs: [53166471183](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53166471183) (the first three to pass),
 [53189177719](https://github.com/cidy02/kudos-ao3-reader/actions/runs/53189177719) (`queuesInHideMode`, the scroll test, and six deliberate breaks of
 the app, each caught by its test and taken back; the patches are in `mutations/steady/` on `claude/w2-ci`).
+
+**Left:**
+1. Why the case `.reader` stands still: not found. My look at it never gave a result (twice a simulator too old for the app, once far too many
+   turns, so I stopped it). The test now says what each web page was doing when a chapter doesn't show.
+2. `concealedAndRelocked` and the scroll test 30 times in a row, then all tests once on the last commit.
+3. A second full run of job 3, to see whether the run that never finished was a chance. It was queued and never ran.
+4. For landing: `claude/pipeline-ci` changes the same waits in `ConcealedWorkSweepTests` and `ReaderChromeAutoHideTests` as this branch and the
+   screen branches. Taking its file whole loses ui-shell's check of `queueStorage` in Hide mode.
 
 ## Job 1: the four screen branches
 
