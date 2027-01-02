@@ -184,7 +184,7 @@ struct ResumeCardModel {
     /// "About 11 h to read" on the page of a work never opened. A one-shot
     /// already says its time.
     var unopenedLine: String? {
-        guard progress == nil, !isFinished, oneShotLine == nil,
+        guard progress == nil, lastReadLabel == nil, !isFinished, oneShotLine == nil,
               let time = ReadingQueueFacts.readingTimeEstimate(wordCount: words ?? 0) else { return nil }
         return "\(time.prefix(1).uppercased())\(time.dropFirst()) to read"
     }
@@ -884,11 +884,11 @@ extension WorkResumeCard {
         .accessibilityValue("\(percent) percent")
     }
 
-    @ViewBuilder
     private var leadCaption: String {
         model.oneShotLine ?? shown.displayedChapterName + " · " + model.postedLabel
     }
 
+    @ViewBuilder
     private var homeChapterCaptions: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
