@@ -1,7 +1,7 @@
 [
   {
     "kind": "ios",
-    "name": "audit23d",
+    "name": "audit23e",
     "ref": "9414888d72e021a3279f0800914e6188a70b712f",
     "quiet": "10",
     "suites": [
@@ -11,14 +11,13 @@
       "ReaderFanNamesTests",
       "ResumeCardDesignTests",
       "PillRailHitTests",
-      "SearchLocalResultsTests",
-      "LibraryWorkSwipeActionsTests",
-      "ConcealedWorkSweepTests"
+      "ConcealedWorkSweepTests",
+      "ListSwipeLiftTests"
     ]
   },
   {
     "kind": "mac",
-    "name": "audit23d-mac",
+    "name": "audit23e-mac",
     "ref": "9414888d72e021a3279f0800914e6188a70b712f",
     "lint": false
   }
