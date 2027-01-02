@@ -1,14 +1,21 @@
 [
   {
     "kind": "ios",
-    "name": "audit20",
-    "ref": "b7edf2a6a3c7d921434e366ac5d2badb09ef1447",
-    "quiet": "10"
+    "name": "audit20b",
+    "ref": "4fb4f38e3b15bda9dcf63d2f19f1fbea756f1c59",
+    "quiet": "10",
+    "suites": [
+      "FandomIndexTests",
+      "ReadingInsightsTests",
+      "InsightsBoardCopyTests",
+      "TimesAndCountsTests",
+      "T609ConcealedBulkTests"
+    ]
   },
   {
     "kind": "mac",
-    "name": "audit20-mac",
-    "ref": "b7edf2a6a3c7d921434e366ac5d2badb09ef1447",
-    "lint": false
+    "name": "audit20b-mac",
+    "ref": "4fb4f38e3b15bda9dcf63d2f19f1fbea756f1c59",
+    "lint": true
   }
 ]
