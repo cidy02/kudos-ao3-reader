@@ -115,7 +115,7 @@ struct ChapterBarLayout: Equatable {
     /// What a key under these bars has to explain, and nothing else.
     var keyParts: Set<KeyPart> {
         var parts: Set<KeyPart> = []
-        if trackFill != nil { parts.insert(.read) }
+        if let trackFill, trackFill > 0 { parts.insert(.read) }
         for bar in bars {
             switch bar.role {
             case .read: parts.insert(.read)
@@ -131,8 +131,9 @@ struct ChapterBarLayout: Equatable {
 
     /// Nothing read and nothing new: a bar with nothing filled in it.
     var isUnread: Bool {
-        trackFill == nil && !bars.isEmpty
-            && bars.allSatisfy { $0.role == .postedUnread || $0.role == .notPosted }
+        // A one-chapter work draws a track instead of bars.
+        if let trackFill { return trackFill == 0 }
+        return !bars.isEmpty && bars.allSatisfy { $0.role == .postedUnread || $0.role == .notPosted }
     }
 
     init(

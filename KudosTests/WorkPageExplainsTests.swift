@@ -12,6 +12,7 @@ import Testing
         #expect(key("3/10", progress: nil) == [.posted, .notPosted])
         #expect(key("3/?", progress: nil) == [.posted, .moreToCome])
         #expect(key("3/10", progress: 0.5).isSuperset(of: [.read, .posted, .notPosted]))
+        #expect(key("1/1", progress: nil).isEmpty)
     }
 
     @Test func aWorkNeverOpenedSaysHowLongItTakes() {

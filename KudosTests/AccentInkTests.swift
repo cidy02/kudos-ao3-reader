@@ -738,13 +738,15 @@ struct AccentInkTests {
         }
     }
 
-    @MainActor @Test func homeStatsWordsKeepNativeLightInk() throws {
+    @MainActor @Test func homeStatsWordsUseTheLightThemeGrey() throws {
         let stats = HomeReadingStats(durationSeconds: 15_000, finishedCount: 2, streakDays: 9)
+        // Light's quiet words are the app's darker grey: the system's is too faint on white.
+        let grey = try #require(ReaderTheme.light.appSecondaryInk)
         let native = (
             Text(stats.formattedDuration).fontWeight(.semibold).foregroundStyle(.primary)
-            + Text(" this week · ").foregroundStyle(.secondary)
+            + Text(" this week · ").foregroundStyle(grey)
             + Text("\(stats.finishedCount)").fontWeight(.semibold).foregroundStyle(.primary)
-            + Text(" finished").foregroundStyle(.secondary)
+            + Text(" finished").foregroundStyle(grey)
         )
         .font(.subheadline)
         .multilineTextAlignment(.leading)
