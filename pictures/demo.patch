@@ -1,0 +1,108 @@
+diff --git a/kudos-ao3-reader/App/DemoLibrary.swift b/kudos-ao3-reader/App/DemoLibrary.swift
+index cc2aba5d..947d3a0c 100644
+--- a/kudos-ao3-reader/App/DemoLibrary.swift
++++ b/kudos-ao3-reader/App/DemoLibrary.swift
+@@ -159,11 +159,94 @@ enum DemoLibrary {
+         for index in [1, 4, 7] where index < works.count { works[index].collections.append(shelf) }
+         for index in [0, 2] where index < works.count { works[index].collections.append(archive) }
+ 
++        seedExtras(in: context, defaults: defaults)
+         try? context.save()
+         seedRecentlyDeleted(in: context)
+         seedReadingHistory(in: context)
+     }
+ 
++    /// Pictures only: `-KudosDemoLong YES` adds works with every field as long as AO3 lets it be, and
++    /// `-KudosDemoMany 2500` that many invented works.
++    private static func seedExtras(in context: ModelContext, defaults: UserDefaults) {
++        let now = Date()
++        if defaults.bool(forKey: "KudosDemoLong") {
++            let title = "The Extraordinarily Long and Entirely Unnecessary Title of a Story in Which Nobody Goes "
++                + "Anywhere, Everybody Talks About the Weather, and the Lighthouse Keeper's Cat Turns Out to Have Been "
++                + "Right About the Fog All Along (or: Seven Winters)"
++            for index in 0..<3 {
++                let work = SavedWork(
++                    title: index == 0 ? title : (index == 1 ? "Donaudampfschifffahrtselektrizitätenhauptbetriebswerk" : "."),
++                    author: index == 0 ? "a_pseudonym_that_uses_all_forty_characters" : "o",
++                    summary: Array(repeating: "A summary that goes on for as long as the archive will let it.", count: 18)
++                        .joined(separator: " ")
++                )
++                work.workFandoms = (1...(index == 0 ? 9 : 1)).map { "Invented Fandom Number \($0) - All Media Types & Related Works" }
++                work.rating = index == 1 ? "Not Rated" : "Teen And Up Audiences"
++                work.workWarnings = index == 0
++                    ? ["Creator Chose Not To Use Archive Warnings", "Major Character Death", "Graphic Depictions Of Violence"]
++                    : ["No Archive Warnings Apply"]
++                work.workCategories = index == 0 ? ["F/F", "F/M", "Gen", "M/M", "Multi", "Other"] : ["Gen"]
++                work.workRelationships = (1...(index == 0 ? 12 : 1)).map { "First Person With a Long Name \($0)/Second Person With a Longer Name \($0)" }
++                work.workCharacters = (1...(index == 0 ? 20 : 1)).map { "Character of Some Importance \($0)" }
++                work.workFreeforms = (1...(index == 0 ? 40 : 1)).map { "a tag that is really a whole sentence, number \($0), because people do that" }
++                work.workTags = work.workFandoms + work.workRelationships + work.workCharacters + work.workFreeforms
++                work.workTagsFetched = true
++                work.wordCount = index == 0 ? 1_948_221 : 3
++                work.chapters = index == 0 ? "214/?" : "1/1"
++                work.kudos = index == 0 ? 184_002 : 0
++                work.hits = index == 0 ? 9_812_440 : 1
++                work.language = "English"
++                work.dateAdded = now
++                work.legacyReaderProgress = index == 0 ? 0.004 : 0.99
++                work.lastReadDate = now.addingTimeInterval(-Double(index) * 60)
++                work.lastSpineIndex = 1
++                context.insert(work)
++                writePlaceholder(for: work, defaults: defaults)
++                WorkSearchIndex.reindex(work)
++            }
++        }
++        let many = defaults.integer(forKey: "KudosDemoMany")
++        guard many > 0 else { return }
++        let first = ["Salt", "Winter", "Paper", "Glass", "Quiet", "Northern", "Borrowed", "Second", "Hollow", "Bright"]
++        let second = ["Harbor", "Letters", "Orchard", "Signals", "Rooms", "Tide", "Ledger", "Engines", "Garden", "Hours"]
++        let fandoms = ["Harbor Lights (TV)", "The Clockmaker Books", "Star Couriers", "Foxglove Academy", "Original Work",
++                       "Ninth Meridian (Video Game)", "The Lantern Saga", "Case Files: Marrow Street"]
++        let ratings = ["General Audiences", "Teen And Up Audiences", "Mature", "Explicit", "Not Rated"]
++        for index in 0..<many {
++            let work = SavedWork(
++                title: "\(first[index % 10]) \(second[(index / 10) % 10]) \(index)", author: "writer_\(index % 230)",
++                summary: "Invented summary number \(index), about two sentences long. Nobody in it exists."
++            )
++            work.workFandoms = [fandoms[index % fandoms.count]]
++            work.rating = ratings[index % ratings.count]
++            work.workWarnings = ["No Archive Warnings Apply"]
++            work.workCategories = [["Gen"], ["F/F"], ["M/M"], ["F/M"], ["Multi"]][index % 5]
++            work.wordCount = 900 + (index * 977) % 240_000
++            work.chapters = index % 3 == 0 ? "\(1 + index % 40)/?" : "1/1"
++            work.isComplete = index % 3 != 0
++            work.kudos = (index * 37) % 9_000
++            work.hits = (index * 531) % 200_000
++            work.language = "English"
++            work.dateAdded = now.addingTimeInterval(-Double(index) * 9_000)
++            work.isFavorite = index % 17 == 0
++            work.isSaved = true
++            work.isFinished = index % 4 == 0
++            if index % 9 == 1 {
++                work.legacyReaderProgress = Double(index % 100) / 100
++                work.lastReadDate = now.addingTimeInterval(-Double(index) * 5_000)
++            }
++            work.hasEPUB = false
++            context.insert(work)
++            WorkSearchIndex.reindex(work)
++        }
++        for index in 0..<30 {
++            let shelf = WorkCollection(name: "\(second[index % 10]) shelf \(index)")
++            shelf.hue = Double(index) / 30
++            context.insert(shelf)
++            if index < 14 { context.insert(ReadingQueue(name: "\(first[index % 10]) queue \(index)", sortOrder: 10 + index)) }
++        }
++    }
++
+     /// One work and one collection in Recently Deleted, so that screen has rows.
+     /// Separate from the main seed so an already-seeded simulator gets it too.
+     private static func seedRecentlyDeleted(in context: ModelContext) {
+@@ -1560,6 +1643,8 @@ nonisolated final class DemoNetworkBlock: URLProtocol {
+     }
+ 
+     override func startLoading() {
++        let delay = UserDefaults.standard.double(forKey: "KudosFixtureDelay")
++        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+         guard let url = request.url, let directory = Self.fixtureDirectory else {
+             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+             return

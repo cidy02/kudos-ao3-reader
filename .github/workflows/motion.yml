@@ -1,10 +1,11 @@
-name: iPhone motion
+name: Audit
 
 # Builds and tests the commits named in targets.json on GitHub's hosted Macs. Reads the repository, publishes
 # nothing but its log, signs nothing. AO3's names point at the runner itself, so it is never contacted.
 on:
   push:
-    branches: ['claude/iphone-motion-ci']
+    branches: ['claude/w2-audit-ci']
+    paths: ['targets.json']
 
 permissions:
   contents: read

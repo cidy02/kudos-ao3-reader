@@ -1,27 +1,14 @@
 [
   {
     "kind": "ios",
-    "name": "sidebar",
-    "ref": "11e10e81877dbec74f6cef8b5bc34ac9a6985881",
-    "quiet": "5",
-    "suites": [
-      "HomeDrawerModelTests",
-      "HomeDrawerStageTests",
-      "LibraryShelfShortcutTests",
-      "WorkZoomKeyTests"
-    ]
+    "name": "audit1",
+    "ref": "57681ac93c06b5521f22e6e27aa9cbfc4e94f58b",
+    "quiet": "10"
   },
   {
-    "kind": "touch",
-    "name": "every touch",
-    "ref": "11e10e81877dbec74f6cef8b5bc34ac9a6985881",
-    "lint": false
-  },
-  {
-    "kind": "ios",
-    "name": "everything",
-    "ref": "11e10e81877dbec74f6cef8b5bc34ac9a6985881",
-    "quiet": "10",
+    "kind": "mac",
+    "name": "audit1-mac",
+    "ref": "57681ac93c06b5521f22e6e27aa9cbfc4e94f58b",
     "lint": false
   }
 ]
