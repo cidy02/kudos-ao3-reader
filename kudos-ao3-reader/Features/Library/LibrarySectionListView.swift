@@ -576,7 +576,7 @@ struct LibrarySectionListView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .minimumHitTarget(28)
+                .pillHitTarget()
                 .accessibilityLabel(chip.accessibilityLabel)
             }
         }

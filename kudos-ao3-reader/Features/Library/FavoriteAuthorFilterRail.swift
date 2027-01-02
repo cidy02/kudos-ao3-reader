@@ -45,6 +45,7 @@ struct SubjectPillRail<Option: Hashable>: View {
             .pillGlideRow(selection: selection)
         }
         .horizontalScrollViewport()
+        .pillRailHitMargin()
         .dynamicTypeSize(.xSmall ... .accessibility2)
     }
 
@@ -56,6 +57,7 @@ struct SubjectPillRail<Option: Hashable>: View {
             LibraryGlidePill(text: title(option), isSelected: isSelected)
         }
         .buttonStyle(.plain)
+        .pillHitTarget()
         .accessibilityLabel(title(option))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
@@ -79,6 +81,7 @@ struct FavoriteAuthorFilterRail: View {
             .pillGlideRow(selection: isReady ? selection : .all)
         }
         .horizontalScrollViewport()
+        .pillRailHitMargin()
         .dynamicTypeSize(.xSmall ... .accessibility2)
     }
 
@@ -94,6 +97,7 @@ struct FavoriteAuthorFilterRail: View {
             LibraryGlidePill(text: title, isSelected: isSelected)
         }
         .buttonStyle(.plain)
+        .pillHitTarget()
         .disabled(!isAvailable)
         .accessibilityLabel(title)
         .accessibilityHint(option == .withNewWork && !isAvailable ? unavailableHint : "")

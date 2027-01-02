@@ -453,7 +453,11 @@ struct ReadingInsightsView: View {
                         .frame(minHeight: 32)
                         .foregroundStyle(.primary)
                         .glassEffect(.regular.interactive(), in: SubjectMetrics.controlShape(dynamicTypeSize))
+                        // The tap area is 44pt high; the glass stays 32.
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
+                    .padding(.vertical, -6)
                     .accessibilityLabel("Period: \(range.title)")
 
                     // Previous period button ‹
@@ -467,6 +471,7 @@ struct ReadingInsightsView: View {
                             .glassEffect(.regular.interactive(), in: .circle)
                     }
                     .buttonStyle(.plain)
+                    .layoutFreeHitTarget(action: previousPeriod)
                     .accessibilityLabel("Previous period")
 
                     // Next period button ›
@@ -480,6 +485,7 @@ struct ReadingInsightsView: View {
                             .glassEffect(canGoNext ? .regular.interactive() : .regular, in: .circle)
                     }
                     .buttonStyle(.plain)
+                    .layoutFreeHitTarget(action: nextPeriod)
                     .disabled(!canGoNext)
                     .accessibilityLabel("Next period")
                 }

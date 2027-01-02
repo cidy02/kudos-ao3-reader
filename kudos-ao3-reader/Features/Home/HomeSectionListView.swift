@@ -406,6 +406,7 @@ struct HomeSectionListView: View {
                     LibraryGlidePill(text: "\(pill.title) \(count.compactCount)", isSelected: isSelected)
                 }
                 .buttonStyle(.plain)
+                .pillHitTarget()
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             }
         }

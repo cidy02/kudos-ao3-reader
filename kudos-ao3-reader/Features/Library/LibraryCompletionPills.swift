@@ -30,6 +30,7 @@ struct LibraryCompletionPills: View {
             LibraryGlidePill(text: text, isSelected: isSelected)
         }
         .buttonStyle(.plain)
+        .pillHitTarget()
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

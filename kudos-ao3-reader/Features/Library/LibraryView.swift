@@ -1203,12 +1203,14 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                                 .opacity(0.7)
                         }
                         .buttonStyle(.plain)
+                        .pillHitTarget()
                         .accessibilityLabel("Reset filters")
                     }
                 }
                 .padding(.horizontal, 16)
             }
             .horizontalScrollViewport()
+            .pillRailHitMargin()
             .dashboardLeadingRegion()
         }
     }
@@ -1223,7 +1225,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .minimumHitTarget(28)
+        .pillHitTarget()
     }
 
     // MARK: Card details

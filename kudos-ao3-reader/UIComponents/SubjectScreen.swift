@@ -251,8 +251,10 @@ struct SubjectFilterRail<Chips: View>: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) { chips() }
                 .padding(.horizontal, SubjectMetrics.gutter)
+                .frame(minHeight: 44)
         }
         .horizontalScrollViewport()
+        .pillRailHitMargin()
         .dynamicTypeSize(.xSmall ... .accessibility2)
     }
 }

@@ -49,3 +49,33 @@ extension View {
         }
     }
 }
+
+extension View {
+    /// A 44pt-high tap area for one pill in a horizontal rail. A scroller only
+    /// takes touches inside its own bounds, so the area has to be laid out:
+    /// pair it with `pillRailHitMargin()` on the rail, which gives the height back.
+    func pillHitTarget() -> some View {
+        frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    /// On a rail of `pillHitTarget()` pills: cancels the height they add, so the
+    /// rail sits where it did.
+    func pillRailHitMargin() -> some View {
+        modifier(PillRailHitMargin())
+    }
+}
+
+private struct PillRailHitMargin: ViewModifier {
+    /// A pill's text size; its height is that line plus 7pt above and below.
+    @ScaledMetric(relativeTo: .footnote) private var textSize: CGFloat = 13
+
+    func body(content: Content) -> some View {
+        content.padding(.vertical, -PillRailHit.margin(textSize: textSize))
+    }
+}
+
+nonisolated enum PillRailHit {
+    static func margin(textSize: CGFloat) -> CGFloat {
+        max(0, (44 - (textSize * 1.2 + 14).rounded(.up)) / 2)
+    }
+}

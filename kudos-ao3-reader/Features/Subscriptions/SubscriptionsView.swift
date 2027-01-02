@@ -243,7 +243,7 @@ struct SubscriptionsView: View {
             )
         }
         .buttonStyle(.plain)
-        .minimumHitTarget(34)
+        .pillHitTarget()
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -283,6 +283,7 @@ struct SubscriptionsView: View {
                 .padding(.horizontal, CardListMetrics.sideMargin)
             }
             .horizontalScrollViewport()
+            .pillRailHitMargin()
         }
     }
 

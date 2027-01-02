@@ -329,6 +329,7 @@ struct ReadingQueueBrowserView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .pillHitTarget()
                 .accessibilityLabel("Remove \(quickFilter.title) filter")
             }
             ForEach(safeFilters.summaryLabels(), id: \.self) { label in
